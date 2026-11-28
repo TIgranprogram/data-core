@@ -1219,7 +1219,7 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 .bk-pages { display: flex; flex-direction: column; align-items: center; gap: var(--s5); }
 .bk-page { position: relative; box-sizing: border-box; background: white; color: black; box-shadow: var(--shadow); aspect-ratio: 148 / 210; container-type: inline-size; padding: 7cqw 7cqw 11cqw; }
 /* лист — всегда «бумага»: светлые значения токенов внутри листа в любой теме (иначе цвета источника и подписи тёмной темы на белом не читаются) */
-.bk-page { --surface: #ffffff; --bg: #f1f4f3; --text: #17201c; --muted: #5d6964; --border: #e0e6e3; --border-strong: #cad4cf; --gold: #d9ab33; --gold-soft: #f8eccb; --ok: #1f7a3f; --ok-soft: #e3f3e8; --info: #0b6f8f; --info-soft: #e0f1f7; --neutral-soft: #eceef2; color: var(--text); }
+.bk-page { --surface: #ffffff; --surface-2: #e6ede9; --bg: #f1f4f3; --text: #17201c; --muted: #5d6964; --border: #e0e6e3; --border-strong: #cad4cf; --gold: #d9ab33; --gold-soft: #f8eccb; --ok: #1f7a3f; --ok-soft: #e3f3e8; --info: #0b6f8f; --info-soft: #e0f1f7; --neutral-soft: #eceef2; color: var(--text); }
 .bk-fit .bk-page { width: min(100%, 1120px); }
 .bk-100 .bk-page { width: 559px; }
 .bk-body { font-size: 2.15cqw; line-height: 1.35; }
