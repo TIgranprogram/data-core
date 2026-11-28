@@ -319,10 +319,10 @@ export const NODES = [
     t: 'Отгрузка заказа', l: ['готовность и позиции', 'к отгрузке внутри заказа'],
     seq: true, inside: [
       { id: 'gotovnost', t: 'Проверить готовность', l: 'в карточке заказа видны состояние изготовления и результаты проверок готовности', in: ['work'] },
-      { id: 'otgruzit', t: 'Отгрузить позиции', l: 'в окне заказа выберите изготовленные позиции и подтвердите отгрузку; для неполного остатка укажите причину', in: ['salesorders'] },
+      { id: 'otgruzit', t: 'Отгрузить позиции', l: 'в окне заказа выберите позиции. Если изготовление выбранной позиции ещё не завершено или отгружается не весь остаток, укажите причину. В заказе сохранится отметка о незавершённом изготовлении', in: ['salesorders'] },
     ],
     docs: ['docs/MAP.md — shipments'],
-    code: ['backend/pwa/sections/salesorders.js', 'backend/src/modules/shipments'] },
+    code: ['backend/pwa/sections/salesorders.js', 'backend/pwa/sections/order-shipments.js', 'backend/src/common/text/shipment-ready.ts', 'backend/src/modules/shipments'] },
   { id: 'shipping', tpl: 'queue', tplStatus: 'plan', band: 'after', col: 0, sec: null, plan: 'идея', t: 'Отгрузки и доставка', l: ['что везём на неделе,', 'документы, кто везёт'],
     seq: true, inside: [
       { id: 'k-otgruzke', t: 'К отгрузке', l: 'изготовленные позиции всех заказов', in: ['salesorders', 'stock'] },

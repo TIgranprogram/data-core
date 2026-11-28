@@ -10,6 +10,8 @@ export class ShipmentLine {
   @Prop({ type: String, trim: true }) title?: string;
   @Prop({ type: String, trim: true }) unit?: string;
   @Prop({ type: Number, required: true, min: 0 }) qty!: number;
+  /** Состояние изготовления на момент отгрузки. У прежних записей поле отсутствует. */
+  @Prop({ type: Boolean }) unfinishedWork?: boolean;
 }
 const ShipmentLineSchema = SchemaFactory.createForClass(ShipmentLine);
 
@@ -28,7 +30,7 @@ export class Shipment {
   @Prop({ type: [ShipmentLineSchema], default: [] }) lines!: ShipmentLine[];
   @Prop({ type: Types.ObjectId }) whoId?: Types.ObjectId;
   @Prop({ type: String, trim: true }) whoName?: string;
-  /** Почему отгружено не всё. */
+  /** Причина неполной отгрузки или отгрузки до завершения изготовления. */
   @Prop({ type: String, trim: true, maxlength: 500 }) reason?: string;
   @Prop({ type: String, trim: true, maxlength: 1000 }) note?: string;
   /** № документа (УПД / ТН). */

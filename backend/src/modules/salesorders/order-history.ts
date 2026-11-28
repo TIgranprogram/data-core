@@ -107,7 +107,7 @@ export async function loadOrderHistory(db: Db, orderId: Types.ObjectId, q: Recor
   }
   for (const s of ships) {
     const link = { kind: 'shipment', id: String(s._id) };
-    const lines = ((s.lines as Doc[]) ?? []).map((l) => `${l.title} — ${num(l.qty)}${l.unit ? ' ' + l.unit : ''}`).join('; ');
+    const lines = ((s.lines as Doc[]) ?? []).map((l) => `${l.title} — ${num(l.qty)}${l.unit ? ' ' + l.unit : ''}${l.unfinishedWork === true ? ' (до завершения изготовления)' : ''}`).join('; ');
     const extra = [s.reason ? `Причина: ${s.reason}` : '', s.receiver ? `Принял: ${s.receiver}` : '', s.docNo ? `Документ: ${s.docNo}` : ''].filter(Boolean).join('. ');
     visible.push({ at: s.createdAt ?? s.date, type: 'shipment', who: s.whoName ?? null, title: `Отгрузка ${s.number} от ${day(s.date)}`, text: [lines, extra].filter(Boolean).join('. '), link });
     if (s.deletedAt) visible.push({ at: s.deletedAt, type: 'shipment', who: s.deletedByName ?? null, title: `Отгрузка ${s.number}`, text: 'Отгрузка отменена', link });

@@ -8,7 +8,7 @@ import { failBlock } from '../ui/kit/busy.js';
 import { emptyState } from '../ui/kit/empty.js';
 import { posPic } from '../ui/pos-pic.js';
 
-import { table, button, segmented, section } from '../ui/kit/index.js';
+import { table, button, clamp, segmented, section } from '../ui/kit/index.js';
 /**
  * Отгрузки заказа и история (ТЗ ОТГ/ИСТ). Блоки в карточке заказа + правая панель «Отгрузить» (`of=shipdo&open=<orderId>`).
  * Сервер: GET/POST /salesorders/:id/shipments, DELETE /shipments/:id, GET /shipments/:id/pdf, GET /salesorders/:id/history.
@@ -29,7 +29,7 @@ export function shipmentsBlock(order, onChange, { bare = false } = {}) {
       items.length ? h('ul', { class: 'timeline' }, ...items.map((s) => h('li', null,
         h('span', { class: 'when' }, date(s.date)), h('b', null, s.number || ''),
         h('span', { class: 'shp-pics' }, ...(s.lines || []).slice(0, 3).map((l) => posPic(l.photo, 'sm'))),
-        h('span', null, `${qty(s.qtyTotal)} шт. · ${(s.lines || []).map((l) => `${l.title} ×${qty(l.qty)}`).join(', ')}`),
+        h('span', null, `${qty(s.qtyTotal)} шт. · ${(s.lines || []).map((l) => `${l.title} ×${qty(l.qty)}${l.unfinishedWork ? ' (до завершения изготовления)' : ''}`).join(', ')}`),
         h('span', { class: 'muted' }, [s.who?.name, s.receiver && 'принял: ' + s.receiver, s.docNo && '№ ' + s.docNo, s.reason && 'причина: ' + s.reason, s.note].filter(Boolean).join(' · ')),
         button({ label: 'Накладная', size: 'S', onClick: () => pdf(s) }),
         canShip() ? button({ label: 'Отменить', kind: 'danger', size: 'S', onClick: async (e) => {
@@ -79,31 +79,55 @@ function form(order, ctx) {
       }));
       return;
     }
+    if (['closed', 'cancelled'].includes(d.stage)) {
+      root.replaceChildren(emptyState({ title: 'Отгрузка недоступна', hint: 'Заказ закрыт или отменён.' }));
+      return;
+    }
     const rem = new Map((d.remaining || []).map((x) => [String(x.incomeId), x]));
-    const lines = (order.lines || []).filter((l) => (rem.get(String(l.id))?.left ?? l.left ?? 0) > 0);
-    const ok = (l) => rem.get(String(l.id))?.canShip !== false; // старый сервер без canShip — можно всё
+    const left = (l) => rem.get(String(l.id))?.left ?? l.left ?? 0;
+    const lines = (order.lines || []).filter((l) => left(l) > 0);
     const why = (l) => rem.get(String(l.id)) || {};
-    const blocked = lines.filter((l) => !ok(l));
-    const ready = lines.filter(ok);
+    const canChoose = (l) => why(l).canShip !== false || why(l).requiresProductionReason === true;
+    const blocked = lines.filter((l) => !canChoose(l));
     if (!lines.length) { root.replaceChildren(emptyState({ title: 'Отгружать нечего', hint: 'Остаток по всем позициям нулевой или у позиций не указано количество — укажите его в позиции.' })); return; }
     // C124: из подвала заказа — pick=<incomeId,…>: отмечены только эти позиции
     const only = current().params.pick ? new Set(String(current().params.pick).split(',')) : null;
-    const rows = ready.map((l) => {
-      const left = rem.get(String(l.id))?.left ?? l.left;
-      const inp = h('input', { type: 'text', inputmode: 'decimal', value: String(left), 'aria-label': 'Сколько: ' + l.title });
-      const on = h('input', { type: 'checkbox', checked: !only || only.has(String(l.id)), 'aria-label': 'Отгрузить: ' + l.title });
-      return { l, left, inp, on };
+    const rows = lines.filter(canChoose).map((l) => {
+      const needsProductionReason = why(l).requiresProductionReason === true;
+      const inp = h('input', { type: 'text', inputmode: 'decimal', size: 6, value: String(left(l)), 'aria-label': 'Сколько: ' + l.title });
+      const on = h('input', { type: 'checkbox', checked: !needsProductionReason && (!only || only.has(String(l.id))), 'aria-label': 'Отгрузить: ' + l.title });
+      return { l, left: left(l), inp, on, needsProductionReason };
     });
     const date0 = h('input', { type: 'date', value: isoDay() });
     const recv = h('input', { maxlength: 200, placeholder: 'Кто принял' });
     const docNo = h('input', { maxlength: 100, placeholder: 'УПД, ТН…' });
-    const reason = h('textarea', { rows: 2, maxlength: 500, placeholder: 'Почему не весь остаток' });
-    const reasonBox = h('label', { class: 'field' }, h('span', null, 'Причина (обязательна, если отгружен не весь остаток)'), reason);
+    const reason = h('textarea', { rows: 2, maxlength: 500 });
+    const reasonTitle = h('span');
+    const reasonBox = h('label', { class: 'field wide' }, reasonTitle, reason);
     const note = h('input', { maxlength: 500, placeholder: 'Примечание' });
-    const picked = () => rows.filter((r) => r.on.checked).map((r) => ({ incomeId: r.l.id, qty: parseNum(r.inp.value) || 0, left: r.left }));
-    const partial = () => rows.some((r) => !r.on.checked || (parseNum(r.inp.value) || 0) < r.left);
-    const sync = () => { reasonBox.hidden = !partial(); };
-    rows.forEach((r) => { r.inp.addEventListener('input', sync); r.on.addEventListener('change', sync); });
+    const picked = () => rows.filter(r => r.on.checked).map(r => ({
+      incomeId: r.l.id, qty: parseNum(r.inp.value) || 0, left: r.left, needsProductionReason: r.needsProductionReason,
+    })).filter(r => r.qty > 0);
+    let serverNeedsReason = false;
+    function reasonLabel(selected) {
+      if (!selected.length) return '';
+      const sent = new Map(selected.map(r => [String(r.incomeId), r.qty]));
+      const partial = lines.some(l => left(l) - (sent.get(String(l.id)) ?? 0) > 1e-9);
+      if (serverNeedsReason || selected.some(r => r.needsProductionReason)) {
+        return partial ? 'Причина неполной отгрузки до завершения изготовления' : 'Причина отгрузки до завершения изготовления';
+      }
+      return partial ? 'Причина неполной отгрузки' : '';
+    }
+    function sync() {
+      const label = reasonLabel(picked());
+      reasonBox.hidden = !label;
+      reason.required = !!label;
+      reasonTitle.textContent = label;
+    }
+    rows.forEach((r) => {
+      r.inp.addEventListener('input', sync);
+      r.on.addEventListener('change', () => { serverNeedsReason = false; sync(); });
+    });
     sync();
     const blockedBox = blocked.length ? h('div', { class: 'shp-blocked' }, h('div', { class: 'section-title' }, 'Пока нельзя'),
       ...blocked.map((l) => { const w = why(l); return h('div', { class: 'shp-row shp-dim' }, posPic(w.photo, 'sm'), h('b', null, l.title), h('span', { class: 'muted' }, (w.missing || []).join('; ') || 'Не готово'),
@@ -115,10 +139,10 @@ function form(order, ctx) {
       return;
     }
     const send = button({ label: 'Отгрузить', kind: 'primary', onClick: async (e) => {
-      const ls = picked().filter((x) => x.qty > 0);
+      const ls = picked();
       if (!ls.length) { toastError(new Error('Выберите позиции и впишите «Сколько».')); return; }
       if (ls.some((x) => x.qty > x.left)) { toastError(new Error('Больше остатка отгрузить нельзя.')); return; }
-      if (partial() && !reason.value.trim()) { toastError(new Error('Впишите причину: отгружается не весь остаток.')); reason.focus(); return; }
+      if (reasonLabel(ls) && !reason.value.trim()) { toastError(new Error('Укажите причину отгрузки.')); reason.focus(); return; }
       const b = e.currentTarget; b.classList.add('is-busy'); b.disabled = true;
       try {
         const s = await api(`/salesorders/${order.id}/shipments`, { method: 'POST', body: { clientUid: newUid(), date: date0.value || isoDay(), lines: ls.map(({ incomeId, qty: q }) => ({ incomeId, qty: q })),
@@ -126,12 +150,22 @@ function form(order, ctx) {
         toast('Отгрузка записана'); changed();
         if (s?.id) pdf(s);
         ctx.close();
-      } catch (er) { toastError(er, 'отгрузить'); b.classList.remove('is-busy'); b.disabled = false; }
+      } catch (er) {
+        if (er.data?.code === 'REASON_REQUIRED') { serverNeedsReason = true; sync(); reason.focus(); }
+        toastError(er, 'отгрузить'); b.classList.remove('is-busy'); b.disabled = false;
+      }
     } });
     root.replaceChildren(
-      h('div', { class: 'section-title' }, 'Можно отгрузить'),
-      table({ columns: [{ label: '' }, { label: '' }, { label: 'Позиция' }, { label: 'Осталось', num: true }, { label: 'Сколько' }],
-        rows: rows.map((r) => ({ cells: [r.on, { v: posPic(rem.get(String(r.l.id))?.photo, 'sm'), cls: 'pic-cell' }, r.l.title, `${qty(r.left)} ${r.l.unit || ''}`, r.inp] })) }),
+      h('div', { class: 'section-title' }, 'Позиции к отгрузке'),
+      rows.some(r => r.needsProductionReason) ? h('p', { class: 'hint warn' }, 'Для отгрузки до завершения изготовления отметьте позицию и укажите причину.') : null,
+      table({ columns: [{ label: '' }, { label: '' }, { label: 'Позиция', wrap: true }, { label: 'Осталось', num: true }, { label: 'Сколько' }],
+        rows: rows.map((r) => ({ cells: [
+          r.on, { v: posPic(why(r.l).photo, 'sm'), cls: 'pic-cell' },
+          h('div', null, clamp(r.l.title, { lines: 2 }), r.needsProductionReason ? h('div', { class: 'muted' },
+            clamp((why(r.l).missing || []).join(' · '), { lines: 2 }),
+            ...(why(r.l).links || []).map(link => h('a', { href: link.href }, link.label))) : null),
+          `${qty(r.left)} ${r.l.unit || ''}`, r.inp,
+        ] })) }),
       h('div', { class: 'form-grid' },
         h('label', { class: 'field' }, h('span', null, 'Дата'), date0), h('label', { class: 'field' }, h('span', null, 'Получатель'), recv),
         h('label', { class: 'field' }, h('span', null, '№ документа'), docNo), h('label', { class: 'field' }, h('span', null, 'Примечание'), note), reasonBox),

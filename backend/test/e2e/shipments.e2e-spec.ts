@@ -1,5 +1,6 @@
 import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
+import { Types } from 'mongoose';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin, type AuthTokens } from '../setup/admin.fixture';
 
@@ -77,6 +78,63 @@ describe('Shipments (отгрузки)', () => {
     const all = (await http().get(`/api/salesorders/${orderId}/history`).query({ type: 'shipment' }).set(auth()).expect(200)).body;
     expect(all.items.some((i: { text: string }) => i.text.includes('Отгрузка отменена'))).toBe(true);
     await http().get(`/api/salesorders/${orderId}/history`).query({ type: 'nope' }).set(auth()).expect(400);
+  });
+
+  it('C068-2: незавершённые модули и сборка требуют причину, а история хранит состояние при отгрузке', async () => {
+    const order = (await http().post('/api/salesorders').set(auth()).send({ orderNo: 'ОТГ-C068-2', customer: 'Учебный заказчик' }).expect(201)).body.id as string;
+    const makeLine = async (title: string, qty: number) => (await http().post('/api/incomes').set(auth()).send({ orderId: order, title, qty, unit: 'шт' }).expect(201)).body.id as string;
+    const modular = await makeLine('Модульная конструкция', 6);
+    const ready = await makeLine('Готовая рама', 2);
+    const ongoing = new Types.ObjectId();
+    const work = db().collection('worktasks');
+    const task = (lineId: string) => ({ incomeId: new Types.ObjectId(lineId), orderId: new Types.ObjectId(order), deletedAt: null });
+    await work.insertMany([
+      { ...task(modular), _id: ongoing, seq: 7011, status: 'work', route: [{ name: 'Сварка' }], stepIndex: 0, createdAt: new Date('2026-11-20'), moduleWork: { lineId: new Types.ObjectId() } },
+      { ...task(modular), seq: 7012, status: 'done', createdAt: new Date('2026-11-21'), moduleWork: { lineId: new Types.ObjectId() } },
+      { ...task(ready), seq: 7013, status: 'done', createdAt: new Date('2026-11-20') },
+      { ...task(ready), seq: 7014, status: 'cancelled', createdAt: new Date('2026-11-22') },
+    ]);
+    const route = `/api/salesorders/${order}/shipments`;
+    const get = async () => (await http().get(route).set(auth()).expect(200)).body;
+    const post = () => http().post(route).set(auth());
+    expect((await get()).remaining).toEqual(expect.arrayContaining([
+      expect.objectContaining({ incomeId: modular, canShip: false, requiresProductionReason: true, work: expect.objectContaining({ id: String(ongoing), currentStep: 'Сварка' }) }),
+      expect.objectContaining({ incomeId: ready, canShip: true, requiresProductionReason: false }),
+    ]));
+    const complete = [{ incomeId: modular, qty: 6 }, { incomeId: ready, qty: 2 }];
+    const blocked = await post().send({ lines: complete, reason: '   ' }).expect(400);
+    expect(blocked.body).toMatchObject({ code: 'REASON_REQUIRED', message: expect.stringMatching(/причин.*не заверш/i) });
+    expect(await db().collection('counters').countDocuments({ entity: 'Shipment', prefix: order })).toBe(0);
+    expect((await get()).total).toBe(0);
+
+    const partial = await post().send({ lines: [{ incomeId: ready, qty: 2 }] }).expect(400);
+    expect(partial.body.message).toContain('не весь остаток');
+    const firstPart = await post().send({ lines: [{ incomeId: ready, qty: 2 }], reason: 'Остальное поедет отдельно' }).expect(201);
+    expect(firstPart.body.lines[0]).not.toHaveProperty('unfinishedWork');
+
+    await work.updateOne({ _id: ongoing }, { $set: { status: 'done' } });
+    expect((await get()).remaining).toContainEqual(expect.objectContaining({
+      incomeId: modular, requiresProductionReason: true, missing: ['Изготовление всей позиции ещё не завершено'],
+    }));
+    const premature = { clientUid: 'c068-2-shipment', lines: [{ incomeId: modular, qty: 6 }] };
+    const sent = await post().send({ ...premature, reason: '  Передана для сборки на месте  ' }).expect(201);
+    expect(sent.body).toMatchObject({ orderStage: 'shipped', reason: 'Передана для сборки на месте', lines: [{ incomeId: modular, unfinishedWork: true }] });
+    expect(sent.body.who.name).toBeTruthy();
+    await work.insertOne({ ...task(modular), seq: 7015, status: 'done', createdAt: new Date('2026-11-23') });
+    expect((await post().send(premature).expect(201)).body).toMatchObject({ id: sent.body.id, reason: sent.body.reason, lines: [{ unfinishedWork: true }] });
+    expect((await get()).items.find((item: { id: string }) => item.id === sent.body.id)).toMatchObject({ lines: [{ unfinishedWork: true }] });
+    const history = (await http().get(`/api/salesorders/${order}/history`).query({ type: 'shipment', search: 'завершения изготовления' }).set(auth()).expect(200)).body;
+    expect(history.items).toHaveLength(1);
+    expect(history.items[0]).toMatchObject({ who: sent.body.who.name, text: expect.stringContaining(sent.body.reason) });
+  });
+
+  it('C068-2: готовая позиция целиком отгружается без причины', async () => {
+    const order = (await http().post('/api/salesorders').set(auth()).send({ orderNo: 'ОТГ-C068-ДОПУСК', customer: 'Учебный заказчик' }).expect(201)).body.id as string;
+    const line = (await http().post('/api/incomes').set(auth()).send({ orderId: order, title: 'Готовое изделие', qty: 1 }).expect(201)).body.id as string;
+    await db().collection('worktasks').insertOne({ orderId: new Types.ObjectId(order), incomeId: new Types.ObjectId(line), seq: 7016, status: 'done' });
+    const r = await http().post(`/api/salesorders/${order}/shipments`).set(auth()).send({ lines: [{ incomeId: line, qty: 1 }] }).expect(201);
+    expect(r.body.reason).toBeNull();
+    expect(r.body.lines[0]).not.toHaveProperty('unfinishedWork');
   });
 
   it('очередь паспортов отвечает формой { items, total, counts }', async () => {

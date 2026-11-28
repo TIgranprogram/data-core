@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res, StreamableFile } from '@nestjs/common';
-import { ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiCreatedResponse, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
@@ -18,10 +18,10 @@ import { ShipmentsService } from './shipments.service';
 export class ShipmentsController {
   constructor(private readonly shipments: ShipmentsService) {}
 
-  /** { items, total, remaining:[{incomeId, qty, shipped, left}], stage, legacyShipped }. */
   @Get('salesorders/:id/shipments')
   @Roles('admin', 'director', 'manager', 'user')
   @ApiQuery({ name: 'deleted', required: false, description: '1 — отменённые (для восстановления)' })
+  @ApiOkResponse({ description: 'Список отгрузок и остатки. Для позиции с незавершённым изготовлением remaining[].requiresProductionReason=true. У записанных строк с таким исключением items[].lines[].unfinishedWork=true.' })
   list(@Param('id') id: string, @Query('deleted') deleted?: string) {
     return this.shipments.list(id, deleted === '1');
   }
@@ -29,6 +29,7 @@ export class ShipmentsController {
   @Post('salesorders/:id/shipments')
   @Roles('admin', 'manager')
   @AuditAction({ action: 'shipment.created', entityType: 'Shipment' })
+  @ApiCreatedResponse({ description: 'Отгрузка и этап заказа. У строк, отгруженных до завершения изготовления, возвращается lines[].unfinishedWork=true.' })
   create(@Param('id') id: string, @Body() dto: CreateShipmentDto, @CurrentUser() user: AuthenticatedUser) {
     return this.shipments.create(id, dto, user);
   }

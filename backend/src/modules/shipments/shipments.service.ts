@@ -8,7 +8,7 @@ import { oid } from '../../common/list-query';
 import { loadLinePhotos, type LinePhoto } from '../../common/photos';
 import type { OrderStage } from '../../common/text/order-key';
 import { remaining, stageAfterShipments, type RemainRow } from '../../common/text/shipment-calc';
-import { loadShipFacts, shipReadiness } from '../../common/text/shipment-ready';
+import { loadShipFacts, loadShipWork, needsProductionReason, shipReadiness } from '../../common/text/shipment-ready';
 import { CounterService } from '../counter/counter.service';
 import type { CreateShipmentDto, UpdateShipmentDto } from './dto';
 import { Shipment, type ShipmentDocument } from './shipment.schema';
@@ -56,7 +56,11 @@ export class ShipmentsService {
   }
 
   private present(s: Doc, photos?: Map<string, LinePhoto>) {
-    const lines = (s.lines as Doc[]).map((l) => ({ incomeId: String(l.incomeId), title: l.title ?? '', unit: l.unit ?? '', qty: l.qty, ...(photos ? { photo: photos.get(String(l.incomeId)) ?? null } : {}) }));
+    const lines = (s.lines as Doc[]).map((l) => ({
+      incomeId: String(l.incomeId), title: l.title ?? '', unit: l.unit ?? '', qty: l.qty,
+      ...(l.unfinishedWork === true ? { unfinishedWork: true } : {}),
+      ...(photos ? { photo: photos.get(String(l.incomeId)) ?? null } : {}),
+    }));
     return {
       id: String(s._id), orderId: String(s.orderId), number: s.number, seq: s.seq, date: s.date, lines,
       lineCount: lines.length, qtyTotal: Math.round(lines.reduce((a, l) => a + Number(l.qty || 0), 0) * 1000) / 1000,
@@ -119,30 +123,29 @@ export class ShipmentsService {
     if (o.stage === 'closed' || o.stage === 'cancelled') throw new BadRequestException('Заказ закрыт или отменён — отгрузить нельзя');
     const [lines, ships] = await Promise.all([this.incomes(_id), this.live(_id)]);
     if (o.stage === 'shipped' && ships.length === 0) throw new BadRequestException('Заказ отмечен «Отгружен» до учёта отгрузок — смените этап вручную, если нужна новая отгрузка');
+    const reason = dto.reason?.trim();
     /** Проверка остатка по позициям и строки отгрузки; зовётся до записи и ещё раз внутри транзакции по свежим отгрузкам. */
     const plan = (lines: Doc[], ships: Doc[]) => {
-    const rem = new Map(this.rem(lines, ships).map((r) => [r.incomeId, r]));
-    const byId = new Map(lines.map((l) => [String(l._id), l]));
-    const seen = new Set<string>();
-    const outLines = dto.lines.map((dl) => {
-      const l = byId.get(dl.incomeId);
-      if (!l) throw new BadRequestException('Позиция не из этого заказа');
-      if (seen.has(dl.incomeId)) throw new BadRequestException(`Позиция «${l.title}» указана дважды`);
-      seen.add(dl.incomeId);
-      const r = rem.get(dl.incomeId)!;
-      if (!(r.qty > 0)) throw new BadRequestException(`Позиция «${l.title}»: укажите количество в заказе — без него отгрузить нельзя`);
-      if (r.left <= 0) throw new BadRequestException(`Позиция «${l.title}» уже отгружена полностью`);
-      if (dl.qty > r.left + 1e-9) throw new BadRequestException(`Позиция «${l.title}»: осталось ${fmt(r.left)}${l.unit ? ' ' + l.unit : ''}`);
-      return { incomeId: l._id as Types.ObjectId, title: l.title as string, unit: (l.unit as string | undefined) ?? undefined, qty: dl.qty };
-    });
-    // отгружается не весь остаток по заказу → нужна причина
-    const sent = new Map(outLines.map((x) => [String(x.incomeId), x.qty]));
-    const leftAfter = [...rem.values()].some((r) => r.left - (sent.get(r.incomeId) ?? 0) > 1e-9);
-    if (leftAfter && !String(dto.reason ?? '').trim()) throw new BadRequestException('Укажите причину: отгружается не весь остаток');
-    return outLines;
+      const rem = new Map(this.rem(lines, ships).map((r) => [r.incomeId, r]));
+      const byId = new Map(lines.map((l) => [String(l._id), l]));
+      const seen = new Set<string>();
+      const outLines = dto.lines.map((dl) => {
+        const l = byId.get(dl.incomeId);
+        if (!l) throw new BadRequestException('Позиция не из этого заказа');
+        if (seen.has(dl.incomeId)) throw new BadRequestException(`Позиция «${l.title}» указана дважды`);
+        seen.add(dl.incomeId);
+        const r = rem.get(dl.incomeId)!;
+        if (!(r.qty > 0)) throw new BadRequestException(`Позиция «${l.title}»: укажите количество в заказе — без него отгрузить нельзя`);
+        if (r.left <= 0) throw new BadRequestException(`Позиция «${l.title}» уже отгружена полностью`);
+        if (dl.qty > r.left + 1e-9) throw new BadRequestException(`Позиция «${l.title}»: осталось ${fmt(r.left)}${l.unit ? ' ' + l.unit : ''}`);
+        return { incomeId: l._id as Types.ObjectId, title: l.title as string, unit: l.unit as string | undefined, qty: dl.qty };
+      });
+      const sent = new Map(outLines.map((x) => [String(x.incomeId), x.qty]));
+      const leftAfter = [...rem.values()].some((r) => r.left - (sent.get(r.incomeId) ?? 0) > 1e-9);
+      if (leftAfter && !reason) throw new BadRequestException('Укажите причину: отгружается не весь остаток');
+      return outLines;
     };
     plan(lines, ships);
-    const seq = await this.counters.nextSeq('Shipment', String(_id));
     const whoName = await this.userName(user);
     try {
       return await withOrderWrite(this.connection, [_id], async session => {
@@ -153,11 +156,19 @@ export class ShipmentsService {
         }
         const fresh = await this.live(_id, session);
         if (['closed', 'cancelled'].includes(current.stage) || (current.stage === 'shipped' && !fresh.length)) throw new BadRequestException('Этап заказа больше не допускает отгрузку');
-        const outLines = plan(await this.incomes(_id, session), fresh);
+        const planned = plan(await this.incomes(_id, session), fresh);
+        const work = await loadShipWork(this.db(), planned.map(line => line.incomeId), session);
+        const outLines = planned.map(line => needsProductionReason(work.get(String(line.incomeId)) ?? {})
+          ? { ...line, unfinishedWork: true }
+          : line);
+        if (!reason && outLines.some(line => 'unfinishedWork' in line)) {
+          throw new BadRequestException({ code: 'REASON_REQUIRED', message: 'Укажите причину: изготовление выбранной позиции ещё не завершено' });
+        }
+        const seq = await this.counters.nextSeq('Shipment', String(_id), session);
         const [made] = await this.model.create([{
           orderId: _id, seq, number: shipmentNumber(current.productionNo, current.orderNo, seq), date: day(dto.date), lines: outLines, clientUid: dto.clientUid,
           whoId: user?.id && isOid(user.id) ? new Types.ObjectId(user.id) : undefined, whoName,
-          reason: dto.reason?.trim() || undefined, note: dto.note?.trim() || undefined, docNo: dto.docNo?.trim() || undefined, receiver: dto.receiver?.trim() || undefined,
+          reason: reason || undefined, note: dto.note?.trim() || undefined, docNo: dto.docNo?.trim() || undefined, receiver: dto.receiver?.trim() || undefined,
         }], { session });
         return { ...this.present(made.toObject() as unknown as Doc), orderStage: await this.recalcStage(_id, session) };
       });

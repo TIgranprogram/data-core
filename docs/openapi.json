@@ -12573,7 +12573,7 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Список отгрузок и остатки. Для позиции с незавершённым изготовлением remaining[].requiresProductionReason=true. У записанных строк с таким исключением items[].lines[].unfinishedWork=true."
           }
         },
         "tags": [
@@ -12604,7 +12604,7 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "Отгрузка и этап заказа. У строк, отгруженных до завершения изготовления, возвращается lines[].unfinishedWork=true."
           }
         },
         "tags": [
@@ -26058,7 +26058,7 @@
           },
           "reason": {
             "type": "string",
-            "description": "Почему отгружено не всё"
+            "description": "Причина обязательна, если отгружен не весь остаток или изготовление выбранной позиции ещё не завершено"
           },
           "note": {
             "type": "string"

@@ -8,11 +8,11 @@ export class ShipmentLineDto {
   @ApiProperty({ description: 'Сколько отгружено сейчас (> 0, не больше остатка)' }) @IsNumber() @Min(0.001) qty!: number;
 }
 
-/** Новая отгрузка: ГГГГ-ММ-ДД (умолч. сегодня), строки, причина (обязательна, если отгружен не весь остаток). */
+/** При неполной отгрузке или незавершённом изготовлении обязательна причина. */
 export class CreateShipmentDto {
   @ApiPropertyOptional() @IsOptional() @IsDateString() date?: string;
   @ApiProperty({ type: [ShipmentLineDto] }) @IsArray() @ArrayMinSize(1, { message: 'Выберите хотя бы одну позицию' }) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => ShipmentLineDto) lines!: ShipmentLineDto[];
-  @ApiPropertyOptional({ description: 'Почему отгружено не всё' }) @IsOptional() @IsString() @MaxLength(500) reason?: string;
+  @ApiPropertyOptional({ description: 'Причина обязательна, если отгружен не весь остаток или изготовление выбранной позиции ещё не завершено' }) @IsOptional() @IsString() @MaxLength(500) reason?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(1000) note?: string;
   @ApiPropertyOptional({ description: '№ документа (УПД / ТН)' }) @IsOptional() @IsString() @MaxLength(100) docNo?: string;
   @ApiPropertyOptional({ description: 'Кто принял' }) @IsOptional() @IsString() @MaxLength(200) receiver?: string;
