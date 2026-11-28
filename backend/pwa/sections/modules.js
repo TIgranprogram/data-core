@@ -5,8 +5,9 @@
  */
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
+import { qty } from '../core/format.js';
 import { patch } from '../core/router.js';
-import { sku as kitSku, stack } from '../ui/kit/index.js';
+import { section, sku as kitSku, stack, table } from '../ui/kit/index.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { buildCompForm, compositionPeek } from './comp-editor.js';
 import { catalogPhotoBlock, catalogPhotoColumn, catalogWhereUsed } from './catalog-entry-blocks.js';
@@ -91,6 +92,22 @@ export const moduleComp = {
 
 const openComp = (row) => { compId = row.id; patch({ of: 'modulecomp', new: '1', open: undefined }); };
 
+function moduleWorkBlock(rows) {
+  if (!rows?.length) return null;
+  const ordered = [...rows].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+  return section({ title: 'Виды работ', count: ordered.length, body: table({
+    columns: [{ label: 'Вид работы' }, { label: 'Часов на 1 шт', num: true }, { label: 'Дней в плане', num: true }],
+    rows: ordered.map(work => {
+      const days = work.days ?? work.workTypeId?.days;
+      return { cells: [
+        work.workTypeId?.name || 'Вид работы недоступен',
+        work.estimatedHours != null ? qty(work.estimatedHours) : '—',
+        days != null ? qty(days) : '—',
+      ] };
+    }),
+  }) });
+}
+
 export const modules = {
   id: 'modules',
   kind: 'Модуль',
@@ -144,6 +161,7 @@ export const modules = {
           id: r.id, base: '/modules', title: 'Состав', label: 'Показать состав',
           hintText: 'Детали, вложенные модули, покупное и сырьё. Правка — в меню «Изменить состав».',
         }),
+        moduleWorkBlock(r.workTypes),
         catalogWhereUsed('/modules', r.id),
       ),
       menu: () => [
