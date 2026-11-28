@@ -1,5 +1,7 @@
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
+import { normSearch, searchTokens } from '../core/facets.js';
+import { go } from '../core/router.js';
 import { requests } from './requests.js';
 import { orders } from './orders.js';
 import { salesorder as salesorders } from './salesorders.js';
@@ -10,6 +12,15 @@ import { products } from './products.js';
 import { design } from './design.js';
 import { failBlock } from '../ui/kit/busy.js';
 
+async function loadStaff(q) {
+  const { items } = await api('/dicts/persons', { query: { search: q } });
+  const terms = searchTokens(q);
+  const matching = items.filter(({ name }) => {
+    const haystack = normSearch(name);
+    return terms.every(word => haystack.includes(word));
+  });
+  return { items: matching, total: matching.length };
+}
 
 /** Поиск по всему (PRODUCT §6): номер / название / поставщик → совпадения во всех разделах. Раздел без прав (403) не показывается. */
 const SOURCES = [
@@ -21,6 +32,10 @@ const SOURCES = [
   { id: 'partners', section: partners, title: 'Контрагенты', path: '/partners' },
   { id: 'products', section: products, title: 'Каталог', path: '/showcase' },
   { id: 'design', section: design, title: 'Проектирование', path: '/design-tasks' },
+  { id: 'staff', title: 'Сотрудники', load: loadStaff, section: {
+    searchRow: (row) => ({ title: row.name, sub: row.position }),
+    open: (id) => go('staff', { of: 'staffcard', open: id }),
+  } },
 ];
 
 export function mountSearch(params) {
@@ -42,7 +57,8 @@ export function mountSearch(params) {
     const more = h('div', { class: 'list-foot' });
     const panel = h('div', { class: 'panel' }, h('h3', null, src.title), list, more);
     box.append(panel);
-    Promise.resolve(src.query?.()).then((query) => api(src.path, { query: { ...query, search: q, limit: 10 } })).then((r) => {
+    const result = src.load ? src.load(q) : Promise.resolve(src.query?.()).then((query) => api(src.path, { query: { ...query, search: q, limit: 10 } }));
+    result.then((r) => {
       // пустой раздел не показываем; если пусто везде — одна строка сверху
       if (!r.items.length) { panel.remove(); return; }
       found++;

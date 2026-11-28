@@ -13,7 +13,7 @@ import { withReason } from './admin-override.js';
  * «Требуют заполнения» по категориям (TASKS ТЗ.3–ТЗ.4). Данные — `/api/fill-audit`: группа = что не заполнено,
  * зачем это нужно и какое поле. Клик по строке — карточка справа сразу в правке с подсвеченным полем
  * (of=<раздел>&open=<id>&fill=<поле>, см. ui/card.js markFill). Заполнили и сохранили — строка уходит из списка.
- * Адрес страницы: #fill (все группы) или #fill?g=<ключ> (одна раскрыта).
+ * #fill показывает все группы, ?g=<ключ> раскрывает одну, ?only=<ключ> открывает отдельную очередь.
  */
 function openRow(g, x) {
   if (x.invoiceId) {
@@ -23,7 +23,8 @@ function openRow(g, x) {
   }
   patch({ of: g.section, open: x.id, fill: g.field, new: undefined });
 }
-async function loadFill(limit) {
+async function loadFill(limit, only) {
+  if (only) return api('/fill-audit', { query: { limit, only } });
   const [audit, finance, contracts, offers] = await Promise.all([api('/fill-audit', { query: { limit } }), session.canMoney ? api('/finance/needs-fill') : null, session.sees('salesorders') ? api('/salesorders', { query: { needsReview: '1', limit: Math.min(limit, 100) } }) : null, session.sees('offers') ? api('/offers', { query: { needsReview: '1', limit: Math.min(limit, 100) } }) : null]);
   const pending = finance?.needsPaymentDate;
   if (pending?.total) { audit.groups.push({ key: 'invoicePaymentDate', area: 'Деньги', title: 'Заполнить даты подтверждённых оплат', why: 'Оплата подтверждена; до уточнения даты она не попадает в отчёты и не считается долгом', count: pending.total, section: 'invoicecard', items: pending.items.slice(0, limit) }); audit.total += pending.total; }
@@ -98,30 +99,60 @@ function groupBlock(g, open, onToggle, onSaved) {
 
 export function mountFill(params) {
   let data = null;
-  let openKey = params.g || '';
-  const box = h('div', { class: 'fill-list' }, h('div', { class: 'panel state' }, 'Проверяю, что не заполнено…'));
+  let only = params.only || '';
+  let openKey = only || params.g || '';
+  let loadId = 0;
+  const allGroups = h('a', { class: 'btn', href: '#fill', hidden: !only }, 'Все группы');
+  const loading = () => h('div', { class: 'panel state' }, 'Проверяю, что не заполнено…');
+  const box = h('div', { class: 'fill-list' }, loading());
   const el = h('div', { class: 'fill-page' },
     h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Требуют заполнения'),
-      h('div', { class: 'sub hint' }, 'Без этих данных неточно считаются деньги и аналитика. Кнопка «Заполнить» откроет карточку на нужном поле. Реквизиты связанного счёта заполняются в его карточке.'))),
+      h('div', { class: 'sub hint' }, 'Без этих данных неточно считаются деньги и аналитика. Кнопка «Заполнить» откроет карточку на нужном поле. Реквизиты связанного счёта заполняются в его карточке.')), allGroups),
     box);
   function render() {
-    if (!data.groups.length) { box.replaceChildren(empty({ title: 'Всё заполнено — аналитика и деньги считаются полностью 👍', hint: 'Здесь появятся записи, где не указан счёт, статья или контрагент.' })); return; }
+    if (!data.groups.length) {
+      box.replaceChildren(empty(only ? { title: 'В выбранной группе нет записей' } : { title: 'Всё заполнено — аналитика и деньги считаются полностью 👍', hint: 'Здесь появятся записи, где не указан счёт, статья или контрагент.' }));
+      return;
+    }
     const areas = [...new Set(data.groups.map((g) => g.area))];
     box.replaceChildren(...areas.flatMap((a) => [h('h3', { class: 'fill-area' }, a),
-      ...data.groups.filter((g) => g.area === a).map((g) => groupBlock(g, openKey === g.key, () => { openKey = openKey === g.key ? '' : g.key; patch({ g: openKey || undefined }); render(); }, saved))]));
+      ...data.groups.filter((g) => g.area === a).map((g) => groupBlock(g, openKey === g.key, () => {
+        openKey = openKey === g.key ? '' : g.key;
+        if (!only) patch({ g: openKey || undefined });
+        render();
+      }, saved))]));
   }
   // строка сохранена — убрать её сразу, не дожидаясь перечитывания (другие поля строки могли остаться пустыми — тогда она вернётся)
   function saved(g, x) {
-    g.items = g.items.filter((i) => i !== x); g.count = Math.max(0, g.count - 1); data.total = Math.max(0, data.total - 1);
-    if (!g.count) data.groups = data.groups.filter((i) => i !== g);
-    render(); reload();
+    if (data?.groups.includes(g)) {
+      g.items = g.items.filter((i) => i !== x); g.count = Math.max(0, g.count - 1); data.total = Math.max(0, data.total - 1);
+      if (!g.count) data.groups = data.groups.filter((i) => i !== g);
+      render();
+    }
+    reload();
   }
   async function reload() {
-    try { data = await loadFill(50); render(); }
-    catch (e) { box.replaceChildren(failBlock(e, () => reload(), { cls: 'panel state' })); }
+    const id = ++loadId;
+    try {
+      const result = await loadFill(50, only);
+      if (id === loadId) { data = result; render(); }
+    } catch (e) {
+      if (id === loadId) box.replaceChildren(failBlock(e, () => reload(), { cls: 'panel state' }));
+    }
+  }
+  function update(p) {
+    const nextOnly = p.only || '';
+    if (nextOnly !== only) {
+      only = nextOnly;
+      openKey = only || p.g || '';
+      allGroups.hidden = !only;
+      data = null;
+      box.replaceChildren(loading());
+      reload();
+    } else if (!only && (p.g || '') !== openKey) { openKey = p.g || ''; if (data) render(); }
   }
   reload();
-  return { el, reload, update: (p) => { if ((p.g || '') !== openKey) { openKey = p.g || ''; if (data) render(); } } };
+  return { el, reload, update };
 }
 
 /** Блок для «Сегодня»: самые большие группы с числами — «чем заняться сегодня»; клик — к заполнению. */

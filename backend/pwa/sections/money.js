@@ -194,7 +194,7 @@ export function mountMoney(params) {
       return h('div', { class: 'panel dash-card' }, h('div', { class: 'q-head' }, h('div', null, h('h3', null, title), h('div', { class: 'q-hint' }, hint))),
         list.length ? h('div', { class: 'shares' }, ...list.map((x) => h('div', { class: 'share' },
           // «Не указано» / «Без категории» — ссылка прямо в очередь заполнения (TASKS ТЗ.5)
-          h('div', { class: 'share-l' }, UNSET[x.label] ? h('a', { class: 'clip', href: '#fill?g=' + UNSET[x.label], title: 'Открыть список и заполнить' }, x.label + ' — заполнить →') : h('span', { class: 'clip', title: x.label }, x.label), h('b', { class: 'num' }, money(x.total)), h('span', { class: 'muted num share-p' }, Math.round((x.total / tot) * 100) + '%')),
+          h('div', { class: 'share-l' }, UNSET[x.label] ? h('a', { class: 'clip', href: '#fill?only=' + UNSET[x.label], title: 'Открыть список и заполнить' }, x.label + ' — заполнить →') : h('span', { class: 'clip', title: x.label }, x.label), h('b', { class: 'num' }, money(x.total)), h('span', { class: 'muted num share-p' }, Math.round((x.total / tot) * 100) + '%')),
           h('div', { class: 'share-bar' }, h('i', { style: { width: Math.max(2, (x.total / max) * 100) + '%' } })))))
           : h('p', { class: 'muted', style: { padding: '0 16px 12px' } }, 'Расходов пока нет'));
     };
