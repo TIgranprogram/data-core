@@ -9,11 +9,33 @@
  */
 const path = require('path');
 const root = require('fs').existsSync(path.join(__dirname, '..', 'node_modules')) ? path.join(__dirname, '..') : process.cwd(); // через stdin (пульт, run-script.sh) __dirname = «.» — берём /app
-const { NestFactory } = require(require.resolve('@nestjs/core', { paths: [root] }));
-const { getConnectionToken } = require(require.resolve('@nestjs/mongoose', { paths: [root] }));
+/** Существующая область скрипта сохранена для старых моделей и общих коллекций. */
+const PREVIOUS_MODELS = new Set(['CommercialOffer', 'Income', 'SalesOrder', 'Shipment', 'DesignTask', 'DesignOrder', 'DesignSticker', 'DesignNote', 'WorkTask', 'OrderLinePlan', 'ProductPassport', 'Photo', 'AuditLog', 'ClientError', 'SupplierItem', 'SupplyRequest', 'SupplyInvoice', 'SupplyInvoicePayment', 'SupplierContract', 'MaterialPrice', 'Notification', 'Message', 'ProductAlias', 'DevlogRelease', 'DevlogCommit', 'DevlogSession', 'DevlogItem', 'DevlogDoc', 'DevlogKit', 'Person', 'Zone', 'ZoneAssignment', 'Handoff', 'StockMovement', 'Reservation', 'StorageItem', 'Material', 'ProductRequest', 'ProductPhoto', 'QrCode', 'StockZone', 'ProductAttachment', 'Expense', 'FinancialArticle', 'PdmFile', 'PdmImport']);
+const SHARED_CORE = new Set(['incomes', 'products', 'salesorders']);
+const OWNED_KINDS = new Set(['app', 'core', 'link']);
 
-/** Модели data-core: индексы из схем, включая уникальный разреженный ProductPassport.creationScopeKey_1. */
-const MODELS = ['CommercialOffer', 'Income', 'SalesOrder', 'Shipment', 'DesignTask', 'DesignOrder', 'DesignSticker', 'DesignNote', 'WorkTask', 'OrderLinePlan', 'ProductPassport', 'Photo', 'AuditLog', 'ClientError', 'SupplierItem', 'SupplyRequest', 'SupplyInvoice', 'SupplyInvoicePayment', 'SupplierContract', 'MaterialPrice', 'Notification', 'Message', 'ProductAlias', 'DevlogRelease', 'DevlogCommit', 'DevlogSession', 'DevlogItem', 'DevlogDoc', 'DevlogKit', 'Person', 'Zone', 'ZoneAssignment', 'Handoff', 'StockMovement', 'Reservation', 'StorageItem', 'Material', 'ProductRequest', 'ProductPhoto', 'QrCode', 'StockZone', 'ProductAttachment', 'Expense', 'FinancialArticle', 'PdmFile', 'PdmImport'];
+function disableAutomaticSchemaWrites(schema) {
+  schema.set('autoCreate', false);
+  schema.set('autoIndex', false);
+}
+
+function schemaModels(models, collections) {
+  return Object.entries(models).filter(([name, model]) => {
+    const collection = model.collection.name;
+    return PREVIOUS_MODELS.has(name)
+      || (!SHARED_CORE.has(collection) && OWNED_KINDS.has(collections[collection]?.kind));
+  });
+}
+
+async function missingSchemaIndexes(model) {
+  try {
+    const { toCreate } = await model.diffIndexes();
+    return toCreate;
+  } catch (error) {
+    if (error.code !== 26) throw error;
+    return model.schema.indexes().map(([keys]) => keys);
+  }
+}
 /** Индексы без схемы (коллекции читаются напрямую): частые запросы. */
 const RAW = [
   ['photos', { parentPhotoId: 1, variant: 1 }],
@@ -34,17 +56,21 @@ const RAW = [
   ['productpassports', { productId: 1, deletedAt: 1 }], // скорость: витрина — число и обложки паспортов изделий страницы
 ];
 
-(async () => {
+async function main() {
+  const { NestFactory } = require(require.resolve('@nestjs/core', { paths: [root] }));
+  const { getConnectionToken } = require(require.resolve('@nestjs/mongoose', { paths: [root] }));
+  const mongoose = require(require.resolve('mongoose', { paths: [root] }));
+  mongoose.plugin(disableAutomaticSchemaWrites);
   const apply = process.argv.includes('--apply');
   const { AppModule } = require(path.join(root, 'dist/src/app.module'));
-  const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error'] });
+  const { COLLECTIONS } = require(path.join(root, 'dist/src/modules/admin/collections-admin.controller'));
+  // DI привязывает модели, а init/listen запускали бы прикладные сиды и фоновые задачи.
+  const app = await NestFactory.create(AppModule, { logger: ['error'], abortOnError: false });
   try {
     const conn = app.get(getConnectionToken());
     console.log(apply ? 'СОЗДАНИЕ' : 'ПЛАН, ничего не меняется');
-    for (const name of MODELS) {
-      const m = conn.models[name];
-      if (!m) { console.log(`  ${name}: модели нет — пропуск`); continue; }
-      const { toCreate } = await m.diffIndexes();
+    for (const [, m] of schemaModels(conn.models, COLLECTIONS)) {
+      const toCreate = await missingSchemaIndexes(m);
       console.log(`  ${m.collection.name}: недостаёт ${toCreate.length}${toCreate.length ? ' — ' + toCreate.map((x) => JSON.stringify(x)).join(', ') : ''}`);
       if (apply && toCreate.length) await m.createIndexes().catch((e) => console.log(`    ошибка: ${e.message}`));
     }
@@ -54,4 +80,10 @@ const RAW = [
       if (apply && !have) await conn.collection(coll).createIndex(key, opts || {}).catch((e) => console.log(`    ошибка: ${e.message}`));
     }
   } finally { await app.close(); }
-})().catch((e) => { console.error(e.message); process.exit(1); });
+}
+
+module.exports = { disableAutomaticSchemaWrites, schemaModels, missingSchemaIndexes };
+
+if (require.main === module || module.id === '[stdin]') {
+  main().catch((e) => { console.error(e.message); process.exit(1); });
+}
