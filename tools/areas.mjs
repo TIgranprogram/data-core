@@ -40,6 +40,14 @@ export const FOLDER_RULES = [
 ];
 
 const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+const skipEntry = name => SKIP_DIR.has(name) || name.startsWith('.');
+const skipFile = name => SKIP_NAME.has(name) || SKIP_FILE.test(name);
+
+/** Те же исключения при чтении путей из истории Git. */
+export function isAreaFile(file) {
+  const parts = norm(file).split('/');
+  return parts.every(name => name && !skipEntry(name)) && !skipFile(parts.at(-1));
+}
 
 /** Префиксы atlas (code[]) + правила папок; сортировка: длиннее → раньше; atlas раньше rule при равной длине. */
 export function buildIndex(nodes, folderRules = FOLDER_RULES) {
@@ -89,12 +97,12 @@ export function listTrackedFiles(root = ROOT, { scopes = ['backend', 'tools'] } 
     let entries;
     try { entries = fs.readdirSync(abs, { withFileTypes: true }); } catch { return; }
     for (const e of entries) {
-      if (SKIP_DIR.has(e.name) || e.name.startsWith('.')) continue;
+      if (skipEntry(e.name)) continue;
       const a = path.join(abs, e.name);
       const r = rel ? `${rel}/${e.name}` : e.name;
       if (e.isDirectory()) walk(a, r);
       else if (e.isFile()) {
-        if (SKIP_NAME.has(e.name) || SKIP_FILE.test(e.name)) continue;
+        if (skipFile(e.name)) continue;
         files.push(norm(r));
       }
     }

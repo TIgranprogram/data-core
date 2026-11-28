@@ -1,7 +1,13 @@
 // node --test tools/dc.test.mjs — разбор и форматирование dc, без сети.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listPwaTests } from './dc.mjs';
+import { formatAreaGate, readAreaGate } from './area-gate.mjs';
+import { atlasCodeHashes } from './atlas-code.mjs';
 
 const sample = JSON.stringify({ items: [
   { count: 8, lastAt: '2026-10-30T13:32:10.852Z', message: 'Медленно: products 7907 мс', name: 'SlowScreen', section: 'products', sampleStack: 'первая\nвторая' },
@@ -55,7 +61,6 @@ test('backupWord: возраст копии из /api/health', async () => {
   assert.equal(backupWord('').text, 'не отвечает');
 });
 
-import fs from 'node:fs';
 import { cmdStatus } from './dc.mjs';
 test('T23: dc status — отдельный live transport; в тесте только fake GET/curl', () => {
   const calls = [], lines = [];
@@ -83,4 +88,74 @@ test('dc check: тест рисунка паспорта исключён из �
 test('orderStats: экран чист, если его файлов нет среди нарушений', () => {
   const st = orderStats({ total: 7, byFile: { 'backend/pwa/sections/home.js': 3, 'backend/pwa/sections/products/a.js': 2, 'backend/pwa/ui/base.css': 2 } }, ['home.js', 'products', 'qr.js', 'chat.js']);
   assert.deepEqual(st, { pct: 50, clean: 2, screens: 4, violations: 7 });
+});
+
+test('C128: журнал берёт последний коммит участка, включает удаление и читает отметки карты', t => {
+  const temp = fs.realpathSync(os.tmpdir());
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(temp, 'dc-area-gate-')));
+  assert.equal(path.dirname(root), temp);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const git = (args, env = process.env) => execFileSync('git', ['--no-optional-locks',
+    '-c', 'user.name=DataCore fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=' + path.join(root, '.git', 'hooks'),
+    ...args,
+  ], { cwd: root, env, encoding: 'utf8', windowsHide: true }).trim();
+  const write = (file, text) => {
+    const target = path.join(root, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, text);
+  };
+  const commit = (message, date) => {
+    git(['add', '-A']);
+    git(['commit', '--quiet', '-m', message], { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
+    return git(['rev-parse', 'HEAD']);
+  };
+  const nodes = [
+    { id: 'stock', code: ['backend/src/modules/supply'] },
+    { id: 'requests', code: ['backend/src/modules/supply/requests'] },
+    { id: 'home', code: ['backend/pwa/sections/home.js'] },
+    { id: 'orders', code: ['backend/src/modules/orders'] },
+  ];
+  const update = 'backend/src/modules/supply/requests/строка заказа.ts';
+  const removed = 'backend/src/modules/supply/requests/obsolete.ts';
+  const reviewsFile = 'tools/atlas-code-reviewed.json';
+  git(['init', '--quiet']);
+  write(update, '0');
+  write(removed, '0');
+  write('backend/src/modules/supply/items.ts', '0');
+  write('backend/pwa/sections/home.js', '0');
+  write('backend/src/modules/orders/orders.ts', '0');
+  write('tools/dc-fixture.mjs', '0');
+  const initial = commit('initial', '2026-11-26T10:00:00+03:00');
+  write(reviewsFile, JSON.stringify(atlasCodeHashes(root, nodes.filter(node => node.id !== 'orders'))));
+  write(update, '1');
+  fs.unlinkSync(path.join(root, removed));
+  const changed = commit('requests', '2026-11-27T11:30:00+03:00');
+  write('backend/src/modules/orders/orders.ts', '1');
+  write('tools/logs/routine.txt', 'skip');
+  commit('orders', '2026-11-28T10:00:00+03:00');
+  write('backend/admin/new.js', 'без коммита');
+  const before = git(['status', '--porcelain']);
+  const marks = fs.readFileSync(path.join(root, reviewsFile), 'utf8');
+
+  const areas = readAreaGate(root, nodes);
+  const byId = Object.fromEntries(areas.map(area => [area.id, area]));
+  assert.deepEqual(byId.requests, { id: 'requests', n: 1, mapStatus: 'changed', change: {
+    commit: changed, date: '2026-11-27T11:30:00+03:00', files: [removed, update],
+  } });
+  assert.equal(byId.stock.change.commit, initial, 'вложенный участок сохраняет своего владельца');
+  assert.equal(byId.stock.mapStatus, 'changed', 'сверка карты охватывает вложенный код по своим префиксам');
+  assert.equal(byId.home.mapStatus, 'current');
+  assert.equal(byId.orders.mapStatus, 'missing');
+  assert.equal(byId['tools-dc'].change.commit, changed, 'история игнорирует logs по общей схеме');
+  assert.equal(byId['tools-dc'].mapStatus, 'outside');
+  assert.equal(byId.admin.change, null, 'для нового файла нет истории HEAD');
+  assert.equal(git(['status', '--porcelain']), before);
+  assert.equal(fs.readFileSync(path.join(root, reviewsFile), 'utf8'), marks);
+
+  const todo = formatAreaGate(areas, 'next');
+  assert.equal(todo.code, 0);
+  assert.match(todo.lines.slice(2).join('\n'), /^requests .+\nstock .+\norders .+$/);
+  assert.match(formatAreaGate(areas, 'requests').lines.join('\n'), /строка заказа\.ts/);
+  assert.equal(formatAreaGate(areas, 'no-such-area').code, 1);
 });

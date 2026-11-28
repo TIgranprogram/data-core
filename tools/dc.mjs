@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // dc — одна команда вместо россыпи шагов. Без зависимостей, на обоих ПК.
-//   node tools/dc.mjs start | errors [часы] | check | data | status | logs [имя] | atlas [блок|слово] [--json]
+//   node tools/dc.mjs start | errors [часы] | check | data | status | logs [имя] | atlas [блок|слово] [--json] | gate [участок|next]
 //                     full (полная проверка одной кнопкой) · audit [last] (большая проверка сайта) · order (порядок интерфейса одной строкой) · stand [up|down|status] (ночной стенд на копии прода) | night [--quick] (ночной прогон в worktree)
 // Полный вывод — tools/logs/<дата-время>-<команда>.log, в консоль — короткий итог (до 15 строк).
 // Коды выхода: 0 норма · 1 есть находки · 2 сбой инструмента.
@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cmdStand, cmdNight } from './night.mjs';
 import { atlasCodeHashes, atlasCodeWarnings, readAtlasCodeReviews, recordAtlasCodeReview } from './atlas-code.mjs';
+import { formatAreaGate, readAreaGate } from './area-gate.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CHECK_PULT_TESTS = ['pult/test/catalog.test.mjs', 'pult/test/server.test.mjs', 'pult/test/advisor.test.mjs'];
@@ -238,6 +239,22 @@ async function cmdAtlas(argv) {
   if (found.length > 1 && !found.some((n) => n.id === q)) { console.log(`Подходят: ${found.map((n) => n.id).join(', ')} — уточните.`); if (!json) console.log(NL + m.atlasBrief(found[0].id)); process.exit(0); }
   console.log(json ? JSON.stringify(m.atlasJson(found[0].id), null, 2) : m.atlasBrief(found[0].id));
   process.exit(0);
+}
+
+async function cmdGate(args) {
+  if (args.length > 1 || args[0]?.startsWith('-')) {
+    console.error('Использование — dc gate [участок|next]');
+    return 2;
+  }
+  try {
+    const { NODES } = await atlasNodes();
+    const result = formatAreaGate(readAreaGate(ROOT, NODES), args[0]);
+    console.log(result.lines.join('\n'));
+    return result.code;
+  } catch (error) {
+    console.error('Сбой журнала сверки — ' + error.message);
+    return 2;
+  }
 }
 
 export function listPwaTests(root = ROOT) {
@@ -533,6 +550,10 @@ async function main(argv) {
   try {
     if (cmd === 'logs') return cmdLogs(arg);
     if (cmd === 'atlas') return await cmdAtlas(argv.slice(1));
+    if (cmd === 'gate') {
+      process.exitCode = await cmdGate(argv.slice(1));
+      return;
+    }
     const table = {
       start: () => cmdStart(),
       errors: () => cmdErrors(Number(arg) > 0 ? Number(arg) : 24).code,
@@ -548,7 +569,7 @@ async function main(argv) {
       doc: () => cmdDoc(arg, argv[2]),
     };
     if (!table[cmd]) {
-      console.log('dc start | errors [часы] | check | full | data | status | find <слово> | doc <путь> [слово] | logs [имя] | stand [up|down|status] | night [--quick]\nКоды выхода: 0 норма · 1 находки · 2 сбой инструмента');
+      console.log('dc start | errors [часы] | check | full | data | status | find <слово> | doc <путь> [слово] | logs [имя] | stand [up|down|status] | night [--quick] | gate [участок|next]\nКоды выхода: 0 норма · 1 находки · 2 сбой инструмента');
       process.exit(cmd ? 2 : 0);
     }
     finish(cmd, await table[cmd]());
