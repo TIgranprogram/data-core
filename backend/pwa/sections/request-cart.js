@@ -5,7 +5,7 @@ import { parseNum } from '../core/format.js';
 import { current, go } from '../core/router.js';
 import { bulkLines, exportCart } from './request-cart-output.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
-import { catalogRows, pipeArt } from './request-cart-catalog.js';
+import { catalogRows, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
 import { canCountPipe, hasPipeOrder, orderLineKey, pipeDescription, pipeInputs, pipeOrder, restorePipeDraft } from './request-cart-pipe-input.js';
 import { groupPipeVariants, pipeFamilyKey, pipeVariantView, uniquePurchaseRows } from './request-cart-pipe-variants.js';
 import { purchaseSignals } from './request-cart-open-orders.js';
@@ -148,7 +148,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     const pages = Math.max(1, Math.ceil(groups.length / PAGE));
     page = Math.min(page, pages - 1);
     catalogTable.replaceChildren(catalogError ? empty({ title: 'Каталог не загрузился', hint: 'Закройте панель и откройте её ещё раз.' }) : filtered.length ? table({
-      label: 'Товары каталога', cls: isPipe ? 'k-pipe-table' : undefined,
+      label: 'Товары каталога', cls: isPipe ? 'k-pipe-table' : 'k-cart-review',
       columns: columns.map(label => ({ label })),
       rows: groups.slice(page * PAGE, (page + 1) * PAGE).flatMap(variants => {
         const family = isPipe && pipeFamilyKey(variants[0]);
@@ -246,7 +246,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     paintBar();
     if (!inCart) {
       const back = category ? actions(button({ label: 'Все категории', onClick: () => choose('', null) }),
-        type !== null ? button({ label: 'Подкатегории: ' + category, onClick: () => choose(category, null) }) : null) : null;
+        type !== null && category !== UNCATEGORIZED ? button({ label: 'Подкатегории: ' + category, onClick: () => choose(category, null) }) : null) : null;
       if (catalogError || !catalog.length) {
         body.replaceChildren(empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' }));
         return;
@@ -257,7 +257,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
       const paintTiles = () => {
         const found = (category ? groupRows() : catalog).filter(matchesQuery);
         navigation.replaceChildren(found.length ? (category ? tiles(found, 'type', value => choose(category, value))
-          : tiles(found, 'category', value => choose(value, null))) : empty({ title: 'Ничего не найдено' }));
+          : tiles(found, 'category', value => choose(value, value === UNCATEGORIZED ? '' : null))) : empty({ title: 'Ничего не найдено' }));
       };
       if (!category || type === null) {
         body.replaceChildren(stack(centeredSearch, back, h('h2', null, category || 'Категории номенклатуры'), navigation,

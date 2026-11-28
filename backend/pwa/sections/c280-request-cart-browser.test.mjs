@@ -206,7 +206,7 @@ for (const theme of ['light', 'dark']) test('C280: одна подкатегор
   assert.equal(await tile.count(), 1);
   assert.match(await tile.innerText(), /Позиций: 2/);
   assert.equal(await panel.getByRole('button', { name: /^Рулетка / }).count(), 0);
-  assert.equal(await panel.getByRole('button', { name: /^Молоток NEO Tools/ }).count(), 1);
+  assert.equal(await panel.getByRole('button', { name: /^Молотки/ }).count(), 1);
   await shot(page, 'tape-measure-category-' + theme);
   await tile.click();
   const rows = panel.getByRole('table').locator('tbody tr');
@@ -219,6 +219,54 @@ for (const theme of ['light', 'dark']) test('C280: одна подкатегор
   for (const tape of tapeMeasures) await add(panel, tape);
   await btn(panel, 'Корзина (2)').click();
   for (const tape of tapeMeasures) assert.equal(await quantity(panel, tape).inputValue(), '1');
+  assert.deepEqual(errors, []);
+});
+
+for (const theme of ['light', 'dark']) test('C280: общие типы покупных изделий и расходников · ' + theme, async t => {
+  const cases = [
+    ['Покупные изделия', 'Втулки', 'Обжимная втулка для каната', 'Полиамидная втулка для соединителя'],
+    ['Покупные изделия', 'Качели-гнёзда', 'Качели-гнездо диаметром 1000мм с подвесами', 'Качели-гнездо круглое без подвесов, 1200 мм'],
+    ['Покупные изделия', 'Сиденья', 'Сидение "АРЕНА" (цвет синий)', 'Сиденье Forto'],
+    ['Расходники', 'Батарейки', 'Батарейка GP алкалиновая LR03 AAA', 'Марганцево-цинковые пуговичные батарейки GP A76'],
+    ['Метизы', 'Саморезы по металлу', 'Оцинкованный саморез по металлу SORREX DIN 7504P', 'Саморез по металлу DIN 7981'],
+  ];
+  const catalog = cases.flatMap(([category, , ...names], group) =>
+    names.map((name, index) => material(group * 2 + index + 1, name, 'шт', 'тип-' + group + '-' + index, category)),
+  );
+  catalog.push(material(11, 'Винт-кольцо', 'шт', 'кольцо', 'Покупные изделия'));
+  catalog.push(material(12, 'Кровельный саморез по металлу, с буром', 'шт', 'кровельный', 'Метизы'));
+  const unassigned = ['0000.0000.1001', '0000.0000.1002'];
+  catalog.push(...unassigned.map((name, index) => material(13 + index, name, 'шт', 'без-типа-' + index, '')));
+  const { page, errors } = await fixture(t, { theme, catalog });
+  await page.setViewportSize({ width: theme === 'light' ? 1920 : 1024, height: 1000 });
+  const panel = await enter(page);
+  for (const [category, type, ...names] of cases) {
+    await panel.getByRole('button', { name: new RegExp('^' + category) }).click();
+    const tile = panel.getByRole('button', { name: new RegExp('^' + type + '(?:\\s|$)') });
+    assert.match(await tile.innerText(), /Позиций: 2/);
+    if (type === 'Втулки') {
+      const covers = panel.locator('.k-cover > .k-tile-art');
+      const heights = await covers.evaluateAll(els => els.map(el => el.getBoundingClientRect().height));
+      assert.ok(heights.length > 1 && Math.max(...heights) - Math.min(...heights) < 1, 'Обложки равной высоты');
+      await shot(page, 'purchase-types-' + theme);
+    }
+    await tile.click();
+    const table = panel.getByRole('table');
+    assert.equal(await table.locator('tbody tr').count(), names.length);
+    for (const name of names) assert.equal(await table.getByText(name, { exact: true }).count(), 1);
+    const fits = await table.evaluate(el => el.parentElement.scrollWidth <= el.parentElement.clientWidth + 1);
+    assert.ok(fits, 'Кнопки добавления видны без горизонтальной прокрутки');
+    if (type === 'Втулки') await shot(page, 'bushing-positions-' + theme);
+    await btn(panel, 'Все категории').click();
+  }
+  await panel.getByRole('button', { name: /^Без категории/ }).click();
+  const table = panel.getByRole('table');
+  assert.equal(await table.locator('tbody tr').count(), 2);
+  for (const name of unassigned) assert.equal(await table.getByText(name, { exact: true }).count(), 1);
+  assert.equal(await btn(panel, 'Подкатегории: Без категории').count(), 0);
+  await panel.getByLabel('Поиск по каталогу', { exact: true }).fill(unassigned[1]);
+  await table.getByText(unassigned[0], { exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(await table.getByText(unassigned[1], { exact: true }).count(), 1);
   assert.deepEqual(errors, []);
 });
 

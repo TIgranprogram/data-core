@@ -1,5 +1,8 @@
-import { facetsOf, normSearch } from '../core/facets.js';
+import { normSearch } from '../core/facets.js';
 import { addPurchasePipe } from './request-cart-pipes.js';
+import { requestCatalogType } from './request-cart-types.js';
+
+export const UNCATEGORIZED = 'Без категории';
 
 export const pipeArt = new Map([
   ['Круглые трубы', 'pipe-round'],
@@ -29,11 +32,11 @@ export function catalogRows(items) {
     const materialId = String(id);
     seen.add(materialId);
     const name = item.invoiceName || item.name || 'Позиция';
-    const category = item.categoryName?.trim() || 'Без категории';
+    const category = item.categoryName?.trim() || UNCATEGORIZED;
     const group = item.metal === 'pipe' ? 'Трубы' : item.metal === 'sheet' ? 'Листы' : category;
-    let type = group === 'Трубы' ? pipeSection(item) : item.typeName?.trim() || (item.metal === 'sheet' ? item.materialGrade?.trim() : null)
-      || (group !== category ? category : facetsOf(name).type) || 'Без уточнения';
-    if (group === 'Оборудование' && /^рулетк[аи](?![а-яё])/iu.test(type)) type = 'Рулетки';
+    const type = group === 'Трубы' ? pipeSection(item) : item.metal === 'sheet'
+      ? item.typeName?.trim() || item.materialGrade?.trim() || (category === group ? requestCatalogType(item, name) : category)
+      : requestCatalogType(item, name);
     const row = { materialId, name, article: item.article, unit: item.unit, category: group, type,
       lastPurchase: item.lastPurchase, openPurchases: item.openPurchases || [], grade: item.materialGrade, size: item.assortment, thickness: item.dims?.thickness, quantity: item.quantity };
     if (group === 'Трубы') addPurchasePipe(pipes, item, row);
