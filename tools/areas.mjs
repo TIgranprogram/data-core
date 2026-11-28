@@ -37,6 +37,7 @@ export const FOLDER_RULES = [
   ['tools/local-ai-order', 'local-ai'],
   ['tools/local-checks', 'tools-dc'],
   ['tools', 'tools-dc'],
+  ['pult', 'pult'],
 ];
 
 const norm = (p) => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
@@ -91,7 +92,7 @@ export function areasOf(file, index) {
   return list;
 }
 
-export function listTrackedFiles(root = ROOT, { scopes = ['backend', 'tools'] } = {}) {
+export function listTrackedFiles(root = ROOT, { scopes = ['backend', 'tools', 'pult'] } = {}) {
   const files = [];
   const walk = (abs, rel) => {
     let entries;

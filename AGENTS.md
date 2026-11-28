@@ -18,6 +18,8 @@
 
 **Ответственные за код.** До правки сверяй пути с [реестром зон](docs/roles/ownership.json). Владелец работает по своему ТЗ, короткой карте и дельте. Изменение межзонного контракта, границ или постоянной проверки принимает архитектор. Перед коммитом `node backend/scripts/review-scope.mjs owners --staged` показывает роли и отпечатки проверки. Порядок и отметки — [docs/roles/README.md](docs/roles/README.md).
 
+**Участок задачи.** Для известного участка начни с `dc gate <участок>` и его ТЗ. Для локального ИИ используй `dc gate <участок> --json`. Пакет показывает файлы, доступные отметки проверок и явные связи с открытыми задачами. Детали поведения сверяй с `dc atlas`.
+
 **Архитектура (замки, 24.11.2026).** Курс и очередь: [docs/crew/C246-architecture-modularity/PROGRAM.md](docs/crew/C246-architecture-modularity/PROGRAM.md). Закрытый этап `[x]` + REPORT не «улучшают» без дефекта — [LOCKS.md](docs/crew/C246-architecture-modularity/LOCKS.md). Перед архитектурной правкой — [CHECKLIST](docs/crew/C246-architecture-modularity/CHECKLIST.md) / [BEYOND](docs/crew/C246-architecture-modularity/BEYOND-CHECKLIST.md).
 
 ## Что это

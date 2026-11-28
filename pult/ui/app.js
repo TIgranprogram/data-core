@@ -1,6 +1,7 @@
 // Окно пульта: разделы, карточки, подтверждение, журнал запусков. Текст всегда идёт через textContent.
 import { isBatchSafe } from './chain.mjs';
 import { createIntakeView } from './document-intake.js';
+import { createAreaStatusView } from './area-status.js';
 const token = document.querySelector('meta[name="pult-token"]').content;
 const $ = (id) => document.getElementById(id);
 const CONFIRM_RISKS = new Set(['prod-write', 'danger']);
@@ -42,8 +43,12 @@ function toast(text) {
 }
 
 const intakeSection = 'document-intake';
+const siteStatusSection = 'site-status';
+const standaloneSections = new Set([intakeSection, siteStatusSection]);
 const intake = createIntakeView({ api, el });
 const intakeVisible = () => S.section === intakeSection && !S.query;
+const areaStatus = createAreaStatusView({ api, el });
+const areaStatusVisible = () => S.section === siteStatusSection && !S.query;
 
 // ---------- разделы и карточки ----------
 
@@ -52,7 +57,7 @@ const allMode = () => { try { return localStorage.getItem('pult.all') === '1'; }
 const shownCmd = (c) => !c.hidden && (S.all || !c.extra);
 const sectionCount = (s) => (s.id === 'auto' && S.schedule ? S.schedule.items.filter((r) => r.enabled).length
   : S.catalog.commands.filter((c) => c.section === s.id && shownCmd(c)).length + (S.all ? S.catalog.switches.filter((w) => w.section === s.id).length : 0));
-const sectionShown = (s) => s.id === 'now' || s.id === intakeSection || ((S.all || !s.extra) && sectionCount(s) > 0);
+const sectionShown = (s) => s.id === 'now' || standaloneSections.has(s.id) || ((S.all || !s.extra) && sectionCount(s) > 0);
 
 function renderNav() {
   const box = $('nav');
@@ -69,11 +74,11 @@ function renderNav() {
       b.title = s.hint;
       const n = s.id === 'now' ? el('span', `n${todo.length ? ' alert' : ''}`, todo.length ? String(todo.length) : '') : el('span', 'n', String(sectionCount(s)));
       b.append(el('span', 'ico', s.icon), el('span', '', s.title));
-      if (s.id !== intakeSection) b.append(n);
+      if (!standaloneSections.has(s.id)) b.append(n);
       b.onclick = () => {
         S.section = s.id;
-        const hash = s.id === intakeSection ? `#${intakeSection}` : '';
-        if (hash || location.hash === `#${intakeSection}`) history.replaceState(null, '', hash || location.pathname + location.search);
+        const hash = standaloneSections.has(s.id) ? `#${s.id}` : '';
+        if (hash || standaloneSections.has(location.hash.slice(1))) history.replaceState(null, '', hash || location.pathname + location.search);
         S.query = '';
         $('search').value = '';
         render();
@@ -383,6 +388,7 @@ function render() {
   $('title').textContent = S.query ? 'Поиск' : `${sec.icon} ${sec.title}`;
   $('subtitle').textContent = S.query ? `По запросу «${S.query}»` : sec.hint;
   if (showIntake) { intake.mount($('cards'), $('intakeSide')); return; }
+  if (areaStatusVisible()) { areaStatus.mount($('cards')); return; }
   if (S.section === 'aitester' && !S.query) { renderTester(); return; }
   const list = visible();
   const box = $('cards');
@@ -729,7 +735,8 @@ async function loadStatus() {
 
 async function start() {
   S.catalog = await api('/api/catalog');
-  if (location.hash === `#${intakeSection}`) S.section = intakeSection;
+  const section = location.hash.slice(1);
+  if (standaloneSections.has(section)) S.section = section;
   S.all = allMode();
   S.schedule = await api('/api/schedule').catch(() => null);
   renderLegend();
@@ -768,7 +775,11 @@ function connectEvents() {
 }
 
 $('search').oninput = (e) => { S.query = e.target.value; render(); };
-$('refresh').onclick = () => { loadStatus(); if (intakeVisible()) intake.refresh(true); };
+$('refresh').onclick = () => {
+  if (areaStatusVisible()) return areaStatus.refresh();
+  loadStatus();
+  if (intakeVisible()) intake.refresh(true);
+};
 start().catch((e) => toast(e.message));
 
 // «Локальный ИИ сейчас» (15.11): что загружено и запущено — каждые 5 с; «Остановить всё» снимает тестировщика, Старожила, тестовые браузеры и модели

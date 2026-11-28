@@ -12,10 +12,13 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cmdStand, cmdNight } from './night.mjs';
 import { atlasCodeHashes, atlasCodeWarnings, readAtlasCodeReviews, recordAtlasCodeReview } from './atlas-code.mjs';
-import { formatAreaGate, readAreaGate } from './area-gate.mjs';
+import { areaCheckSnapshot, areaGatePack, formatAreaGate, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
+import { ETALON_GATES } from './etalon-gate.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const CHECK_PULT_TESTS = ['pult/test/catalog.test.mjs', 'pult/test/server.test.mjs', 'pult/test/advisor.test.mjs'];
+export const CHECK_PULT_TESTS = [
+  'pult/test/catalog.test.mjs', 'pult/test/server.test.mjs', 'pult/test/advisor.test.mjs', 'pult/test/area-status.test.mjs',
+];
 const PASSPORT_DRAWING_TEST = 'backend/pwa/sections/passports/modules.test.mjs';
 const LOGS = path.join(ROOT, 'tools', 'logs');
 const PROD_URL = process.env.DC_PROD_URL || 'https://kppdf-crm.ru/db';
@@ -241,14 +244,51 @@ async function cmdAtlas(argv) {
   process.exit(0);
 }
 
+function checkAndRecordArea(area) {
+  const before = areaCheckSnapshot(ROOT);
+  if (before.paths.length) {
+    console.error('Для записи результата нужна сохранённая версия кода, инструментов и Пульта.');
+    return 1;
+  }
+  const result = run(process.execPath, ['tools/dc.mjs', 'check'], { timeout: 900000 });
+  console.log(result.out.trim());
+  if (![0, 1].includes(result.code)) return 2;
+  const after = areaCheckSnapshot(ROOT);
+  if (after.commit !== before.commit || after.paths.length) {
+    console.error('Версия дерева изменилась во время проверки. Запись результата отменена.');
+    return 1;
+  }
+  const report = result.stdout.match(/^Полный лог: (tools\/logs\/[0-9-]+-check\.log)$/mu)?.[1];
+  if (!report || !fs.existsSync(path.join(ROOT, report))) {
+    console.error('Журнал прогона не найден.');
+    return 2;
+  }
+  recordAreaCheck(ROOT, area, {
+    commit: before.commit, date: new Date().toISOString(), result: result.code === 0 ? 'passed' : 'findings', report,
+  });
+  console.log(`Результат dc check записан для участка ${area.id}.`);
+  return result.code;
+}
+
 async function cmdGate(args) {
-  if (args.length > 1 || args[0]?.startsWith('-')) {
-    console.error('Использование — dc gate [участок|next]');
+  const [id, option] = args;
+  const release = id === '--since' && args.length === 2 && !!option;
+  if (!release && (args.length > 2 || id?.startsWith('-') || (option && (!id || id === 'next' || !['--json', '--record'].includes(option))))) {
+    console.error('Использование — dc gate [участок|next], dc gate <участок> --json или --record');
     return 2;
   }
   try {
-    const { NODES } = await atlasNodes();
-    const result = formatAreaGate(readAreaGate(ROOT, NODES), args[0]);
+    const { NODES, LINKS } = await atlasNodes();
+    if (release) {
+      const areas = unverifiedReleaseAreas(ROOT, NODES, option);
+      if (areas.length) console.log('В реестре нет актуальной проверки участков: ' + areas.join(', '));
+      return 0;
+    }
+    const areas = readAreaGate(ROOT, NODES);
+    const area = areas.find(item => item.id === id);
+    if (area && option === '--json') { console.log(JSON.stringify(areaGatePack(area, NODES, LINKS, ETALON_GATES[area.id]))); return 0; }
+    if (area && option === '--record') return checkAndRecordArea(area);
+    const result = formatAreaGate(areas, id);
     console.log(result.lines.join('\n'));
     return result.code;
   } catch (error) {
@@ -287,7 +327,7 @@ async function cmdCheck() {
   if (imp.code) bad++;
   // У теста рисунка отдельный результат PASS/SKIP ниже.
   const pwaTests = listPwaTests();
-  const pt = step('тесты приложения', process.execPath, ['--experimental-vm-modules', '--test', ...pwaTests]);
+  const pt = step('тесты приложения', process.execPath, ['--experimental-vm-modules', '--test', '--test-concurrency=2', ...pwaTests]);
   const ptFail = (pt.out.match(/ℹ fail (\d+)/) || [])[1];
   say(pt.code === 0 ? `тесты приложения: ок (${pwaTests.length} файлов)` : `тесты приложения: УПАЛИ ${ptFail || '?'} — tools/logs`);
   if (pt.code) bad++;
@@ -322,6 +362,9 @@ async function cmdCheck() {
   const areas = step('участки', process.execPath, ['tools/areas.mjs', '--check']);
   say(areas.code === 0 ? cut(areas.out.trim().split('\n')[0] || 'участки: ок', 110) : 'участки: БЕЗ УЧАСТКА — ' + cut(areas.out.trim().split('\n')[0] || '', 90) + ' (node tools/areas.mjs --check)');
   if (areas.code) bad++;
+  const etalons = step('входы эталонов', process.execPath, ['--test', 'tools/etalon-gate.test.mjs']);
+  say(etalons.code === 0 ? 'входы эталонов: паспорта, заказ, склад — ок' : 'входы эталонов: ОШИБКА — tools/logs');
+  if (etalons.code) bad++;
   // Старожил: карточка без источника — ошибка; источник изменился — сверить (наряд пересоберёт)
   const sz = step('карточки', process.execPath, ['tools/starozhil/cards.mjs', '--check']);
   say('карточки Старожила: ' + cut(sz.out.trim().split('\n')[0].replace(/^карточки:\s*/, ''), 110) + (sz.code ? ' — ОШИБКИ (node tools/starozhil/cards.mjs --check)' : ''));
@@ -417,7 +460,7 @@ function backupsLine() {
   return bad;
 }
 
-function cmdStart() {
+async function cmdStart() {
   let code = 0;
   const hp = run('git', ['config', 'core.hooksPath']).stdout.trim();
   if (hp !== '.githooks') { run('git', ['config', 'core.hooksPath', '.githooks']); say('Хук меток коммита: включён (core.hooksPath=.githooks)'); }
@@ -432,6 +475,13 @@ function cmdStart() {
   say(st.changed || st.untracked ? `Незакоммиченное: изменено ${st.changed}, новых ${st.untracked}` : 'Незакоммиченного нет');
   if (st.changed) code = 1;
   if (ab?.behind) { code = 1; say('Отстаёт от origin: нужен git pull (чужие правки — сначала спросить)'); }
+  try {
+    const { NODES } = await atlasNodes();
+    say(summarizeAreaGate(readAreaGate(ROOT, NODES)));
+  } catch (error) {
+    log('Сводка карты участков — ' + error.message);
+    say('Сводка карты участков недоступна. Подробности в журнале.');
+  }
   if (backupsLine()) code = Math.max(code, 1);
   if (testerLine()) code = Math.max(code, 1);
   const e = cmdErrors(24);

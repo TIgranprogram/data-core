@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listPwaTests } from './dc.mjs';
-import { formatAreaGate, readAreaGate } from './area-gate.mjs';
+import { areaCheckSnapshot, areaGatePack, formatAreaGate, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
 import { atlasCodeHashes } from './atlas-code.mjs';
 
 const sample = JSON.stringify({ items: [
@@ -142,7 +142,7 @@ test('C128: журнал берёт последний коммит участк
   const byId = Object.fromEntries(areas.map(area => [area.id, area]));
   assert.deepEqual(byId.requests, { id: 'requests', n: 1, mapStatus: 'changed', change: {
     commit: changed, date: '2026-11-27T11:30:00+03:00', files: [removed, update],
-  } });
+  }, checks: {}, open: [] });
   assert.equal(byId.stock.change.commit, initial, 'вложенный участок сохраняет своего владельца');
   assert.equal(byId.stock.mapStatus, 'changed', 'сверка карты охватывает вложенный код по своим префиксам');
   assert.equal(byId.home.mapStatus, 'current');
@@ -156,6 +156,30 @@ test('C128: журнал берёт последний коммит участк
   const todo = formatAreaGate(areas, 'next');
   assert.equal(todo.code, 0);
   assert.match(todo.lines.slice(2).join('\n'), /^requests .+\nstock .+\norders .+$/);
+  assert.match(summarizeAreaGate(areas), /сверено 1, ждут сверки 3.*актуальными тестами 0/);
   assert.match(formatAreaGate(areas, 'requests').lines.join('\n'), /строка заказа\.ts/);
   assert.equal(formatAreaGate(areas, 'no-such-area').code, 1);
+
+  const check = { commit: git(['rev-parse', 'HEAD']), date: '2026-11-28T10:00:00+03:00', result: 'passed', report: 'tools/logs/fixture.log' };
+  recordAreaCheck(root, byId.requests, check);
+  assert.deepEqual(areaCheckSnapshot(root).paths, ['backend/admin/new.js'], 'новая запись не помечает сам код изменённым');
+  const verified = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  assert.equal(verified.checks['dc-check'].current, true);
+  const unverified = unverifiedReleaseAreas(root, nodes, initial);
+  assert.ok(unverified.includes('orders') && !unverified.includes('requests'));
+  recordAreaCheck(root, byId.requests, { ...check, result: 'findings' }, 'screen-walk');
+  assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'), 'актуальный отказ виден вместе с успешной проверкой');
+  const pack = areaGatePack(verified, nodes, [['stock', 'requests'], ['requests', 'home']]);
+  assert.deepEqual(pack.related, ['stock', 'home']);
+  assert.equal(pack.checks[0][1].commit, check.commit);
+  const withEtalon = areaGatePack(verified, nodes, [], { etalon: 'Действующий экран', entries: ['backend/pwa/main.js'] });
+  assert.equal(withEtalon.etalon, 'Действующий экран');
+  assert.equal(withEtalon.files[0], 'backend/pwa/main.js');
+  const large = areaGatePack({ ...verified, open: Array.from({ length: 100 }, () => 'длинное название задачи '.repeat(5)) }, nodes, []);
+  assert.ok(large.truncated && Buffer.byteLength(JSON.stringify(large)) <= 4096);
+  write(update, '2');
+  write('docs/TASKS.md', '- [ ] Проверить backend/src/modules/orders/orders.ts\n- [x] Старый тест orders.ts\n');
+  assert.match(readAreaGate(root, nodes).find(area => area.id === 'orders').open.join(), /docs\/TASKS\.md:1 Проверить/);
+  const dirty = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  assert.equal(dirty.checks['dc-check'].current, false, 'старый тест не относится к локальной правке');
 });

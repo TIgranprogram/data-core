@@ -13,7 +13,9 @@ const checks = [
     'backend/scripts/review-scope.test.mjs',
     'backend/scripts/design-lint.l3.test.mjs',
     'backend/scripts/audit-cycles.test.mjs',
-    'backend/scripts/audit-domain-boundaries.test.mjs']],
+    'backend/scripts/audit-domain-boundaries.test.mjs',
+    'backend/pwa/sections/passports/book-etalon-gate.test.mjs',
+    'tools/etalon-gate.test.mjs']],
 ];
 
 const args = process.argv.slice(2);

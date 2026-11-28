@@ -44,6 +44,11 @@ FIRST=0; [[ -z "$BASE" ]] && { BASE="$(git rev-parse HEAD~20)"; FIRST=1; }
 node backend/scripts/review-scope.mjs owners --verify-range "$BASE..HEAD" || stop "нет актуального подтверждения владельцев зон в коммитах выпуска"
 ok "проверки зон сверены с дельтами выпуска"
 CHANGED="$(git -c core.quotepath=off diff --name-only "$BASE" HEAD)"
+if gate_note="$(node tools/dc.mjs gate --since "$BASE" 2>>"$LOG")"; then
+  [[ -z "$gate_note" ]] || echo "  ! $gate_note"
+else
+  echo "  ! Сводка проверок участков недоступна"
+fi
 SRC=0; UI=0
 grep -qE '^backend/((src|test)/|(package\.json|pnpm-lock\.yaml|tsconfig(\.build)?\.json|nest-cli\.json|jest\.config\.ts)$)' <<<"$CHANGED" && SRC=1
 grep -qE '^backend/(pwa|admin)/' <<<"$CHANGED" && UI=1

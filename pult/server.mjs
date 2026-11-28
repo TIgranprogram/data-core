@@ -17,6 +17,7 @@ import { auditCatalog, auditProblems } from './audit.mjs';
 import { terminateProcess } from './process.mjs';
 import { assertRun, dockerEndpointProbe, localDockerEndpoint } from '../tools/night-owner.mjs';
 import { STAND_BACKUP_DIR } from '../tools/night.mjs';
+import { readAreaGate } from '../tools/area-gate.mjs';
 import { aiLive, aiStopAll } from './ai-live.mjs';
 import { createDocumentIntake } from './document-intake.mjs';
 import { KINDS, SAFE_RISKS, WEEKDAYS, cleanRule, isDue, lastSlot, mergeRules, nextSlot, ruleText } from './schedule.mjs';
@@ -24,6 +25,11 @@ import { ROOT, ROUTE_LABEL, adviceFor, buildRun, childEnv, cleanLine, detectMach
 
 const UI_DIR = path.join(ROOT, 'pult', 'ui');
 const INTAKE_DIR = path.join(ROOT, 'tools', 'document-intake');
+const AREA_GATE_SOURCES = [
+  'tools/area-gate.mjs', 'tools/areas.mjs', 'tools/atlas-code.mjs',
+  'backend/pwa/sections/atlas-data.js', 'backend/pwa/sections/atlas-desk.js',
+  'backend/pwa/sections/atlas-stock.js', 'backend/pwa/sections/help-guide-data.js',
+];
 
 /** Отпечаток кода пульта. Изменился — пульт перезапускается сам. */
 export function codeStamp() {
@@ -39,6 +45,7 @@ export function codeStamp() {
       if (st.isFile()) parts.push(path.relative(ROOT, full) + ':' + st.mtimeMs);
     }
   }
+  for (const file of AREA_GATE_SOURCES) parts.push(file + ':' + fs.statSync(path.join(ROOT, file)).mtimeMs);
   return crypto.createHash('sha1').update(parts.join('|')).digest('hex').slice(0, 12);
 }
 const STAMP = codeStamp();
@@ -48,7 +55,29 @@ function respawn(port) {
   const child = spawn(process.execPath, [SELF, '--no-open', '--respawned'], { cwd: ROOT, detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, PULT_PORT: String(port) } });
   child.unref();
 }
-const STATIC = { '/app.js': 'text/javascript; charset=utf-8', '/chain.mjs': 'text/javascript; charset=utf-8', '/document-intake.js': 'text/javascript; charset=utf-8', '/document-intake-images.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8', '/icon.svg': 'image/svg+xml' };
+const STATIC = { '/app.js': 'text/javascript; charset=utf-8', '/chain.mjs': 'text/javascript; charset=utf-8', '/area-status.js': 'text/javascript; charset=utf-8', '/document-intake.js': 'text/javascript; charset=utf-8', '/document-intake-images.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8', '/icon.svg': 'image/svg+xml' };
+
+const AREA_NAMES = {
+  admin: 'Администрирование', aitester: 'ИИ-тестировщик', 'backend-misc': 'Настройки сервера',
+  'design-checks': 'Проверки интерфейса', 'local-ai': 'Локальный ИИ', pult: 'Пульт', 'pwa-core': 'Основа приложения',
+  'pwa-sections': 'Разделы приложения', 'server-common': 'Общие службы сервера', 'server-core': 'Основа сервера',
+  'server-db': 'База данных', 'server-modules': 'Модули сервера', 'server-scripts': 'Скрипты сервера',
+  'server-test': 'Серверные тесты', starozhil: 'Старожил', 'tools-dc': 'Инструменты проекта',
+};
+
+async function areaStatus(root) {
+  const { NODES } = await import('../backend/pwa/sections/atlas-data.js');
+  const names = new Map(NODES.map(node => [node.id, node.t]));
+  return readAreaGate(root, NODES).map(({ id, checks }) => {
+    const results = Object.entries(checks).sort(([, a], [, b]) => Date.parse(b.date) - Date.parse(a.date));
+    const selected = results.find(([, item]) => item.current && item.result === 'findings')
+      ?? results.find(([, item]) => item.current) ?? results[0];
+    const [source, record] = selected ?? [];
+    const state = record ? (record.current ? record.result : 'stale') : 'empty';
+    const check = record ? { source, date: record.date, commit: record.commit } : null;
+    return { id, title: names.get(id) || AREA_NAMES[id] || id, state, check };
+  }).sort((a, b) => a.title.localeCompare(b.title, 'ru'));
+}
 const MAX_JOB_LINES = 20000;
 const KEEP_LOGS = 200;
 const NEEDS_CONFIRM = new Set(['prod-write', 'danger']);
@@ -466,6 +495,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
       return undefined;
     }
     if (req.method === 'GET' && url.pathname === '/api/catalog') return json(res, 200, publicCatalog());
+    if (req.method === 'GET' && url.pathname === '/api/area-status') return json(res, 200, { items: await areaStatus(root) });
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const runs = readRuns();
       const status = await statusFn(machine, runs);
