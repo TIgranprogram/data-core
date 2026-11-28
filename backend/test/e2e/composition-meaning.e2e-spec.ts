@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { techSheetRows } from '../../src/common/print/tech-sheet-rows';
+import { uploadsRoot } from '../../src/common/uploads/safe-path';
 
 /** Настоящие HTTP + Mongo + PDF. Только локальный тестовый Docker Mongo. */
 describe('C148: происхождение материалов через API и сохранённый паспорт', () => {
@@ -16,7 +17,7 @@ describe('C148: происхождение материалов через API �
   let instId: string;
   let orgId: string;
   const imageName = `c148-e2e-${new Types.ObjectId()}.png`;
-  const imagePath = path.resolve('uploads', imageName);
+  const imagePath = path.join(uploadsRoot(), imageName);
   const db = () => ctx.connection.db!;
   const http = () => request(ctx.app.getHttpServer());
   const A = () => authHeader(token);
