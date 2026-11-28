@@ -15,6 +15,6 @@
 - [x] Проверить страницы, точный total, адрес события, временной фильтр, автора, своё/чужое и старый ID на Mongo 4.4.
 - [x] Прогнать локальные проверки TypeScript, HTTP и модульные тесты.
 - [x] Сверить оба маршрута с выгрузкой OpenAPI.
-- [ ] Сверить GitHub SHA.
+- [x] SHA сверен на GitHub. [Коммит `05941614`](https://github.com/TIgranprogram/data-core/commit/059416145b7e51daf2b111d504f7501fd287612f) входит в `origin/main` и в тег [`release-v2.76-0794ccce`](https://github.com/TIgranprogram/data-core/tree/release-v2.76-0794ccce). Project guard завершился успешно на `0794ccce79db8a9255f495e001a9b1315f35736a`. [Запуск GitHub Actions](https://github.com/TIgranprogram/data-core/actions/runs/45902096966).
 
 [Результаты проверки](REPORT.md)

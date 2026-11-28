@@ -17,4 +17,4 @@ C275 применил область склада к истории заявки
 - [x] Закрыть адресную историю материалов и движений, проверить свой, чужой, снятый и старый ID.
 - [x] Закрыть выдачу и счётчики поставок, проверить применение складского фильтра до сортировки и лимита.
 - [x] Подтвердить TypeScript и локальные тесты доступа. Прошли 49 модульных тестов и 23 HTTP-теста на отдельной MongoDB 4.4.
-- [ ] Проверить GitHub.
+- [x] Сверено на GitHub. [Коммит `0d7f73b8`](https://github.com/TIgranprogram/data-core/commit/0d7f73b8072cb11180410beb0e8b15711a51e909) входит в `origin/main` и в тег [`release-v2.76-0794ccce`](https://github.com/TIgranprogram/data-core/tree/release-v2.76-0794ccce). Project guard завершился успешно на `0794ccce79db8a9255f495e001a9b1315f35736a`. [Запуск GitHub Actions](https://github.com/TIgranprogram/data-core/actions/runs/45902096966).

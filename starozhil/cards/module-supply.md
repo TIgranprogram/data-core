@@ -1,9 +1,9 @@
 ---
-hash: eebdd732c1de
+hash: dbcff0cd8bab
 id: module-supply
 kind: module
 sources: [backend/src/modules/supply/supply.controller.ts, backend/src/modules/supply/supply.service.ts, backend/src/modules/supply/supply-stock-request.controller.ts, backend/src/modules/supply/supplier-contract.controller.ts, backend/src/modules/supply/supply-invoice.service.ts, backend/src/modules/supply/supplier-catalog.service.ts, backend/src/modules/supply/request-cart-create.guard.ts, backend/src/common/roles-hierarchy.ts, backend/src/modules/stock/stock.controller.ts, backend/src/modules/supply/supply-invoice-payment.schema.ts, backend/src/modules/finance/finance.service.ts, backend/pwa/sections/request-cart.js]
-checked: 2026-11-28
+checked: 2026-11-29
 ---
 # Снабжение
 
@@ -28,6 +28,8 @@ checked: 2026-11-28
 - Финансовая база счёта фиксируется после первого платежа новой истории, подтверждения полной оплаты без даты или начала приёмки. Добавление строк и объединение используют ту же проверку `lockReason` в `supply-invoice.service.ts`. Оплаченные и отменённые счета не объединяются.
 - Если при объединении найдены дубли, вариант «Добавить без дублей» требует прав администратора. Для него дублирующиеся заявки отправляются в корзину.
 - При приёмке заявки без связанного материала `SupplyService.receive` использует `StockService.receiveWithItem`. Создание или привязка материала, движение и отметка приёмки сохраняются одной транзакцией.
+- При складской приёмке партиями `qty` открытой строки показывает остаток. Итоговое `receivedQty` закрытой строки сохраняет сумму партий. Применение одного ключа повтора не увеличивает принятую сумму.
+- История правки суммы или количества принятой заявки показывает значения до изменения и после него. Для принятой строки счёта актуальное значение берётся при записи. Денежные поля истории доступны с правом «Деньги».
 - Позиция каталога уникальна по паре «артикул + цвет» у поставщика — `supplier-catalog.service.ts:420`.
 - Импорт каталога — только `.xlsx` с обязательными колонками и лимитом строк — `supplier-catalog.service.ts:434`.
 

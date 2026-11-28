@@ -1,0 +1,110 @@
+{
+  "commit": "6fcb00b2497adc2ac724bb6d82271fbbc2318566",
+  "mongoVersion": "4.4.32",
+  "expectedSuites": 116,
+  "passedSuites": 116,
+  "passedTests": 976,
+  "skippedTests": 0.0,
+  "failedTests": 0.0,
+  "missingSuites": 0,
+  "unexpectedSuites": 0,
+  "duplicateSuites": 0,
+  "groups": [
+    {
+      "name": "standard-1",
+      "exitCode": 0,
+      "suites": 26,
+      "passed": 203,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "standard-2",
+      "exitCode": 0,
+      "suites": 27,
+      "passed": 228,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "standard-3",
+      "exitCode": 0,
+      "suites": 27,
+      "passed": 236,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "standard-4",
+      "exitCode": 0,
+      "suites": 27,
+      "passed": 197,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "c170-passport-source",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 28,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "c188-external-writers",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "c198-order-acts",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "c240-stock-views, c242-stock-catalog-http",
+      "exitCode": 0,
+      "suites": 2,
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "c244-order-product-photo",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "c274-stock-coordinate",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "passport-import",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 38,
+      "skipped": 0,
+      "failed": 0
+    },
+    {
+      "name": "stock-catalog-atomicity",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 12,
+      "skipped": 0,
+      "failed": 0
+    }
+  ]
+}
