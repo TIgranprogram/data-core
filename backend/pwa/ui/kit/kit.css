@@ -557,7 +557,7 @@ table.list .k-nowrap { white-space: nowrap; }
 .k-tile-art { flex: none; width: 40px; height: 40px; display: grid; place-items: center; }
 .k-tile-art > svg, .k-tile-art > span, .k-tile-art > span > svg { display: block; width: 100%; height: 100%; } /* рисунок может прийти в обёртке span (stock.js art) — C030 D */
 .tile.k-cover { flex-direction: column; align-items: stretch; gap: 0; padding: 0; overflow: hidden; transition: border-color .15s, box-shadow .15s, transform .15s; }
-.tile.k-cover > .k-tile-art { width: auto; height: auto; aspect-ratio: 16 / 10; background: var(--photo-bg); border-bottom: 1px solid var(--border); padding: var(--s3); }
+.tile.k-cover > .k-tile-art { width: auto; height: auto; min-height: 0; aspect-ratio: 16 / 10; grid-template: minmax(0, 1fr) / minmax(0, 1fr); background: var(--photo-bg); border-bottom: 1px solid var(--border); padding: var(--s3); }
 .tile.k-cover .k-tile-art svg { transition: transform .2s; }
 .tile.k-cover.k-hover:hover .k-tile-art svg { transform: scale(1.04); }
 .tile.k-cover > .k-tile-txt { padding: var(--s3) var(--s4) var(--s4); }
@@ -590,7 +590,7 @@ table.list .k-nowrap { white-space: nowrap; }
 .k-pipe-table tr:has(.k-pipe-disclosure) > td { cursor: pointer; }
 .k-pipe-table { width: 100%; }
 .k-cart-review { width: 100%; }
-.k-cart-review td:first-child { width: 100%; white-space: normal; }
+.k-cart-review td:first-child { width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .k-cart-review td > .k-stack { gap: var(--s1); }
 .k-cart-review .k-stack > .hint { margin: 0; }
 .k-cart-review td .k-ti-short { width: clamp(3.4em, 5vw, 6em); }
