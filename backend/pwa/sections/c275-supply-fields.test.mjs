@@ -22,7 +22,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, theme, { initialRequest, history = [], canMoney = false, role = 'manager', width = 1440, otherDeliveries = [], initialInvoice = {} } = {}) {
+async function fixture(t, theme, { initialRequest, history = [], canMoney = false, role = 'manager', width = 1440, otherDeliveries = [], initialInvoice = {}, otherRequests = [], savedView } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(6000);
@@ -35,12 +35,13 @@ async function fixture(t, theme, { initialRequest, history = [], canMoney = fals
     deliveryDate: '2026-11-28T00:00:00.000Z', note: 'Привезти до обеда', requests: [], fileIds: [], ...initialInvoice,
   };
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(({ manager, theme }) => {
+  await page.addInitScript(({ manager, theme, savedView }) => {
     localStorage.setItem('dc-theme', theme);
     localStorage.setItem('dca_user', JSON.stringify(manager));
     localStorage.setItem('dca_access', 'synthetic');
     localStorage.setItem('dca_refresh', 'synthetic');
-  }, { manager: user, theme });
+    if (savedView) localStorage.setItem('dc-view-requests', savedView);
+  }, { manager: user, theme, savedView });
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), method = req.method();
     if (url.origin !== origin) return route.abort();
@@ -109,9 +110,24 @@ async function fixture(t, theme, { initialRequest, history = [], canMoney = fals
     ] } });
     if (path === requestCardPath) return route.fulfill({ json: request });
     if (path === invoicePath) return route.fulfill({ json: invoice });
-    const status = url.searchParams.get('status');
-    const items = path === '/api/supply/invoices' ? [invoice]
-      : path === requestPath && request && (url.searchParams.get('deleted') === '1') === !!request.deletedAt && (!status || status === request.status) ? [request] : [];
+    if (path === requestPath) {
+      const deleted = url.searchParams.get('deleted') === '1';
+      const status = url.searchParams.get('status');
+      const supplierId = url.searchParams.get('supplierId');
+      const rows = [request, ...otherRequests].filter(row => row && deleted === !!row.deletedAt && (!status || status === row.status));
+      const items = rows.filter(row => !supplierId || row.supplierId === supplierId);
+      const suppliers = new Map();
+      if (url.searchParams.get('facets') === '1') {
+        for (const row of rows) {
+          if (!row.supplierId) continue;
+          const value = row.supplierId;
+          const n = (suppliers.get(value)?.n || 0) + 1;
+          suppliers.set(value, { value, label: row.supplierName, n });
+        }
+      }
+      return route.fulfill({ json: { items, total: items.length, page: 1, limit: 30, counts: {}, facets: { supplierId: [...suppliers.values()] } } });
+    }
+    const items = path === '/api/supply/invoices' ? [invoice] : [];
     return route.fulfill({ json: { items, total: items.length, page: 1, limit: 30, counts: {}, facets: {} } });
   });
   await page.goto(origin + '/app/#requests');
@@ -130,6 +146,60 @@ async function screenshot(page, name) {
 }
 
 function firstSection(drawer) { return drawer.locator('.drawer-body .form-block').first(); }
+
+const requestFilters = {
+  initialRequest: { title: 'Учебная деталь к заказу', qty: 2, unit: 'шт', supplierId: 'alpha', supplierName: 'Учебный поставщик Альфа' },
+  otherRequests: [
+    { id: 'next', num: 276, title: 'Учебная деталь в работе', status: 'ordered', qty: 1, unit: 'шт', supplierId: 'beta', supplierName: 'Учебный поставщик Бета' },
+    { id: 'second', num: 277, title: 'Учебная позиция в заказ', status: 'requested', qty: 5, unit: 'шт', supplierId: 'gamma', supplierName: 'Учебный поставщик Гамма' },
+  ],
+};
+
+test('в сохранённой таблице прямой вход считает и сбрасывает статус «Заказать»', async t => {
+  const { page } = await fixture(t, 'light', { ...requestFilters, savedView: 'table' });
+  await page.waitForURL(/#requests\?status=requested$/);
+  await page.getByRole('button', { name: 'Фильтры · 1', exact: true }).waitFor();
+  const table = page.locator('table.list');
+  await table.getByText('Учебная деталь к заказу', { exact: true }).waitFor();
+  assert.equal(await table.getByText('Учебная деталь в работе', { exact: true }).count(), 0);
+  const reset = page.getByRole('button', { name: 'Сбросить всё', exact: true });
+  await page.getByRole('button', { name: 'Фильтры · 1', exact: true }).click();
+  const sidebar = page.locator('.list-side');
+  await sidebar.getByText('Учебный поставщик Альфа', { exact: true }).waitFor();
+  assert.equal(await sidebar.getByText('Учебный поставщик Бета', { exact: true }).count(), 0);
+  await screenshot(page, 'requests-table-default-status');
+  await reset.click();
+  await table.getByText('Учебная деталь в работе', { exact: true }).waitFor();
+  await reset.waitFor({ state: 'hidden' });
+});
+
+test('сохранённая доска игнорирует статус прямого входа в счётчике и уточнениях', async t => {
+  const { page } = await fixture(t, 'dark', { ...requestFilters, savedView: 'board' });
+  await page.waitForURL(/#requests\?status=requested$/);
+  const board = page.locator('.board');
+  const requested = board.getByText('№275 · Учебная деталь к заказу', { exact: true });
+  const ordered = board.getByText('№276 · Учебная деталь в работе', { exact: true });
+  await requested.waitFor();
+  await ordered.waitFor();
+  const reset = page.getByRole('button', { name: 'Сбросить всё', exact: true });
+  await reset.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Фильтры', exact: true }).click();
+  const sidebar = page.locator('.list-side');
+  const supplierBeta = sidebar.getByText('Учебный поставщик Бета', { exact: true });
+  await supplierBeta.waitFor();
+  await screenshot(page, 'requests-board-default-status');
+  await supplierBeta.click();
+  await page.getByRole('button', { name: 'Фильтры · 1', exact: true }).waitFor();
+  await requested.waitFor({ state: 'hidden' });
+  await ordered.waitFor();
+  await reset.click();
+  await requested.waitFor();
+  await ordered.waitFor();
+  await reset.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Таблица', exact: true }).click();
+  await page.getByRole('button', { name: 'Фильтры · 1', exact: true }).waitFor();
+  await page.locator('table.list').getByText('Учебная деталь к заказу', { exact: true }).waitFor();
+});
 
 test('менеджер создаёт и редактирует заявку, сохранение примечания не перезаписывает свежие количество и статус', async t => {
   const { page, writes, errors, declined, currentRequest, updateRequest } = await fixture(t, 'light');

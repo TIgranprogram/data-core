@@ -302,14 +302,17 @@ export const requests = {
     searchPlaceholder: 'Поиск: наименование, №, поставщик, заказ…',
     sidebar: true,
     chipsTop: true, // статусы — строкой над списком
-    toolbarExtra: () => stepFunnel({
-      steps: [{ key: 'supplierId', label: 'Поставщик' }, { key: 'categoryId', label: 'Категория' }, { key: 'requestedBy', label: 'Кто подал' }],
-      load: async (P) => {
-        const keys = ['status', 'supplierId', 'categoryId', 'requestedBy', 'from', 'to', 'needsFill', 'salesOrderId', 'articleId'];
-        const r = await api('/supply/requests', { query: { facets: 1, limit: 1, ...(P.q ? { search: P.q } : {}), ...Object.fromEntries(keys.filter((k) => P[k]).map((k) => [k, P[k]])) } });
-        return r.facets || {};
-      },
-    }),
+    toolbarExtra: () => {
+      const funnel = stepFunnel({
+        steps: [{ key: 'supplierId', label: 'Поставщик' }, { key: 'categoryId', label: 'Категория' }, { key: 'requestedBy', label: 'Кто подал' }],
+        load: async (P) => {
+          const keys = ['status', 'supplierId', 'categoryId', 'requestedBy', 'from', 'to', 'needsFill', 'salesOrderId', 'articleId'];
+          const r = await api('/supply/requests', { query: { facets: 1, limit: 1, ...(P.q ? { search: P.q } : {}), ...Object.fromEntries(keys.filter((k) => P[k]).map((k) => [k, P[k]])) } });
+          return r.facets || {};
+        },
+      });
+      return { el: funnel.el, update: (params, view) => funnel.update(view.board ? { ...params, status: undefined } : params) };
+    },
     emptyText: 'Заявок пока нет.', emptyHint: 'Нажмите «+ Заявка»: что нужно, сколько, под какой заказ. Позиции берутся из «Остатков» и «Каталога поставщиков».',
     filters: [
       { key: 'articleId', label: 'Статья расходов', allLabel: 'Все статьи', type: 'select', options: async () => articleFilterOptions(await articleTree(true)) },
