@@ -95,9 +95,48 @@ describe('Supply invoices', () => {
       .send({ no: '55', date: '2026-10-21', amount: 50, payerCompanyId: String(payerId), issue: true }).expect(200);
     await http().post(`/api/supply/invoices/${receivedFirstInvoiceId}/receive`).set(auth())
       .send({ requestIds: [c] }).expect(200);
+    const unpaid = (await http().get(`/api/supply/invoices/${receivedFirstInvoiceId}`).set(auth()).expect(200)).body;
+    expect(unpaid).toMatchObject({ status: 'issued', paymentState: 'unpaid', paidAmount: 0, balanceDue: 50 });
+    expect(await row(c)).toMatchObject({ status: 'received', paid: false });
+    const calendar = () => http().get('/api/finance/cashflow').set(auth())
+      .query({ from: '2026-10-21', to: '2026-10-21', org: String(payerId) }).expect(200);
+    const pending = (await calendar()).body;
+    expect(pending.pending.invoices.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: c, amount: 50 })]));
+    expect(pending.days.flatMap((day: { ops: Array<{ id: string }> }) => day.ops).map((op: { id: string }) => op.id)).not.toContain(c);
     const paid = await http().post(`/api/supply/invoices/${receivedFirstInvoiceId}/pay`).set(auth()).expect(200);
     expect(paid.body.status).toBe('paid');
     expect(await row(c)).toMatchObject({ status: 'received', paid: true });
+    expect((await calendar()).body.pending.invoices.items.map((op: { id: string }) => op.id)).not.toContain(c);
+  });
+
+  it('C068-8: правка заявки со счётом аудирует непосредственно предыдущее значение при параллельной правке счёта', async () => {
+    const lineId = await mk({ title: 'Строка для истории', qty: 1, supplierName: 'Крепёж', priceHint: 100 });
+    const created = await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [lineId] }).expect(201);
+    const id = created.body.items[0].id as string;
+    await http().patch(`/api/supply/invoices/${id}`).set(auth())
+      .send({ no: 'C068-8', date: '2026-10-22', payerCompanyId: String(payerId), issue: true }).expect(200);
+    await http().post(`/api/supply/invoices/${id}/receive`).set(auth()).send({ requestIds: [lineId] }).expect(200);
+
+    const invoices = app.get(SupplyInvoiceService);
+    const updateLine = invoices.updateLine.bind(invoices);
+    let resume!: () => void, entered!: () => void;
+    const wait = new Promise<void>(resolve => { resume = resolve; });
+    const atEdit = new Promise<void>(resolve => { entered = resolve; });
+    const spy = jest.spyOn(invoices, 'updateLine').mockImplementation(async (...args) => {
+      if (args[0] === id && args[2].lineAmount === 150) { entered(); await wait; }
+      return updateLine(...args);
+    });
+    const delegated = http().patch(`/api/supply/requests/${lineId}`).set(auth())
+      .send({ priceHint: 150, reason: 'Вторая правка' }).then(response => response);
+    try {
+      await atEdit;
+      await http().patch(`/api/supply/invoices/${id}/lines/${lineId}`).set(auth()).send({ lineAmount: 120, reason: 'Первая правка' }).expect(200);
+    } finally { resume(); spy.mockRestore(); }
+    expect((await delegated).status).toBe(200);
+    const logs = (await http().get('/api/audit-logs').set(auth()).query({ entityId: lineId, action: 'admin.override' }).expect(200)).body.items;
+    expect(logs).toHaveLength(2);
+    expect(logs.find((log: { details: { meta: { reason: string } } }) => log.details.meta.reason === 'Вторая правка'))
+      .toMatchObject({ details: { before: { priceHint: 120, qty: 1 }, after: { priceHint: 150, qty: 1 } } });
   });
 
   it.each(['line edit', 'addRequests'])('T24: %s после preflight блокируется первой приёмкой', async (operation) => {

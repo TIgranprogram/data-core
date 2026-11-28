@@ -63,4 +63,20 @@ describe('record-history (И.1): «было → стало» из соседни
       expect(withChanges(events, false)[0]).toMatchObject({ first: false, changes: [{ field: 'deliveryNote', from: null, to: 'Утром' }] });
     }
   });
+
+  it.each(['supply.invoiced_line', 'supply.price_after_receipt'])('правка снабжения %s берёт точное «было» и дополняет полный снимок', (rule) => {
+    const old = { action: 'supply.request.updated', details: { after: { title: 'Лист', notes: 'Сверить', qty: 3, priceHint: 90 } } };
+    const edit = { action: 'admin.override', details: {
+      before: { qty: 4, priceHint: 120 }, after: { qty: 5, priceHint: 150 }, meta: { rule },
+    } };
+    const fresh = { action: 'supply.request.updated', details: { after: { title: 'Лист', notes: 'Всё сверено', qty: 5, priceHint: 150 } } };
+    const events = [fresh, edit, old];
+    expect(withChanges(events, true)[1].changes).toEqual([
+      { field: 'qty', from: 4, to: 5 },
+      { field: 'priceHint', from: 120, to: 150 },
+    ]);
+    expect(withChanges(events, false)[1].changes).toEqual([{ field: 'qty', from: 4, to: 5 }]);
+    expect(withChanges(events, true)[0].changes).toEqual([{ field: 'notes', from: 'Сверить', to: 'Всё сверено' }]);
+    expect(withChanges([edit], true)[0].first).toBe(false);
+  });
 });

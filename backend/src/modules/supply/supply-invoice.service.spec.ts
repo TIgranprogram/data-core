@@ -688,6 +688,9 @@ describe('ЗЯ-1: администратор правит сумму строк�
 
   it('прямая правка строки admin после приёмки — журнал с причиной по умолчанию', async () => {
     const { svc, inv, line, lineId, audit } = mk('paid', { receiptBoundaryAt: new Date() });
+    await expect(svc.updateLine(String(inv._id), String(lineId), { lineAmount: 45, reason: 'а' }, admin.id, admin)).rejects.toBeInstanceOf(BadRequestException);
+    expect(line.priceHint).toBe(30);
+    expect(audit.log).not.toHaveBeenCalled();
     await svc.updateLine(String(inv._id), String(lineId), { lineAmount: 45 }, admin.id, admin);
     expect(line.priceHint).toBe(45);
     expect(audit.log.mock.calls[0][0]).toMatchObject({ details: { meta: { rule: 'supply.price_after_receipt' } } });

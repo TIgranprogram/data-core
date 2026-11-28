@@ -9,7 +9,7 @@ import { photoToFront } from '../../common/photo-main';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { CounterService } from '../counter/counter.service';
 import { AuditService, type LogEntry } from '../audit/audit.service';
-import { adminOverride, assertAdminActor, overrideConfirm, type OverridePlan, type OverrideActor } from '../../common/admin-override';
+import { adminOverride, assertAdminActor, isAdminActor, overrideConfirm, type OverridePlan, type OverrideActor } from '../../common/admin-override';
 import { DataVersionService } from '../../common/data-version/data-version.service';
 import { customerNames } from '../partners/customer-names';
 import { DICT, type Doc } from '../dicts/dicts.defs';
@@ -769,7 +769,7 @@ export class SupplyService {
     return out;
   }
 
-  async update(id: string, dto: SupplyInput, _userRole?: string, actorId?: string) {
+  async update(id: string, dto: SupplyInput, actor?: OverrideActor) {
     await this.assertRequestApi();
     // менеджер правит суммы заявок (решение 2026-10-29, docs/CHECKLIST-MANAGER-ROLE.md); роли без денег суммы не пришлют — их срезает MoneyMask
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Некорректный id заявки');
@@ -833,26 +833,44 @@ export class SupplyService {
     if (fields.paid === false) unset.paidAt = '';
     const analyticsWrite = analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined;
     const guardedSourceWrite = analyticsWrite || financial || dto.statusLabel !== undefined;
+    const auditFields = isAdminActor(actor) ? (['qty', 'priceHint'] as const).filter(field => field in fields) : [];
     const res = await this.withArticleReference(set.articleId, async (session) => {
       await this.claimRequest(id, session!, fields);
-      if (session && guardedSourceWrite) {
-        const row = await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1 }).session(session).lean().exec();
-        if (row?.invoiceId) {
-          if (financial) throw new BadRequestException('Финансовые поля позиции уже относятся к счёту — откройте счёт');
-          const rollback = row.status === 'received' && fields.status === 'ordered' && !!fields.paid === !!row.paid;
-          if (dto.statusLabel !== undefined && !rollback && ((fields.status !== undefined && fields.status !== row.status) || (fields.paid !== undefined && !!fields.paid !== !!row.paid))) throw new ConflictException('Статус позиции уже ведёт счёт — обновите карточку');
-          const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' } }, { $inc: { version: 1 } }, { session });
-          if (!touched.matchedCount) throw new ConflictException('Счёт изменился или оплата подтверждена без даты — перечитайте карточку');
-        }
+      const row = session && guardedSourceWrite
+        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1 }).session(session).lean().exec()
+        : null;
+      if (row?.invoiceId) {
+        if (financial) throw new BadRequestException('Финансовые поля позиции уже относятся к счёту — откройте счёт');
+        const rollback = row.status === 'received' && fields.status === 'ordered' && !!fields.paid === !!row.paid;
+        if (dto.statusLabel !== undefined && !rollback && ((fields.status !== undefined && fields.status !== row.status) || (fields.paid !== undefined && !!fields.paid !== !!row.paid))) throw new ConflictException('Статус позиции уже ведёт счёт — обновите карточку');
+        const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' } }, { $inc: { version: 1 } }, { session });
+        if (!touched.matchedCount) throw new ConflictException('Счёт изменился или оплата подтверждена без даты — перечитайте карточку');
       }
       if (photoIds) set.photoIds = photoIds;
-      return this.model.updateOne({ _id: id, deletedAt: null }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session, ...(photoIds ? { strict: false } : {}) }).exec();
+      const written = await this.model.updateOne({ _id: id, deletedAt: null }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session, ...(photoIds ? { strict: false } : {}) }).exec();
+      if (written.matchedCount && row?.status === 'received' && !row.invoiceId) {
+        const changed = auditFields.filter(field => (row[field] ?? null) !== (fields[field] ?? null));
+        if (changed.length) {
+          await this.connection.db!.collection('auditlogs').insertOne({
+            action: 'admin.override', entityType: 'SupplyRequest', entityId: row._id, createdAt: new Date(),
+            userId: actor?.id && Types.ObjectId.isValid(actor.id) ? new Types.ObjectId(actor.id) : undefined,
+            userName: actor?.username,
+            details: {
+              partial: true,
+              before: Object.fromEntries(changed.map(field => [field, row[field] ?? null])),
+              after: Object.fromEntries(changed.map(field => [field, fields[field] ?? null])),
+              meta: { rule: 'supply.price_after_receipt', reason: dto.reason?.trim() || 'Исправление принятой заявки администратором' },
+            },
+          }, { session });
+        }
+      }
+      return written;
     }, true);
     if (!res.matchedCount) throw new NotFoundException('Заявка не найдена');
     if (dto.neededBy !== undefined && Object.keys(dto).length === 1) return this.get(id);
     await this.adoptArticle(await this.model.findById(id, { materialId: 1, article: 1, num: 1 }).lean().exec() as Record<string, unknown> | null);
-    await this.afterStatus(prev, fields.status as string | undefined, actorId);
-    if (dto.responsibleId !== undefined) await this.afterResponsible(id, prevResp, actorId);
+    await this.afterStatus(prev, fields.status as string | undefined, actor?.id);
+    if (dto.responsibleId !== undefined) await this.afterResponsible(id, prevResp, actor?.id);
     return this.get(id);
   }
 
@@ -1039,12 +1057,17 @@ export class SupplyService {
         await this.markInvoiceReceiptBoundary(fresh.invoiceId, session);
       }
       const partial = dto.toStock !== false && !!dto.partial && qty < Number(fresh.qty);
+      const previouslyReceived = dto.toStock !== false ? Number(fresh.receivedQty) || 0 : 0;
+      const receivedQty = partial || previouslyReceived > 0
+        ? Math.round((previouslyReceived + qty) * 1000) / 1000
+        : qty;
       const costCenter = dto.costCenter || fresh.costCenter || (fresh.salesOrderId ? 'order' : 'workshop');
       const costObject = dto.costObject?.trim() || fresh.costObject;
       const set = {
         ...(!header || !hasUndatedPayment(header) ? { costCenter, ...(costObject ? { costObject } : {}) } : {}),
         ...(materialId ? { materialId } : {}),
-        ...(partial ? { qty: Math.round((Number(fresh.qty) - qty) * 1000) / 1000, receivedQty: Math.round(((Number(fresh.receivedQty) || 0) + qty) * 1000) / 1000 } : { status: 'received', receivedQty: qty, receivedAt: new Date(), receivedTo: dto.toStock === false ? 'direct' : 'stock' }),
+        receivedQty,
+        ...(partial ? { qty: Math.round((Number(fresh.qty) - qty) * 1000) / 1000 } : { status: 'received', receivedAt: new Date(), receivedTo: dto.toStock === false ? 'direct' : 'stock' }),
         editedInApp: true, ...(dto.clientUid ? { receiveUid: dto.clientUid } : {}),
       };
       // Пишем саму заявку в той же транзакции: attach/detach тоже пишет её и получает write-conflict.

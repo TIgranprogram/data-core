@@ -124,6 +124,33 @@ describe('Цепочка: снабжение до склада', () => {
     expect(await qtyOf(m)).toBe(5);
   });
 
+  it('C068-8: правка принятой заявки без счёта сохраняет реальные значения до и после', async () => {
+    const id = new Types.ObjectId();
+    const title = 'Принятая заявка из общей базы';
+    await db().collection('supplyrequests').insertOne({
+      _id: id, title, qty: 4, priceHint: 120, unit: 'шт', status: 'received', paid: false, receivedQty: 4, deletedAt: null,
+    });
+    await db().collection('auditlogs').insertOne({
+      action: 'supply.request.updated', entityType: 'SupplyRequest', entityId: id,
+      createdAt: new Date('2026-11-01T09:00:00Z'), details: { after: { title, qty: 3, priceHint: 90 } },
+    });
+    await http().patch(`/api/supply/requests/${id}`).set(auth())
+      .send({ qty: 5, priceHint: 150, reason: 'Поправили реквизиты' }).expect(200);
+    const log = (await http().get('/api/audit-logs').set(auth()).query({ entityId: String(id), action: 'admin.override' }).expect(200)).body.items;
+    expect(log).toHaveLength(1);
+    expect(log[0]).toMatchObject({
+      userId: token.user.id,
+      details: { before: { qty: 4, priceHint: 120 }, after: { qty: 5, priceHint: 150 }, meta: { reason: 'Поправили реквизиты' } },
+    });
+    const history = (await http().get('/api/audit-logs/record').set(auth()).query({ entityId: String(id), entityType: 'SupplyRequest' }).expect(200)).body.items;
+    const changes = history.find((event: { action: string }) => event.action === 'admin.override');
+    expect(changes).toMatchObject({
+      first: false,
+      changes: expect.arrayContaining([{ field: 'qty', from: 4, to: 5 }, { field: 'priceHint', from: 120, to: 150 }]),
+    });
+    expect(changes.changes).toHaveLength(2);
+  });
+
   it('частичный приход по заявке: остаток +4, заявка открыта на 6, итог после остатка 10 и заявка «Получено»', async () => {
     const m = (await http().post('/api/stock/items').set(auth()).send({ name: 'Лист ЦС-3', unit: 'шт', categoryName: 'Металл' }).expect(201)).body.id as string;
     const r = await mkReq({ title: 'Лист ЦС-3', qty: 10, materialId: m, priceHint: 1 });
@@ -144,8 +171,10 @@ describe('Цепочка: снабжение до склада', () => {
     expect(await qtyOf(m)).toBe(6);
     expect(await moves(m)).toHaveLength(2);
     // остаток пришёл
-    const rest = (await http().post(`/api/supply/requests/${r}/receive`).set(auth()).send({ qty: 4 }).expect(200)).body;
-    expect(rest.status).toBe('received');
+    const rest = (await http().post(`/api/supply/requests/${r}/receive`).set(auth()).send({ qty: 4, clientUid: 'cs-p3' }).expect(200)).body;
+    expect(rest).toMatchObject({ status: 'received', receivedQty: 10, priceHint: 600 });
+    const repeated = (await http().post(`/api/supply/requests/${r}/receive`).set(auth()).send({ qty: 4, clientUid: 'cs-p3' }).expect(200)).body;
+    expect(repeated).toMatchObject({ status: 'received', receivedQty: 10, priceHint: 600 });
     expect(await qtyOf(m)).toBe(10);
     expect(await moves(m)).toHaveLength(3);
     await http().post(`/api/supply/requests/${r}/receive`).set(auth()).send({ qty: 4 }).expect(409);
@@ -160,13 +189,27 @@ describe('Цепочка: снабжение до склада', () => {
     const inv = (await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [a, b] }).expect(201)).body.items[0].id as string;
     const payer = String((await db().collection('organizations').findOne({ name: 'Металл-Снаб' }))!._id);
     await http().patch(`/api/supply/invoices/${inv}`).set(auth()).send({ no: 'ЦС-10', date: '2026-10-20', payerCompanyId: payer, issue: true }).expect(200);
+    await db().collection('supplyrequests').updateOne({ _id: new Types.ObjectId(b) }, { $set: { receivedQty: 0 } });
+    await http().post(`/api/supply/requests/${a}/receive`).set(auth()).send({ qty: 1, partial: true, clientUid: 'cs-inv-part' }).expect(200);
     const one = (await http().post(`/api/supply/invoices/${inv}/receive`).set(auth()).send({ requestIds: [a] }).expect(200)).body;
     expect(one.receivedCount).toBe(1);
+    expect(one.requests.find((row: { id: string }) => row.id === a)).toMatchObject({ status: 'received', receivedQty: 3, priceHint: 100 });
     expect([await qtyOf(m1), await qtyOf(m2)]).toEqual([3, 0]);
     const rest = (await http().post(`/api/supply/invoices/${inv}/receive`).set(auth()).send({}).expect(200)).body;
     expect(rest.receivedCount).toBe(1);
+    expect(rest.requests.find((row: { id: string }) => row.id === b)).toMatchObject({ status: 'received', receivedQty: 5, priceHint: 100 });
     expect([await qtyOf(m1), await qtyOf(m2)]).toEqual([3, 5]);
     await http().post(`/api/supply/invoices/${inv}/receive`).set(auth()).send({}).expect(409);
+  });
+
+  it('прямая приёмка отдельной заявки считает фактическое количество и не создаёт приход на склад', async () => {
+    const req = await mkReq({ title: 'Прямой приём отдельной заявки', qty: 3, priceHint: 100 });
+    await invoiceOf(req, 100, 'ЦС-ПРЯМО');
+    const accept = () => http().post(`/api/supply/requests/${req}/receive`).set(auth())
+      .send({ toStock: false, qty: 3, costCenter: 'office', clientUid: 'cs-direct-single' });
+    expect((await accept().expect(200)).body).toMatchObject({ receivedQty: 3, receivedTo: 'direct', status: 'received', priceHint: 100 });
+    expect((await accept().expect(200)).body).toMatchObject({ receivedQty: 3, receivedTo: 'direct', status: 'received' });
+    expect(await db().collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${req}` })).toBe(0);
   });
 
   it('заявка без привязки к позиции: «Принять» заводит позицию склада по названию, один приход', async () => {

@@ -82,7 +82,7 @@ describe('Снабжение: HTTP-контракт без Mongo', () => {
   it.each(['2026-11-27', null])('PATCH заявки принимает плановую дату %s от менеджера', async neededBy => {
     await request(app.getHttpServer()).patch(`/supply/requests/${lineId}`).set('x-test-role', 'manager')
       .send({ neededBy }).expect(200);
-    expect(supply.update).toHaveBeenCalledWith(String(lineId), { neededBy }, 'manager', expect.any(String));
+    expect(supply.update).toHaveBeenCalledWith(String(lineId), { neededBy }, expect.objectContaining({ role: 'manager', id: expect.any(String) }));
   });
 
   it('PATCH заявки отклоняет несуществующую дату', async () => {

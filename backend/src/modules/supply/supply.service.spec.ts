@@ -341,7 +341,7 @@ describe('SupplyService', () => {
 
     it('переносит плановую дату поставки отдельно от оплаченного счёта и приёмки', async () => {
       current = reqDoc({ invoiceId: new Types.ObjectId(), status: 'received', paid: true, article: 'М10', materialId: new Types.ObjectId() });
-      await service.update(String(current._id), { neededBy: '2026-11-27T00:00:00+03:00' }, 'manager');
+      await service.update(String(current._id), { neededBy: '2026-11-27T00:00:00+03:00' }, { role: 'manager' });
       expect(model.updateOne).toHaveBeenCalledTimes(1);
       expect(model.updateOne.mock.calls[0][1]).toEqual({ $set: { neededBy: new Date('2026-11-27T00:00:00Z'), editedInApp: true } });
       expect(stock.adoptArticle).not.toHaveBeenCalled();
@@ -350,7 +350,7 @@ describe('SupplyService', () => {
 
     it('null убирает плановую дату поставки', async () => {
       current = reqDoc({ neededBy: new Date('2026-11-27T00:00:00Z') });
-      await service.update(String(current._id), { neededBy: null }, 'manager');
+      await service.update(String(current._id), { neededBy: null }, { role: 'manager' });
       expect(model.updateOne.mock.calls[0][1]).toEqual({ $set: { editedInApp: true }, $unset: { neededBy: '' } });
     });
 
@@ -405,7 +405,7 @@ describe('SupplyService', () => {
       const invId = new Types.ObjectId();
       current = reqDoc({ invoiceId: invId, status: 'ordered', invoiceNo: 'А-1' });
       colls.supplyinvoices = [{ _id: invId, status }];
-      await expect(service.update(String(current._id), { invoiceNo: 'Б-2', reason: 'опечатка' }, 'admin')).rejects.toThrow(/в самом счёте/);
+      await expect(service.update(String(current._id), { invoiceNo: 'Б-2', reason: 'опечатка' }, { role: 'admin' })).rejects.toThrow(/в самом счёте/);
       expect(model.updateOne).not.toHaveBeenCalled();
     });
 

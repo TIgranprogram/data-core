@@ -745,16 +745,16 @@ export class SupplyInvoiceService {
    * Правка цены/количества одной строки; amount и цена материала пересчитываются в транзакции.
    * До приёмки — менеджер и админ. После приёмки (решение пользователя 2026-11-06) — только администратор:
    * цену и сумму можно на любой стадии; количество принятой строки — нет (оно уже на складе, меняется отменой приёмки).
-   * `audited` — вызывающий сам пишет журнал обхода (adminEditLine).
+   * `auditFromRequest` включает запись обхода при правке через карточку заявки до приёмки.
    */
-  async updateLine(invoiceId: string, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor, audited = false) {
+  async updateLine(invoiceId: string, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor, auditFromRequest = false) {
     const document = await this.load(invoiceId);
     if (hasUndatedPayment(document)) throw undatedLocked();
     if (document.paymentAccountingVersion === 1 && Number(document.paidAmount) > 0) {
-      if (isAdminActor(actor) && dto.reason?.trim()) return this.updatePaidRubLine(document, lineId, dto, actorId, actor, audited);
+      if (isAdminActor(actor) && dto.reason?.trim()) return this.updatePaidRubLine(document, lineId, dto, actorId, actor);
       throw new ConflictException('Фактические платежи зафиксировали финансовую базу: требуется отдельная сверка корректировки');
     }
-    if (document.currency || document.vatMode || SOURCE_LINE_KEYS.some((k) => (dto as Lean)[k] !== undefined)) return this.updateFinancialLine(document, lineId, dto);
+    if (document.currency || document.vatMode || SOURCE_LINE_KEYS.some((k) => (dto as Lean)[k] !== undefined)) return this.updateFinancialLine(document, lineId, dto, auditFromRequest ? actor : undefined);
     const inv = await this.load(invoiceId);
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     const lock = await this.lockReason(inv);
@@ -778,6 +778,10 @@ export class SupplyInvoiceService {
       if (!(oldQty > 0)) throw new BadRequestException('Укажите цену за единицу (unitPrice) или сумму строки (lineAmount) вместе с количеством');
       priceHint = Math.round(((Number(line.priceHint) || 0) / oldQty) * qty * 100) / 100;
     } else throw new BadRequestException('Укажите цену за единицу (unitPrice) или сумму строки (lineAmount)');
+    const auditReason = adminAfterReceipt || auditFromRequest
+      ? overrideReason(dto.reason?.trim() || 'Исправление цены администратором после приёмки')
+      : null;
+    const before = { priceHint: line.priceHint ?? null, qty: oldQty, invoiceAmount: inv.amount ?? null };
     const amount = await this.tx(async (session) => {
       await this.claimRequests({ invoiceId: inv._id }, session);
       if (dto.version !== undefined) {
@@ -798,12 +802,10 @@ export class SupplyInvoiceService {
       if (inv.status === 'paid') await this.recordPaymentAdjustment(inv, session, { reason: dto.reason, actorId, operation: 'line_edit', beforeAmount: Number(inv.amount) || 0, afterAmount: amount, requestIds: [line._id as Types.ObjectId] });
       return amount;
     });
-    if (adminAfterReceipt && !audited) {
+    if (auditReason) {
       await adminOverride(this.audit, {
-        rule: 'supply.price_after_receipt', entityType: 'SupplyRequest', entityId: line._id,
-        before: { priceHint: line.priceHint ?? null, qty: oldQty, invoiceAmount: inv.amount ?? null },
-        after: { priceHint, qty, invoiceAmount: amount },
-        reason: dto.reason?.trim() || 'Исправление цены администратором после приёмки', actor,
+        rule: auditFromRequest ? 'supply.invoiced_line' : 'supply.price_after_receipt', entityType: 'SupplyRequest', entityId: line._id,
+        before, after: { priceHint, qty, invoiceAmount: amount }, reason: auditReason, actor,
       });
     }
     const invoice = await this.get(invoiceId);
@@ -827,16 +829,9 @@ export class SupplyInvoiceService {
       return true;
     }
     const reason = overrideReason(dto.reason);
-    const inv = await this.load(String(line.invoiceId));
-    const before = { priceHint: line.priceHint ?? null, qty: line.qty ?? null, invoiceAmount: inv.amount ?? null };
-    const res = await this.updateLine(String(line.invoiceId), requestId, {
+    await this.updateLine(String(line.invoiceId), requestId, {
       ...(dto.priceHint !== undefined && dto.priceHint !== null ? { lineAmount: dto.priceHint } : {}), ...(dto.qty !== undefined ? { qty: dto.qty } : {}), reason,
     }, actor.id, actor, true);
-    await adminOverride(this.audit, {
-      rule: 'supply.invoiced_line', entityType: 'SupplyRequest', entityId: requestId,
-      before,
-      after: { priceHint: res.line.lineAmount, qty: res.line.qty, invoiceAmount: res.amount }, reason, actor,
-    });
     return true;
   }
 
@@ -872,7 +867,7 @@ export class SupplyInvoiceService {
   }
 
   /** Явный админский обход RUB: факты и allocations неизменны, обязательство и история пересчитываются. */
-  private async updatePaidRubLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor, audited = false) {
+  private async updatePaidRubLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor) {
     const reason = overrideReason(dto.reason);
     if ((inv.currency || 'RUB') !== 'RUB') throw new ConflictException('Валютная корректировка оплаченного счёта требует отдельной сверки');
     if (SOURCE_LINE_KEYS.some((key) => (dto as Lean)[key] !== undefined)) throw new ConflictException('В этом обходе изменяется только рублёвая цена или количество');
@@ -891,6 +886,7 @@ export class SupplyInvoiceService {
     const valuation = financials({ ...inv, financialLines: stored }, lines.map((x) => x === line ? { ...x, qty } : x));
     const adjusted = valuation.requests.find((x) => x.id === lineId)!;
     if (adjusted.accountingLineAmountRub !== gross) throw new ConflictException('Рублёвая сумма не согласуется с НДС строки; требуется отдельная сверка');
+    const before = { priceHint: line.priceHint ?? null, qty: oldQty, invoiceAmount: inv.amount };
     await this.tx(async (session) => {
       await this.claimRequests({ invoiceId: inv._id }, session);
       const touched = await this.model.updateOne({ _id: inv._id, version: inv.version, deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' } }, { $inc: { version: 1 }, $set: { amount: valuation.accountingAmountRub, financialLines: stored } }, { session }).exec();
@@ -900,7 +896,7 @@ export class SupplyInvoiceService {
       await this.recordPaymentAdjustment(inv, session, { operation: 'line_edit', reason, actorId, beforeAmount: Number(inv.amount), afterAmount: valuation.accountingAmountRub!, requestIds: [line._id as Types.ObjectId] });
       await this.ledger!.refreshAfterAdjustment(String(inv._id), session);
     });
-    if (!audited) await adminOverride(this.audit, { rule: 'supply.invoiced_line', entityType: 'SupplyRequest', entityId: lineId, before: { priceHint: line.priceHint ?? null, qty: line.qty, invoiceAmount: inv.amount }, after: { priceHint: gross, qty, invoiceAmount: valuation.accountingAmountRub }, reason, actor: actor || { id: actorId } });
+    await adminOverride(this.audit, { rule: 'supply.invoiced_line', entityType: 'SupplyRequest', entityId: lineId, before, after: { priceHint: gross, qty, invoiceAmount: valuation.accountingAmountRub }, reason, actor: actor || { id: actorId } });
     return { invoice: await this.get(String(inv._id)), line: { id: lineId, qty, lineAmount: gross, unitPrice: Math.round(gross / qty * 100) / 100 }, amount: valuation.accountingAmountRub! };
   }
 
@@ -913,7 +909,7 @@ export class SupplyInvoiceService {
     if (inv.confirmedAmountRub != null && !String(inv.conversionNote || '').trim() && !(inv.fileIds as unknown[] | undefined)?.length) throw new BadRequestException('Подтверждённой рублёвой сумме нужно основание: примечание или файл');
   }
 
-  private async updateFinancialLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto) {
+  private async updateFinancialLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto, auditActor?: OverrideActor) {
     const lock = await this.lockReason(inv);
     if (lock) throw new ConflictException(lock);
     const lines = await this.linesOf(inv), line = lines.find((x) => String(x._id) === lineId);
@@ -926,6 +922,8 @@ export class SupplyInvoiceService {
     if (dto.sourceLineAmount === undefined && dto.sourceUnitPrice !== undefined) meta.sourceLineAmount = Math.round(dto.sourceUnitPrice * qty * 100) / 100;
     stored[lineId] = meta;
     const nextLines = lines.map((x) => x === line ? { ...x, qty } : x), valuation = financials({ ...inv, financialLines: stored }, nextLines);
+    const auditReason = auditActor ? overrideReason(dto.reason) : null;
+    const before = { priceHint: line.priceHint ?? null, qty: line.qty ?? null, invoiceAmount: inv.amount ?? null };
     await this.tx(async (session) => {
       await this.claimRequests({ invoiceId: inv._id }, session);
       const fresh = await this.load(String(inv._id));
@@ -934,6 +932,14 @@ export class SupplyInvoiceService {
       for (const row of valuation.requests) await this.requests.updateOne({ _id: row._id, invoiceId: inv._id }, { $set: { priceHint: row.accountingLineAmountRub ?? 0, ...(row.id === lineId ? { qty } : {}), editedInApp: true } }, { session }).exec();
       await this.model.updateOne({ _id: inv._id }, { $set: { financialLines: stored, amount: valuation.accountingAmountRub ?? 0 }, $inc: { version: 1 } }, { session }).exec();
     });
+    if (auditReason) {
+      const persisted = valuation.requests.find(row => row.id === lineId)!;
+      await adminOverride(this.audit, {
+        rule: 'supply.invoiced_line', entityType: 'SupplyRequest', entityId: lineId, before,
+        after: { priceHint: persisted.accountingLineAmountRub ?? 0, qty, invoiceAmount: valuation.accountingAmountRub ?? 0 },
+        reason: auditReason, actor: auditActor,
+      });
+    }
     const invoice = await this.get(String(inv._id));
     const output = (invoice.requests as Lean[]).find((x) => String(x.id || x._id) === lineId)!;
     return { invoice, line: output, amount: invoice.amount };

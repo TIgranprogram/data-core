@@ -435,7 +435,7 @@ export class SupplyController {
       body = rest;
       if (!Object.keys(rest).some((k) => k !== 'reason')) return this.supply.get(id);
     }
-    return this.supply.update(id, body, user?.role, user?.id);
+    return this.supply.update(id, body, actor);
   }
 
   @Patch('requests/:id/restore-note')
