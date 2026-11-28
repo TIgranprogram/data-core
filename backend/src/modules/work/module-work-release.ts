@@ -5,7 +5,7 @@ import { storedModuleMaterialLines, storedProductModuleLines } from '../../commo
 import { oid } from '../../common/list-query';
 import { sharedFind } from '../../common/shared-collections';
 import { claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
-import { saveReleasedProductComposition } from '../product/product-writes';
+import { saveReleasedProductComposition } from '../product';
 
 import type { CounterService } from '../counter/counter.service';
 import type { WorkStep } from '../../common/work-step';

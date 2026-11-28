@@ -1,7 +1,7 @@
 import type { mongo } from 'mongoose';
 import { BadRequestException } from '@nestjs/common';
 import { Types } from 'mongoose';
-import { renameIncomeText } from '../incomes/income-writes';
+import { renameIncomeText } from '../incomes';
 import { renameOrderPaymentForm } from '../../common/salesorder-owner-port';
 import {
   reassignSupplyCategory, reassignSupplyUnit, renameSupplyColor, renameSupplyLabel, renameSupplyRequestedBy,
@@ -11,7 +11,7 @@ import {
 } from '../stock/stock-writes';
 import {
   reassignProductMaterialSize, reassignProductMaterialSpec, reassignProductPart, reassignProductPassportPart, reassignProductSeries,
-} from '../product/product-writes';
+} from '../product';
 import { sameRe } from '../../common/text/same-text';
 import { normSize } from '../../common/catalog/materials-text';
 import { moveOrderedRef } from '../../common/catalog/ordered-refs';

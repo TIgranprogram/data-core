@@ -1,5 +1,5 @@
 import { claimWritableOrders } from '../../common/order-archive/write';
-import { importPassportProductFields } from '../product/product-writes';
+import { importPassportProductFields } from '../product';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection, Types, type ClientSession } from 'mongoose';

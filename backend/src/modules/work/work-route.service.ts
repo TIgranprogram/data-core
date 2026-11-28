@@ -4,7 +4,7 @@ import type { Connection } from 'mongoose';
 import { Types } from 'mongoose';
 import { oid } from '../../common/list-query';
 import { sharedFind } from '../../common/shared-collections';
-import { saveProductRoute } from '../product/product-writes';
+import { saveProductRoute } from '../product';
 import { normalizeRows, productFields, rowsFromProduct, WHOLE_PRODUCT, type PartRow, type StepIn, type StepRow } from '../../common/work-route-rows';
 import type { RouteDto } from './dto/work.dto';
 import type { WorkStep } from './work-task.schema';

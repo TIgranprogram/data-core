@@ -12,7 +12,7 @@ import {
 } from '../../common/work-route-rows';
 import type { ApplyToProductDto, CheckDto, SavePlanDto } from './dto/order-line-plan.dto';
 import { r2 } from '../../common/work-facts';
-import { applyPlanToProduct } from '../product/product-writes';
+import { applyPlanToProduct } from '../product';
 import { WorkFactsService } from './work-facts.service';
 
 type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any

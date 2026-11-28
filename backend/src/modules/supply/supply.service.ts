@@ -26,7 +26,7 @@ import { createHash } from 'crypto';
 import { CategoryResolver } from '../../common/catalog/category-resolver';
 import { materialRequestTitle } from '../../common/catalog/names';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ProductionOrdersService } from '../salesorders/production-orders.service';
+import { ProductionOrdersService } from '../salesorders';
 import { StockService } from '../stock/stock.service';
 import { ZonesService } from '../zones/zones.service';
 import { personLabel } from '../zones/zone-routing';

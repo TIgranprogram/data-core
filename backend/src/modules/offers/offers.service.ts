@@ -9,8 +9,8 @@ import { adminOverride, isAdminActor, overrideReason } from '../../common/admin-
 import { AuditService } from '../audit/audit.service';
 import { CounterService } from '../counter/counter.service';
 import { ourCompanies } from '../../common/our-companies';
-import { IncomesService } from '../incomes/incomes.service';
-import { SalesOrdersService } from '../salesorders/salesorders.service';
+import { IncomesService } from '../incomes';
+import { SalesOrdersService } from '../salesorders';
 import { offersOnlyIds, saveOffersOnlyIds } from '../../common/offers-only';
 import { legalHash, intakeContentHash, intakeBusinessKey, legalSummary, prepareLegal, validateLegalFiles, validateLegalParties, assertIntakeIndexes, patchLegal, assertIntakeReplay, legalPresentation } from '../../common/legal/legal-utils';
 import type { LegalPatchDto } from '../../common/legal/legal.dto';

@@ -6,7 +6,7 @@ import { oid } from '../../common/list-query';
 import { dayOf, factSpan, leadDays } from '../../common/work-schedule';
 import { daysFromHours, hourRate, median, normSum, perUnit, r2 } from '../../common/work-facts';
 import { WHOLE_PRODUCT, type PartRow, type StepRow } from '../../common/work-route-rows';
-import { applyProductWorkNorm } from '../product/product-writes';
+import { applyProductWorkNorm } from '../product';
 import { ShowcaseService } from '../showcase/showcase.service';
 
 type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any

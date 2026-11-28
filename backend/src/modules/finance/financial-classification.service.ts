@@ -14,7 +14,7 @@ import { CLASSIFICATION_FIELDS, effectiveClassification, originalClassification 
 import { ExpenseArticlesService } from '../expense-articles/expense-articles.service';
 import { articleOfCategory, buildTree } from '../expense-articles/articles-tree';
 import { financials, legacyReconciliation, type FinancialRecord as Row } from '../../common/invoice-amounts';
-import { applyIncomeClassification } from '../incomes/income-writes';
+import { applyIncomeClassification } from '../incomes';
 import { incomePayments } from '../incomes/income.schema';
 import { incomeIdentityHash } from '../incomes/income-payment-identities';
 import { ClassificationDto } from './operations.dto';

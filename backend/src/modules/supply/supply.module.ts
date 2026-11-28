@@ -9,7 +9,7 @@ import { AuditModule } from '../audit/audit.module';
 import { CounterModule } from '../counter/counter.module';
 import { ZonesModule } from '../zones/zones.module';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { SalesOrdersModule } from '../salesorders/salesorders.module';
+import { SalesOrdersModule } from '../salesorders';
 import { MaterialModule } from '../material/material.module';
 import { StockModule } from '../stock/stock.module';
 import { PhotosModule } from '../photos/photos.module';

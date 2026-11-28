@@ -1,7 +1,7 @@
 import { ConflictException, NotFoundException } from '@nestjs/common';
 import { Types, type ClientSession, type Connection } from 'mongoose';
 import { createHash } from 'crypto';
-import { claimPassportProductVersion } from '../product/product-writes';
+import { claimPassportProductVersion } from '../product';
 import { canon } from './passport-snapshot-refresh';
 
 export interface PassportProductVersion {

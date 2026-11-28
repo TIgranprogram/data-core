@@ -9,7 +9,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { openSectionsFor, sectionOpen } from '../../common/app-sections';
 import { canSeeMoney } from '../../common/roles-hierarchy';
-import { IncomeCancelService } from '../incomes/income-cancel.service';
+import { IncomeCancelService } from '../incomes';
 import { MatchProductsDto, SalesOrderDto } from './dto';
 import { SalesOrdersService } from './salesorders.service';
 

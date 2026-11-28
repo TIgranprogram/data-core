@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import type { mongo } from 'mongoose';
-import { reassignProductFacet } from '../product/product-writes';
+import { reassignProductFacet } from '../product';
 import type { DictBase, Doc, Field } from './dicts.defs';
 
 type Db = mongo.Db;

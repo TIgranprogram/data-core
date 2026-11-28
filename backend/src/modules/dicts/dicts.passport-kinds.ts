@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import type { mongo } from 'mongoose';
 import { KINDS_DICT } from '../../common/passport/kind';
 import { moveOrderedRef } from '../../common/catalog/ordered-refs';
-import { reassignProductPassportKind } from '../product/product-writes';
+import { reassignProductPassportKind } from '../product';
 import type { DictBase, Doc, Field } from './dicts.defs';
 import { PP_FIELD, ppCode } from './dicts.product-groups';
 

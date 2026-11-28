@@ -10,7 +10,7 @@ import { Product, type ProductDocument } from '../../common/catalog/product.sche
 import { oid } from '../../common/list-query';
 import { Material, type MaterialDocument } from '../material/material.schema';
 import { IMAGE_UPLOAD_MAX_BYTES, uploadFileName } from '../photos/image-upload.options';
-import { attachPdmProductPhoto } from '../product/product-writes';
+import { attachPdmProductPhoto } from '../product';
 import { attachMaterialPhoto } from '../stock/stock-writes';
 import { Photo, type PhotoDocument } from '../photos/photo.schema';
 import { PhotosService } from '../photos/photos.service';

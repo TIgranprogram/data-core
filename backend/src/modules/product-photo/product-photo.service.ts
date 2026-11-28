@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, type ClientSession } from 'mongoose';
 import { ProductPhoto, ProductPhotoDocument } from './product-photo.schema';
-import { claimProductPhotoVersion } from '../product/product-writes';
+import { claimProductPhotoVersion } from '../product';
 import { checkPurposeKind, purposeFilter } from './product-photo-purpose';
 
 export interface UpsertProductPhotoDto {

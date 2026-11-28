@@ -2,7 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuditModule } from '../audit/audit.module';
 import { NotificationsModule } from '../notifications/notifications.module';
-import { SalesOrdersModule } from '../salesorders/salesorders.module';
+import { SalesOrdersModule } from '../salesorders';
 import { CounterModule } from '../counter/counter.module';
 import { DesignBoardController } from './design-board.controller';
 import { DesignBoardService } from './design-board.service';

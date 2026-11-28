@@ -1,5 +1,5 @@
 import { matchIncomeLine } from '../../common/income-owner-port';
-import { fillEmptyOrderName } from '../product/product-writes';
+import { fillEmptyOrderName } from '../product';
 import { claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';

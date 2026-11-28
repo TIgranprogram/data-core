@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import type { mongo } from 'mongoose';
 import { checkNode, leavesOf, buildForest, rootIdOf, toNode, type PhraseNode } from '../../common/passport/phrase-tree';
-import { reassignProductPassportPhrase } from '../product/product-writes';
+import { reassignProductPassportPhrase } from '../product';
 import type { DictBase, Doc } from './dicts.defs';
 
 type Db = mongo.Db;

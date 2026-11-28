@@ -13,7 +13,7 @@ import type { PdmApplyDto, PdmDecision, PdmFileFormDto, PdmItemDto, PdmTreeDto }
 import { PdmImport, type PdmFound, type PdmImportDocument } from './pdm-import.schema';
 import { checkLines, checkTree, diffComposite, diffPart, dimensionsOf, linesOf, ownerKindOf, writeOrder, type PlannedLine } from './pdm-plan';
 import { buildPlan, exactHit, pdmKey, siteKey, siteOf, type Lookup, type Plan, type PlanRow, type SiteDoc } from './pdm-plan-rows';
-import { fillEmptyProductCategory, fillEmptyProductWeight, insertPdmProducts, updatePdmProduct } from '../product/product-writes';
+import { fillEmptyProductCategory, fillEmptyProductWeight, insertPdmProducts, updatePdmProduct } from '../product';
 import { insertPdmMaterials, patchPdmMaterial, patchPdmMaterialAliases, restorePdmMaterial } from '../stock/stock-writes';
 import { fastenerPatch, newMaterial, newModule, newProduct, newSortament, parseDecisions, takeFields, updateOf } from './pdm-write';
 

@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { createHash } from 'crypto';
 import { Types, type mongo } from 'mongoose';
 import { MAX_OVERRIDE_TEXT } from '../../common/passport/text-overrides';
-import { promoteProductPassportField } from '../product/product-writes';
+import { promoteProductPassportField } from '../product';
 import type { FieldRef } from './passport-snapshot-field';
 
 export interface PromoteResult { ok: true; target: string; kind: FieldRef['kind']; affected: number; shared: boolean }

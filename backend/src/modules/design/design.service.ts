@@ -1,5 +1,5 @@
 import { withOrderWrite } from '../../common/order-archive/write';
-import { fillProductDesigner } from '../product/product-writes';
+import { fillProductDesigner } from '../product';
 import { withDesignWrite } from './design-write';
 import type { ClientSession } from 'mongoose';
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';

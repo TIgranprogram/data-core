@@ -6,7 +6,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { SalesOrder, SalesOrderSchema } from './sales-order.schema';
 import { AuditModule } from '../audit/audit.module';
-import { IncomesModule } from '../incomes/incomes.module';
+import { IncomesModule } from '../incomes';
 import { ZonesModule } from '../zones/zones.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { ProductionOrdersController } from './production-orders.controller';
