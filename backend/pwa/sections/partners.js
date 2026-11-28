@@ -1,4 +1,4 @@
-import { api, apiBlob, PREFIX, session } from '../core/api.js';
+import { api, apiBlob, ApiError, PREFIX, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money, qty } from '../core/format.js';
 import { go, patch } from '../core/router.js';
@@ -20,6 +20,20 @@ import { passportLookBlock } from './partners-passport-look.js';
  */
 const KIND = { supplier: 'Поставщик', customer: 'Заказчик', our: 'Наша компания' };
 const enc = (id) => encodeURIComponent(id);
+
+async function createPartner(body) {
+  try {
+    return await api('/partners', { method: 'POST', body });
+  } catch (error) {
+    const inn = String(body.inn ?? '').replace(/\s/g, '');
+    const mergeHint = ' — объедините их кнопкой «Объединить»';
+    if (error instanceof ApiError && error.status === 409 && inn
+      && error.message.startsWith(`ИНН ${inn} уже у «`) && error.message.endsWith(`»${mergeHint}`)) {
+      error.message = `${error.message.slice(0, -mergeHint.length)}. Вернитесь к списку «Контрагенты» и найдите эту карточку по ИНН. При необходимости смените вкладку.`;
+    }
+    throw error;
+  }
+}
 
 async function mergeDialog(r, ctx) {
   const type = r.kind === 'customer' ? 'customer' : 'supplier';
@@ -353,7 +367,7 @@ export const partners = {
     initial: () => ({ kind: new URLSearchParams(location.hash.split('?')[1] || '').get('type') || 'supplier' }),
     toInitial: (r) => ({ ...r, inn: r.inn || '' }),
     toBody: (v) => Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x === null ? '' : String(x)])),
-    create: (body) => api('/partners', { method: 'POST', body }),
+    create: createPartner,
     update: (id, body) => api(`/partners/${enc(id)}`, { method: 'PATCH', body }),
   },
 
