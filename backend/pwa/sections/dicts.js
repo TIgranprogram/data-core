@@ -7,7 +7,7 @@ import { current, go, patch } from '../core/router.js';
 import { modal } from '../ui/kit/dialog.js';
 import { toast } from '../ui/kit/toast.js';
 import { lookups } from './lookups.js';
-import { KINDS, KINDS_V2, kindName } from '../core/passport-kinds.js';
+import { CAT_NAMES, KINDS, KINDS_V2, kindName } from '../core/passport-kinds.js';
 import { searchBox, tagPick, button, select, enhanceSelect, navList, layout, stack, toolbar, headbar, pad, section, actions, badge, empty, hint as hintKit, photoStrip as kitPhotoStrip } from '../ui/kit/index.js';
 import { filterPanel } from '../ui/kit/filter-panel.js';
 import { mountTexts, TEXTS_KEY } from './passport-texts.js';
@@ -19,7 +19,6 @@ import { passportCategoryOptions } from './passports/common.js';
 import { dictSearchTokens, dictHaystack, buildDictsNav, flatNavItems } from './dicts-search.js';
 import { dictsTable, fmt, linesToKinds, loadCodeNames, productGroupSortBtns, SCOPE_DICTS, offeredInPassportList } from './dicts-sort.js';
 import { removeDictItem, toggleDictCandidates } from './dicts-ops.js';
-import { CAT_NAMES } from '../core/passport-kinds.js';
 /** Справочники: #dicts?d=…; карточка of=dict; ptexts/passportPhrases/склады — отдельные экраны. */
 const dictKey = () => current().params.d || 'categories';
 const workTypesText = (r) => { const all = r.dictInfo?.refs?.worktypes || []; const ids = r.workTypeIds?.length ? r.workTypeIds : r.workTypeId ? [r.workTypeId] : []; return ids.map((id) => all.find((o) => String(o.value) === String(id))?.label).filter(Boolean).join(', '); };
@@ -60,20 +59,21 @@ export function mountDicts(params) {
   const el = h('div', h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Справочники'), h('div', { class: 'sub' }, 'Здесь меняются значения выпадающих списков: добавить, исправить, удалить. Изменение сразу видно во всех разделах'))), layout.split({ side: nav, main: box, sideLabel: 'Справочники' }));
   function renderNav() {
     const cur = dictKey();
-    const markOpen = cur !== navCur;
-    if (markOpen) navCur = cur;
-    const { gs, visible } = buildDictsNav({
+    const { gs, visible, hasMatches } = buildDictsNav({
       serverGroups: groups, admin: isAdmin(), zonesKey: ZONES_KEY, textsKey: TEXTS_KEY,
-      term: menuQ, cur, expanded, markOpen,
+      term: menuQ, cur, expanded, markOpen: cur !== navCur,
     });
-    navBody.replaceChildren(visible.length ? navList({ groups: visible, value: cur, label: 'Справочники', onPick: (k) => {
+    navCur = cur;
+    const list = visible.length ? navList({ groups: visible, value: cur, label: 'Справочники', onPick: (k) => {
       const parent = gs.find((g) => flatNavItems(g).some((it) => it.key === k));
       if (parent) {
         expanded.set(parent.title, true);
         (parent.groups || []).forEach((sg) => { if (sg.items.some((it) => it.key === k)) expanded.set(sg.title, true); });
       }
       go('dicts', { d: k }, { replace: true });
-    } }).el : empty({ title: 'Справочник не найден', kind: 'notFound', onReset: () => menuSearch.clear(), resetLabel: 'Очистить поиск' }));
+    } }).el : null;
+    const noResults = hasMatches ? null : empty({ title: 'Справочник не найден', kind: 'notFound', onReset: () => { menuSearch.clear(); menuSearch.focus(); }, resetLabel: 'Очистить поиск' });
+    navBody.replaceChildren(...[list, noResults].filter(Boolean));
     if (!nav.contains(navBody)) nav.replaceChildren(pad(h('label', { class: 'field' }, h('span', null, 'Найти справочник'), menuSearch.el)), navBody);
     // после перерисовки — активный пункт в зоне видимости (не оставлять скролл на «Статьях расходов»)
     requestAnimationFrame(() => navBody.querySelector('.k-nav-item.on')?.scrollIntoView({ block: 'nearest' }));

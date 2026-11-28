@@ -86,7 +86,8 @@ export function buildDictsNav({ serverGroups, admin, zonesKey, textsKey, term, c
     return { ...g, items, fold: true, open: q ? true : expanded.get(g.title), onToggle: (v) => { if (!q) expanded.set(g.title, v); } };
   };
   const visible = gs.map(foldGroup).filter((g) => (g.groups ? g.groups.length : g.items?.length));
+  const hasMatches = visible.length > 0;
   const curItem = q && !visible.some((g) => flatNavItems(g).some((it) => it.key === cur)) ? gs.flatMap(flatNavItems).find((it) => it.key === cur) : null;
   if (curItem) visible.unshift({ title: 'Открыт: ' + curItem.label, items: [curItem] });
-  return { gs, visible };
+  return { gs, visible, hasMatches };
 }

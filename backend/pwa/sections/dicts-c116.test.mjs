@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dictSearchTokens, dictHaystack, menuGroups } from './dicts-search.js';
+import { buildDictsNav, dictSearchTokens, dictHaystack, flatNavItems, menuGroups } from './dicts-search.js';
 const matches = (q, row) => dictSearchTokens(q).every((word) => dictHaystack(row).includes(word));
 test('поиск по коду, описанию, словам и регистру', () => {
   const row = { name: 'Сталь оцинкованная', code: 'GALV_HOT', description: 'Длинное описание' };
@@ -22,4 +22,21 @@ test('каркас находится по имени элемента и тек
     { name: 'Площадка', inspect: 'Каркас и соединения' },
   ];
   assert.deepEqual(rows.filter((row) => matches('каркас', row)).map((row) => row.name), ['Каркас', 'Кровля (крыша)', 'Площадка']);
+});
+
+test('открытый справочник остаётся в меню и не считается совпадением поиска', () => {
+  const serverGroups = [
+    { group: 'Склад и позиции', items: [{ key: 'colors', title: 'Цвета' }] },
+    { group: 'Паспорта', items: [{ key: 'passportParts', title: 'Части изделия' }] },
+  ];
+  const menu = (term) => buildDictsNav({
+    serverGroups, admin: false, zonesKey: 'warehouses', textsKey: 'ptexts',
+    term, cur: 'colors', expanded: new Map(), markOpen: true,
+  });
+  const noResults = menu('склады');
+  assert.equal(noResults.hasMatches, false);
+  assert.deepEqual(noResults.visible.flatMap(flatNavItems).map(item => item.key), ['colors']);
+  const matched = menu('каркас');
+  assert.equal(matched.hasMatches, true);
+  assert.deepEqual(matched.visible.flatMap(flatNavItems).map(item => item.key), ['colors', 'passportParts']);
 });
