@@ -617,7 +617,7 @@ export const salesorder = {
     facts: () => [],
     before: (r) => crumbTrail([...(r.productionNo ? [orderCrumb(r)] : []), `Договор ${r.orderNo || '—'}`]),
     body: (r, ctx) => stack(
-      contractLinesBlock(r, { canAdd, addLineBtn, openLine }),
+      contractLinesBlock(r, { canAdd, addLineBtn, openLine, onAdded: () => ctx.reload() }),
       legalBlocks('salesorders', r, ctx),
       orderArchiveBlock(r),
       section({ title: 'Сведения договора', body: readonlyGroup({ rows: [

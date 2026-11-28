@@ -64,6 +64,10 @@ export async function readTableFile(file) {
   if (/\.xls$/i.test(file.name)) throw new Error('Старый формат .xls — сохраните файл как .xlsx (Файл → Сохранить как)');
   let text = new TextDecoder('utf-8').decode(buf);
   if (text.includes('�')) text = new TextDecoder('windows-1251').decode(buf);
+  return normalizeDelimitedTable(text);
+}
+
+export function normalizeDelimitedTable(text) {
   // CSV: «;» или «,» → Tab (кавычки по краям убираем)
   return text.replace(/^﻿/, '').split(/\r?\n/).map((l) => (l.includes('\t') ? l : l.split(/;(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((x) => x.replace(/^"|"$/g, '').replace(/""/g, '"')).join('\t'))).join('\n');
 }

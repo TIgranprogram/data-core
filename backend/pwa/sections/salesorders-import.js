@@ -5,7 +5,7 @@
 import { h } from '../core/dom.js';
 import { api, session } from '../core/api.js';
 import { downloadXlsx } from '../core/xlsx-write.js';
-import { readTableFile } from '../core/xlsx-read.js';
+import { normalizeDelimitedTable, readTableFile } from '../core/xlsx-read.js';
 import { toast, modal, toastError } from '../ui/kit/index.js';
 import { go } from '../core/router.js';
 
@@ -24,6 +24,29 @@ const HEAD_KEYS = {
 
 const clean = (v) => String(v ?? '').replace(/[\s\u00a0]+/g, ' ').trim();
 const isHeaderRow = (cells) => clean(cells[0]) === '№' && /НАИМЕНОВАНИЕ/i.test(clean(cells[1] || ''));
+
+function parseOrderLine([no, title, unit, qtyRaw, priceRaw], sourceNumber, defaultLineNo) {
+  if (!title) return { error: `Строка ${sourceNumber}: нет наименования` };
+  const qty = Number(String(qtyRaw || '').replace(',', '.'));
+  if (!Number.isFinite(qty) || qty <= 0) return { error: `«${title.slice(0, 40)}»: укажите количество > 0` };
+  if (!unit) return { error: `«${title.slice(0, 40)}»: укажите единицу измерения` };
+  const line = { lineNo: no && /^\d+$/.test(no) ? +no : defaultLineNo, title, unit, qty };
+  if (!priceRaw) return { line };
+  const price = Number(priceRaw.replace(/\s/g, '').replace(',', '.'));
+  if (Number.isFinite(price) && price >= 0) return { line: { ...line, unitPrice: price } };
+  return { line, warning: `«${title.slice(0, 40)}»: цена не число — пропущена` };
+}
+
+export function parseContractLines(text, canMoney) {
+  return normalizeDelimitedTable(text).split('\n').flatMap((row, index) => {
+    const cells = row.split('\t').map(clean);
+    if (!cells.some(Boolean) || isHeaderRow(cells)) return [];
+    const rowNo = index + 1;
+    const number = cells[0] || rowNo;
+    const { line, error, warning } = parseOrderLine(canMoney ? cells : cells.slice(0, 4), number, rowNo);
+    return [{ rowNo, number, title: cells[1], unit: cells[2], line, error: error || warning }];
+  });
+}
 
 /** Текст листа (Tab) → { header, lines, errors[], warnings[] }. */
 export function parseOrderImport(text) {
@@ -44,19 +67,12 @@ export function parseOrderImport(text) {
   }
   i++;
   for (; i < rows.length; i++) {
-    const [no, title, unit, qtyRaw, priceRaw] = rows[i];
+    const [, title, unit, qtyRaw] = rows[i];
     if (!title && !unit && !qtyRaw) continue;
-    if (!title) { errors.push(`Строка ${i + 1}: нет наименования`); continue; }
-    const qty = Number(String(qtyRaw || '').replace(',', '.'));
-    if (!Number.isFinite(qty) || qty <= 0) { errors.push(`«${title.slice(0, 40)}»: укажите количество > 0`); continue; }
-    if (!unit) { errors.push(`«${title.slice(0, 40)}»: укажите единицу измерения`); continue; }
-    const line = { lineNo: no && /^\d+$/.test(no) ? +no : lines.length + 1, title, unit, qty };
-    if (priceRaw !== undefined && priceRaw !== '') {
-      const p = Number(String(priceRaw).replace(/\s/g, '').replace(',', '.'));
-      if (Number.isFinite(p) && p >= 0) line.unitPrice = p;
-      else warnings.push(`«${title.slice(0, 40)}»: цена не число — пропущена`);
-    }
-    lines.push(line);
+    const { line, error, warning } = parseOrderLine(rows[i], i + 1, lines.length + 1);
+    if (line) lines.push(line);
+    if (error) errors.push(error);
+    if (warning) warnings.push(warning);
   }
   if (!clean(header.orderNo)) errors.push('Нет «№ договора»');
   if (!clean(header.customer)) errors.push('Нет «Заказчик»');
