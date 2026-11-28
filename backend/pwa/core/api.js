@@ -111,9 +111,10 @@ async function raw(path, opts = {}, token) {
     events.onNet(true);
     return res;
   } catch {
-    events.onNet(false);
-    const e = new ApiError(HUMAN[0], 0);
-    if (ctrl.signal.aborted) e.timeout = true; // долгий ответ — повтор не поможет (А5)
+    const timedOut = ctrl.signal.aborted;
+    if (!timedOut) events.onNet(false);
+    const e = new ApiError(timedOut ? 'Сервер не ответил вовремя.' : HUMAN[0], 0);
+    if (timedOut) e.timeout = true; // долгий ответ — повтор не поможет (А5)
     throw e;
   } finally {
     clearTimeout(timer);

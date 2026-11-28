@@ -13,6 +13,7 @@ const ru = (s) => /[а-яё]/i.test(s);
 
 export function errText(e) {
   if (e == null) return GENERIC;
+  if (e.timeout === true) return SLOW;
   const msg = String(e?.message ?? e).trim();
   const name = e?.name || '';
   if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) return NET;
