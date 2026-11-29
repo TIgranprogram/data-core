@@ -9,6 +9,10 @@ export type ClientErrorKind = (typeof CLIENT_ERROR_KINDS)[number];
 
 /** Срок хранения записи (TTL по createdAt). */
 export const CLIENT_ERROR_TTL_DAYS = 30;
+export const RECEIPT_INDEX = {
+  keys: { userId: 1, eventId: 1 },
+  options: { name: 'client_error_owner_event', unique: true, partialFilterExpression: { eventId: { $type: 'string' } } },
+} as const;
 
 /**
  * ОШ2.1 — ошибка, пойманная в приложении (`pwa/core/errors.js`).
@@ -17,6 +21,9 @@ export const CLIENT_ERROR_TTL_DAYS = 30;
  */
 @Schema({ collection: 'clienterrors', timestamps: { createdAt: true, updatedAt: false }, softDelete: false })
 export class ClientError {
+  @Prop()
+  eventId?: string;
+
   /** Ключ группировки: хэш name + message (без чисел/id) + section + url. */
   @Prop({ required: true })
   sig!: string;
@@ -68,3 +75,4 @@ export class ClientError {
 export const ClientErrorSchema = SchemaFactory.createForClass(ClientError);
 ClientErrorSchema.index({ createdAt: 1 }, { expireAfterSeconds: CLIENT_ERROR_TTL_DAYS * 24 * 3600 });
 ClientErrorSchema.index({ sig: 1, createdAt: -1 });
+ClientErrorSchema.index(RECEIPT_INDEX.keys, RECEIPT_INDEX.options);

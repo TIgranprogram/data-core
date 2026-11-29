@@ -1,8 +1,11 @@
 import request from 'supertest';
+import { randomUUID } from 'node:crypto';
 import type { INestApplication } from '@nestjs/common';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin, type AuthTokens } from '../setup/admin.fixture';
 import { DesktopPairingKeyService } from '../../src/modules/desktop/desktop-pairing-key.service';
+import { ClientError, type ClientErrorDocument, RECEIPT_INDEX } from '../../src/modules/client-errors/client-error.schema';
+import { ClientErrorsService } from '../../src/modules/client-errors/client-errors.service';
 
 /**
  * ОШ2.1 — приём ошибок приложения: POST /api/client-errors (вошедший; kppd_ — 403; 20/мин — сверх 204 без записи),
@@ -17,6 +20,7 @@ describe('Ошибки клиента (ОШ2.1)', () => {
   const tok: Record<string, string> = {};
   const uid: Record<string, string> = {};
   const coll = () => ctx!.connection.collection('clienterrors');
+  const events = (token: string, body: Record<string, unknown>) => http().post('/api/client-errors/events').set(as(token)).send(body);
 
   const user = async (key: string, role: string) => {
     const username = `ce-${key}-${Date.now()}`;
@@ -41,14 +45,68 @@ describe('Ошибки клиента (ОШ2.1)', () => {
   });
 
   beforeAll(async () => {
-    ctx = await createTestApp();
+    ctx = await createTestApp({ strictValidation: true });
     app = ctx.app;
     admin = await loginAsAdmin(app);
     await user('manager', 'manager');
     await user('flood', 'manager');
     await user('priv', 'manager');
+    await user('receipt', 'user');
   });
   afterAll(async () => { await ctx?.cleanup(); });
+
+  it('новая квитанция требует UUID v4 и частичного уникального индекса; старые записи совместимы', async () => {
+    const eventId = randomUUID();
+    const event = full({ eventId, message: 'подготовка индекса' });
+    const model = ctx!.connection.model(ClientError.name);
+    await model.init();
+    for (const bad of [undefined, null, 'receipt']) {
+      await events(tok.manager, { ...event, eventId: bad }).expect(400);
+    }
+    await http().post('/api/client-errors').set(as(tok.manager)).send(event).expect(400);
+    await coll().dropIndex(RECEIPT_INDEX.options.name);
+    await events(tok.manager, event).expect(503);
+    await coll().createIndex(RECEIPT_INDEX.keys, { name: RECEIPT_INDEX.options.name });
+    await events(tok.manager, event).expect(503);
+    expect(await coll().countDocuments({ eventId })).toBe(0);
+    await http().post('/api/client-errors').set(as(tok.manager)).send(full()).expect(204);
+    await http().post('/api/client-errors').set(as(tok.manager)).send(full()).expect(204);
+    await coll().dropIndex(RECEIPT_INDEX.options.name);
+    await model.createIndexes();
+    await events(tok.manager, event).expect(200, { eventId });
+  });
+
+  it('потерянная квитанция, конкуренция, два владельца и новый ID с тем же текстом', async () => {
+    const eventId = randomUUID();
+    const body = full({ eventId, message: 'две доставки' });
+    await Promise.all(Array.from({ length: 4 }, () => events(tok.manager, body).expect(200, { eventId })));
+    await events(tok.manager, { ...body, eventId: eventId.toUpperCase(), message: 'заменить старое' })
+      .expect(200, { eventId: eventId.toUpperCase() });
+    await events(admin.access, body).expect(200, { eventId });
+    const another = randomUUID();
+    await events(tok.manager, { ...body, eventId: another }).expect(200, { eventId: another });
+    expect(await coll().countDocuments({ eventId })).toBe(2);
+    expect(await coll().countDocuments({ message: 'две доставки' })).toBe(3);
+    expect(await coll().countDocuments({ message: 'заменить старое' })).toBe(0);
+    const independentService = new ClientErrorsService(ctx!.connection.model<ClientErrorDocument>(ClientError.name));
+    const race = randomUUID();
+    const concurrent = { kind: 'action' as const, message: 'две службы', eventId: race };
+    const owner = { id: uid.manager };
+    expect(await Promise.all([independentService.record(concurrent, owner), app.get(ClientErrorsService).record(concurrent, owner)])).toEqual([true, true]);
+    expect(await coll().countDocuments({ eventId: race })).toBe(1);
+  });
+
+  it('20 новых событий, квитанция при полном лимите, 429 для нового и исторический 204', async () => {
+    const ids = Array.from({ length: 21 }, () => randomUUID());
+    for (const eventId of ids.slice(0, 20)) {
+      await events(tok.receipt, full({ eventId, message: 'бюджет' })).expect(200, { eventId });
+    }
+    await events(tok.receipt, full({ eventId: ids[0] })).expect(200, { eventId: ids[0] });
+    await events(tok.receipt, full({ eventId: ids[20] })).expect(429).expect('Retry-After', '60');
+    await http().post('/api/client-errors').set(as(tok.receipt)).send(full({ message: 'без квитанции сверх лимита' })).expect(204);
+    expect(await coll().countDocuments({ eventId: { $in: ids } })).toBe(20);
+    expect(await coll().countDocuments({ message: 'без квитанции сверх лимита' })).toBe(0);
+  });
 
   it('admin и manager: 204 и запись (sig, userId, role, createdAt)', async () => {
     await http().post('/api/client-errors').set(as(admin.access)).send(full({ message: 'admin boom 1' })).expect(204);
@@ -84,6 +142,15 @@ describe('Ошибки клиента (ОШ2.1)', () => {
     expect(key.startsWith('kppd_')).toBe(true);
     await http().post('/api/client-errors').set({ Authorization: `Bearer ${key}` }).send(full({ message: 'by key' })).expect(403);
     expect(await coll().countDocuments({ message: 'by key' })).toBe(0);
+    const eventId = randomUUID();
+    const body = full({ eventId, kind: 'integration', message: 'лог ключа' });
+    await http().post('/api/client-errors/events').send(body).expect(401);
+    await events(key, body).expect(200, { eventId });
+    await events(admin.access, body).expect(200, { eventId });
+    await events(key, { ...body, kind: 'action' }).expect(403);
+    const readKey = (await svc.issue(u, { label: 'e2e-ce-read', scope: { access: 'read' } } as never)).apiKey;
+    await events(readKey, body).expect(403);
+    expect(await coll().countDocuments({ eventId })).toBe(1);
   });
 
   it('25 одинаковых за минуту — все 204 (не 429), записано не больше 20', async () => {

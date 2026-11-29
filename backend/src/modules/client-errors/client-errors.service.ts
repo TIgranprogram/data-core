@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
+import { isDeepStrictEqual } from 'node:util';
 import { Model, Types } from 'mongoose';
-import { ClientError, ClientErrorDocument, CLIENT_ERROR_TTL_DAYS } from './client-error.schema';
+import { ClientError, ClientErrorDocument, CLIENT_ERROR_TTL_DAYS, RECEIPT_INDEX } from './client-error.schema';
 import { CreateClientErrorDto } from './dto/create-client-error.dto';
 
 /** Не больше стольких записей в минуту от одного пользователя; сверх — молча мимо. */
@@ -87,6 +88,7 @@ export class ClientErrorsService {
   private readonly logger = new Logger('ClientErrors');
   /** Окно лимита по пользователю: начало минуты и счёт. В памяти процесса (один экземпляр backend). */
   private readonly windows = new Map<string, { start: number; count: number }>();
+  private readonly pending = new Map<string, Promise<boolean>>();
 
   constructor(@InjectModel(ClientError.name) private readonly model: Model<ClientErrorDocument>) {}
 
@@ -105,20 +107,70 @@ export class ClientErrorsService {
     return true;
   }
 
-  /** Записать ошибку (если не сверх лимита). Возвращает, записана ли. */
-  async record(raw: CreateClientErrorDto, user: { id: string; role?: string }): Promise<boolean> {
+  /** true — событие сохранено, в том числе при повторной доставке с UUID. */
+  async record(raw: CreateClientErrorDto & { eventId?: string }, user: { id: string; role?: string }): Promise<boolean> {
+    if (raw.eventId === undefined) {
+      if (!this.allow(user.id)) return false;
+      await this.insert(raw, user);
+      return true;
+    }
+    const eventId = raw.eventId.toLowerCase();
+    const key = user.id + '/' + eventId;
+    const pending = this.pending.get(key);
+    if (pending) return pending;
+    const result = this.recordEvent({ ...raw, eventId }, user);
+    this.pending.set(key, result);
+    try {
+      return await result;
+    } finally {
+      this.pending.delete(key);
+    }
+  }
+
+  private async verifyReceiptIndex(): Promise<void> {
+    const indexes = await this.model.collection.indexes().catch(() => []);
+    const index = indexes.find(i => i.name === RECEIPT_INDEX.options.name);
+    if (index?.unique !== true || index.hidden || index.sparse || index.expireAfterSeconds !== undefined ||
+        (index.collation && index.collation.locale !== 'simple') || !isDeepStrictEqual(index.key, RECEIPT_INDEX.keys) ||
+        !isDeepStrictEqual(index.partialFilterExpression, RECEIPT_INDEX.options.partialFilterExpression)) {
+      throw new ServiceUnavailableException('Индекс событий ещё не подготовлен');
+    }
+  }
+
+  private async recordEvent(raw: CreateClientErrorDto & { eventId: string }, user: { id: string; role?: string }): Promise<boolean> {
+    await this.verifyReceiptIndex();
+    const ownerEvent = { userId: new Types.ObjectId(user.id), eventId: raw.eventId };
+    const exists = () => this.model.exists(ownerEvent).hint(RECEIPT_INDEX.options.name).readConcern('linearizable').maxTimeMS(5000).exec();
+    if (await exists()) return true;
     if (!this.allow(user.id)) return false;
+    const window = this.windows.get(user.id)!;
+    try {
+      await this.insert(raw, user);
+    } catch (error) {
+      window.count--;
+      const e = error as { code?: number; keyPattern?: Record<string, number> };
+      if (e.code === 11000 && isDeepStrictEqual(e.keyPattern, RECEIPT_INDEX.keys) && await exists()) return true;
+      throw error;
+    }
+    return true;
+  }
+
+  private async insert(raw: CreateClientErrorDto & { eventId?: string }, user: { id: string; role?: string }): Promise<void> {
     const dto = sanitizeClientError(raw);
     const sig = clientErrorSig(dto);
     const oneLine = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim();
-    this.logger.warn(`[client-error] ${sig} ${oneLine(dto.section) || '-'} ${oneLine(dto.message)}`);
-    await this.model.create({
+    const doc = {
       ...dto,
       sig,
       userId: new Types.ObjectId(user.id),
       role: user.role,
-    });
-    return true;
+    };
+    if (raw.eventId) {
+      await this.model.create([doc], { writeConcern: { w: 'majority', j: true, wtimeoutMS: 5000 } });
+    } else {
+      await this.model.create(doc);
+    }
+    this.logger.warn(`[client-error] ${sig} ${oneLine(dto.section) || '-'} ${oneLine(dto.message)}`);
   }
 
   /** Группы ошибок за последние `hours` часов, при необходимости по одной версии. */

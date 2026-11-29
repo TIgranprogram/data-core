@@ -3,7 +3,8 @@ import { ForbiddenException, Logger } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
-import { CreateClientErrorDto } from './dto/create-client-error.dto';
+import { CreateClientErrorDto, CreateClientErrorEventDto } from './dto/create-client-error.dto';
+import { RECEIPT_INDEX } from './client-error.schema';
 import {
   ClientErrorsService,
   CLIENT_ERROR_LIMIT_PER_MIN,
@@ -19,8 +20,8 @@ import { ROLES_KEY } from '../../common/decorators/roles.decorator';
 /** ОШ2.1 — приём ошибок приложения: DTO, лимит на пользователя, sig, top. Без Mongo (фейковая модель). */
 
 /** Тот же ValidationPipe, что в main.ts: whitelist + forbidNonWhitelisted + transform. */
-async function check(body: Record<string, unknown>) {
-  const dto = plainToInstance(CreateClientErrorDto, body);
+async function check(body: Record<string, unknown>, type: typeof CreateClientErrorDto = CreateClientErrorDto) {
+  const dto = plainToInstance(type, body);
   const errors = await validate(dto, { whitelist: true, forbidNonWhitelisted: true });
   return { dto, errors };
 }
@@ -37,6 +38,15 @@ const userId = new Types.ObjectId().toHexString();
 beforeAll(() => jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined));
 
 describe('CreateClientErrorDto', () => {
+  it('разрешает UUID v4 события, отклоняет null и произвольную строку', async () => {
+    const body = { message: 'Сбой строки', kind: 'action' };
+    const valid = { ...body, eventId: '44f3ad4c-1ff8-48f3-b938-d6b8fb16a994' };
+    expect((await check(valid, CreateClientErrorEventDto)).errors).toHaveLength(0);
+    expect((await check(valid)).errors.map(e => e.property)).toContain('eventId');
+    for (const eventId of [undefined, null, 'повтор']) {
+      expect((await check({ ...body, eventId }, CreateClientErrorEventDto)).errors.map((e) => e.property)).toContain('eventId');
+    }
+  });
   it('kind slow — медленный экран принимается', async () => {
     const { errors } = await check({ message: 'Медленно: stock 2500 мс', kind: 'slow', section: '#stock' });
     expect(errors).toHaveLength(0);
@@ -159,6 +169,24 @@ describe('очистка на сервере: без параметров адр
 });
 
 describe('ClientErrorsService', () => {
+  it('ошибка записи не даёт квитанции и освобождает место для следующего события', async () => {
+    const exists = { hint: () => exists, readConcern: () => exists, maxTimeMS: () => exists, exec: async () => null };
+    const duplicate = Object.assign(new Error('другой индекс'), { code: 11000, keyPattern: { sig: 1 } });
+    const create = jest.fn().mockRejectedValueOnce(duplicate).mockResolvedValue([]);
+    const model = {
+      create, exists: () => exists,
+      collection: { indexes: async () => [{ ...RECEIPT_INDEX.options, key: RECEIPT_INDEX.keys }] },
+    };
+    const service = new ClientErrorsService(model as never);
+    for (let i = 1; i < CLIENT_ERROR_LIMIT_PER_MIN; i++) expect(service.allow(userId)).toBe(true);
+    const event = { eventId: '44f3ad4c-1ff8-48f3-b938-d6b8fb16a994', message: 'сбой записи', kind: 'action' as const };
+    await expect(service.record(event, { id: userId })).rejects.toBe(duplicate);
+    expect(await service.record(event, { id: userId })).toBe(true);
+    expect(create).toHaveBeenLastCalledWith([expect.objectContaining({ eventId: event.eventId })],
+      { writeConcern: { w: 'majority', j: true, wtimeoutMS: 5000 } });
+    expect(service.allow(userId)).toBe(false);
+  });
+
   it('record: пишет sig, userId, role; данные — только из DTO', async () => {
     const { service, create } = makeService();
     const ok = await service.record({ message: 'boom', kind: 'unhandled', section: '#app' } as CreateClientErrorDto, { id: userId, role: 'manager' });

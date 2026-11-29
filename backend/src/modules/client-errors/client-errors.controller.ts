@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { ClientErrorsService } from './client-errors.service';
-import { CreateClientErrorDto } from './dto/create-client-error.dto';
+import { CreateClientErrorDto, CreateClientErrorEventDto } from './dto/create-client-error.dto';
 
 /**
  * ОШ2.1 — сбор ошибок приложения. Раздела (@AppSection) нет: ошибку присылает любой вошедший.
@@ -16,7 +17,7 @@ export class ClientErrorsController {
 
   /**
    * Любая роль. Ключ kppd_ — только kind=integration (лог ИИ/скрипта для разработчиков).
-   * Сверх 20/мин — 204 без записи. Общий throttle здесь выключен.
+   * Лимит новых записей общий для данного пользователя.
    */
   @Post()
   @SkipThrottle({ short: true, long: true })
@@ -27,13 +28,34 @@ export class ClientErrorsController {
   @ApiResponse({ status: 400, description: 'Лишнее поле, нет message или неверный kind' })
   @ApiResponse({ status: 403, description: 'Ключ kppd_ с kind≠integration' })
   async create(@CurrentUser() me: AuthenticatedUser, @Body() dto: CreateClientErrorDto): Promise<void> {
+    await this.record(me, dto);
+  }
+
+  @Post('events')
+  @SkipThrottle({ short: true, long: true })
+  @HttpCode(200)
+  @Roles('admin', 'manager', 'user')
+  @ApiOperation({ summary: 'Подтвердить сохранение события по его UUID' })
+  @ApiResponse({ status: 200, description: 'Событие сохранено или уже было записано этим пользователем', schema: { type: 'object', required: ['eventId'], properties: { eventId: { type: 'string', format: 'uuid' } } } })
+  @ApiResponse({ status: 400, description: 'Отсутствует или неверен UUID v4 либо поля события' })
+  @ApiResponse({ status: 403, description: 'Ключу запрещена запись такого события' })
+  @ApiResponse({ status: 429, description: 'Новое событие отложено из-за лимита 20/мин' })
+  async event(@CurrentUser() me: AuthenticatedUser, @Body() dto: CreateClientErrorEventDto, @Res({ passthrough: true }) res: Response) {
+    if (!await this.record(me, dto)) {
+      res.setHeader('Retry-After', '60');
+      throw new HttpException('Лимит новых событий за минуту исчерпан', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    return { eventId: dto.eventId };
+  }
+
+  private record(me: AuthenticatedUser, dto: CreateClientErrorDto | CreateClientErrorEventDto) {
     if (me.keyScope && dto.kind !== 'integration') {
       throw new ForbiddenException('Ключ kppd_ пишет только kind=integration (лог для разработчиков)');
     }
     const body = me.keyScope
       ? { ...dto, kind: 'integration' as const, section: dto.section || '#ai-agent', name: dto.name || 'AiAgent' }
       : dto;
-    await this.service.record(body, { id: me.id, role: me.role });
+    return this.service.record(body, { id: me.id, role: me.role });
   }
 
   @Get('top')
