@@ -8,6 +8,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findBrowser } from './browser-path.mjs';
 import { withTestApp } from './isolated-test-app.mjs';
+import { matrixArgs, matrixCases, matrixVersion, saveMatrix } from './design-checks/look-matrix.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const backend = path.join(root, 'backend');
@@ -74,10 +75,11 @@ async function buildBackend(temp) {
 }
 
 // Получает логин только от запущенного процессом учебного стенда.
-export async function captureLook(origin, credentials, hash, chromium) {
+export async function captureLook(origin, credentials, hash, chromium, matrix = false) {
   const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
   try {
-    const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, serviceWorkers: 'block' });
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, serviceWorkers: 'block',
+      ...(matrix ? { deviceScaleFactor: 1, reducedMotion: 'reduce', locale: 'ru-RU', timezoneId: 'Europe/Moscow' } : {}) });
     page.setDefaultTimeout(15000);
     await page.route('**/*', route =>
       new URL(route.request().url()).origin === origin ? route.continue() : route.abort(),
@@ -102,8 +104,25 @@ export async function captureLook(origin, credentials, hash, chromium) {
     verifyTarget(hash, hash, role);
     await page.locator('.login-card').waitFor({ state: 'hidden' });
 
-    // Полная навигация исключает чтение содержимого прежнего экрана после изменения hash.
     await page.goto(origin + '/app/' + hash);
+    if (!matrix) return await capturePage(page, hash, role, failedRequests);
+    const frames = [];
+    for (const item of matrixCases) {
+      await page.setViewportSize({ width: item.width, height: item.height });
+      await page.evaluate(theme => localStorage.setItem('dc-theme', theme), item.theme);
+      const frame = await capturePage(page, hash, role, failedRequests);
+      const actual = await page.evaluate(() => [innerWidth, innerHeight, document.documentElement.dataset.theme, devicePixelRatio]);
+      assert.deepEqual(actual, [item.width, item.height, item.theme, 1], 'Размер или тема страницы отличаются от заданных');
+      frames.push({ ...frame, key: item.key });
+    }
+    return { frames, browser: browser.version(), role };
+  } finally {
+    await browser.close();
+  }
+}
+
+// Полная навигация исключает чтение прежнего экрана после смены адреса, ширины или темы.
+async function capturePage(page, hash, role, failedRequests) {
     await page.reload();
     await page.locator('#page > :first-child').first().waitFor({ state: 'visible' });
     await page.waitForLoadState('networkidle', { timeout: 15000 });
@@ -123,9 +142,6 @@ export async function captureLook(origin, credentials, hash, chromium) {
     const png = await page.screenshot({ animations: 'disabled' });
     verifyTarget(hash, new URL(page.url()).hash, role);
     return { png, text, actual, role };
-  } finally {
-    await browser.close();
-  }
 }
 
 export async function saveLook(capture, logs, metadata) {
@@ -148,6 +164,7 @@ export async function saveLook(capture, logs, metadata) {
 const help = [
   'dc look "<hash>" — собрать учебный стенд, войти и сохранить PNG и текст в tools/logs.',
   'Пример: dc look "#kit". Витрина требует учебную роль admin.',
+  'Шесть PNG и текстов: dc look "#products" --matrix. Сравнение: добавьте --baseline <каталог прошлого прогона>.',
   'Нужен mongod 4.4 в PATH. Если программа в другом месте, один раз задайте переменную DC_LOOK_MONGOD.',
   'Для текущего PowerShell: $env:DC_LOOK_MONGOD = "C:\\путь\\к\\mongod.exe".',
   'Для новых сеансов PowerShell: [Environment]::SetEnvironmentVariable("DC_LOOK_MONGOD", $env:DC_LOOK_MONGOD, "User").',
@@ -159,8 +176,9 @@ export async function cmdLook(args, { say, log }) {
     for (const line of help) { say(line); log(line); }
     return args.length ? 0 : 2;
   }
-  assert.equal(args.length, 1, 'Укажите один hash экрана: dc look "#kit".');
   const hash = lookTarget(args[0]);
+  const matrix = matrixArgs(args.slice(1));
+  const version = matrix ? await matrixVersion(root) : null;
   const binary = localMongo();
   const { chromium } = requireBrowser('playwright-core');
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'datacore-look-build-'));
@@ -169,11 +187,17 @@ export async function cmdLook(args, { say, log }) {
     const builtAt = new Date().toISOString();
     const revision = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', windowsHide: true });
     const capture = withTestApp((origin, _db, fixture) =>
-      captureLook(origin, { username: fixture.TEST_ADMIN_USERNAME, password: fixture.TEST_ADMIN_PASSWORD }, hash, chromium),
+      captureLook(origin, { username: fixture.TEST_ADMIN_USERNAME, password: fixture.TEST_ADMIN_PASSWORD }, hash, chromium, !!matrix),
     { binary, compiledBackend });
-    const dir = await saveLook(capture, path.join(root, 'tools/logs'), {
-      hash, build: 'passed', builtAt, baseCommit: revision.status === 0 ? revision.stdout.trim() : null,
-    });
+    const metadata = { hash, build: 'passed', builtAt, baseCommit: revision.status === 0 ? revision.stdout.trim() : null };
+    if (matrix) {
+      const result = await saveMatrix(capture, path.join(root, 'tools/logs'), { ...metadata, ...version }, matrix.baseline);
+      const message = 'Матрица ' + hash + ': ' + result.status + ', различий по кадрам ' + result.changed + '. ' + path.relative(root, result.dir);
+      say(message);
+      log(message);
+      return result.changed ? 1 : 0;
+    }
+    const dir = await saveLook(capture, path.join(root, 'tools/logs'), metadata);
     const message = 'Экран ' + hash + ', сборка прошла. PNG, текст и результат: ' + path.relative(root, dir);
     say(message);
     log(message);

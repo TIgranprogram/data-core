@@ -4,6 +4,32 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { captureLook, lookTarget, saveLook, verifyTarget } from './look.mjs';
+import { matrixArgs, matrixCases, saveMatrix } from './design-checks/look-matrix.mjs';
+
+test('одиночный вызов сохранён, прошлый каталог для сравнения выбирается явно', () => {
+  assert.equal(matrixArgs([]), null);
+  assert.deepEqual(matrixArgs(['--matrix']), { baseline: null });
+  assert.deepEqual(matrixArgs(['--matrix', '--baseline', 'first']), { baseline: path.resolve('first') });
+  assert.throws(() => matrixArgs(['--matrix', '--baseline']));
+  assert.throws(() => matrixArgs(['--baseline', 'first']));
+});
+
+test('неполная матрица и чужой экран не публикуются как сравнение', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'look-matrix-test-'));
+  try {
+    const meta = { hash: '#products' };
+    const capture = { frames: [], browser: 'test', role: 'admin' };
+    await assert.rejects(saveMatrix(capture, dir, meta, null), /Неполная/);
+    assert.deepEqual(await fs.readdir(dir), []);
+    capture.frames = matrixCases;
+    const other = { format: 'dc-look-matrix-v1', ...capture, hash: '#kit', cases: matrixCases };
+    await fs.writeFile(path.join(dir, 'result.json'), JSON.stringify(other));
+    await assert.rejects(saveMatrix(capture, dir, meta, dir), /прошлый прогон того же экрана/);
+    assert.deepEqual(await fs.readdir(dir), ['result.json']);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('dc look принимает hash экрана с поиском и не принимает адрес другого сайта', () => {
   assert.equal(lookTarget('products?q=3201'), '#products?q=3201');
