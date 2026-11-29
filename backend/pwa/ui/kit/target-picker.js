@@ -6,7 +6,7 @@ import { activeOrders, orderLabel } from '../../sections/order-options.js';
 import { peopleByWork, recentIssues, withOrders, lastTo, saveTo } from '../../sections/issue.js';
 import { attachCombo, enhanceSelect } from './pick.js';
 import { errText } from './errors.js';
-import { funnel, segmented } from './index.js';
+import { button, funnel, segmented } from './index.js';
 import { mark } from './mark.js';
 
 /*
@@ -117,18 +117,23 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
     if (document.activeElement === orderIn) orderCombo.refresh();
   });
 
-  let wantLineNo = null;
   async function chooseOrder(o, lineNo, lineId) {
-    order = { id: o.id, label: o.label || orderLabel(o), orderNo: o.orderNo }; lines = null; linesErr = ''; line = null; whole = false; q = ''; wantLineNo = lineNo || null;
+    const selected = { id: o.id, label: o.label || orderLabel(o), orderNo: o.orderNo, lineNo, lineId };
+    order = selected; lines = null; linesErr = ''; line = null; whole = false; q = '';
     renderOrder();
     onChange?.(null); // заказ выбран — слушатель (бронь) прячет дубль «Для чего»
     try {
-      lines = await orderLines(o.id);
+      const loaded = await orderLines(o.id);
+      if (order !== selected) return;
+      lines = loaded;
       if (lineId) { const l = lines.find((x) => String(x.id) === String(lineId)); if (l) line = l; }
       else if (lineId === null) whole = true;
-      else if (wantLineNo) { const l = lines.find((x) => String(x.lineNo) === String(wantLineNo)); if (l) line = l; }
-    } catch (e) { linesErr = errText(e); }
-    if (order?.id === o.id) { renderOrder(); if (line || whole) onChange?.(line); }
+      else if (lineNo) { const l = lines.find((x) => String(x.lineNo) === String(lineNo)); if (l) line = l; }
+    } catch (e) {
+      if (order !== selected) return;
+      linesErr = errText(e);
+    }
+    renderOrder(); if (line || whole) onChange?.(line);
   }
 
   function clearOrder() {
@@ -145,7 +150,11 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
     }
     const head = h('div', { class: 'tp-sel' }, h('b', { class: 'clip' }, order.label),
       h('button', { type: 'button', class: 'btn btn-sm', onclick: () => clearOrder() }, 'Сменить заказ'));
-    if (linesErr) { orderBox.replaceChildren(head, h('p', { class: 'muted' }, 'Позиции не загрузились: ' + linesErr)); return; }
+    if (linesErr) {
+      orderBox.replaceChildren(head, h('p', { class: 'muted' }, 'Позиции не загрузились: ' + linesErr),
+        button({ label: 'Повторить', size: 'S', onClick: () => chooseOrder(order, order.lineNo, order.lineId) }));
+      return;
+    }
     if (!lines) { orderBox.replaceChildren(head, h('div', { class: 'skel', style: { width: '60%', margin: 'var(--s2) 0' } })); return; }
     if (line || whole) {
       orderBox.replaceChildren(head, h('div', { class: 'pp-prod-sel tp-line-sel' },
@@ -173,11 +182,20 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
 
   // ---------- сотрудник (C033-1б: воронка «Вид работ → Сотрудник» + «Недавно выдавал») ----------
   let pGroups = []; let pWt = ''; let pPerson = ''; // pPerson — id выбранного сотрудника
+  const singlePerson = h('div', { class: 'field wide', hidden: true });
   const pPaint = () => {
+    const people = pGroups.find((g) => g.group === pWt)?.people || pGroups.flatMap((g) => g.people);
     pFn.update({ steps: [
       { key: 'wt', label: 'Вид работ', ask: 'выберите вид работ', value: pWt, values: pGroups.map((g) => ({ id: g.group, label: g.group, count: g.people.length })) },
-      { key: 'person', label: 'Сотрудник', ask: 'выберите сотрудника', value: pPerson, values: (pGroups.find((g) => g.group === pWt)?.people || pGroups.flatMap((g) => g.people)).map((p) => ({ id: p.id, label: p.name })) },
+      { key: 'person', label: 'Сотрудник', ask: 'выберите сотрудника', value: pPerson, values: people.map((p) => ({ id: p.id, label: p.name })) },
     ], next: pPerson ? null : undefined });
+    // Воронка пропускает шаг с одним вариантом. Получателя выдачи человек подтверждает сам.
+    singlePerson.hidden = !!pPerson || people.length !== 1;
+    singlePerson.replaceChildren();
+    if (!singlePerson.hidden) {
+      const person = people[0];
+      singlePerson.append(h('span', null, 'Сотрудник'), button({ label: person.name, onClick: () => { pPerson = person.id; pPaint(); } }));
+    }
   };
   const pFn = funnel({ steps: [], onChange: (k, v) => { if (k === 'wt') { pWt = v; pPerson = ''; } else pPerson = v; pPaint(); }, recent: [] });
   /** Клик по «Недавно» — сотрудника в шаги, объект/имя — в «Без заказа». */
@@ -195,7 +213,7 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
     peopleByWork().then((groups) => { pGroups = groups; pPaint(); }).catch(() => { peopleLoaded = false; });
     recentIssues(pApply).then((items) => pFn.setRecent(items));
   };
-  const personPanel = h('div', { class: 'tp-panel' }, h('div', { class: 'field wide' }, pFn.el) /* подпись — у шага воронки, без повтора */);
+  const personPanel = h('div', { class: 'tp-panel' }, h('div', { class: 'field wide' }, pFn.el), singlePerson);
 
   // ---------- просто выдано ----------
   const freeIn = h('input', { maxlength: 200, placeholder: 'Объект, бригада, заказ — из списка или своё (необязательно)', 'aria-label': 'Куда / кому выдано' });
@@ -239,7 +257,8 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
     check: () => {
       if (kind !== 'order') return kind === 'person' && !pPerson ? 'Выберите сотрудника или переключите на «Без заказа»' : '';
       if (!order) return res ? '' : ret ? 'Выберите заказ, из которого вернули' : 'Выберите заказ или переключите на «Без заказа»';
-      if (!lines && !linesErr) return 'Позиции заказа ещё загружаются — подождите секунду';
+      if (linesErr) return 'Не удалось загрузить позиции заказа. Нажмите «Повторить».';
+      if (!lines) return 'Позиции заказа ещё загружаются — подождите секунду';
       if (ret && !line) return 'Выберите позицию заказа, с которой вернули';
       if (!line && !whole && lines?.length) return 'Выберите позицию заказа или «Весь заказ»';
       return '';

@@ -1,5 +1,5 @@
 ---
-hash: dbcff0cd8bab
+hash: 229b33764e89
 id: module-supply
 kind: module
 sources: [backend/src/modules/supply/supply.controller.ts, backend/src/modules/supply/supply.service.ts, backend/src/modules/supply/supply-stock-request.controller.ts, backend/src/modules/supply/supplier-contract.controller.ts, backend/src/modules/supply/supply-invoice.service.ts, backend/src/modules/supply/supplier-catalog.service.ts, backend/src/modules/supply/request-cart-create.guard.ts, backend/src/common/roles-hierarchy.ts, backend/src/modules/stock/stock.controller.ts, backend/src/modules/supply/supply-invoice-payment.schema.ts, backend/src/modules/finance/finance.service.ts, backend/pwa/sections/request-cart.js]
@@ -12,7 +12,7 @@ checked: 2026-11-29
 **Зачем:** вести закупку от заявки и счёта поставщика до оплаты и приёмки на склад, на заказ или по направлению затрат. Здесь же договоры и каталог поставщиков.
 
 **Где** (маршруты — `supply.controller.ts`, `supply-stock-request.controller.ts`):
-- Заявки: `/api/supply/requests` — список, создание, правка, корзина и восстановление, фото, `:id/receive` (приёмка), `:id/rollback-receipt` (отмена приёмки). Коллекция `supplyrequests` — **общая с CRM kppdf**.
+- Заявки: `/api/supply/requests` — список, создание, правка, корзина и восстановление, фото, `:id/receive` (приёмка), `:id/rollback-receipt` (отмена приёмки). Схема коллекции `supplyrequests` сохраняет совместимость с данными прежней CRM kppdf. [Состояние интеграции](../../docs/crew/C283-project-reliability/ARCHITECTURE.md).
 - Витрина закупки читает доступные материалы из `GET /api/stock/lookup?catalog=1`. Из корзины можно скачать Excel или создать заявки в статусе «Заказать» через `POST /api/supply/requests/bulk`. [Код витрины](../../backend/pwa/sections/request-cart.js).
 - Счета: `/api/supply/invoices` — реквизиты, строки заявок, объединение, приёмка, отдельные `:id/payments` и подтверждение `:id/undated-payment`. Коллекции `supplyinvoices` и `supplyinvoicepayments`.
 - Рабочий склад: открытые заявки читаются из `GET /api/stock/items/:id/requests`, заявка на материал создаётся через `POST /api/stock/items/:id/request`. Контроллер снабжения проверяет область склада.
@@ -27,7 +27,7 @@ checked: 2026-11-29
 - Просмотр истории оплаты требует права «Деньги». При записи платежа нужен доступ ко всем строкам счёта, сторно делает администратор. Рублёвая полная оплата, подтверждённая без даты, ждёт уточнения даты. [Оплаты](../../backend/src/modules/supply/supply.controller.ts#L154).
 - Финансовая база счёта фиксируется после первого платежа новой истории, подтверждения полной оплаты без даты или начала приёмки. Добавление строк и объединение используют ту же проверку `lockReason` в `supply-invoice.service.ts`. Оплаченные и отменённые счета не объединяются.
 - Если при объединении найдены дубли, вариант «Добавить без дублей» требует прав администратора. Для него дублирующиеся заявки отправляются в корзину.
-- При приёмке заявки без связанного материала `SupplyService.receive` использует `StockService.receiveWithItem`. Создание или привязка материала, движение и отметка приёмки сохраняются одной транзакцией.
+- При приёмке заявки без связанного материала `SupplyService.receive` использует `StockService.receiveWithItem`. Сервер сопоставляет нормализованное название с действующими карточками и проверяет единицу. При нескольких совпадениях или разных единицах приёмка возвращает 409. Кладовщик выбирает либо явно подтверждает создание позиции. Создание или привязка материала, движение и отметка приёмки сохраняются одной транзакцией. [Проверенные случаи](../../docs/crew/C283-project-reliability/RECEIPT.md).
 - При складской приёмке партиями `qty` открытой строки показывает остаток. Итоговое `receivedQty` закрытой строки сохраняет сумму партий. Применение одного ключа повтора не увеличивает принятую сумму.
 - История правки суммы или количества принятой заявки показывает значения до изменения и после него. Для принятой строки счёта актуальное значение берётся при записи. Денежные поля истории доступны с правом «Деньги».
 - Позиция каталога уникальна по паре «артикул + цвет» у поставщика — `supplier-catalog.service.ts:420`.
