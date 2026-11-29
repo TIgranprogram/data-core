@@ -157,7 +157,7 @@ test('сбор по трём БД проверяет имена каждого �
         assert.equal(options.env.DC_NIGHT_E2E, '1');
         const suite = args.at(-1);
         if (suite.endsWith('passports.e2e-spec.ts')) assert.equal(options.env.UPLOAD_DIR, path.join(f.dir, 'backend/uploads'));
-        if (failing && suite.endsWith('c198-order-acts.e2e-spec.ts')) return { code: 1, out: 'FAIL c198-order-acts synthetic-password' };
+        if (failing && suite.endsWith('c198-order-acts.e2e-spec.ts')) return { code: 1, out: '  ● Console\nFAIL c198-order-acts synthetic-password' };
         const report = { ...f.jest, testResults: [{ name: suite }] };
         writeFileSync(args[args.indexOf('--outputFile') + 1], JSON.stringify(report));
         return { code: 0, out: 'synthetic-password' };

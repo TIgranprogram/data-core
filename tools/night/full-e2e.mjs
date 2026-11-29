@@ -84,7 +84,8 @@ export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, o
         const safeLog = pw ? run.out.replaceAll(pw, '***') : run.out;
         fs.writeFileSync(path.join(runDir, group.name + '.log'), safeLog, { flag: 'wx' });
         if (run.code !== 0) {
-          const diagnostic = safeLog.split(/\r?\n/).find(line => /^\s*(FAIL|●|Error:)/.test(line));
+          const lines = safeLog.split(/\r?\n/);
+          const diagnostic = lines.find(line => /^\s*FAIL\s/.test(line)) ?? lines.find(line => /^\s*Error:/.test(line));
           throw new Error('FAIL код ' + run.code + (diagnostic ? ' · ' + diagnostic.trim().slice(0, 200) : ''));
         }
         const raw = JSON.parse(fs.readFileSync(outFile, 'utf8'));
