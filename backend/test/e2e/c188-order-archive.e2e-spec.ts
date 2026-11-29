@@ -2,11 +2,13 @@ import { createHash } from 'crypto';
 import { promises as fs } from 'fs';
 import path from 'path';
 import PDFDocument from 'pdfkit';
-import { Types } from 'mongoose';
+import { Types, type mongo } from 'mongoose';
 import request from 'supertest';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { uploadsRoot } from '../../src/common/uploads/safe-path';
+import * as designOrderWrites from '../../src/common/order-archive/write';
+import * as orderWrites from '../../src/modules/salesorders/salesorder-writes';
 import { OrderArchiveService } from '../../src/modules/salesorders/order-archive.service';
 
 const id = () => new Types.ObjectId();
@@ -45,7 +47,15 @@ describe('C188 — архив договора', () => {
 
   beforeAll(async () => {
     testTarget();
-    ctx = await createTestApp({ strictValidation: true });
+    const originalUri = process.env.MONGO_URI!;
+    const monitored = new URL(originalUri);
+    monitored.searchParams.set('monitorCommands', 'true');
+    process.env.MONGO_URI = monitored.toString();
+    try {
+      ctx = await createTestApp({ strictValidation: true });
+    } finally {
+      process.env.MONGO_URI = originalUri;
+    }
     admin = (await loginAsAdmin(ctx.app)).access;
     await api().post('/api/admin/users').set(authHeader(admin)).send({ username: 'c188-reader', password: 'c188-fixture-password', role: 'user' }).expect(201);
     await api().post('/api/admin/users').set(authHeader(admin)).send({ username: 'c188-manager', password: 'c188-fixture-password', role: 'manager' }).expect(201);
@@ -195,19 +205,94 @@ describe('C188 — архив договора', () => {
     await api().patch(base + '/' + free).set(authHeader(admin)).send({ title: 'Переименована свободная задача' }).expect(200);
   });
 
-  it('конкурентные создание задания и закрытие договора дают один согласованный результат', async () => {
-    const [close, creation] = await Promise.all([
-      post(command()), api().post('/api/design-tasks').set(authHeader(admin)).send({ incomeId: line }),
+  const createDesignTask = () => api().post('/api/design-tasks').set(authHeader(admin)).send({ incomeId: line });
+
+  async function expectArchiveRace(close: request.Response, creation: request.Response, archiveWins: boolean) {
+    const [header, taskCount, archiveCount, auditCount] = await Promise.all([
+      db().collection('salesorders').findOne({ _id: order }, { projection: { archiveStateVersion: 1, activeArchiveVersion: 1 } }),
+      db().collection('designtasks').countDocuments({ incomeId: line }),
+      db().collection('salesorderarchives').countDocuments({ orderId: order }),
+      db().collection('auditlogs').countDocuments({ entityId: order, action: 'salesorder.archived' }),
     ]);
-    if (close.status === 200) {
-      expect(creation.status).toBe(409);
-      expect(await db().collection('designtasks').countDocuments({ incomeId: line })).toBe(0);
+    const expected = archiveWins ? [200, 409] : [409, 201];
+    if (close.status !== expected[0] || creation.status !== expected[1]) {
+      throw new Error(JSON.stringify({ close: { status: close.status, body: close.body }, creation: { status: creation.status, body: creation.body },
+        header, taskCount, archiveCount, auditCount }, null, 2));
+    }
+    expect(header).toBeTruthy();
+    if (archiveWins) {
+      expect(close.body).toMatchObject({ version: 1, stateVersion: 1 });
+      expect(creation.body.code).toBe('ORDER_ARCHIVED');
+      expect(header).toMatchObject({ archiveStateVersion: 1, activeArchiveVersion: 1 });
+      expect([taskCount, archiveCount, auditCount]).toEqual([0, 1, 1]);
     } else {
-      expect(close.status).toBe(409);
-      expect(creation.status).toBe(201);
-      expect(await db().collection('salesorderarchives').countDocuments({ orderId: order })).toBe(0);
+      expect(close.body.code).toBe('ORDER_ARCHIVE_BLOCKED');
+      const readiness = await api().get(route() + '/readiness').set(authHeader(admin)).expect(200);
+      expect(readiness.body.blockers).toContainEqual(expect.objectContaining({ code: 'WORK_OPEN' }));
+      expect(header?.activeArchiveVersion ?? null).toBeNull();
+      expect(header?.archiveStateVersion ?? 0).toBe(0);
+      expect([taskCount, archiveCount, auditCount]).toEqual([1, 0, 0]);
+    }
+  }
+
+  it('конкурентные создание задания и закрытие договора дают один согласованный результат', async () => {
+    const [close, creation] = await Promise.all([post(command()), createDesignTask()]);
+    await expectArchiveRace(close, creation, close.status === 200);
+  });
+
+  it('перечитывает открытые работы, когда задание сохранено между подготовкой и захватом договора', async () => {
+    const lock = orderWrites.lockLiveOrder;
+    let creation: request.Response | undefined;
+    const spy = jest.spyOn(orderWrites, 'lockLiveOrder').mockImplementationOnce(async (...args) => {
+      creation = await createDesignTask();
+      return lock(...args);
+    });
+    try {
+      const close = await post(command());
+      expect(creation).toBeDefined();
+      await expectArchiveRace(close, creation!, false);
+    } finally {
+      spy.mockRestore();
     }
   });
+
+  it('отклоняет задание, когда договор закрыт после чтения позиции до захвата для записи', async () => {
+    const claim = designOrderWrites.claimWritableOrders;
+    let close: request.Response | undefined;
+    const spy = jest.spyOn(designOrderWrites, 'claimWritableOrders').mockImplementationOnce(async (...args) => {
+      close = await post(command());
+      return claim(...args);
+    });
+    try {
+      const creation = await createDesignTask();
+      expect(close).toBeDefined();
+      await expectArchiveRace(close!, creation, true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('фиксация читает снимок не старше договора, прочитанного при подготовке', async () => {
+    const client = ctx.connection.getClient();
+    const commands: mongo.Document[] = [];
+    const capture = (event: mongo.CommandStartedEvent) => {
+      if (event.databaseName === db().databaseName && ['salesorders', 'salesorderarchives'].includes(event.command.find)) commands.push(event.command);
+    };
+    client.on('commandStarted', capture);
+    try {
+      await post(command()).expect(200);
+    } finally {
+      client.off('commandStarted', capture);
+    }
+    const prepared = commands.find(cmd => cmd.find === 'salesorders' && !cmd.txnNumber && String(cmd.filter._id) === String(order));
+    const snapshot = commands.find(cmd => cmd.find === 'salesorderarchives' && cmd.startTransaction);
+    expect(prepared?.lsid).toBeDefined();
+    expect(snapshot?.lsid).toEqual(prepared?.lsid);
+    expect(snapshot?.readConcern.afterClusterTime).toBeDefined();
+
+    await api().post('/api/salesorders/' + id() + '/archive').set(authHeader(admin)).send(command()).expect(404);
+  });
+
   it('отклоняет потерю оригинала, подмену хеша, открытые работы и пустое основание, запрещает ключу и внутреннему вызову возобновление', async () => {
     await post({ ...command(), reason: '    ' }).expect(400);
     await post({ ...command(), evidenceDocumentUid: 'чужой_акт' }).expect(409);

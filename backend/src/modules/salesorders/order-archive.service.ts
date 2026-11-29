@@ -58,15 +58,14 @@ export class OrderArchiveService implements OnApplicationBootstrap {
     if (!o) throw missing();
     return o;
   }
-  private async transaction<T>(run: (session: ClientSession) => Promise<T>) {
-    const session = await this.connection.startSession();
+  private async transaction<T>(session: ClientSession, run: () => Promise<T>) {
     try {
-      return await session.withTransaction(() => run(session), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+      return await session.withTransaction(run, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
     } catch (e) {
       if ([50, 225, 251, 10334].includes(Number((e as { code?: number }).code)))
         fileError('Комплект не удалось зафиксировать целиком за одну транзакцию. Изменения отменены', 'ARCHIVE_TRANSACTION_LIMIT');
       throw e;
-    } finally { await session.endSession(); }
+    }
   }
   private async prior(orderId: Types.ObjectId, dto: ArchiveCommand, kind: string, actor: AuthenticatedUser, session?: ClientSession) {
     const requestHash = legalHash({ actorId: actor.id, kind, ...dto });
@@ -101,16 +100,19 @@ export class OrderArchiveService implements OnApplicationBootstrap {
     requireHuman(actor);
     validCommand(dto);
     if (confirmed.some(k => dto[k] !== true)) throw new BadRequestException('Подтвердите изготовление, услуги, монтаж и передачу документов в применимой части договора');
-    const orderId = oid(id);
-    const seen = await this.prior(orderId, dto, 'close', actor);
+    return this.connection.getClient().withSession(session => this.prepareClose(oid(id), dto, actor, session));
+  }
+  private async prepareClose(orderId: Types.ObjectId, dto: ArchiveCloseCommand, actor: AuthenticatedUser, session: ClientSession) {
+    const seen = await this.prior(orderId, dto, 'close', actor, session);
     if (seen.receipt) return seen.receipt;
-    const first = await this.order(orderId);
+    // В этой сессии снимок фиксации не может предшествовать уже прочитанному договору.
+    const first = await this.order(orderId, session);
     if (clock(first) !== dto.expectedStateVersion || first.activeArchiveVersion) {
-      const concurrent = await this.prior(orderId, dto, 'close', actor);
+      const concurrent = await this.prior(orderId, dto, 'close', actor, session);
       if (concurrent.receipt) return concurrent.receipt;
       throw stale();
     }
-    const before = await archiveFacts(this.db, first);
+    const before = await archiveFacts(this.db, first, session);
     const check = (facts: Facts) => {
       const errors = blockers(facts, dto.evidenceDocumentUid);
       if (errors.length) throw new ConflictException({ code: 'ORDER_ARCHIVE_BLOCKED', blockers: errors, message: errors.map(x => x.message) });
@@ -118,7 +120,7 @@ export class OrderArchiveService implements OnApplicationBootstrap {
     check(before);
     const preparedHash = factHash(before);
     const prepared = await prepareFiles(this.db, before, this.modules);
-    return this.transaction(async session => {
+    return this.transaction(session, async () => {
       // Применённая команда ничего не пишет. Новая берёт общий барьер до чтения фактов.
       const replay = await this.prior(orderId, dto, 'close', actor, session);
       if (replay.receipt) return replay.receipt;
@@ -149,7 +151,7 @@ export class OrderArchiveService implements OnApplicationBootstrap {
     requireHuman(actor, true);
     validCommand(dto);
     const orderId = oid(id);
-    return this.transaction(async session => {
+    return this.connection.getClient().withSession(session => this.transaction(session, async () => {
       const seen = await this.prior(orderId, dto, 'reopen', actor, session);
       if (seen.receipt) return seen.receipt;
       const lock = await lockLiveOrder(this.db, orderId, session);
@@ -166,7 +168,7 @@ export class OrderArchiveService implements OnApplicationBootstrap {
       await reopenOrderArchive(this.db, orderId, version, stateVersion, stage, reopenedAt, session);
       await this.audit(orderId, actor, 'salesorder.archive.reopened', version, reopenReason, reopenedAt, session);
       return { version, stateVersion };
-    });
+    }));
   }
 
   private audit(orderId: Types.ObjectId, actor: AuthenticatedUser, action: string, version: number, reason: string, at: Date, session: ClientSession) {
