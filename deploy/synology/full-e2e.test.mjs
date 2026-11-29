@@ -4,6 +4,7 @@ import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync 
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { fromJest, verifyFullE2e } from './lib/full-e2e.mjs';
 import { fullGroups, groupEnvironment, runFullE2e } from '../../tools/night/full-e2e.mjs';
 
@@ -127,6 +128,22 @@ test('обычные и специальные наборы получают т�
   }
   assert.throws(() => groupEnvironment({}, owned, { database: 'datacore' }, 'uploads'), /имя тестовой БД/);
   assert.throws(() => groupEnvironment({}, { ...owned, port: 27017 }, groups[0], 'uploads'), /выделенную/);
+});
+
+test('локальный E2E ограничивает параллелизм и сохраняет имена всех исходных наборов', () => {
+  const cli = new URL('../../docs/crew/C283-project-reliability/evidence/full-e2e.mjs', import.meta.url);
+  const id = 'a'.repeat(24);
+  const files = ['alpha', 'bravo', 'charlie', 'delta', 'passports', 'c198-order-acts'].map(n => 'backend/test/e2e/' + n + '.e2e-spec.ts');
+  for (const workers of [1, 2, 3, 4]) {
+    const groups = fullGroups(files, id, workers);
+    assert.equal(groups.filter(g => g.database.endsWith('-night')).length, workers);
+    assert.deepEqual(groups.flatMap(g => g.files).sort(), [...files].sort());
+  }
+  for (const value of [['0'], ['5'], ['2.5'], ['2', 'лишний']]) {
+    const result = spawnSync(process.execPath, [fileURLToPath(cli), process.execPath, 'a'.repeat(40), ...value], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Число параллельных групп должно быть от 1 до 4/);
+  }
 });
 
 test('ошибка владельца или прерывание исключают успешный отчёт и запуск следующих групп', async t => {

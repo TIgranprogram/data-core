@@ -13,7 +13,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
-const [binary, sha] = process.argv.slice(2);
+const [binary, sha, workersArg = '4', ...extra] = process.argv.slice(2);
+assert.ok(/^[1-4]$/.test(workersArg) && extra.length === 0, 'Число параллельных групп должно быть от 1 до 4');
+const workers = Number(workersArg);
 assert.ok(binary && path.isAbsolute(binary) && /^[a-f0-9]{40}$/.test(sha), 'Нужны абсолютный путь к mongod 4.4 и полный SHA');
 const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true });
 assert.equal(git(['rev-parse', '--verify', sha + '^{commit}']).trim(), sha);
@@ -72,7 +74,7 @@ try {
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(MONGO|DC_|NIGHT_|CONTROL_|STOCK_CATALOG_|C188_EXTERNAL|JWT_|ADMIN_|UPLOAD)/i.test(key)));
   Object.assign(env, { JWT_SECRET: 'synthetic-c283-full-access-only', JWT_REFRESH_SECRET: 'synthetic-c283-full-refresh-only',
     ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'SyntheticFixture283', LOG_LEVEL: 'error', DISABLE_THROTTLE: '1' });
-  const result = await runFullE2e({ root: checkout, commit: sha, runDir: logs, uploadsRoot: path.join(temporary, 'uploads'), owned, verifyOwner, workers: 4,
+  const result = await runFullE2e({ root: checkout, commit: sha, runDir: logs, uploadsRoot: path.join(temporary, 'uploads'), owned, verifyOwner, workers,
     env, execute: runAsync, signal: controller.signal, say: line => console.log(line) });
   if (result.code) throw new Error(result.out);
   await verifyOwner();
