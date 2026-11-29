@@ -67,6 +67,7 @@ export const products = {
       { key: 'series', label: 'Серия', type: 'hidden' }, // ПРД.6: последний шаг воронки слева (toolbarExtra)
       { key: 'status', label: 'Статус', type: 'chips', allLabel: 'Все', options: () => data.statusChips(),
         count: (resp, v) => (v ? undefined : (resp.counts?.all ?? resp.total)) },
+      { key: 'facetValueId', label: 'Признак изделия', type: 'select', allLabel: 'Все признаки', options: data.productFacetOptions },
       { key: 'needsIdentification', label: 'Уточнение изделия', type: 'chips', allLabel: 'Все изделия', options: () => [{ value: '1', label: 'Требует уточнения' }] },
     ],
     limit: 100, // таблица: по умолчанию 100 строк, меньше — выбор внизу
@@ -87,7 +88,7 @@ export const products = {
         badge: r.status === 'archived' ? h('span', { class: 'badge dim gc-badge' }, 'архив') : !r.price ? h('span', { class: 'badge warn gc-badge', title: 'Цена не указана — изделие ещё не в продаже' }, 'без цены') : null,
       }),
     },
-    landing: { when: (P) => !P.needsIdentification && !deepGroup(P) && !P.groupId && !P.q && !P.series && !P.status && !P.all, render: catLanding },
+    landing: { when: (P) => !P.needsIdentification && !P.facetValueId && !deepGroup(P) && !P.groupId && !P.q && !P.series && !P.status && !P.all, render: catLanding },
     // П2/Д12: в шапке «КП» и главная «+ Изделие»; весь импорт — одним пунктом в «Ещё ▾»
     headActions: () => {
       const b = kitButton({ label: `КП (${kpCount()})`, title: 'Собранное коммерческое предложение', onClick: () => patch({ of: 'kp', new: '1', open: undefined }) });

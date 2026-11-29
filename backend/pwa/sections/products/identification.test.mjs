@@ -76,3 +76,39 @@ test('CAS undo показывает конкретные конфликты вм
  assert.match(partial.text,/Отменено: 1.*не удалось отменить: 1/);assert.equal(partial.options.tone,'warn');
  assert.match(partial.options.sub,/3508 · Урна УП-3: Изменено другим сотрудником/);
 });
+
+test('фильтр продукции по признаку строит обычный запрос списка и сохраняет соседние критерии', async () => {
+  const { list } = products();
+  const listQuery = load('../../ui/kit/list-view.js').get('listQuery');
+  const params = { q: 'скамья', grp: 'group', status: 'active', series: 'А', facetValueId: 'facet' };
+  assert.deepEqual(plain(await listQuery(list, params, list.filters)), {
+    search: 'скамья', groupId: 'group', status: 'active', series: 'А', facetValueId: 'facet',
+  });
+  assert.equal(list.landing.when({ facetValueId: 'facet' }), false);
+  assert.equal(list.landing.when({}), true);
+  assert.deepEqual(plain(await listQuery(list, {}, list.filters)), {});
+});
+
+test('фильтр берёт ID значения и подпись его действующего признака из ответа справочника', async () => {
+  const data = load('./data.js', { V2_NUMS: [], cachedFetch: (_key, _ttl, fetch) => fetch(), api: async path => {
+    assert.equal(path, '/dicts/productFacetValues');
+    return { items: [
+      { id: 'leg', parentName: 'Назначение', name: 'Ноги' },
+      { id: 'missing-parent', parentName: '', name: 'Устаревшее' },
+      { id: 'back', parentName: 'Группа мышц', name: 'Спина' },
+    ] };
+  } }).get('productFacetOptions');
+  const def = load('../products.js', { data: { productFacetOptions: data } }).get('products.list.filters')
+    .find(candidate => candidate.key === 'facetValueId');
+  assert.equal(def.type, 'select');
+  assert.deepEqual(plain(await def.options()), [
+    { value: 'back', label: 'Группа мышц · Спина' }, { value: 'leg', label: 'Назначение · Ноги' },
+  ]);
+});
+
+test('при первом построении фильтров состояния с изделиями доступны после ответа сервера', async () => {
+  const m = load('./data.js', { V2_NUMS: [], cachedFetch: (_key, _ttl, fetch) => fetch(),
+    window: { dispatchEvent() {} }, CustomEvent: class {},
+    api: async (path, options) => ({ total: (options?.query.status ?? new URL(path, 'http://localhost').searchParams.get('status')) === 'draft' ? 2 : 0 }) });
+  assert.deepEqual(plain(await m.get('statusChips')()), [{ value: 'draft', label: 'Без цены', count: 2 }]);
+});

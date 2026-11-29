@@ -138,6 +138,10 @@ export class ShowcaseService {
     // не показывается — ни в каталоге, ни в выборе изделия; status=all — всё; корзина (deleted=1) — как была
     else if (q.status !== 'all' && String(q.deleted) !== '1') filter.status = { $ne: 'archived' };
     if (q.series) filter.series = String(q.series).trim();
+    if (q.facetValueId) {
+      const id = oid(q.facetValueId, 'значения признака');
+      filter.facetValueIds = { $in: [id, id.toHexString()] };
+    }
     if (q.groupId) {
       const g = oid(String(q.groupId), 'группы');
       // ПРД.5: группа + всё поддерево (раздел → группа → подгруппа…), а не только прямые дети

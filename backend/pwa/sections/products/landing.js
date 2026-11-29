@@ -33,7 +33,11 @@ export function prodFunnel() {
     },
     load: async (P) => {
       const all = await groupsTree();
-      const r = await facets({ ...(deepGroup(P) ? { groupId: deepGroup(P) } : {}), ...(P.status ? { status: P.status } : {}), ...(P.q ? { search: P.q } : {}) });
+      const r = await facets({
+        ...(deepGroup(P) ? { groupId: deepGroup(P) } : {}), ...(P.status ? { status: P.status } : {}),
+        ...(P.q ? { search: P.q } : {}), ...(P.facetValueId ? { facetValueId: P.facetValueId } : {}),
+        ...(P.needsIdentification === '1' ? { needsIdentification: '1' } : {}),
+      });
       return { sec: kids(all, null), grp: P.sec ? kids(all, P.sec) : [], sub: P.grp ? kids(all, P.grp) : [], series: r.facets?.series || [] };
     },
   });
@@ -59,7 +63,7 @@ export function productPathBar() {
   let chooseSection = false;
   nav.onParams = async (P, view) => {
     const request = ++version;
-    const hasCriteria = !!(P.q || P.series || P.status || P.needsIdentification);
+    const hasCriteria = !!(P.q || P.series || P.status || P.needsIdentification || P.facetValueId);
     nav.hidden = !view?.gallery || !(deepGroup(P) || P.all || hasCriteria);
     nav.replaceChildren();
     if (nav.hidden) return;

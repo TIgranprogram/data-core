@@ -14,6 +14,12 @@ const EMPTY_FV = { sections: [], groups: [], series: [], colors: [], sizes: [], 
 export const formValues = () => cachedFetch('showcase:form-values', 30000, () => api('/showcase/form-values')).catch(() => EMPTY_FV);
 /** ФИ2: «Назначение» и «Монтаж» — готовые тексты паспортов (GET /passports/phrases), один запрос в минуту. */
 export const phrases = (field) => async () => ((await cachedFetch('passports:phrases', 60000, () => api('/passports/phrases')).catch(() => ({})))[field] || []);
+export async function productFacetOptions() {
+  const { items } = await cachedFetch('dicts:productFacetValues', 30000, () => api('/dicts/productFacetValues'));
+  return items.filter((row) => row.id && row.parentName && row.name)
+    .map((row) => ({ value: row.id, label: `${row.parentName} · ${row.name}` }))
+    .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+}
 /** Дерево разделов/групп с числами изделий (30 с). */
 export const groupsTree = () => cachedFetch('showcase:groups', 30000, () => api('/showcase/groups')).catch(() => []);
 /** Дерево без кэша — первая страница «Продукции» (не показывает устаревшие числа после правок). */
@@ -22,15 +28,14 @@ export const groupsFresh = () => api('/showcase/groups').catch(() => null);
 export const facets = (query) => api('/showcase', { query: { facets: 1, limit: 1, ...query } });
 
 // Вкладки «Без цены» / «Архив» — только если в них что-то есть (решение пользователя 2026-11-01).
-let statusCounts = null;
-export const statusChips = () => {
-  if (!statusCounts) {
-    statusCounts = {};
-    Promise.all(['draft', 'archived'].map((st) => api('/showcase?status=' + st + '&limit=1').then((r) => [st, r.total || 0]).catch(() => [st, 0])))
-      .then((rows) => { statusCounts = Object.fromEntries(rows); window.dispatchEvent(new CustomEvent('data-changed')); });
-  }
-  return [{ value: 'draft', label: 'Без цены', count: statusCounts.draft }, { value: 'archived', label: 'Архив', count: statusCounts.archived }].filter((o) => o.count > 0);
-};
+export const statusChips = () => cachedFetch('showcase:status-chips', 30000, async () => {
+  const statuses = [{ value: 'draft', label: 'Без цены' }, { value: 'archived', label: 'Архив' }];
+  const options = await Promise.all(statuses.map(async (option) => {
+    const response = await api('/showcase', { query: { status: option.value, limit: 1 } }).catch(() => null);
+    return { ...option, count: response?.total || 0 };
+  }));
+  return options.filter((option) => option.count > 0);
+});
 
 export const getProduct = (id) => api(`/showcase/${id}`);
 export const patchProduct = (id, body) => api(`/showcase/${id}`, { method: 'PATCH', body });

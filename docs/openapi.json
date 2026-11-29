@@ -8552,6 +8552,13 @@
             "in": "query",
             "description": "1 — изделия без действующей группы, вида или типа паспорта; причины identificationIssues, фильтр до пагинации",
             "schema": {}
+          },
+          {
+            "name": "facetValueId",
+            "required": false,
+            "in": "query",
+            "description": "Изделия с выбранным значением признака",
+            "schema": {}
           }
         ],
         "responses": {

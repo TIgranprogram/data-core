@@ -1,0 +1,13 @@
+{
+  "initialTotal": 5,
+  "value1": 2,
+  "value1SectionAndGroup": 1,
+  "value2Group": 2,
+  "value2GroupDraft": 1,
+  "role": "учебный администратор",
+  "sectionAndGroupAndSeriesAndStatus": true,
+  "clearedLabel": "Все признаки",
+  "oldCardReopened": true,
+  "idsWithoutFilterPreserved": true,
+  "checkedServerQueries": 32
+}
