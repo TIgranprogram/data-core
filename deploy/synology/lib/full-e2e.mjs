@@ -25,7 +25,7 @@ export function checkInputs(root, commit, reportPath) {
   }
 }
 
-function suitePaths(root) {
+export function suitePaths(root) {
   const backend = path.join(root, 'backend');
   const output = execFileSync(process.execPath, [path.join(backend, 'node_modules/jest/bin/jest.js'),
     '--config', './test/jest-e2e.json', '--listTests', '--json', '--runInBand'],
@@ -54,14 +54,14 @@ export function checkGroups(report, expected) {
   if (suites !== expected || tests !== report.passedTests) throw new Error('Суммы групп E2E не совпадают с общим итогом');
 }
 
-export function fromJest(root, commit, result) {
-  const expected = new Set(suitePaths(root));
+export function fromJest(root, commit, result, name = 'jest', files = suitePaths(root)) {
+  const expected = new Set(files);
   const paths = result.testResults.map(suite => path.relative(root, suite.name).split(path.sep).join('/'));
   const actual = new Set(paths);
   if (!result.success || result.numRuntimeErrorTestSuites !== 0 || result.numPendingTestSuites !== 0 ||
       result.numFailedTestSuites !== 0 || result.numTodoTests !== 0 || result.numTotalTests !== result.numPassedTests ||
       result.numTotalTestSuites !== expected.size) throw new Error('Jest сообщил о провале или неполном прогоне');
-  const group = { name: 'jest', exitCode: 0, suites: result.numPassedTestSuites, passed: result.numPassedTests,
+  const group = { name, exitCode: 0, suites: result.numPassedTestSuites, passed: result.numPassedTests,
     skipped: result.numPendingTests, failed: result.numFailedTests };
   const report = { commit, expectedSuites: expected.size, passedSuites: group.suites, passedTests: group.passed,
     skippedTests: group.skipped, failedTests: group.failed, missingSuites: [...expected].filter(f => !actual.has(f)).length,

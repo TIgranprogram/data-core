@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fromJest, verifyFullE2e } from './lib/full-e2e.mjs';
+import { fullGroups, groupEnvironment, runFullE2e } from '../../tools/night/full-e2e.mjs';
 
 const reportFile = 'docs/crew/C123-fixture/evidence/full-e2e.json';
 const journal = '| сегодня | полный E2E | [Итог](crew/C123-fixture/evidence/full-e2e.json) |';
@@ -104,5 +105,72 @@ test('формирование отчёта сверяет имена набор
   for (const change of [{ success: false }, { numTodoTests: 1 }, { numPendingTests: 1 }, { numRuntimeErrorTestSuites: 1 },
     { testResults: [] }, { testResults: [{ name: 'чужой набор' }] }, { testResults: [...f.jest.testResults, ...f.jest.testResults] }]) {
     assert.throws(() => fromJest(f.dir, f.tested, { ...f.jest, ...change }));
+  }
+});
+
+test('обычные и специальные наборы получают только разрешённые БД одного выделенного процесса', () => {
+  const owned = { id: 'a'.repeat(24), port: 45555, uri: 'mongodb://127.0.0.1:45555/?directConnection=true&replicaSet=rs0' };
+  const names = ['alpha', 'passport-import', 'c198-order-acts', 'c240-stock-views', 'c242-stock-catalog-http',
+    'stock-catalog-atomicity', 'c244-order-product-photo', 'c274-stock-coordinate', 'c188-external-writers'];
+  const files = names.map(name => 'backend/test/e2e/' + name + '.e2e-spec.ts');
+  const groups = fullGroups(files, owned.id, 2);
+  assert.deepEqual(groups.flatMap(g => g.files).sort(), files.sort());
+  assert.equal(groups.find(g => g.database === 'datacore-test-c240-c242').files.length, 2);
+  assert.ok(groups.find(g => g.database === 'datacore-test-c198-acts'));
+  for (const g of groups) {
+    const env = groupEnvironment({ MONGO_URI: 'wrong', MONGO_DB_TEST: 'wrong', C188_EXTERNAL_MONGO: 'wrong', STOCK_CATALOG_TEST_URI: 'wrong' }, owned, g, 'uploads');
+    assert.equal(env.DC_NIGHT_E2E, '1');
+    assert.equal(new URL(env.MONGO_URI).pathname, '/' + g.database);
+    for (const uri of [env.MONGO_URI, env.C188_EXTERNAL_MONGO, env.STOCK_CATALOG_TEST_URI]) assert.equal(new URL(uri).host, '127.0.0.1:45555');
+  }
+  assert.throws(() => groupEnvironment({}, owned, { database: 'datacore' }, 'uploads'), /имя тестовой БД/);
+  assert.throws(() => groupEnvironment({}, { ...owned, port: 27017 }, groups[0], 'uploads'), /выделенную/);
+});
+
+test('ошибка владельца или прерывание исключают успешный отчёт и запуск следующих групп', async t => {
+  const f = fixture(t);
+  const owned = { id: 'a'.repeat(24), port: 45555, uri: 'mongodb://127.0.0.1:45555/?directConnection=true&replicaSet=rs0' };
+  const options = { root: f.dir, commit: f.tested, owned, runDir: f.dir, env: {}, say() {} };
+  let launched = 0;
+  const failed = await runFullE2e({ ...options, verifyOwner() { throw Error('Чужой PID'); }, execute() { launched++; } });
+  assert.equal(launched, 0); assert.equal(failed.code, 1); assert.equal(failed.report, undefined);
+  const controller = new AbortController();
+  const cancelled = await runFullE2e({ ...options, signal: controller.signal, verifyOwner() {}, execute() {
+    launched++; controller.abort(); return { code: 130, out: 'Прерывание' };
+  } });
+  assert.equal(launched, 1); assert.equal(cancelled.code, 130); assert.equal(cancelled.report, undefined);
+});
+
+test('сбор по трём БД проверяет имена каждого набора, скрывает пароль и сохраняет причину сбоя', async t => {
+  const f = fixture(t);
+  const names = ['sample', 'c198-order-acts', 'passports'];
+  f.write('backend/node_modules/jest/bin/jest.js', 'console.log(JSON.stringify(' + JSON.stringify(names) +
+    '.map(n=>require("path").resolve("test/e2e/"+n+".e2e-spec.ts"))));');
+  const owned = { id: 'b'.repeat(24), port: 45555, uri: 'mongodb://root:synthetic-password@127.0.0.1:45555/?directConnection=true&replicaSet=rs0' };
+  for (const failing of [false, true]) {
+    const runDir = mkdtempSync(path.join(f.dir, 'run-'));
+    let checks = 0;
+    const result = await runFullE2e({ root: f.dir, commit: f.tested, runDir, owned, workers: 2,
+      verifyOwner() { checks++; }, env: {}, say() {}, execute(cmd, args, options) {
+        assert.equal(options.env.DC_NIGHT_E2E, '1');
+        const suite = args.at(-1);
+        if (suite.endsWith('passports.e2e-spec.ts')) assert.equal(options.env.UPLOAD_DIR, path.join(f.dir, 'backend/uploads'));
+        if (failing && suite.endsWith('c198-order-acts.e2e-spec.ts')) return { code: 1, out: 'FAIL c198-order-acts synthetic-password' };
+        const report = { ...f.jest, testResults: [{ name: suite }] };
+        writeFileSync(args[args.indexOf('--outputFile') + 1], JSON.stringify(report));
+        return { code: 0, out: 'synthetic-password' };
+      } });
+    assert.equal(checks, 3);
+    assert.ok(!readFileSync(path.join(runDir, 'c198-acts.log'), 'utf8').includes('synthetic-password'));
+    if (failing) {
+      assert.equal(result.code, 1);
+      assert.match(result.out, /FAIL c198-order-acts \*\*\*/);
+      assert.equal(result.report, undefined);
+    } else {
+      assert.equal(result.code, 0, result.out);
+      assert.equal(result.report.passedSuites, 3);
+      assert.equal(result.report.passedTests, 6);
+      assert.equal(result.report.commit, f.tested);
+    }
   }
 });

@@ -13,7 +13,8 @@ import { createNightStand } from './night-stand.mjs';
 import { DEVELOPMENT_PORTS, newStandRun } from './night-owner.mjs';
 import { persistHandoff, runHandoff } from './codex-handoff.mjs';
 import { terminateProcess } from '../pult/process.mjs';
-import { checkInputs, fromJest } from '../deploy/synology/lib/full-e2e.mjs';
+import { checkInputs } from '../deploy/synology/lib/full-e2e.mjs';
+import { runFullE2e } from './night/full-e2e.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const NIGHT_DIR = path.join(ROOT, 'tools', '.night');
@@ -222,21 +223,28 @@ export async function withManualStandLock(action, lock = MANUAL_LOCK) {
 }
 
 /** Шаг с таймаутом: по истечении убивает всё дерево процессов. Не бросает исключений. */
-export function runAsync(cmd, args, { cwd = ROOT, env = process.env, timeoutMs = 600000, shell = false } = {}) {
+export function runAsync(cmd, args, { cwd = ROOT, env = process.env, timeoutMs = 600000, shell = false, signal } = {}) {
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ code: 130, ms: 0, out: 'Прогон остановлен', timedOut: false });
     const t0 = Date.now();
     let out = '';
     let timedOut = false;
     const add = (d) => { out += d.toString(); if (out.length > 30e6) out = out.slice(-20e6); };
     let p;
     try { p = spawn(cmd, args, { cwd, env, shell, windowsHide: true }); } catch (e) { return resolve({ code: -1, out: String(e), ms: 0, timedOut: false }); }
+    const cancel = () => { void terminateProcess(p.pid); };
+    signal?.addEventListener('abort', cancel, { once: true });
     p.stdout.on('data', add); p.stderr.on('data', add);
     const timer = setTimeout(() => {
       timedOut = true;
       terminateProcess(p.pid).then((r) => { if (!r.ok) add('\nОстановка по таймауту не выполнена: ' + r.error); });
     }, timeoutMs);
     p.on('error', (e) => { out += '\n' + e.message; });
-    p.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? 124 : (code ?? -1), out, ms: Date.now() - t0, timedOut }); });
+    p.on('close', (code) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      resolve({ code: signal?.aborted ? 130 : timedOut ? 124 : (code ?? -1), out, ms: Date.now() - t0, timedOut });
+    });
   });
 }
 
@@ -323,14 +331,20 @@ export async function cmdNight({ quick = false } = {}, ctx) {
   assertStandSafe();
   const lk = acquireLock(LOCK);
   if (!lk.ok) { ctx.say(`Ночной прогон уже идёт (${lk.lock.host}, pid ${lk.lock.pid}, с ${new Date(lk.lock.start).toLocaleString('ru-RU')}) — отказываюсь`); return 2; }
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  process.on('SIGINT', cancel);
+  process.on('SIGTERM', cancel);
   try {
-    return await runNight(quick, ctx, t0);
+    return await runNight(quick, ctx, t0, controller.signal);
   } finally {
+    process.off('SIGINT', cancel);
+    process.off('SIGTERM', cancel);
     releaseLock(LOCK);
   }
 }
 
-async function runNight(quick, ctx, t0) {
+async function runNight(quick, ctx, t0, signal) {
   const id = stamp(new Date(t0));
   const runDir = path.join(NIGHT_DIR, 'runs', id);
   try {
@@ -365,7 +379,8 @@ async function runNight(quick, ctx, t0) {
     const be = path.join(WORKTREE, 'backend');
     const baseEnv = (() => { const { MONGO_URI, MONGO_DB, MONGO_DB_TEST, MONGO_PORT: _p, MONGO_ROOT_PASSWORD, ...rest } = process.env; return rest; })();
     const doStep = async (name, cmd, args, o) => {
-      const r = await runAsync(cmd, args, { env: baseEnv, ...o });
+      if (signal.aborted) throw new Error('Ночной прогон остановлен');
+      const r = await runAsync(cmd, args, { env: baseEnv, signal, ...o });
       const s = makeStep(name, r, commit);
       steps.push(s);
       slog(`\n=== ${name}: ${cmd} ${args.join(' ')} → код ${r.code}, ${(r.ms / 1000).toFixed(1)} с${r.timedOut ? ' (ТАЙМАУТ)' : ''} ===\n${r.out}`);
@@ -390,15 +405,18 @@ async function runNight(quick, ctx, t0) {
         for (const n of ['e2e', 'smoke', 'screen-walk', 'scenarios', 'stock-filters']) steps.push(makeStep(n, { code: 2, ms: 0, out: 'стенд не поднялся' }, commit));
       } else {
         checkNightEnvFiles(WORKTREE);
-        const eenv = { ...baseEnv, DC_NIGHT_E2E: '1', MONGO_ROOT_PASSWORD: e.NIGHT_ROOT_PW, MONGO_HOST: '127.0.0.1', MONGO_PORT: String(run.mongoPort), MONGO_DB: run.testDb, MONGO_DB_TEST: run.testDb, MONGO_URI: `mongodb://root:${e.NIGHT_ROOT_PW}@127.0.0.1:${run.mongoPort}/${run.testDb}?authSource=admin&replicaSet=rs0&directConnection=true` };
-        Object.assign(eenv, { STOCK_CATALOG_TEST_DISPOSABLE: '1', STOCK_CATALOG_TEST_URI: `mongodb://root:${e.NIGHT_ROOT_PW}@127.0.0.1:${run.mongoPort}/datacore-test-t26-${run.id}-night?authSource=admin&replicaSet=rs0&directConnection=true` });
-        assertStandSafe({ testDb: eenv.MONGO_DB_TEST });
-        const rawFile = path.join(runDir, 'jest-e2e.tmp.json');
-        try {
-          const e2e = await doStep('e2e', process.execPath, ['--max-old-space-size=8192', path.join(be, 'node_modules', 'jest', 'bin', 'jest.js'), '--config', './test/jest-e2e.json', '--runInBand', '--forceExit', '--json', '--outputFile', rawFile], { cwd: be, env: eenv, timeoutMs: 30 * MIN });
-          if (e2e.ok && !proofIssue) releaseProof = fromJest(WORKTREE, commit, JSON.parse(fs.readFileSync(rawFile, 'utf8')));
-        } catch (e) { proofIssue = e.message.split('\n')[0]; }
-        finally { fs.rmSync(rawFile, { force: true }); }
+        assertStandSafe({ testDb: run.testDb, mongoPort: run.mongoPort, apiPort: run.apiPort });
+        const owned = { id: run.id, port: run.mongoPort, uri: `mongodb://root:${e.NIGHT_ROOT_PW}@127.0.0.1:${run.mongoPort}/?authSource=admin&replicaSet=rs0&directConnection=true` };
+        const e2e = await runFullE2e({ root: WORKTREE, commit, runDir, owned, env: baseEnv, execute: runAsync, say: ctx.say, signal,
+          verifyOwner: () => {
+            const { containers } = stand.inventory(run);
+            if (!['mongo', 'proxy'].every(name => containers.some(c => c.service === name && c.running))) {
+              throw new Error('Собственная Mongo или её proxy остановлены');
+            }
+          } });
+        steps.push(makeStep('e2e', e2e, commit));
+        slog(e2e.out);
+        if (e2e.report && !proofIssue) releaseProof = e2e.report;
         await doStep('smoke', process.execPath, ['backend/scripts/qa-smoke.mjs'], { cwd: WORKTREE, env: { ...baseEnv, QA_BASE: `http://localhost:${run.apiPort}`, QA_DIR: stand.runDir(run) }, timeoutMs: 15 * MIN });
         // обход экранов: мусор на экране («[object …]», undefined, «Изменить» без сущности); код из worktree, вход — тестовый qa
         const qaPw = fs.readFileSync(path.join(stand.runDir(run), 'qa-login.txt'), 'utf8').trim();

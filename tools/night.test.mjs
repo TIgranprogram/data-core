@@ -7,7 +7,21 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isNightDb, assertStandSafe, checkNightEnvFiles, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl } from './night.mjs';
+import { isNightDb, assertStandSafe, checkNightEnvFiles, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl, runAsync } from './night.mjs';
+
+test('прерванный процесс завершён и сохраняет красный шаг в телеметрии', async () => {
+  const controller = new AbortController();
+  const completed = runAsync(process.execPath, ['-e', 'console.log(process.pid); setInterval(() => {}, 1000)'],
+    { signal: controller.signal, timeoutMs: 10000 });
+  const timer = setTimeout(() => controller.abort(), 800);
+  const result = await completed.finally(() => clearTimeout(timer));
+  const pid = Number(result.out.trim());
+  assert.ok(Number.isInteger(pid) && pid > 0, result.out);
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  const step = makeStep('e2e', result, 'fixture');
+  assert.equal(step.code, 130);
+  assert.deepEqual(summarize([step]).failed, ['e2e']);
+});
 
 test('isNightDb: только имена на -night', () => {
   assert.ok(isNightDb('datacore-night'));
@@ -264,7 +278,7 @@ test('T23: lifecycle не содержит удаления томов/колл�
 test('ранний отказ ночной подготовки оставляет локальную сводку, исходный код выхода и свободный замок', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-night-handoff-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const files = ['tools/night.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs', 'tools/codex-handoff.mjs', 'pult/process.mjs', 'deploy/synology/lib/full-e2e.mjs'];
+  const files = ['tools/night.mjs', 'tools/night/full-e2e.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs', 'tools/codex-handoff.mjs', 'pult/process.mjs', 'deploy/synology/lib/full-e2e.mjs'];
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(new URL('../' + file, import.meta.url), path.join(root, file));

@@ -88,7 +88,7 @@ if [[ $UI == 1 ]]; then
 fi
 
 # C166: изменения HA/выпуска требуют изолированных host-проверок, а не только backend/UI.
-if grep -qE '^deploy/synology/(preflight\.sh|lib/full-e2e\.mjs|full-e2e\.test\.mjs)$|^tools/night\.mjs$' <<<"$CHANGED"; then
+if grep -qE '^deploy/synology/(preflight\.sh|lib/full-e2e\.mjs|full-e2e\.test\.mjs)$|^tools/night(\.mjs|/full-e2e\.mjs)$' <<<"$CHANGED"; then
   node --test deploy/synology/full-e2e.test.mjs >"$LOG" 2>&1 || { tail -25 "$LOG"; stop "изолированная проверка отчёта полного E2E"; }
 fi
 if grep -qE '^deploy/ha/switch/|^deploy/synology/(release|rollback|preflight)\.sh$|^tools/test/ha-(bridge|standby)\.sh$' <<<"$CHANGED"; then
