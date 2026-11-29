@@ -9,6 +9,7 @@ import { date, isoDay, money, qty } from '../core/format.js';
 import { current, go, patch } from '../core/router.js';
 const invoiceHref = (id) => { const route = current(); return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries({ ...route.params, of: 'invoicecard', open: id, new: undefined, fill: undefined }).filter(([, value]) => value !== undefined && value !== '')).toString(); };
 import { stockLookup } from '../core/stock-list.js';
+import { receiptStockField } from './request-receipt-stock.js';
 import { badge, COST_CENTER, PRIORITY, SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
 import { boardCard } from '../ui/kit/screens/blocks.js';
 import { FACTS, requestPairs } from './request-facts.js';
@@ -78,19 +79,23 @@ export const reqReceive = sideForm({
           const cc = fapi.get('costCenter');
           const lab = fapi.field('costObject'); if (lab) lab.hidden = cc !== 'smr';
           if (auto) fapi.set('toStock', cc === 'workshop' || cc === 'order' ? '1' : '0');
-          const hint = fapi.field('toStock')?.querySelector('.hint'); if (hint) hint.textContent = fapi.get('toStock') === '1' ? 'Остаток на складе увеличится.' + (r.materialName ? '' : ' Такой позиции на складе нет — она будет создана.') : 'На склад не ставится — сразу в работу / туда, куда выбрали. Заявка станет «Получено».';
+          const hint = fapi.field('toStock')?.querySelector('.hint'); if (hint) hint.textContent = fapi.get('toStock') === '1' ? 'Остаток на складе увеличится.' : 'Заявка станет «Получено». Товар поступит прямо по выбранному назначению.';
         };
         fapi.on('costCenter', () => sync(true)); fapi.on('toStock', () => sync(false)); sync(false);
       } },
     { key: 'costObject', label: 'Объект СМР', max: 200, placeholder: 'объект / адрес', wide: true },
     { key: 'toStock', label: 'Поставить на склад?', type: 'segment', wide: true, options: [{ value: '1', label: 'Да, на склад' }, { value: '0', label: 'Нет, сразу в работу' }],
       hint: 'Остаток на складе увеличится.' },
+    receiptStockField(r),
   ],
   toInitial: (r) => { const cc = r.costCenter || (r.salesOrderId ? 'order' : 'workshop'); return { qty: r.qty ?? null, costCenter: cc, costObject: r.costObject || '', toStock: cc === 'workshop' || cc === 'order' ? '1' : '0' }; },
-  toBody: (v) => {
+  toBody: (v, r) => {
     const n = Number(v.qty);
     if (!(n > 0)) throw new Error('Укажите количество больше нуля');
-    return { qty: n, toStock: v.toStock === '1', costCenter: v.costCenter, ...(v.costCenter === 'smr' && String(v.costObject || '').trim() ? { costObject: String(v.costObject).trim() } : {}) };
+    const toStock = v.toStock === '1';
+    if (toStock && !r.materialId && !v.receiptMaterial) throw new Error('Выберите складскую позицию или подтвердите создание новой.');
+    return { qty: n, toStock, costCenter: v.costCenter,
+      ...(v.costCenter === 'smr' && String(v.costObject || '').trim() ? { costObject: String(v.costObject).trim() } : {}) };
   },
   save: async (body, r) => { const saved = await api(`/supply/requests/${r.id}/receive`, { method: 'POST', body }); toast(saved.receivedTo === 'direct' ? `Получено — ${COST_CENTER[body.costCenter]}, без склада` : 'Принято на склад'); return saved; },
 });

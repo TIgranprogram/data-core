@@ -23,6 +23,8 @@ import { StockBulk } from './stock-bulk';
 import { StorageItem, StorageItemDocument } from './schemas/storage-item.schema';
 import type { StockItemInput } from './stock.types';
 
+const catalogNamePattern = (name: string) => new RegExp(`^\\s*${escapeRe(name.trim()).replace(/\s+/g, '\\s+')}\\s*$`, 'i');
+
 /** Карточка позиции: создание, правка, фото, корзина, артикулы. */
 @Injectable()
 export class StockCatalogService {
@@ -48,10 +50,8 @@ export class StockCatalogService {
 
   /** Материал с таким же наименованием (без учёта регистра и лишних пробелов). */
   async findMaterialByName(name: string, session?: ClientSession, stockOnly = false): Promise<MaterialDocument | null> {
-    const clean = name.trim().replace(/\s+/g, ' ');
-    if (!clean) return null;
-    const re = new RegExp(`^\\s*${escapeRe(clean).replace(/ /g, '\\s+')}\\s*$`, 'i');
-    return this.materials.findOne({ name: re, deletedAt: null, ...(stockOnly ? STOCK_VISIBLE : {}) }).session(session ?? null).exec();
+    if (!name.trim()) return null;
+    return this.materials.findOne({ name: catalogNamePattern(name), deletedAt: null, ...(stockOnly ? STOCK_VISIBLE : {}) }).session(session ?? null).exec();
   }
 
   /** Новая покупная номенклатура и заявка сохраняются вместе, без складского размещения. */
@@ -171,10 +171,18 @@ export class StockCatalogService {
     receive: (materialId: Types.ObjectId, session: ClientSession) => Promise<void>,
   ): Promise<string> {
     const materialId = await this.names.run([name], async session => {
+      const matches = await this.materials.find({ name: catalogNamePattern(name), deletedAt: null }, { categoryId: 1 })
+        .limit(2).session(session).lean().exec();
+      if (matches.some(item => !inScope(scope, item))) throw new ForbiddenException('Эта позиция не из вашего склада');
+      if (matches.length > 1) throw new ConflictException('Есть несколько позиций с таким названием. Выберите позицию в карточке заявки.');
+      if (matches.length) {
+        await receive(matches[0]._id, session);
+        return matches[0]._id;
+      }
       const category = categoryId && await this.connection.db!.collection('categories').findOne(
         { _id: categoryId, type: 'material', deletedAt: null }, { projection: { _id: 1 }, session },
       );
-      const { id } = await this.persistItem(name, { name, ...input, invoiceName: name }, category?._id, session, { scope });
+      const { id } = await this.insertItem(name, { name, ...input, invoiceName: name }, category?._id, session, scope);
       await receive(id, session);
       return id;
     });
@@ -194,6 +202,10 @@ export class StockCatalogService {
       await this.patchMaterial(existing, { ...dto, name: undefined, ...(existing.invoiceName ? { invoiceName: undefined } : {}) }, categoryId, session);
       return { id: existing._id as Types.ObjectId, reused: true };
     }
+    return this.insertItem(name, dto, categoryId, session, scope);
+  }
+
+  private async insertItem(name: string, dto: StockItemInput, categoryId: Types.ObjectId | undefined, session: ClientSession, scope?: StockScope | null) {
     if (!inScope(scope, { categoryId })) throw new ForbiddenException('Эта позиция не из вашего склада');
     if (dto.article?.trim()) await this.assertArticleFree(dto.article.trim(), undefined, session);
     const [material] = await this.materials.create([{

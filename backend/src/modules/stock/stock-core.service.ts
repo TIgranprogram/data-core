@@ -8,6 +8,7 @@ import { StorageItem, StorageItemDocument } from './schemas/storage-item.schema'
 import { Warehouse, WarehouseDocument, type WarehouseType } from './schemas/warehouse.schema';
 import { archiveWarehouse, clearWarehouseDefaults, insertWarehouse, patchWarehouse, warehouseSet } from './stock-writes';
 import { WAREHOUSE_API_FLAG } from './warehouse-flag';
+import { unitKey } from './stock-match';
 import { gramsToKg } from './weight';
 
 const WAREHOUSE_TYPES = new Set(['main', 'branch', 'transit', 'production', 'other']);
@@ -172,19 +173,24 @@ export class StockCoreService implements OnModuleInit {
   }
 
   /** Позиция изменена в приложении — синхронизация Google-таблицы её больше не перезаписывает (поле вне схемы CRM). */
-  async markEdited(_id: Types.ObjectId, session?: ClientSession): Promise<void> {
+  async markEdited(_id: Types.ObjectId, session?: ClientSession, receiptUnit?: string): Promise<void> {
     const materials = this.connection.db!.collection('materials');
     if (!session) {
       await materials.updateOne({ _id }, { $set: { editedInApp: true } });
       return;
     }
-    // Приёмка должна изменить позицию даже при уже выставленном editedInApp, чтобы заметить смену её категории.
+    // Приход фиксирует карточку даже при editedInApp=true. Сверяем единицу той же версии, чтобы смена склада или единицы вызвала повтор транзакции.
     const epoch = new Date(0);
     const previous = { $convert: { input: '$updatedAt', to: 'date', onError: epoch, onNull: epoch } };
-    const result = await materials.updateOne({ _id, deletedAt: null }, [{
+    const material = await materials.findOneAndUpdate({ _id, deletedAt: null }, [{
       $set: { editedInApp: true, updatedAt: { $max: ['$$NOW', { $add: [previous, 1] }] } },
-    }], { session });
-    if (!result.matchedCount) throw new NotFoundException('Позиция не найдена');
+    }], { projection: { unit: 1 }, includeResultMetadata: false, session });
+    if (!material) throw new NotFoundException('Позиция не найдена');
+    const target = unitKey(material.unit);
+    if (!target) throw new ConflictException('В складской позиции не указана единица измерения. Уточните её до приёмки.');
+    if (receiptUnit !== undefined && unitKey(receiptUnit) !== target) {
+      throw new ConflictException('Единицы измерения заявки и складской позиции различаются. Проверьте количество и единицу в заявке.');
+    }
   }
 
   /** C260: выкл — CRM снова может писать Mongo. Маршрут при этом остаётся и отвечает 409. */

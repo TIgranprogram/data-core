@@ -28,6 +28,8 @@ export interface StockItemInput {
 
 export interface MoveInput {
   type: MoveType;
+  /** Для прихода заявки: единица её количества. Без неё связанная заявка принимает в единице выбранной карточки. */
+  receiptUnit?: string;
   /** Количество (> 0); для adjust — изменение со знаком. */
   qty: number;
   note?: string;

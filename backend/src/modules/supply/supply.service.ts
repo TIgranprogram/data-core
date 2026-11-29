@@ -1046,8 +1046,8 @@ export class SupplyService {
         throw new ConflictException('Заявка уже отмечена как полученная');
       }
       if (fresh.status === 'cancelled' || Number(fresh.qty) !== Number(doc.qty)) throw new ConflictException('Заявка изменилась во время приёмки — обновите карточку');
-      if (materialId && (String(fresh.materialId ?? '') !== String(doc.materialId ?? '') || (!linkedMaterialId && (
-        fresh.title !== doc.title || fresh.unit !== doc.unit || fresh.article !== doc.article || String(fresh.categoryId ?? '') !== String(doc.categoryId ?? '')
+      if (materialId && (String(fresh.materialId ?? '') !== String(doc.materialId ?? '') || fresh.unit !== doc.unit || (!linkedMaterialId && (
+        fresh.title !== doc.title || fresh.article !== doc.article || String(fresh.categoryId ?? '') !== String(doc.categoryId ?? '')
       )))) throw new ConflictException('Материал заявки изменился во время приёмки — обновите карточку');
       if (dto.partial && dto.clientUid && fresh.receiveUid === dto.clientUid) throw new ConflictException('Эта часть уже принята — обновите карточку');
       const header = fresh.invoiceId ? await this.connection.db!.collection('supplyinvoices').findOne({ _id: fresh.invoiceId, deletedAt: null }, { session }) : null;
@@ -1081,7 +1081,8 @@ export class SupplyService {
     }
     const partial = !!dto.partial && qty < Number(doc.qty);
     const cancelled = dto.clientUid || partial ? 0 : await this.connection.db!.collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${id}`, cancelledAt: { $ne: null } });
-    const movement = { type: 'in' as const, qty, note: `Приход по заявке${doc.num ? ' №' + doc.num : ''}${partial ? ' (часть)' : ''}`, documentRef: `SupplyRequest:${id}`, clientUid: dto.clientUid ?? (partial ? undefined : `receive:${id}:${doc.receivedQty ?? 0}:${cancelled}`) };
+    const receiptUnit = doc.unit?.trim() || (linkedMaterialId ? undefined : 'шт');
+    const movement = { type: 'in' as const, qty, receiptUnit, note: `Приход по заявке${doc.num ? ' №' + doc.num : ''}${partial ? ' (часть)' : ''}`, documentRef: `SupplyRequest:${id}`, clientUid: dto.clientUid ?? (partial ? undefined : `receive:${id}:${doc.receivedQty ?? 0}:${cancelled}`) };
     let materialId = linkedMaterialId;
     try {
       if (linkedMaterialId) {

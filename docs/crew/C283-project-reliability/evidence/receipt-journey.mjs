@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { mkdir } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '../../../../tools/design-checks/node_modules/playwright-core/index.mjs';
+import { findBrowser } from '../../../../tools/browser-path.mjs';
+import { withTestApp } from './isolated-app.mjs';
+
+const evidence = new URL('./receipt-ui/', import.meta.url);
+await mkdir(evidence, { recursive: true });
+await withTestApp(async (origin, db, credentials) => {
+  const requests = db.collection('supplyrequests');
+  const materials = db.collection('materials');
+  const movements = db.collection('stockmovements');
+  const title = 'Болт М8 учебный';
+  const { insertedId: material } = await materials.insertOne({ name: title, unit: 'шт', article: 'УЧ-283', deletedAt: null });
+  async function unlinked(name, unit = 'шт') {
+    const { insertedId } = await requests.insertOne({ title: name, unit, qty: 3, status: 'ordered', paid: false, deletedAt: null });
+    return insertedId;
+  }
+  const existing = await unlinked('Болт  М8 учебный');
+  const unknown = await unlinked('Шайба учебная');
+  const incompatible = await unlinked(title, 'кг');
+  const direct = await unlinked('Напрямую на объект');
+  const untiedInvoice = await unlinked('Учебная коробка');
+  const invoiceId = (await db.collection('supplyinvoices').insertOne({ no: 'УЧ-283', date: new Date(), status: 'issued', deletedAt: null })).insertedId;
+  await requests.updateOne({ _id: untiedInvoice }, { $set: { invoiceId } });
+  const duplicateTitle = 'Две учебные позиции';
+  const multiple = await unlinked(duplicateTitle);
+  await materials.insertMany(['А-1', 'А-2'].map(article => ({ name: duplicateTitle, unit: 'шт', article, deletedAt: null })));
+
+  const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
+    page.setDefaultTimeout(15000);
+    await page.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await page.goto(origin + '/app/');
+    await page.locator('input[name=username]').fill(credentials.TEST_ADMIN_USERNAME);
+    await page.locator('input[name=password]').fill(credentials.TEST_ADMIN_PASSWORD);
+    await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    await page.locator('.login-card').waitFor({ state: 'hidden' });
+    await page.goto(origin + '/app/#requests?of=invoicecard&open=' + invoiceId);
+    const group = page.getByRole('button', { name: 'Принять на склад', exact: true }).last();
+    const step = page.locator('details').filter({ has: group }).last();
+    if (await step.count()) await step.evaluate(el => { el.open = true; });
+    await group.click();
+    const review = page.getByRole('dialog').filter({ hasText: 'Проверьте позиции без складской связи' });
+    assert.ok((await review.getByRole('link').getAttribute('href')).includes(String(untiedInvoice)));
+    await review.getByRole('button', { name: 'Вернуться к счёту' }).click();
+    assert.equal((await requests.findOne({ _id: untiedInvoice })).status, 'ordered');
+    const open = id => page.goto(origin + '/app/#requests?of=reqreceive&open=' + id);
+    const accept = page.getByRole('button', { name: 'Принять на склад', exact: true }).last();
+    const submit = async id => {
+      const post = page.waitForResponse(r => new URL(r.url()).pathname === '/api/supply/requests/' + id + '/receive' && r.request().method() === 'POST');
+      await accept.click();
+      const response = await post;
+      assert.ok(response.ok(), 'HTTP ' + response.status() + ' ' + (await response.text()).slice(0, 200));
+      assert.equal('materialId' in response.request().postDataJSON(), false);
+      await page.waitForURL(url => !url.hash.includes('of=reqreceive'));
+    };
+    await open(existing);
+    await page.getByRole('button', { name: 'Привязать к заявке' }).waitFor();
+    await accept.click();
+    await page.getByText('Выберите складскую позицию или подтвердите создание новой.', { exact: false }).waitFor();
+    assert.equal(await movements.countDocuments({}), 0);
+    await page.screenshot({ path: fileURLToPath(new URL('existing.png', evidence)) });
+    await page.getByRole('button', { name: 'Привязать к заявке' }).click();
+    await page.getByText('Теперь можно принять на склад.', { exact: false }).waitFor();
+    assert.equal(String((await requests.findOne({ _id: existing })).materialId), String(material));
+    assert.equal(await movements.countDocuments({}), 0);
+    await page.reload();
+    await page.locator('input[name=qty]').waitFor();
+    await submit(existing);
+    assert.equal((await requests.findOne({ _id: existing })).receivedTo, 'stock');
+    assert.equal(await movements.countDocuments({ materialId: material, qty: 3 }), 1);
+    await open(unknown);
+    const create = page.getByRole('checkbox', { name: /Создать позицию «Шайба учебная»/ });
+    await create.waitFor();
+    await page.reload();
+    await create.waitFor();
+    assert.equal(await create.isChecked(), false);
+    assert.equal(await materials.countDocuments({ name: 'Шайба учебная' }), 0);
+    await page.evaluate(() => localStorage.setItem('dc-theme', 'dark'));
+    await page.setViewportSize({ width: 1024, height: 900 });
+    await page.reload();
+    await create.check();
+    await page.screenshot({ path: fileURLToPath(new URL('new.png', evidence)) });
+    await submit(unknown);
+    assert.equal(await materials.countDocuments({ name: 'Шайба учебная' }), 1);
+    await open(incompatible);
+    await page.getByText('Единица отличается от заявки.', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Привязать к заявке' }).count(), 0);
+    await open(multiple);
+    await page.getByText('Найдено несколько позиций.', { exact: false }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Привязать к заявке' }).count(), 0);
+    await page.route('**/api/stock/lookup', route => route.fulfill({ status: 503, json: { message: 'Учебный отказ' } }));
+    await open(direct);
+    await page.getByText('Не удалось проверить складские позиции.', { exact: true }).waitFor();
+    assert.equal(await page.getByRole('checkbox', { name: /Создать позицию/ }).count(), 0);
+    await page.getByRole('button', { name: 'Нет, сразу в работу', exact: true }).click();
+    await submit(direct);
+    assert.equal((await requests.findOne({ _id: direct })).receivedTo, 'direct');
+    assert.equal(await materials.countDocuments({ name: 'Напрямую на объект' }), 0);
+    console.log('ЗА-22 PASS · отдельная привязка, приём, повторное открытие, создание, несовместимая единица и прямая поставка при 503 поиска');
+  } finally {
+    await browser.close();
+  }
+});

@@ -223,6 +223,81 @@ describe('Цепочка: снабжение до склада', () => {
     expect(items.items[0]).toMatchObject({ name: 'Новая позиция ЦС-6', quantity: 7 });
   });
 
+  it('ЗА-22: приход по имени с другой единицей сохраняет карточку, остаток и заявку при повторе', async () => {
+    const name = 'Крепёж ЗА-22';
+    const item = (await http().post('/api/stock/items').set(auth()).send({ name, unit: 'кг' }).expect(201)).body;
+    const req = await mkLegacyReq('КРЕПЁЖ   ЗА-22', 4); // В старой заявке учёт в штуках.
+    const material = { _id: new Types.ObjectId(item.id) };
+    const request = { _id: new Types.ObjectId(req) };
+    const snapshot = () => Promise.all([
+      db().collection('materials').findOne(material),
+      db().collection('storageitems').find({ materialId: material._id }).toArray(),
+      db().collection('supplyrequests').findOne(request),
+      db().collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${req}` }),
+    ]);
+    const before = await snapshot();
+    const accept = () => http().post(`/api/supply/requests/${req}/receive`).set(auth()).send({ qty: 4, clientUid: 'za22-different-unit' });
+    const responses = await Promise.all([accept(), accept()]);
+    const after = await snapshot();
+    expect({ responses: responses.map(response => response.status), unit: after[0]?.unit, movements: after[3], status: after[2]?.status })
+      .toEqual({ responses: [409, 409], unit: 'кг', movements: 0, status: 'requested' });
+    expect(responses[0].body.message).toMatch(/единиц/iu);
+    expect(after).toEqual(before);
+  });
+
+  it('ЗА-22: две одноимённые карточки требуют явной привязки через редактирование заявки', async () => {
+    const name = 'Втулка ЗА-22';
+    const first = (await http().post('/api/stock/items').set(auth()).send({ name, unit: 'шт' }).expect(201)).body;
+    // Старые данные допускают несколько видимых позиций с одним написанием.
+    const second = (await db().collection('materials').insertOne({
+      name: name.toUpperCase(), unit: 'шт', article: 'ZA22-SECOND', deletedAt: null,
+    })).insertedId;
+    const req = await mkLegacyReq(name, 2);
+    const accept = () => http().post(`/api/supply/requests/${req}/receive`).set(auth()).send({ qty: 2, clientUid: 'za22-ambiguous' });
+    await accept().expect(409);
+    expect(await db().collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${req}` })).toBe(0);
+    await http().patch(`/api/supply/requests/${req}`).set(auth()).send({ materialId: String(second) }).expect(200);
+    expect((await http().get(`/api/supply/requests/${req}`).set(auth()).expect(200)).body.materialId).toBe(String(second));
+    await accept().expect(200);
+    await accept().expect(200);
+    expect(await qtyOf(first.id)).toBe(0);
+    expect(await qtyOf(String(second))).toBe(2);
+    expect(await moves(String(second))).toHaveLength(1);
+  });
+
+  it('ЗА-22: единственное совпадение с «шт.» принимается в ту же карточку без смены её единицы', async () => {
+    const item = (await http().post('/api/stock/items').set(auth()).send({ name: 'Кольцо ЗА-22', unit: 'шт.' }).expect(201)).body;
+    const req = await mkLegacyReq('КОЛЬЦО   ЗА-22', 3);
+    const accept = () => http().post(`/api/supply/requests/${req}/receive`).set(auth()).send({ qty: 3, clientUid: 'za22-same-unit' });
+    expect((await accept().expect(200)).body.materialId).toBe(item.id);
+    await accept().expect(200);
+    const saved = (await http().get(`/api/stock/items/${item.id}`).set(auth()).expect(200)).body;
+    expect(saved).toMatchObject({ unit: 'шт.', quantity: 3 });
+    expect(await moves(item.id)).toHaveLength(1);
+  });
+
+  it.each([
+    ['после явной привязки', true, 'шт', 'кг', 409],
+    ['без единицы заявки и связи', false, '', 'кг', 409],
+    ['без единицы заявки совпала штука', false, '', 'шт.', 200],
+    ['без единицы заявки в выбранную карточку', true, '', 'кг', 200],
+    ['в старой карточке нет единицы', true, 'шт', '', 409],
+  ] as const)('ЗА-22: %s', async (label, linked, requestUnit, stockUnit, status) => {
+    const name = 'Приём ЗА-22 ' + label;
+    const item = (await http().post('/api/stock/items').set(auth()).send({ name, unit: stockUnit || 'шт' }).expect(201)).body;
+    const req = await mkLegacyReq(name, 2);
+    if (!stockUnit) await db().collection('materials').updateOne({ _id: new Types.ObjectId(item.id) }, { $unset: { unit: '' } });
+    if (!requestUnit) await db().collection('supplyrequests').updateOne({ _id: new Types.ObjectId(req) }, { $unset: { unit: '' } });
+    if (linked) await http().patch(`/api/supply/requests/${req}`).set(auth()).send({ materialId: item.id }).expect(200);
+    const accept = () => http().post(`/api/supply/requests/${req}/receive`).set(auth()).send({ qty: 2, clientUid: 'za22-' + req });
+    await accept().expect(status);
+    await accept().expect(status);
+    expect(await moves(item.id)).toHaveLength(status === 200 ? 1 : 0);
+    expect(await qtyOf(item.id)).toBe(status === 200 ? 2 : 0);
+    const saved = await db().collection('supplyrequests').findOne({ _id: new Types.ObjectId(req) });
+    expect(saved?.status).toBe(status === 200 ? 'received' : 'requested');
+  });
+
   it('приход новой позиции: отказ вставки движения откатывает материал, ячейку, заявку и границу счёта', async () => {
     const name = 'Материал ЦС-C165 после отказа';
     const req = await mkLegacyReq(name, 4);

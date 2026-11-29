@@ -122,7 +122,7 @@ export class StockMovementsService {
       if (dto.type === 'count') await this.assertSingleCountStorage(wh._id as Types.ObjectId, [matId], session);
       if (first) await first(session);
       // Приёмка в той же транзакции проверяет склад и пишет позицию. Смена категории вызывает повтор проверки.
-      if (via === 'receipt') await this.core.markEdited(matId, session);
+      if (via === 'receipt') await this.core.markEdited(matId, session, dto.receiptUnit);
       const item = await this.core.loadStorage(wh._id as Types.ObjectId, matId, session);
       const before = item.quantity ?? 0;
       // «было → стало» у каждого движения (ФИ.5)

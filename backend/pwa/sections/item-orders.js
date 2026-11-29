@@ -29,7 +29,7 @@ export function orderedBlock(r) {
       onOk: async () => {
         const n = Number(String(qtyInp.value).replace(',', '.').replace(/\s/g, ''));
         if (!(n > 0)) throw new Error('Укажите количество больше нуля');
-        return api(`/supply/requests/${x.id}/receive`, { method: 'POST', body: { qty: n, toStock: true, materialId: r.id, costCenter: 'workshop' } });
+        return api(`/supply/requests/${x.id}/receive`, { method: 'POST', body: { qty: n, toStock: true, costCenter: 'workshop' } });
       },
     });
     if (saved) { toast('Принято на склад'); window.dispatchEvent(new CustomEvent('data-changed')); load(); }

@@ -3,6 +3,8 @@ import { h } from '../core/dom.js';
 import { api, PREFIX, session } from '../core/api.js';
 import { current } from '../core/router.js';
 import { chooseDirectReceipt, directReceiptLabel, lineOrder } from './invoice-workspace-receipt.js';
+import { receiptReviewLink } from './request-receipt-stock.js';
+import { modal } from '../ui/kit/dialog.js';
 import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
 import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
@@ -91,6 +93,15 @@ async function command(invoice, ctx, operation, lineId, body = {}) {
   const notes = { remove: 'Заявка останется и вернётся в «Заказать». Сумма счёта пересчитается.', issue: 'Нужны №, дата, сумма и наша компания. Это выставление без оплаты.', pay: 'Нужна наша компания — иначе расход не попадёт в «Деньги». Реквизиты эта команда не сохраняет.', receive: 'Будут приняты только отмеченные позиции. Первая приёмка зафиксирует финансы всего счёта.' };
   if (operation === 'receive' && !body.requestIds?.length) { toast('Отметьте позиции, которые приехали', { error: true }); return; }
   const direct = !!(body.directOrderId || body.directCostCenter);
+  if (operation === 'receive' && !direct) {
+    const unlinked = invoice.requests.filter(row => body.requestIds.includes(row.id) && !row.materialId);
+    if (unlinked.length) {
+      await modal({ title: 'Проверьте позиции без складской связи', okText: 'Вернуться к счёту', cancelText: '',
+        body: h('div', null, h('p', null, 'Откройте заявку для отдельной приёмки или снимите с неё отметку в счёте.'),
+          h('ul', null, unlinked.map(row => h('li', null, receiptReviewLink(row))))) });
+      return;
+    }
+  }
   if (!direct && !(await confirmDlg(titles[operation], notes[operation], { okText: operation === 'remove' ? 'Убрать' : 'Подтвердить', danger: operation === 'remove' }))) return;
   await ctx.run(async () => {
     await writeInvoice(invoice, session, operation, body, lineId);

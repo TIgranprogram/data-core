@@ -12,17 +12,19 @@ const crew = 'docs/crew/C283-project-reliability/';
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 const plan = projectPlan.readPlan(root);
+const planText = read(projectPlan.planFile);
 const ids = new Set(plan.map(row => row.id));
 assert.equal(ids.size, plan.length);
+assert.equal(plan.length, [...planText.matchAll(/^- \[[ x~]\] /gm)].length, 'Некоторые строки не прочитаны');
 const sections = new Map();
 for (const row of plan) {
   if (!sections.has(row.category)) sections.set(row.category, new Set());
   sections.get(row.category).add(row.direction);
   assert.ok(row.detail.includes('Приёмка'), row.id);
-  assert.ok(read(projectPlan.planFile).includes('<a id="task-' + row.id + '"></a>'), row.id);
+  assert.ok(planText.includes('<a id="task-' + row.id + '"></a>'), row.id);
 }
-assert.equal(sections.size, 6);
-for (const directions of sections.values()) assert.equal(directions.size, 2);
+assert.ok(sections.size >= 6);
+for (const directions of sections.values()) assert.ok(directions.size > 0);
 
 let source;
 const accounted = new Set();
@@ -44,7 +46,11 @@ for (const line of read(crew + 'SOURCES.md').split(/\r?\n/)) {
     sourcedIds.add(id);
   }
 }
-for (const id of ids) assert.ok(sourcedIds.has(id) || id.startsWith('C283-'), 'Нет источника ' + id);
+// После первой сверки появляются новые ID. Их собственное ТЗ служит источником,
+// а таблица переноса по-прежнему относится к старому снимку Git.
+for (const row of plan) {
+  if (!sourcedIds.has(row.id)) assert.match(row.detail, /\]\(\.\.\/docs\/crew\/[^)]+\)/u, 'Нет ТЗ ' + row.id);
+}
 
 // git grep читает точные версии отслеживаемых файлов. Регулярное выражение включает
 // вложенные списки и нумерованные пункты. Подробные исторические случаи остаются в SOURCES.

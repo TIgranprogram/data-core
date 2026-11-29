@@ -4,6 +4,7 @@ import { parseNum, plural } from '../core/format.js';
 import { modal } from '../ui/kit/dialog.js';
 import { toast } from '../ui/kit/toast.js';
 import { row, failBlock, button } from '../ui/kit/index.js';
+import { receiptReviewLink } from './request-receipt-stock.js';
 
 /* Приёмка машины по счёту — блок «Ждём поставку» в правой панели «Принять» (sections/stock-ops.js). Раздел «Операции» упразднён (SK-4b). */
 export function arrivalsBlock(onDone) {
@@ -41,14 +42,14 @@ export function arrivalsBlock(onDone) {
 
 /** Принять несколько заявок разом: галочка — приехало, количество правится. Возвращает, сколько принято. */
 export async function acceptRequests(title, rs) {
-    const rows = rs.map((r) => ({ r, on: h('input', { type: 'checkbox', checked: true }), q: h('input', { inputmode: 'decimal', value: String(r.qty ?? '') }) }));
+    const rows = rs.map((r) => ({ r, on: h('input', { type: 'checkbox', checked: !!r.materialId, disabled: !r.materialId }), q: h('input', { inputmode: 'decimal', value: String(r.qty ?? ''), disabled: !r.materialId }) }));
     const done = await modal({
       title,
       okText: 'Принять отмеченное',
       body: h('div', null,
         h('p', { class: 'hint' }, 'Снимите галочку с того, что не приехало; поправьте количество, если пришло меньше. Отмеченное поступит на склад, заявки станут «Получено».'),
         h('div', { class: 'ops-arr-dlg' }, ...rows.map(({ r, on, q }) => row({ tag: 'label', lead: on, title: r.title, meta: [r.paid ? 'оплачено' : 'не оплачено', r.orderLabel].filter(Boolean).join(' · '),
-          side: [q, h('span', { class: 'muted small' }, r.unit || '')] })))),
+          side: [q, h('span', { class: 'muted small' }, r.unit || '')], below: !r.materialId && receiptReviewLink(r) })))),
       onOk: async () => {
         const pickd = rows.filter((x) => x.on.checked).map((x) => ({ r: x.r, n: parseNum(x.q.value) }));
         if (!pickd.length) throw new Error('Ничего не отмечено');
