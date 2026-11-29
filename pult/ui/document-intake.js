@@ -158,6 +158,11 @@ export function createIntakeView({ api, el }) {
   const reportItems = el('div', 'intake-report-items');
   const reportAction = feedback('intake-feedback');
   const retryReview = button('Повторить проверку сомнительных', () => perform('analyze', { scope: 'review' }, reportStatus));
+  const diagnosticStatus = el('p', 'intake-updated');
+  const retryDiagnostics = button('Повторить отправку диагностики', () => perform('diagnostics', {}, reportAction));
+  const diagnosticPanel = el('div');
+  diagnosticPanel.append(diagnosticStatus, retryDiagnostics);
+  diagnosticPanel.hidden = true;
   const sideReport = el('section', 'intake-pane');
   const confirmation = el('section', 'card intake-card');
   let confirmationId = '';
@@ -166,7 +171,7 @@ export function createIntakeView({ api, el }) {
   const imageReview = createDocumentImages({ el, button, actionRow, call, getView: () => view,
     canRun: () => !pending && !view?.busy && !view?.running && !!view?.signedIn,
     setBusy: action => { pending = action; update(); }, refresh });
-  sideReport.append(el('h2', '', 'Результаты проверки'), confirmation, imageReview.element, retryReview, reportTime, reportStatus, reportAction, reportItems);
+  sideReport.append(el('h2', '', 'Результаты проверки'), confirmation, imageReview.element, retryReview, diagnosticPanel, reportTime, reportStatus, reportAction, reportItems);
   sideSettings.hidden = true;
   sideReport.hidden = true;
   side.append(actionRow(settingsButton, sideReportButton), sideSettings, sideReport);
@@ -228,6 +233,7 @@ export function createIntakeView({ api, el }) {
     run.textContent = canResume ? 'Продолжить разбор' : 'Разобрать входящие';
     retryReview.hidden = !hasQuestions;
     retryReview.disabled = !canStart;
+    retryDiagnostics.disabled = Boolean(pending || view?.busy || !view?.signedIn);
     stop.hidden = !running;
     stop.disabled = !!pending || !view?.canStop;
     for (const control of draftButtons) control.disabled = busy || running || !view?.signedIn;
@@ -293,7 +299,7 @@ export function createIntakeView({ api, el }) {
         draftRoot = binding;
         resetConfirmation();
         imageReview.reset();
-        closeReview(); reportRequest++;
+        closeReview(); reportRequest++; diagnosticPanel.hidden = true;
         reportItems.replaceChildren(); reportStatus.textContent = ''; reportTime.textContent = ''; reportAction.textContent = '';
         lastReportKey = ''; draftButtons = [];
       }
@@ -483,6 +489,7 @@ export function createIntakeView({ api, el }) {
       reportRequest++;
       lastReportKey = '';
       reportTime.textContent = '';
+      diagnosticPanel.hidden = true;
       reportStatus.textContent = '';
       reportItems.replaceChildren(el('p', 'intake-updated', !view.settings.root ? 'Выберите папку, чтобы открыть её отчёт.' : 'Войдите в DataCore в настройках, чтобы открыть локальные черновики.'));
       return;
@@ -496,6 +503,11 @@ export function createIntakeView({ api, el }) {
       if (reportRequest !== request) return;
       reportTime.textContent = `Обновлено в ${formatClock()}`;
       reportStatus.textContent = report.stopped || '';
+      diagnosticPanel.hidden = !report.diagnostics;
+      if (report.diagnostics) {
+        diagnosticStatus.textContent = 'Сбои обработки документов. Ожидают отправки: ' + report.diagnostics.pending + '. Подтверждены: ' + report.diagnostics.confirmed + '.';
+        retryDiagnostics.hidden = !report.diagnostics.pending;
+      }
       const exceptions = report.items.filter((item) => item.state === 'question');
       const needsData = item => item.issues.some(issue => /отсутствует в справочнике|счёт выставлен нашей компанией|нужен оригинал PDF|привязать к договору|похожий номер|документ с этим номером|роль поставщика/iu.test(issue.message));
       const returned = exceptions.filter(item => item.returnToManager);
@@ -859,6 +871,7 @@ export function createIntakeView({ api, el }) {
       if (action === 'inbox') message.textContent = result.focused ? 'Входящие открыты. Положите туда PDF.' : 'Проверьте Проводник на панели задач. Путь к входящим виден в настройках.';
       if (result.cancelled) message.textContent = 'Папка осталась прежней.';
       if (action === 'analyze') showPane('report');
+      if (action === 'diagnostics') await loadReport(true);
     } catch (error) {
       message.textContent = error.message;
     } finally {

@@ -1,5 +1,6 @@
 // C171: локальная проверка не имеет средств записи в DataCore.
 import path from 'node:path';
+import { diagnosticCounts, recordDiagnostic } from './diagnostics.mjs';
 import {
   IntakeError, MAX_BYTES, arrivalsOf, claim, exists, finishArrival, inboxFiles, jsonAtomic, lock,
   openRoot, readJson, readOriginal, reconcileArrival, reconcileRetry, saveArrival, sha256, startRetry, uid,
@@ -154,6 +155,7 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
   const entries = (await arrivalsOf(store)).filter(row => row.workflow === 'c171');
   let items = [];
   let automatic = 0;
+  const diagnostics = diagnosticCounts(entries, owner, target);
   for (const entry of entries) {
     let draft = null, journalIssue = null;
     try {
@@ -186,7 +188,7 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
       updatedAt: draft?.updatedAt || entry.updatedAt });
   }
   if (collapseCopies) items = distinctCopies(items);
-  return { items, counts: {
+  return { items, ...(diagnostics ? { diagnostics } : {}), counts: {
     pending: items.filter(row => ['pending', 'extracting', 'proposing'].includes(row.state)).length,
     checked: items.filter(row => row.state === 'checked').length,
     question: items.filter(row => row.state === 'question').length,
@@ -491,7 +493,11 @@ export async function analyze(options, dependencies = {}) {
       try {
         stage = await work(entry);
       } catch (error) {
-        if (interrupted.has(error.code) || signal?.aborted) throw error;
+        if (signal?.aborted) throw error;
+        if (interrupted.has(error.code)) {
+          await recordDiagnostic(store, entry, stage, error);
+          throw error;
+        }
         entry.reviewDiagnostic = { stage, code: typeof error.code === 'string' && /^[A-Z_]{2,40}$/.test(error.code) ? error.code : 'UNEXPECTED',
           errorClass: /^[A-Za-z]{3,30}$/.test(error?.name) ? error.name : 'Error' };
         entry.reviewIssue = fileBusy.has(error.code)

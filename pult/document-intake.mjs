@@ -279,7 +279,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
   async function reviewReport() {
     if (!settings.root) return { counts: {}, items: [] };
     const result = await (await engine()).reviewStatus({ root: settings.root, owner: auth.claims.sub, target: settings.apiBase, collapseCopies: true });
-    return { counts: result.counts, items: result.items.map(item => ({
+    return { counts: result.counts, ...(result.diagnostics ? { diagnostics: { pending: asCount(result.diagnostics.pending), confirmed: asCount(result.diagnostics.confirmed) } } : {}), items: result.items.map(item => ({
       arrivalId: asText(item.arrivalId, 36), batchId: asText(item.batchId, 36), name: asText(item.name, 400),
       state: asText(item.state, 32), kind: asText(item.kind, 32), version: asCount(item.version), hash: asText(item.hash, 64), updatedAt: asText(item.updatedAt, 40),
       ...(item.returnToManager ? { returnToManager: true } : {}),
@@ -421,6 +421,11 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
 
     })
       .then(async (result) => {
+        if (mode === 'analyze' && auth === session && !controller.signal.aborted && session.claims
+            && !['PREPARATION', 'AUTH', 'ACTOR', 'CONTOUR', 'ABORTED'].includes(result?.stopped?.code)) {
+          try { await (await engine()).sendDiagnostics?.({ root, apiBase, token, owner: session.claims.sub, signal: controller.signal }); }
+          catch { /* событие уже в журнале; результат разбора или отправки документов остаётся доступен */ }
+        }
         if (result?.stopped?.code === 'AUTH' && !controller.signal.aborted) await forgetAuth(session);
         const message = safeStopped(result?.stopped);
         progress = publicProgress({ ...progress,
@@ -493,7 +498,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (!await forgetAuth()) return fail(409, 'Вход закрыт в этом окне. Пульт не смог удалить сохранённый вход с диска. Повторите выход.');
         return ok({ signedIn: false });
       }
-      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe'].includes(action)) return fail(404, 'Нет такого действия.');
+      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe', 'diagnostics'].includes(action)) return fail(404, 'Нет такого действия.');
       const body = await readBody();
       if (body?.revision !== revision) return fail(409, 'Настройки изменились в другом окне. Проверьте показанный адрес и повторите действие.');
       if (action === 'modelprobe') {
@@ -526,7 +531,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
           return fail(error.code === 'AUTH' ? 401 : 409, safeStopped(error));
         } finally { active = null; task = null; }
       }
-      if (action === 'prepare' || action === 'send') {
+      if (action === 'prepare' || action === 'send' || action === 'diagnostics') {
         if (!settings.root || !loggedIn() || !auth.claims) return fail(401, 'Выберите папку и войдите под учётной записью менеджера.');
         if (action === 'send' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(body.confirmationId || '')) return fail(400, 'Подтвердите показанный список документов.');
         const controller = new AbortController();
@@ -534,7 +539,9 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         active = controller;
         try {
           const intake = await engine();
-          task = intake[action === 'prepare' ? 'prepareBatch' : 'sendBatch']({ ...settings, confirmationId: body.confirmationId, token, signal: controller.signal });
+          task = action === 'diagnostics'
+            ? intake.sendDiagnostics({ root: settings.root, apiBase: settings.apiBase, owner: auth.claims.sub, token, signal: controller.signal })
+            : intake[action === 'prepare' ? 'prepareBatch' : 'sendBatch']({ ...settings, confirmationId: body.confirmationId, token, signal: controller.signal });
           return ok(await task);
         } catch (error) {
           return fail(error.code === 'AUTH' ? 401 : 409, safeStopped(error));

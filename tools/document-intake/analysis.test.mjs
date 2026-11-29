@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import os from 'node:os';
+import http from 'node:http';
+import { sendDiagnostics } from './diagnostics.mjs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { analyze, getDraft, getReviewOriginal, reviewDecision, reviseDraft, reviewStatus } from './analysis.mjs';
@@ -482,12 +484,22 @@ test('недоступность модели приостанавливает �
   await box.drop('01-счёт.pdf'); await box.drop('02-счёт.pdf');
   const paused = await analyze(box.options, fake.dependencies);
   assert.equal(paused.stopped.code, 'MODEL_UNAVAILABLE'); assert.equal(paused.processed, 0);
+  const [pausedEntry] = await arrivalsOf(box.store);
+  assert.equal(pausedEntry.diagnostics?.length, 1, 'после остановки событие уже должно лежать в журнале поступления');
+  const [event] = pausedEntry.diagnostics;
+  assert.equal(event.code, 'MODEL_UNAVAILABLE');
+  assert.equal(event.stage, 'proposing');
+  assert.equal(event.state, 'pending');
+  assert.ok(event.eventId);
+  await analyze(box.options, fake.dependencies);
+  assert.deepEqual((await arrivalsOf(box.store))[0].diagnostics, [event]);
+
   assert.equal((await fs.readdir(box.store.folders.inbox)).length, 1);
   const saved = await getDraft({ root: box.root, arrivalId: paused.items[0].arrivalId }); assert.deepEqual(saved.pages, fixture.pages);
   unavailable = false;
   const resumed = await analyze(box.options, fake.dependencies);
   assert.equal(resumed.stopped, undefined); assert.equal(resumed.counts.checked, 2);
-  assert.equal(extracts, 2); assert.equal(proposals, 3);
+  assert.equal(extracts, 2); assert.equal(proposals, 4);
 });
 
 test('heartbeat обновляет признак активности во время долгого ответа модели', async t => {
@@ -608,4 +620,85 @@ test('сводка фильтрует черновики по владельцу
   const visible = await reviewStatus({ root: box.root, owner, target });
   assert.equal(visible.items.length, 2); assert.equal(visible.items.find(row => row.arrivalId === pending.arrivalId).state, 'pending');
   assert.equal((await reviewStatus({ root: box.root, owner: 'другой', target })).items.length, 0);
+});
+
+test('диагностика C171: владелец и контур, 404/429, обрыв после приёма и тот же UUID после перезапуска', async t => {
+  const box = await setup(t);
+  const posts = [], accepted = new Set();
+  let mode = 'old';
+  const server = http.createServer(async (req, res) => {
+    if (req.url === '/api/auth/me') {
+      const id = req.headers.authorization?.slice(7);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      return res.end(JSON.stringify({ id, role: 'manager', canMoney: true }));
+    }
+    assert.equal(req.url, '/api/client-errors/events');
+    assert.equal(req.method, 'POST');
+    let raw = '';
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw);
+    posts.push(body);
+    if (mode === 'old') { res.writeHead(404); return res.end(); }
+    if (mode === 'limit') { res.writeHead(429, { 'Retry-After': '60' }); return res.end(); }
+    if (mode === 'ack' || mode === 'lost') accepted.add(body.eventId);
+    if (mode === 'lost') return res.destroy();
+    if (mode === 'ack') {
+      const [fresh] = await arrivalsOf(box.store);
+      fresh.localNote = 'учебная параллельная правка';
+      await saveArrival(box.store, fresh);
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ eventId: mode === 'ack' ? body.eventId : 'чужой' }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); });
+  box.options.apiBase = 'http://127.0.0.1:' + server.address().port + '/api';
+  const owner = 'synthetic-manager';
+  const options = { ...box.options, owner, token: async () => owner };
+  const marker = 'SECRET-MARKER-319';
+  await box.drop(marker + '.pdf');
+  const fake = runtime({ extract: async () => { throw new IntakeError('EXTRACTOR', marker, marker); } });
+  const analysis = await analyze(box.options, fake.dependencies);
+  assert.equal(analysis.stopped.code, 'EXTRACTOR');
+  const [entry] = await arrivalsOf(box.store);
+  const [event] = entry.diagnostics;
+  assert.equal(event.stage, 'extracting');
+  assert.equal(JSON.stringify(event).includes(marker), false);
+  const report = (owner, target) => reviewStatus({ root: box.root, owner, target, collapseCopies: true });
+  assert.deepEqual((await report(owner, box.options.apiBase)).diagnostics, { pending: 1, confirmed: 0 });
+  assert.equal((await report('other', box.options.apiBase)).diagnostics, undefined);
+  const wrongTarget = box.options.apiBase + '-other';
+  assert.equal((await report(owner, wrongTarget)).diagnostics, undefined);
+  await sendDiagnostics({ ...options, owner: 'other' });
+  await sendDiagnostics({ ...options, apiBase: wrongTarget });
+  await assert.rejects(sendDiagnostics({ ...options, token: async () => 'other' }), { code: 'ACTOR' });
+  assert.equal(posts.length, 0);
+  await sendDiagnostics(options);
+  mode = 'wrong';
+  await sendDiagnostics(options);
+  mode = 'lost';
+  await assert.rejects(sendDiagnostics(options), { code: 'API_UNAVAILABLE' });
+  assert.equal(accepted.size, 1);
+  mode = 'limit';
+  await sendDiagnostics(options);
+  const retryAt = (await arrivalsOf(box.store))[0].diagnostics[0].retryAt;
+  assert.ok(retryAt > Date.now());
+  mode = 'ack';
+  await sendDiagnostics({ ...options });
+  assert.equal(posts.length, 4);
+  assert.deepEqual(await sendDiagnostics({ ...options }, { now: () => retryAt + 1 }), { sent: 1 });
+  assert.equal(posts.length, 5);
+  assert.deepEqual([...accepted], [event.eventId]);
+  for (const body of posts) {
+    assert.deepEqual(Object.keys(body).sort(), ['action', 'eventId', 'kind', 'message', 'name', 'section', 'version']);
+    assert.equal(body.eventId, event.eventId);
+    assert.equal(body.name, 'EXTRACTOR');
+    assert.equal(JSON.stringify(body).includes(marker), false);
+    assert.equal(body.kind, 'integration');
+  }
+  const [final] = await arrivalsOf(box.store);
+  assert.equal(final.localNote, 'учебная параллельная правка');
+  assert.deepEqual((await report(owner, box.options.apiBase)).diagnostics, { pending: 0, confirmed: 1 });
+  await sendDiagnostics(options);
+  assert.equal(posts.length, 5);
 });

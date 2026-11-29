@@ -40,7 +40,7 @@ export function connectApi({ apiBase, token, signal }) {
     if (status === 400 || status === 413 || status === 422) throw question('DataCore отклонил реквизиты или формат файла.', 'Сверьте обязательные поля в карточке и проверьте тип оригинала.');
     throw new IntakeError('API_UNAVAILABLE', 'DataCore недоступен или не смог подтвердить операцию.', 'Проверьте соединение с тем же сайтом и возобновите разбор.');
   }
-  async function response(url, { method = 'GET', body, absent = false, ticket } = {}) {
+  async function response(url, { method = 'GET', body, absent = false, ticket, rawStatus = false } = {}) {
     signal?.throwIfAborted();
     let access;
     try { access = typeof token === 'function' ? await token() : token; }
@@ -63,6 +63,7 @@ export function connectApi({ apiBase, token, signal }) {
       if (signal?.aborted) throw e;
       failed();
     }
+    if (rawStatus) return r;
     if (absent && r.status === 404) return null;
     if (!r.ok) {
       await r.body?.cancel().catch(() => {});
@@ -80,6 +81,17 @@ export function connectApi({ apiBase, token, signal }) {
     get: (endpoint, query, absent) => json(`${endpoint}${params(query)}`, { absent }),
     patch: (endpoint, body) => json(endpoint, { method: 'PATCH', body }),
     post: (endpoint, body, query) => json(`${endpoint}${params(query)}`, { method: 'POST', body }),
+    async diagnosticEvent(body) {
+      const r = await response(base + '/client-errors/events', { method: 'POST', body, rawStatus: true });
+      if (r.status !== 200) {
+        await r.body?.cancel().catch(() => {});
+        const seconds = Number(r.headers.get('Retry-After'));
+        return r.status === 429 && Number.isSafeInteger(seconds) && seconds > 0
+          ? { retryAt: Date.now() + seconds * 1000 } : {};
+      }
+      const receipt = await r.json().catch(() => null);
+      return { confirmed: Boolean(receipt && Object.keys(receipt).length === 1 && receipt.eventId === body.eventId) };
+    },
     commitReviewed: (draftId, ticket, body) => json('/supply/invoices/intake/commit' + params({ draftId }), { method: 'POST', body, ticket }),
     async original(url, expectedLength) {
       // API может быть опубликован под /db. Хранимый URL начинается в корне приложения.
