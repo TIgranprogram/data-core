@@ -1,26 +1,25 @@
 # Personal Data Core
 
-**Единая личная база данных.** MongoDB + REST API (NestJS) + админка на своём сервере (Synology VM).
-Данные живут здесь и не зависят от приложений: приложения пишутся, стираются и переписываются, а база остаётся — актуальная и с бэкапами.
+**Data Core** объединяет заказы, снабжение, склад и финансы в приложении «Рабочее место». Сотрудники работают с одной базой MongoDB через API на NestJS. Приложение и панель администратора размещены на виртуальной машине Synology.
 
 ```
-[Google-таблица] [Скрипт] [Новое приложение] [ИИ-агент]     [CRM kppdf]
-        \             |            |             /                |
-     REST API data-core + ключ kppd_ (https://kppdf-crm.ru/db/api)  |  напрямую (общая схема)
-                              \                                   /
-                    MongoDB datacore (rs0, --auth, бэкап ежедневно)
+Google-таблица / скрипт / приложение / ИИ-агент
+                    ↓ JWT или ключ kppd_
+          REST API Data Core (/db/api)
+                    ↓
+          MongoDB datacore (rs0, --auth, ежедневный бэкап)
 ```
 
-**Правило:** внешние клиенты работают только через API + ключ. Прямой доступ к MongoDB есть только у самого API и у CRM kppdf (общий код-предок, общие схемы).
+Внешние клиенты работают через API. Старая CRM раньше подключалась к Mongo напрямую. Последняя проверка прав на рабочей VM 24.11.2026 зафиксировала остановленный `kppdf-backend` и пустой список ролей пользователя Mongo `kppdf`. [Проверка состояния CRM и ролей MongoDB](docs/crew/C260-warehouses-api-slice/CHECKLIST.md).
 
 ## Адреса
 
 | Что | Где |
 |--|--|
 | Админка | `https://kppdf-crm.ru/db/admin/` (из домашней сети также `http://<IP-VM>:3001/admin`) |
-| Приложение «Снабжение / Склад» | `https://kppdf-crm.ru/db/app/` (ПК и телефон, работает офлайн) |
+| Приложение «Рабочее место» | `https://kppdf-crm.ru/db/app/` (ПК и телефон) |
 | API | `https://kppdf-crm.ru/db/api/...` |
-| CRM kppdf | `https://kppdf-crm.ru/` |
+| Корень домена `/` | Исторический вход CRM. Текущее назначение требует отдельной проверки. Для «Рабочего места» используйте `/db/app/`. |
 | Контракт API | [docs/openapi.json](docs/openapi.json) (Swagger UI в prod выключен) |
 
 ## Навигация
@@ -30,12 +29,12 @@
 | Документ | Что внутри |
 |--|--|
 | [docs/CONNECT.md](docs/CONNECT.md) | Как подключить любое приложение: ключ, примеры, хранилище `/api/apps` |
-| [docs/TASKS.md](docs/TASKS.md) | Открытые задачи |
+| [starozhil/PLAN.md](starozhil/PLAN.md) | План проекта и состояние работ |
 | [ROADMAP.md](ROADMAP.md) | Где мы и куда дальше |
 | [VISION.md](VISION.md) | Зачем проект и принципы |
 | [docs/MAP.md](docs/MAP.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/data-model.md](docs/data-model.md) | Код, устройство, сущности |
 | [deploy/synology/README.md](deploy/synology/README.md) | Сервер: деплой, туннель `/db/`, единая база, откат |
-| [deploy/supply-app/README.md](deploy/supply-app/README.md) | Приложение «Снабжение / Склад» и переход с таблиц |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | Возможности «Рабочего места» и принятые решения по продукту |
 | [deploy/backup-pull/README.md](deploy/backup-pull/README.md) | Копия бэкапов на Windows-ПК, восстановление |
 | [docs/HISTORY.md](docs/HISTORY.md) | Что сделано и как проверялось |
 
@@ -64,8 +63,8 @@ curl -sf http://localhost:3001/api/health/ready
 
 ## Безопасность и бэкапы
 
-- Mongo только на `127.0.0.1`, `--auth` + keyfile; отдельные пользователи: `datacore` (API), `kppdf` (CRM), `root` (бэкапы).
+- Mongo публикуется на `127.0.0.1` с `--auth` и keyfile. API использует `datacore`, резервное копирование — `root`. Для исторической учётной записи `kppdf` действуют условия передачи записи. [Порядок передачи](docs/crew/C274-agent-architecture-audit/WRITER-HANDOFF.md).
 - API: JWT или ключ `kppd_` (TTL, отзыв, права read / write / full + список приложений); rate-limit; аудит.
 - Бэкап: VM ежедневно 03:00 → `/var/lib/datacore/backups` (14 дней) + копия на этот ПК → `D:\datacore-backups` (30 дней). Restore проверен.
 
-_Создано выносом бэкенда из kppdf-8.0 (2026-10); с 2026-10-18 — единая база и для kppdf._
+_Проект выделен из kppdf-8.0 в октябре 2026 года. Данные CRM перенесены в общую базу 18.10.2026._
