@@ -1,6 +1,7 @@
 // Окно пульта: разделы, карточки, подтверждение, журнал запусков. Текст всегда идёт через textContent.
 import { isBatchSafe } from './chain.mjs';
 import { createIntakeView } from './document-intake.js';
+import { createProjectPlanView } from './project-plan.js';
 import { createAreaStatusView } from './area-status.js';
 const token = document.querySelector('meta[name="pult-token"]').content;
 const $ = (id) => document.getElementById(id);
@@ -44,7 +45,10 @@ function toast(text) {
 
 const intakeSection = 'document-intake';
 const siteStatusSection = 'site-status';
-const standaloneSections = new Set([intakeSection, siteStatusSection]);
+const planSection = 'project-plan';
+const projectPlan = createProjectPlanView({ api, el });
+const planVisible = () => S.section === planSection && !S.query;
+const standaloneSections = new Set([intakeSection, siteStatusSection, planSection]);
 const intake = createIntakeView({ api, el });
 const intakeVisible = () => S.section === intakeSection && !S.query;
 const areaStatus = createAreaStatusView({ api, el });
@@ -388,6 +392,7 @@ function render() {
   $('title').textContent = S.query ? 'Поиск' : `${sec.icon} ${sec.title}`;
   $('subtitle').textContent = S.query ? `По запросу «${S.query}»` : sec.hint;
   if (showIntake) { intake.mount($('cards'), $('intakeSide')); return; }
+  if (planVisible()) { projectPlan.mount($('cards')); return; }
   if (areaStatusVisible()) { areaStatus.mount($('cards')); return; }
   if (S.section === 'aitester' && !S.query) { renderTester(); return; }
   const list = visible();
@@ -776,6 +781,7 @@ function connectEvents() {
 
 $('search').oninput = (e) => { S.query = e.target.value; render(); };
 $('refresh').onclick = () => {
+  if (planVisible()) return projectPlan.refresh();
   if (areaStatusVisible()) return areaStatus.refresh();
   loadStatus();
   if (intakeVisible()) intake.refresh(true);

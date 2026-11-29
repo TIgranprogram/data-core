@@ -1,9 +1,11 @@
 # Доска заданий
 
+> Доска хранит свидетельства по заданиям. Текущий статус — в [главном плане](../../starozhil/PLAN.md).
 > Только открытое и последние законченные. Закрытое → `done`, папка позже уходит в `docs/archive/crew/` (AGENTS 9а). Правила — `README.md`.
 
 | ID | Суть | Статус |
 |--|--|--|
+| C283 | Надёжность Data Core и единый план | [Поручение](C283-project-reliability/PROMPT.md) · [План](../../starozhil/PLAN.md) · [Приёмка](C283-project-reliability/REPORT.md) |
 | C282 | Проход открытых чек-листов DataCore | принятые части и открытые условия · [ТЗ](C282-open-checklists/TZ.md) · [Отчёт](C282-open-checklists/REPORT.md) |
 | C281 | Восстановление «Заявок» при смешанном кэше оболочки | done · v2.93 · [Отчёт](C281-requests-module-recovery/REPORT.md) |
 | C280 | Витрина каталога, корзина, заявки пачкой и Excel | выпущено · v2.96 · [Аудит каталога](C280-request-cart/REPORT.md#группировка-всего-каталога) · [ТЗ и приёмка](C280-request-cart/TZ.md) |

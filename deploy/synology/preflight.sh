@@ -5,7 +5,7 @@
 # Что проверяется — только то, что менялось с последней выкладки (тег release-*):
 #   1 нет незакоммиченного · 2 HEAD запушен в origin · 4 сервер и конфигурация → tsc + весь юнит
 #   5 pwa/admin → импорты и синтаксис, design-lint, node --test, pwa-guards · 6 pwa/admin → в коммитах «Дизайнер: принято|не нужно»
-#   7 коммит «Класс: L|XL» с backend/src → свежая строка TEST-LOG с e2e ✅
+#   7 коммит «Класс: L|XL» с backend/src → полный unit и машинный отчёт E2E с совпадающими входами
 # --force-urgent (сайт уже сломан, чиним срочно) пропускает только 6–7; 1–5 не пропускаются никогда.
 set -uo pipefail
 URGENT=0; for a in "$@"; do [[ "$a" == "--force-urgent" ]] && URGENT=1; done
@@ -50,12 +50,18 @@ else
   echo "  ! Сводка проверок участков недоступна"
 fi
 SRC=0; UI=0
+BIG=""
+if [[ $URGENT == 0 && $FIRST == 0 ]]; then
+  for h in $(git rev-list --no-merges "$BASE..HEAD" -- backend/src); do
+    git log -1 --format=%B "$h" | grep -qE '^Класс: (L|XL)' && { BIG="$h"; break; }
+  done
+fi
 grep -qE '^backend/((src|test)/|(package\.json|pnpm-lock\.yaml|tsconfig(\.build)?\.json|nest-cli\.json|jest\.config\.ts)$)' <<<"$CHANGED" && SRC=1
 grep -qE '^backend/(pwa|admin)/' <<<"$CHANGED" && UI=1
 ok "с $( [[ $FIRST == 1 ]] && echo "HEAD~20 (тега выкладки ещё нет)" || echo "$BASE"): сервер $([[ $SRC == 1 ]] && echo менялся || echo нет), экран $([[ $UI == 1 ]] && echo менялся || echo нет)"
 
 # 4. сервер: типы и весь юнит
-if [[ $SRC == 1 ]]; then
+if [[ $SRC == 1 || -n "$BIG" ]]; then
   (cd backend && npx tsc --noEmit) >"$LOG" 2>&1 || { tail -8 "$LOG"; stop "tsc: ошибки типов"; }
   (cd backend && npx jest --silent) >"$LOG" 2>&1 || { grep -E '●|FAIL|Tests:' "$LOG" | head -8; stop "юнит-тесты упали"; }
   ok "tsc 0; юнит: $(grep -E '^Tests:' "$LOG" | tail -1 | sed 's/^Tests: *//')"
@@ -82,6 +88,9 @@ if [[ $UI == 1 ]]; then
 fi
 
 # C166: изменения HA/выпуска требуют изолированных host-проверок, а не только backend/UI.
+if grep -qE '^deploy/synology/(preflight\.sh|lib/full-e2e\.mjs|full-e2e\.test\.mjs)$|^tools/night\.mjs$' <<<"$CHANGED"; then
+  node --test deploy/synology/full-e2e.test.mjs >"$LOG" 2>&1 || { tail -25 "$LOG"; stop "изолированная проверка отчёта полного E2E"; }
+fi
 if grep -qE '^deploy/ha/switch/|^deploy/synology/(release|rollback|preflight)\.sh$|^tools/test/ha-(bridge|standby)\.sh$' <<<"$CHANGED"; then
   for f in deploy/ha/switch/*.sh deploy/synology/release.sh; do
     bash -n "$f" >"$LOG" 2>&1 || { tail -8 "$LOG"; stop "синтаксис HA: $f"; }
@@ -113,16 +122,9 @@ else
     [[ -z "$MISS" ]] || stop "коммиты вида без «Дизайнер: принято|не нужно»:$MISS — нужен просмотр datacore-designer"
     ok "приёмка дизайнера отмечена"
   fi
-  BIG=""
-  for h in $(git rev-list --no-merges "$BASE..HEAD" -- backend/src); do
-    git log -1 --format=%B "$h" | grep -qE '^Класс: (L|XL)' && { BIG="$h"; break; }
-  done
   if [[ -n "$BIG" ]]; then
-    T_LOG="$(git log -1 --format=%ct -- docs/TEST-LOG.md)"; T_BIG="$(git log -1 --format=%ct "$BIG")"
-    LAST="$(grep -E '^\|' docs/TEST-LOG.md | tail -1)"
-    [[ "${T_LOG:-0}" -ge "$T_BIG" ]] && grep -q 'e2e' <<<"$LAST" && grep -q '✅' <<<"$LAST" && ! grep -qE 'не гонял|нет Docker' <<<"$LAST" \
-      || stop "в выкладке есть L/XL ($(git rev-parse --short "$BIG")), а свежей строки TEST-LOG с e2e ✅ нет — нужен full (Docker)"
-    ok "full для L/XL есть в TEST-LOG"
+    node deploy/synology/lib/full-e2e.mjs || stop "L/XL ($(git rev-parse --short "$BIG")): нужен машинный отчёт полного E2E для текущих входов (TEST-LOG → full-e2e.json)"
+    ok "полный unit и E2E для L/XL проверены"
   fi
 fi
 

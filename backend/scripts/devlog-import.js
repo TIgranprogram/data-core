@@ -12,6 +12,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const plan = require('../../tools/starozhil/project-plan.cjs');
+const archiveTaskIds = require('./devlog-task-keys.json');
 
 const ROOT = path.join(__dirname, '../..');
 const MAX_BODY = 700_000;
@@ -41,16 +43,32 @@ function readCommits() {
   return out;
 }
 
-/** Задачи из TASKS.md: `- [x] 1.1 текст` -> task:<код>. Строки без латинского кода пропускаем. */
-function readTasks() {
-  const f = path.join(ROOT, 'docs/TASKS.md');
-  if (!fs.existsSync(f)) return [];
-  const seen = new Set(), items = [];
-  for (const line of fs.readFileSync(f, 'utf8').split(/\r?\n/)) {
-    const m = line.match(/^\s*[-*]\s+\[([ x~])\]\s+\**([A-Za-z0-9][A-Za-z0-9.-]{0,40}?)\**[\s:—-]+(.+)$/);
-    if (!m || seen.has(m[2])) continue;
-    seen.add(m[2]);
-    items.push({ key: `task:${m[2]}`, type: 'task', title: m[3].replace(/[*`]/g, '').slice(0, 300), status: m[1] === 'x' ? 'done' : 'open', file: 'docs/TASKS.md' });
+// Исторические ключи уже используются сервером для upsert и ручных пометок.
+// Журнал публикует только согласованную выборку; весь план читается локально в Пульте.
+function readTasks(root = ROOT, legacyKeys = archiveTaskIds) {
+  const tasks = new Map(plan.readPlan(root).map(row => [row.id, row]));
+  const byKey = new Map(Object.entries(legacyKeys));
+  const byId = new Map([...byKey].filter(([, id]) => id).map(([key, id]) => [id, key]));
+  for (const row of tasks.values()) {
+    const fields = row.detail.split(' · ').filter(field => /^архив:/iu.test(field.trim()));
+    for (const field of fields) {
+      const key = field.slice(field.indexOf(':') + 1).trim();
+      if (!/^[\w.-]{1,80}$/u.test(key)) throw Error(`Недопустимый ключ архива у ${row.id}`);
+      if (byKey.has(key) && byKey.get(key) !== row.id) throw Error(`Ключ архива ${key} уже занят`);
+      if (byId.has(row.id) && byId.get(row.id) !== key) throw Error(`У задачи ${row.id} уже есть другой ключ архива`);
+      byKey.set(key, row.id);
+      byId.set(row.id, key);
+    }
+  }
+  const items = [];
+  for (const [key, id] of byKey) {
+    if (id === null) continue; // Исторический ключ снят с синхронизации и остаётся занятым.
+    const row = tasks.get(id);
+    if (!row) throw Error(`В главном плане отсутствует ${id} для ключа архива ${key}`);
+    items.push({
+      key: 'task:' + key, type: 'task', title: row.detail.replace(/[*`]/gu, '').slice(0, 300),
+      status: row.mark === 'x' ? 'done' : 'open', file: plan.planFile,
+    });
   }
   return items;
 }
@@ -192,5 +210,5 @@ async function main(argv = process.argv.slice(2)) {
   if (ok.length) console.log('  можно удалить (git rm, отдельным коммитом «docs: архив → devlog»):\n    ' + ok.join('\n    '));
 }
 
-module.exports = { mainCheckout, createApiTransport };
+module.exports = { mainCheckout, createApiTransport, readTasks };
 if (require.main === module) main().catch((e) => { console.error('devlog-import:', e.message); process.exitCode = ['local', 'prod'].includes(process.argv[2]) ? 1 : 2; });

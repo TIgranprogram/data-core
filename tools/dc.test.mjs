@@ -120,6 +120,7 @@ test('C128: журнал берёт последний коммит участк
   const removed = 'backend/src/modules/supply/requests/obsolete.ts';
   const reviewsFile = 'tools/atlas-code-reviewed.json';
   git(['init', '--quiet']);
+  write('starozhil/PLAN.md', '# Учебный план\n');
   write(update, '0');
   write(removed, '0');
   write('backend/src/modules/supply/items.ts', '0');
@@ -178,8 +179,8 @@ test('C128: журнал берёт последний коммит участк
   const large = areaGatePack({ ...verified, open: Array.from({ length: 100 }, () => 'длинное название задачи '.repeat(5)) }, nodes, []);
   assert.ok(large.truncated && Buffer.byteLength(JSON.stringify(large)) <= 4096);
   write(update, '2');
-  write('docs/TASKS.md', '- [ ] Проверить backend/src/modules/orders/orders.ts\n- [x] Старый тест orders.ts\n');
-  assert.match(readAreaGate(root, nodes).find(area => area.id === 'orders').open.join(), /docs\/TASKS\.md:1 Проверить/);
+  write('starozhil/PLAN.md', '## Код\n### Границы\n- [ ] **C100** · Проверить backend/src/modules/orders/orders.ts\n- [x] **C101** · Старый тест orders.ts\n');
+  assert.match(readAreaGate(root, nodes).find(area => area.id === 'orders').open.join(), /starozhil\/PLAN\.md:3 C100 · готово к работе · Проверить/);
   const dirty = readAreaGate(root, nodes).find(area => area.id === 'requests');
   assert.equal(dirty.checks['dc-check'].current, false, 'старый тест не относится к локальной правке');
 });

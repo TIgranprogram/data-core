@@ -23,10 +23,12 @@ import { createDocumentIntake } from './document-intake.mjs';
 import { KINDS, SAFE_RISKS, WEEKDAYS, cleanRule, isDue, lastSlot, mergeRules, nextSlot, ruleText } from './schedule.mjs';
 import { ROOT, ROUTE_LABEL, adviceFor, buildRun, childEnv, cleanLine, detectMachine, listProdScripts, missingNeeds, validateParams } from './dispatch.mjs';
 
+import plan from '../tools/starozhil/project-plan.cjs';
+
 const UI_DIR = path.join(ROOT, 'pult', 'ui');
 const INTAKE_DIR = path.join(ROOT, 'tools', 'document-intake');
 const AREA_GATE_SOURCES = [
-  'tools/area-gate.mjs', 'tools/areas.mjs', 'tools/atlas-code.mjs',
+  'tools/area-gate.mjs', 'tools/areas.mjs', 'tools/atlas-code.mjs', 'tools/starozhil/project-plan.cjs',
   'backend/pwa/sections/atlas-data.js', 'backend/pwa/sections/atlas-desk.js',
   'backend/pwa/sections/atlas-stock.js', 'backend/pwa/sections/help-guide-data.js',
 ];
@@ -55,7 +57,7 @@ function respawn(port) {
   const child = spawn(process.execPath, [SELF, '--no-open', '--respawned'], { cwd: ROOT, detached: true, windowsHide: true, stdio: 'ignore', env: { ...process.env, PULT_PORT: String(port) } });
   child.unref();
 }
-const STATIC = { '/app.js': 'text/javascript; charset=utf-8', '/chain.mjs': 'text/javascript; charset=utf-8', '/area-status.js': 'text/javascript; charset=utf-8', '/document-intake.js': 'text/javascript; charset=utf-8', '/document-intake-images.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8', '/icon.svg': 'image/svg+xml' };
+const STATIC = { '/app.js': 'text/javascript; charset=utf-8', '/chain.mjs': 'text/javascript; charset=utf-8', '/area-status.js': 'text/javascript; charset=utf-8', '/project-plan.js': 'text/javascript; charset=utf-8', '/document-intake.js': 'text/javascript; charset=utf-8', '/document-intake-images.js': 'text/javascript; charset=utf-8', '/style.css': 'text/css; charset=utf-8', '/icon.svg': 'image/svg+xml' };
 
 const AREA_NAMES = {
   admin: 'Администрирование', aitester: 'ИИ-тестировщик', 'backend-misc': 'Настройки сервера',
@@ -495,6 +497,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
       return undefined;
     }
     if (req.method === 'GET' && url.pathname === '/api/catalog') return json(res, 200, publicCatalog());
+    if (req.method === 'GET' && url.pathname === '/api/project-plan') return json(res, 200, { items: plan.readPlan(root) });
     if (req.method === 'GET' && url.pathname === '/api/area-status') return json(res, 200, { items: await areaStatus(root) });
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const runs = readRuns();

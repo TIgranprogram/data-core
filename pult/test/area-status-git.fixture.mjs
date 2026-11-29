@@ -40,6 +40,7 @@ export function areaStatusFixture(t) {
   for (const file of Object.values(files)) write(file, 'Учебный файл\n');
   write('tools/atlas-code-reviewed.json', '{}\n');
   write('tools/dc.mjs', '');
+  write('starozhil/PLAN.md', '# Учебный план\n');
   git('add', '-A');
   git('commit', '--quiet', '-m', 'fixture');
   const commit = git('rev-parse', 'HEAD');

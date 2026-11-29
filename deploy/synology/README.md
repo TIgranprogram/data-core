@@ -5,7 +5,7 @@
 
 ## Контур
 
-| | data-core (этот) | kppdf (чужой прод — **не трогать**) |
+| | data-core | kppdf (историческая конфигурация для отката) |
 |--|--|--|
 | Каталог приложения | `/opt/data-core` (`REMOTE_DIR`) | `/opt/kppdf*` |
 | Данные | `/var/lib/datacore/{mongodb,uploads,backups}` (`DATA_DIR`) | `/var/lib/kppdf*` |
@@ -27,7 +27,7 @@
 1. Локально: typecheck + юнит зелёные (skill `datacore-verify`), всё закоммичено.
 2. Если меняются схема/данные — свежий бэкап на VM: `cd /opt/data-core && bash deploy/synology/backup.sh`.
 3. `bash deploy/synology/release.sh` (с работы — `bash remote-access/deploy.sh`).
-4. Сверить вывод проверок `release.sh`; убедиться, что kppdf `:3000` отвечает 200. Записать итог в `docs/HISTORY.md`.
+4. Сверить версию, health, readiness и штатный смоук Data Core. Записать итог в `docs/HISTORY.md`. Строка `kppdf :3000` в `release.sh` показывает ответ прежнего порта. При остановленной CRM при выпуске 26.11 curl вернул `000` до и после выкладки. [Отчёт C274](../../docs/crew/C274-agent-architecture-audit/RELEASE.md).
 
 ## Бэкапы на VM
 
@@ -42,7 +42,7 @@
 браузер/приложение → https://kppdf-crm.ru/db/...  → VPS nginx (location ^~ /db/, срезает /db)
   → 127.0.0.1:4201 на VPS → обратный туннель datacore-tunnel → VM 127.0.0.1:3001 → datacore-backend
 ```
-- Админка: `https://kppdf-crm.ru/db/admin/`; API: `https://kppdf-crm.ru/db/api/...` (`/db` → редирект на админку). kppdf на `/` не затронут.
+- В [шаблоне nginx](nginx-datacore-db.conf) точные пути `/db` и `/db/` перенаправляют на `/db/admin/`. Приложение открывается по `/db/app/`, API принимает запросы под `/db/api/`. Назначение корня `/` определяет конфигурация виртуального хоста за пределами этого фрагмента. [Датированные свидетельства](../../docs/crew/C283-project-reliability/ARCHITECTURE.md).
 - Туннель: `deploy/synology/datacore-tunnel.sh` из **crontab пользователя tiit** (`* * * * *`, flock + autossh, sudo не нужен); `VPS_TARGET` — только в crontab. Проверка на VM: `pgrep -af "autossh.*4201"`. Туннель kppdf (`kppdf-tunnel`, 4200→3000) — отдельный systemd-сервис, не трогать.
 - nginx: блок из `deploy/synology/nginx-datacore-db.conf` вставлен перед `location /` в `/etc/nginx/sites-available/kppdf-proxy`. **Бэкап до правки:** `kppdf-proxy.bak-datacore-20261018`. **Откат:** `cp /etc/nginx/sites-available/kppdf-proxy.bak-datacore-20261018 /etc/nginx/sites-available/kppdf-proxy && nginx -t && systemctl reload nginx`.
 - Backend за прокси: `TRUST_PROXY=1` в `/opt/data-core/.env` (бэкап `.env.bak-20261018`) — rate-limit по реальному IP из `X-Forwarded-For`, который nginx перезаписывает.
@@ -51,8 +51,10 @@
 
 ## Единая база с kppdf (2026-10-18)
 
+Ниже сохранена схема объединения 18.10 и точки возврата того перехода. 24.11 на рабочей VM после выкладки контейнер CRM был остановлен, у Mongo-пользователя `kppdf` список ролей был пуст. Условия запуска писателей при согласованном возврате определяет действующий протокол C274. [Чек-лист 24.11](../../docs/crew/C260-warehouses-api-slice/CHECKLIST.md) · [Передача записи и проверка после возврата](../../docs/crew/C274-agent-architecture-audit/WRITER-HANDOFF.md).
+
 - kppdf-backend: `/opt/kppdf-8.0/docker-compose.prod.yml` без своей Mongo, сеть `data-core_default`, `MONGO_URI=mongodb://kppdf:<pw>@datacore-mongo:27017/datacore?directConnection=true&authSource=datacore` в `/opt/kppdf-8.0/.env` (пароль — `/opt/kppdf-8.0/.kppdf-mongo-pw`, 600; локально — в gitignored `D:\kppdf-8.0\deploy\synology\config.env`).
-- **Порядок старта:** сначала контур data-core (`datacore-mongo`), потом kppdf. `down` контура data-core роняет и kppdf.
+- В объединённой схеме запуск kppdf зависел от готовности `datacore-mongo`. Остановка контура Data Core лишала CRM соединения с базой.
 - Бэкапы до слияния: `/var/lib/datacore/backups/mongo-2026-10-18_0901` (datacore), `kppdf-premerge-2026-10-18_090145` (kppdf), `kppdf-uploads-premerge-2026-10-18_090145`. Файлы kppdf до правки: `/opt/kppdf-8.0/.env.bak-premerge`, `docker-compose.prod.yml.bak-premerge`, `desktop-pairing-key.service.ts.bak-premerge`.
 - **Откат kppdf на свою базу:** `cd /opt/kppdf-8.0 && cp .env.bak-premerge .env && cp docker-compose.prod.yml.bak-premerge docker-compose.prod.yml && docker start kppdf-mongo && docker compose -f docker-compose.prod.yml up -d backend` (данные, внесённые после слияния, останутся только в datacore).
 - Старая база kppdf (`/var/lib/kppdf80/mongodb`, контейнер `kppdf-mongo` — остановлен) **не удалять без подтверждения пользователя** (TASKS D7).
@@ -133,3 +135,5 @@ crontab -e   # пользователь tiit, добавить строку:
 ### Падение локальных тестов PWA (C159, 19.11.2026)
 
 `preflight.sh` сохраняет полный неуспешный вывод в gitignored `tools/logs/preflight-pwa-<UTC>-<pid>.log` до очистки временного файла. В консоль выводятся имя/причина и фактическая версияNode; общий AssertionError не означает автоматически неподходящий Node. Отказ остаётся отказом ворот, подтверждается кодом1. Не повторять слепо и не использовать force ради зелёного результата; сначала читать сохранённый тест и причину.
+
+Для серверного изменения класса L/XL ворота запускают юнит-тесты и сверяют машинный результат полного E2E с выпускаемой версией. Порядок публикации отчёта и примеры причин отказа приведены в [C283](../../docs/crew/C283-project-reliability/RELEASE.md).

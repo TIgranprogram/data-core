@@ -13,6 +13,7 @@ import { createNightStand } from './night-stand.mjs';
 import { DEVELOPMENT_PORTS, newStandRun } from './night-owner.mjs';
 import { persistHandoff, runHandoff } from './codex-handoff.mjs';
 import { terminateProcess } from '../pult/process.mjs';
+import { checkInputs, fromJest } from '../deploy/synology/lib/full-e2e.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const NIGHT_DIR = path.join(ROOT, 'tools', '.night');
@@ -45,6 +46,16 @@ export function assertStandSafe({ db = NIGHT_DB, testDb = TEST_DB, apiPort = API
   if (!isNightDb(testDb)) throw bad(`имя тестовой БД «${testDb}» не оканчивается на -night`);
   for (const p of [apiPort, mongoPort]) if (FORBIDDEN_PORTS.includes(Number(p))) throw bad(`порт ${p} занят основным контуром`);
   return true;
+}
+
+// В origin/main может быть ещё старый bootstrap, который отдаёт приоритет .env.
+// Владельческий worktree не нуждается в пользовательском файле подключения.
+export function checkNightEnvFiles(worktree) {
+  for (const file of ['.env', 'backend/.env']) {
+    if (fs.lstatSync(path.join(worktree, file), { throwIfNoEntry: false })) {
+      throw new Error(`В отдельной ночной копии присутствует ${file}; запуск остановлен до подключения`);
+    }
+  }
 }
 
 /** Состояние замка: free | busy | stale. isAlive(pid) нужен только для замка своего ПК. */
@@ -336,6 +347,8 @@ async function runNight(quick, ctx, t0) {
   let commit = '?';
   let run = null;
   let preparationFailed = false;
+  let releaseProof;
+  let proofIssue;
   try {
     const wt = prepareWorktree(ctx);
     if (wt.error) {
@@ -343,6 +356,11 @@ async function runNight(quick, ctx, t0) {
       throw new Error(wt.error);
     }
     commit = wt.commit;
+    checkNightEnvFiles(WORKTREE);
+    if (!quick) {
+      try { checkInputs(ROOT, commit); checkInputs(WORKTREE, commit); }
+      catch (e) { proofIssue = e.message.split('\n')[0]; }
+    }
     ctx.say(`Ночной прогон${quick ? ' (быстрый)' : ''}: origin/main ${commit.slice(0, 8)}, worktree tools/.night/worktree`);
     const be = path.join(WORKTREE, 'backend');
     const baseEnv = (() => { const { MONGO_URI, MONGO_DB, MONGO_DB_TEST, MONGO_PORT: _p, MONGO_ROOT_PASSWORD, ...rest } = process.env; return rest; })();
@@ -371,10 +389,16 @@ async function runNight(quick, ctx, t0) {
       if (up !== 0) {
         for (const n of ['e2e', 'smoke', 'screen-walk', 'scenarios', 'stock-filters']) steps.push(makeStep(n, { code: 2, ms: 0, out: 'стенд не поднялся' }, commit));
       } else {
-        const eenv = { ...baseEnv, MONGO_ROOT_PASSWORD: e.NIGHT_ROOT_PW, MONGO_HOST: '127.0.0.1', MONGO_PORT: String(run.mongoPort), MONGO_DB: run.testDb, MONGO_DB_TEST: run.testDb, MONGO_URI: `mongodb://root:${e.NIGHT_ROOT_PW}@127.0.0.1:${run.mongoPort}/${run.testDb}?authSource=admin&replicaSet=rs0&directConnection=true` };
+        checkNightEnvFiles(WORKTREE);
+        const eenv = { ...baseEnv, DC_NIGHT_E2E: '1', MONGO_ROOT_PASSWORD: e.NIGHT_ROOT_PW, MONGO_HOST: '127.0.0.1', MONGO_PORT: String(run.mongoPort), MONGO_DB: run.testDb, MONGO_DB_TEST: run.testDb, MONGO_URI: `mongodb://root:${e.NIGHT_ROOT_PW}@127.0.0.1:${run.mongoPort}/${run.testDb}?authSource=admin&replicaSet=rs0&directConnection=true` };
         Object.assign(eenv, { STOCK_CATALOG_TEST_DISPOSABLE: '1', STOCK_CATALOG_TEST_URI: `mongodb://root:${e.NIGHT_ROOT_PW}@127.0.0.1:${run.mongoPort}/datacore-test-t26-${run.id}-night?authSource=admin&replicaSet=rs0&directConnection=true` });
         assertStandSafe({ testDb: eenv.MONGO_DB_TEST });
-        await doStep('e2e', process.execPath, ['--max-old-space-size=8192', path.join(be, 'node_modules', 'jest', 'bin', 'jest.js'), '--config', './test/jest-e2e.json', '--runInBand', '--forceExit'], { cwd: be, env: eenv, timeoutMs: 30 * MIN });
+        const rawFile = path.join(runDir, 'jest-e2e.tmp.json');
+        try {
+          const e2e = await doStep('e2e', process.execPath, ['--max-old-space-size=8192', path.join(be, 'node_modules', 'jest', 'bin', 'jest.js'), '--config', './test/jest-e2e.json', '--runInBand', '--forceExit', '--json', '--outputFile', rawFile], { cwd: be, env: eenv, timeoutMs: 30 * MIN });
+          if (e2e.ok && !proofIssue) releaseProof = fromJest(WORKTREE, commit, JSON.parse(fs.readFileSync(rawFile, 'utf8')));
+        } catch (e) { proofIssue = e.message.split('\n')[0]; }
+        finally { fs.rmSync(rawFile, { force: true }); }
         await doStep('smoke', process.execPath, ['backend/scripts/qa-smoke.mjs'], { cwd: WORKTREE, env: { ...baseEnv, QA_BASE: `http://localhost:${run.apiPort}`, QA_DIR: stand.runDir(run) }, timeoutMs: 15 * MIN });
         // обход экранов: мусор на экране («[object …]», undefined, «Изменить» без сущности); код из worktree, вход — тестовый qa
         const qaPw = fs.readFileSync(path.join(stand.runDir(run), 'qa-login.txt'), 'utf8').trim();
@@ -393,6 +417,15 @@ async function runNight(quick, ctx, t0) {
     if (run) { try { standDown(sctx, run); } catch (e) { ctx.say('Cleanup отказан, данные сохранены: ' + e.message); steps.push(makeStep('cleanup', { code: 2, ms: 0, out: e.message }, commit)); } }
   }
   const sum = summarize(steps);
+  if (releaseProof && !sum.red) {
+    try {
+      checkInputs(ROOT, commit);
+      checkInputs(WORKTREE, commit);
+      fs.writeFileSync(path.join(runDir, 'full-e2e.json'), JSON.stringify(releaseProof, null, 2) + '\n', { flag: 'wx' });
+      ctx.say(`Отчёт для ворот: tools/.night/runs/${id}/full-e2e.json`);
+    } catch (e) { proofIssue = e.message.split('\n')[0]; }
+  }
+  if (proofIssue) ctx.say('Выпускной отчёт E2E не сохранён: ' + proofIssue);
   const summary = { date: new Date(t0).toISOString(), commit, quick, durationMs: Date.now() - t0, ...sum, steps };
   const summaryFile = path.join(runDir, 'summary.json');
   fs.writeFileSync(summaryFile + '.tmp', JSON.stringify(summary, null, 2), { flag: 'wx' });

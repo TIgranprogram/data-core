@@ -20,8 +20,13 @@ function loadEnv(filePath: string) {
     }
   } catch { /* нет файла */ }
 }
-loadEnv(resolve(__dirname, '../../.env'));      // backend/.env
-loadEnv(resolve(__dirname, '../../../.env'));   // корневой .env — MONGO_ROOT_PASSWORD, MONGO_PORT
+const ownedNight = process.env.DC_NIGHT_E2E === '1';
+if (ownedNight) {
+  if (!process.env.MONGO_URI || !process.env.MONGO_DB_TEST) throw new Error('Ночной стенд не передал адрес тестовой БД');
+} else {
+  loadEnv(resolve(__dirname, '../../.env'));      // backend/.env
+  loadEnv(resolve(__dirname, '../../../.env'));   // корневой .env — MONGO_ROOT_PASSWORD, MONGO_PORT
+}
 
 // Выставляем переменные, только если не заданы снаружи.
 for (const [k, v] of Object.entries(env)) {
@@ -30,7 +35,7 @@ for (const [k, v] of Object.entries(env)) {
 
 // Строим URI для тестов с root-доступом, если MONGO_URI не задан явно
 // или указывает на непривилегированного пользователя.
-if (!process.env['MONGO_URI'] || process.env['MONGO_URI'].includes('@')) {
+if (!ownedNight && (!process.env['MONGO_URI'] || process.env['MONGO_URI'].includes('@'))) {
   const port = env['MONGO_PORT'] ?? process.env['MONGO_PORT'] ?? '27017';
   const rootPw = env['MONGO_ROOT_PASSWORD'] ?? process.env['MONGO_ROOT_PASSWORD'];
   if (rootPw) {

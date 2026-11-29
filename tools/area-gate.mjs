@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import plan from './starozhil/project-plan.cjs';
 import path from 'node:path';
 import { areaOf, buildIndex, isAreaFile, scan } from './areas.mjs';
 import { atlasCodeHashes, readAtlasCodeReviews } from './atlas-code.mjs';
@@ -113,25 +114,24 @@ function documentedOpenTasks(root, index, nodes) {
     }
   }
   const open = new Map();
-  for (const file of ['docs/TASKS.md', 'docs/BACKLOG.md']) {
-    const absolute = path.join(root, file);
-    if (!fs.existsSync(absolute)) continue;
-    fs.readFileSync(absolute, 'utf8').split(/\r?\n/u).forEach((line, row) => {
-      const task = line.match(/^\s*- \[[ ~]\]\s+(.+)/u)?.[1];
-      if (!task) return;
-      const ids = new Set();
-      for (const [reference] of task.matchAll(/\b(?:backend|tools|pult)\/[\w./-]+|\b[\w.-]+\.(?:[cm]?[jt]sx?)\b/gu)) {
-        const id = reference.includes('/') ? areaOf(reference, index) : filesByName.get(reference);
-        if (id) ids.add(id);
-      }
-      for (const [, crew] of task.matchAll(/\b(?:docs\/)?crew\/([\w-]+)/gu)) {
-        for (const id of crewAreas.get(crew) ?? []) ids.add(id);
-      }
-      for (const id of ids) {
-        if (!open.has(id)) open.set(id, []);
-        open.get(id).push(`${file}:${row + 1} ${task.replace(/[`*]/gu, '').slice(0, 100)}`);
-      }
-    });
+  const knownAreas = new Set(index.map(entry => entry.area));
+  for (const row of plan.readPlan(root)) {
+    if (row.mark === 'x') continue;
+    const ids = new Set();
+    for (const [, list] of row.detail.matchAll(/участ(?:ок|ки):\s*([a-z][a-z0-9_-]*(?:,\s*[a-z][a-z0-9_-]*)*)/gu)) {
+      for (const id of list.split(/,\s*/u)) if (knownAreas.has(id)) ids.add(id);
+    }
+    for (const [reference] of row.detail.matchAll(/\b(?:backend|tools|pult)\/[\w./-]+|\b[\w.-]+\.(?:[cm]?[jt]sx?)\b/gu)) {
+      const id = reference.includes('/') ? areaOf(reference, index) : filesByName.get(reference);
+      if (id) ids.add(id);
+    }
+    for (const [, crew] of row.detail.matchAll(/\b(?:docs\/)?crew\/([\w-]+)/gu)) {
+      for (const id of crewAreas.get(crew) ?? []) ids.add(id);
+    }
+    for (const id of ids) {
+      if (!open.has(id)) open.set(id, []);
+      open.get(id).push(`${plan.planFile}:${row.line} ${row.id} · ${row.state} · ${row.detail.replace(/[`*]/gu, '').slice(0, 100)}`);
+    }
   }
   return open;
 }
@@ -155,7 +155,7 @@ export function readAreaGate(root, nodes) {
     const checks = Object.fromEntries(Object.entries(entry.checks).map(([source, check]) => [source, {
       ...check, current: !dirty.has(area.id) && check.changed === (change?.commit ?? null),
     }]));
-    return { ...area, mapStatus, change, checks, open: [...new Set([...entry.open, ...(open.get(area.id) ?? [])])] };
+    return { ...area, mapStatus, change, checks, open: open.get(area.id) ?? [] };
   });
 }
 

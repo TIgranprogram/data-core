@@ -184,6 +184,14 @@ dialog label[hidden] { display: none; }
 .card[data-color] { border-top: 3px solid var(--g); }
 
 .area-status { grid-column: 1 / -1; align-items: start; }
+.project-plan { grid-column: 1 / -1; display: grid; gap: 8px; min-width: 0; }
+.plan-category { padding: 10px 14px; border: 1px solid var(--line); background: var(--panel); border-radius: 8px; overflow-wrap: anywhere; }
+.plan-category summary { cursor: pointer; font-weight: 650; }
+.plan-category h3 { margin: 16px 0 6px; font-size: 14px; }
+.plan-category ul { margin: 0; padding: 0; list-style: none; }
+.plan-category li { border-top: 1px solid var(--line); padding: 7px 0; }
+.plan-task-title, .plan-task-meta { margin: 0; }
+.plan-task-meta { color: var(--muted); margin-top: 3px; font-size: 13px; }
 .area-status > .none { grid-column: 1 / -1; }
 .area-card { display: block; min-width: 0; border-top: 3px solid var(--muted); }
 .area-card[data-state="passed"] { border-top-color: var(--ok); }

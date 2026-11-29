@@ -2,10 +2,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isNightDb, assertStandSafe, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl } from './night.mjs';
+import { isNightDb, assertStandSafe, checkNightEnvFiles, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl } from './night.mjs';
 
 test('isNightDb: только имена на -night', () => {
   assert.ok(isNightDb('datacore-night'));
@@ -21,6 +23,34 @@ test('assertStandSafe: плохая БД или порт основного ко
     assert.throws(() => assertStandSafe({ apiPort: p }), (e) => e.code === 2);
     assert.throws(() => assertStandSafe({ mongoPort: p }), (e) => e.code === 2);
   }
+});
+
+test('ночная копия останавливается до подключения при .env; bootstrap сохраняет выданный URI', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-owned-env-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const setup = path.join(dir, 'backend/test/setup');
+  fs.mkdirSync(setup, { recursive: true });
+  assert.doesNotThrow(() => checkNightEnvFiles(dir));
+  for (const file of ['.env', 'backend/.env']) {
+    fs.writeFileSync(path.join(dir, file), 'MONGO_PORT=39999\nMONGO_ROOT_PASSWORD=fixture\n');
+    assert.throws(() => checkNightEnvFiles(dir), /остановлен до подключения/);
+    fs.unlinkSync(path.join(dir, file));
+  }
+  fs.writeFileSync(path.join(dir, '.env'), 'MONGO_PORT=39999\nMONGO_ROOT_PASSWORD=fixture\n');
+  const require = createRequire(new URL('../backend/package.json', import.meta.url));
+  const ts = require('typescript');
+  const source = fs.readFileSync(new URL('../backend/test/setup/jest-e2e-env.ts', import.meta.url), 'utf8');
+  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const load = env => vm.runInNewContext(js, { require, exports: {}, __dirname: setup, process: { env } });
+  const uri = 'mongodb://root:owned@127.0.0.1:39998/datacore-test-fixture-night';
+  const owned = { DC_NIGHT_E2E: '1', MONGO_DB_TEST: 'datacore-test-fixture-night', MONGO_URI: uri };
+  load(owned);
+  assert.equal(owned.MONGO_URI, uri);
+  assert.equal(owned.MONGO_ROOT_PASSWORD, undefined);
+  assert.throws(() => load({ DC_NIGHT_E2E: '1' }), /не передал адрес/);
+  const manual = {};
+  load(manual);
+  assert.match(manual.MONGO_URI, /@localhost:39999\/x\?/);
 });
 
 test('lockState: свободен, занят, протух (возраст, мёртвый pid), чужой ПК', () => {
@@ -234,7 +264,7 @@ test('T23: lifecycle не содержит удаления томов/колл�
 test('ранний отказ ночной подготовки оставляет локальную сводку, исходный код выхода и свободный замок', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-night-handoff-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const files = ['tools/night.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs', 'tools/codex-handoff.mjs', 'pult/process.mjs'];
+  const files = ['tools/night.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs', 'tools/codex-handoff.mjs', 'pult/process.mjs', 'deploy/synology/lib/full-e2e.mjs'];
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(new URL('../' + file, import.meta.url), path.join(root, file));
@@ -299,16 +329,18 @@ test('T23: настоящий boot использует только новую 
 });
 
 import { allSteps, runAll } from './run-all.mjs';
+import { CHECK_PULT_TESTS } from './dc.mjs';
 test('run-all: явные файлы тестов, без повторного backend Jest и без live/Docker/E2E команд', () => {
   const steps = allSteps();
   assert.equal(steps.length, 2); assert.deepEqual(steps[0].args, ['tools/dc.mjs', 'check']);
   assert.ok(steps[1].args.includes('pult/test/process.test.mjs'));
-  assert.ok(steps.every((s) => !s.args.some((a) => /\*|status|docker|e2e|https?:/.test(a))));
+  assert.equal(steps[1].args[0], '--test');
+  for (const file of steps[1].args.slice(1)) assert.match(file, /^(?:tools|pult\/test)\/[\w-]+\.test\.mjs$/);
 });
-test('run-all: только успешный dc check заменяет три теста пульта', (t) => {
+test('run-all: только успешный dc check заменяет входящие в него тесты пульта', (t) => {
   const logDir = fs.mkdtempSync(path.join(os.tmpdir(), 'all-run-pult-'));
   t.after(() => fs.rmSync(logDir, { recursive: true, force: true }));
-  const completed = ['pult/test/catalog.test.mjs', 'pult/test/server.test.mjs', 'pult/test/advisor.test.mjs'];
+  const completed = CHECK_PULT_TESTS;
   const steps = allSteps();
   for (const file of completed) assert.ok(steps[1].args.includes(file));
   for (const [first, code] of [[{ status: 0 }, 0], [{ status: 1 }, 1], [{ status: 2 }, 1], [{ status: null, error: new Error('таймаут') }, 2]]) {

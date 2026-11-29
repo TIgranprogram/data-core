@@ -66,7 +66,7 @@ Vanilla JS без сборки: `admin.js` (вся логика, fetch к `/api`
 `/app/development.json` в репозитории — пустой объект; в owned compose он подменяется readonly-файлом из gitignored runDir с именем/датой снимка, восстановлением и успешно собранным кодом. На удалённом рабочем origin PWA не запрашивает этот файл. Локальные оболочка/вход и модальные окна показывают отметку разработки; service worker не кэширует метаданные и API. Авто-pull пульта не выполняется при живом обычном/legacy/owned backend или неподтверждённом Docker. Передача между ПК — Git и явная опубликованная WIP-ветка, без переноса БД/секретов; порядок в `crew/C156-work-development-modes/WORKFLOW.md`.
 
 - Локально: Windows, Docker Desktop; порты `HOST_PORT=3001`, `MONGO_PORT=27018` (3000/27017 заняты другим контуром).
-- VM (Synology, Ubuntu, Celeron без AVX → mongo 4.4): `/opt/data-core`, данные `/var/lib/datacore`, рядом прод kppdf на `:3000` — не трогать.
+- VM (Synology, Ubuntu, Celeron без AVX → Mongo 4.4) хранит Data Core в `/opt/data-core`, данные в `/var/lib/datacore`. Рядом сохраняется прежняя установка kppdf с адресом `:3000` для согласованного отката.
 - Бэкап: `deploy/synology/backup.sh` (mongodump от root) по cron 03:00, ротация 14 дней; сверка восстановления — `deploy/synology/verify-restore.js`.
 - Деплой: `deploy/synology/release.sh` (skill `datacore-deploy`).
 
@@ -77,20 +77,15 @@ Vanilla JS без сборки: `admin.js` (вся логика, fetch к `/api`
 ## Единая база (с 2026-10-18)
 
 ```
-Google-таблицы / скрипты / новые приложения ──HTTP + kppd_──> data-core API (:3001, https://kppdf-crm.ru/db/api)──┐
-                                                                                                             ├──> MongoDB datacore (datacore-mongo)
-CRM kppdf (:3000) ── остановлен 24.11.2026; Mongo-пользователь kppdf без ролей (readWrite снят) ─────────────┘
+Google-таблицы / скрипты / приложения → HTTP → Data Core API (:3001, /db/api) → datacore-mongo
 ```
-- Одна физическая база `datacore`. Данные kppdf перенесены 2026-10-18 (kppdf — главный источник: его admin, роли, доступы устройств); старая база kppdf (`/var/lib/kppdf80/mongodb`, контейнер `kppdf-mongo` остановлен) хранится для отката. С 24.11.2026 процесс `kppdf-backend` выключен, у пользователя Mongo `kppdf` снято `readWrite` на `datacore` (ролей нет).
-- Пользователи общие: один логин/пароль в обоих приложениях (JWT-секреты разные — сессии отдельные). Ключи `kppd_` общие: полный (`full`) ключ работает в обоих API, ключ со scope `read`/`write` — **только в data-core** (kppdf отклоняет 401).
-- Загрузки общие: `/var/lib/datacore/uploads` смонтирован в оба backend.
-- Защита: CRM-таблицы (`kind:'crm'`) и общие с CRM (`kind:'shared'` — склад и снабжение: `materials`, `warehouses`, `storageitems`, `stockmovements`, `reservations`, `supplyrequests`; пишут оба кода, М5) из админки data-core не удаляются; удаление справочника в data-core блокируется ссылками и из каталога, и из CRM (`catalog-references.ts` → `isUsedByCrm`).
-- Оба сида досоздают недостающее (права/роли — объединение). kppdf — прямой писатель в БД (исключение из VISION #1, осознанное: тот же код-предок, те же плагины soft-delete/audit). Цель на будущее — kppdf как клиент API data-core.
-- **Склад и снабжение — общие коллекции CRM** (`materials`, `storageitems`, `stockmovements`, `reservations`, `warehouses`, `supplyrequests`): CRM пишет их напрямую, «Рабочее место» (`/app/`) и синхронизация Google-таблиц — через модули data-core `stock` / `supply`. Схемы — копии kppdf; менять только синхронно. Подробно — [UNIFY-SUPPLY-WAREHOUSE.md](UNIFY-SUPPLY-WAREHOUSE.md). Рабочий черновик полей и запретов (C257, L-257; diff kppdf открыт): [crew/C257-shared-compat-contract/CONTRACT.md](crew/C257-shared-compat-contract/CONTRACT.md). CRM→API не начат.
-- **Совместимость записи (C254, 24.11.2026):** гарантия хозяина — только внутри data-core. Запись этих шести вне `stock/` и `supply/` идёт через `stock-writes` / `supply-writes` и порты. Find/count тех же шести вне хозяев — слой `common/shared-collections` (`sharedFind` / `sharedCount`); агрегат и distinct слоя нет. CRM kppdf с 24.11.2026 не пишет в Mongo (процесс выключен, `readWrite` снят). Схемы этой поставкой не менялись. Ход — [C254 REPORT](crew/C254-shared-collections-layer/REPORT.md).
+- 18.10.2026 в `datacore` перенесли данные CRM, включая учётные записи, роли и доступы устройств. Старая база `/var/lib/kppdf80/mongodb` сохраняется для отката. В общей конфигурации оба приложения использовали одни учётные записи и каталог `/var/lib/datacore/uploads`, но отдельные JWT-сессии. CRM принимала полный ключ `kppd_`, а ключи read/write обслуживал Data Core.
+- До отключения CRM писала напрямую в Mongo, оба приложения дополняли общие роли при старте. На рабочей VM 24.11 зафиксированы остановка `kppdf-backend`, снятие ролей пользователя `kppdf` и включение шести сценариев записи через API. Свежесть прав и журнал фактических записей проверяются отдельно. [Чек-лист отключения](crew/C260-warehouses-api-slice/CHECKLIST.md) · [Сверка свидетельств](crew/C283-project-reliability/ARCHITECTURE.md).
+- Админка защищает от удаления таблицы `kind:'crm'` и `kind:'shared'`. Ссылки в исходных данных CRM продолжают учитываться при удалении справочников (`catalog-references.ts`, `isUsedByCrm`). Действуют гарантии совместимости полей исторических данных. [Контракт C257](crew/C257-shared-compat-contract/CONTRACT.md).
+- «Рабочее место» и синхронизация используют API. Для `materials`, `storageitems`, `stockmovements`, `reservations`, `warehouses` и `supplyrequests` действуют владельцы записи `stock` и `supply`. Другие модули пишут через `stock-writes`, `supply-writes` и порты. Для find/count вне владельцев служат `sharedFind` и `sharedCount`. Агрегации и distinct остаются отдельными вызовами. [Совместимость](UNIFY-SUPPLY-WAREHOUSE.md) · [C254](crew/C254-shared-collections-layer/REPORT.md) · [Аварийная передача права записи](crew/C274-agent-architecture-audit/WRITER-HANDOFF.md).
 - **Хозяин данных — приложение** (с 2026-10-19, PRODUCT «Решения»): запись, изменённая или удалённая в приложении, получает `editedInApp`, и синхронизация таблиц её больше не перезаписывает и не воскрешает.
 - **C057 (PDM):** в `materials`, `productmodules`, `products` добавлены только необязательные поля `pdm`, `needsName`, у материалов ещё `pdmCode`, `pdmAliases`, `dimSource`, `isProfile`, `profileId`, `isDefaultFormat`, `scrapFactor`; в kppdf схемы не правим (она их не видит).
-- Откат: `deploy/synology/README.md` → «Единая база: откат».
+- История переноса, копии и условия возврата приведены в [инструкции VM](../deploy/synology/README.md#единая-база-с-kppdf-2026-10-18).
 
 ## Кэш тяжёлых списков (скорость С9, 2026-10-22)
 

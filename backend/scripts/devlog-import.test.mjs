@@ -46,6 +46,8 @@ test('GET: отдельный argv query, нет файла тела/JSON, то�
 test('dry-run CLI не запускает api.sh/сеть и не читает доступ',async()=>{
   const source=fs.readFileSync(new URL('./devlog-import.js',import.meta.url),'utf8');const calls=[],logs=[];const module={exports:{}};const fakeProcess={argv:['node','devlog-import.js','prod'],exitCode:0};
   const fakeRequire=(name)=>{
+    if(name==='./devlog-task-keys.json')return {};
+    if(name==='../../tools/starozhil/project-plan.cjs')return {readPlan:()=>[]};
     if(name==='child_process')return {execFileSync:(cmd,args)=>{calls.push({cmd,args});assert.equal(cmd,'git');if(args[0]==='rev-parse')return 'abcdef123456\n';return '';}};
     if(name==='fs')return {existsSync:()=>false,readFileSync:()=>{throw Error('dry-run не читает секреты');}};
     return require(name);
