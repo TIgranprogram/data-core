@@ -38,6 +38,7 @@ export class SavePlanDto {
 
 /** Быстрая правка шага в Ганте: исполнитель и/или даты (C041 Э2). `assigneeId: null` — снять исполнителя. */
 export class StepPatchDto {
+  @ApiPropertyOptional({ description: 'Вернуть прежние сроки или исполнителя из записи истории этого шага. Передаётся только с текущей rev.' }) @IsOptional() @IsMongoId() restoreFrom?: string;
   @ApiPropertyOptional({ description: 'Версия плана, которую видел экран; старая — 409' }) @IsOptional() @IsInt() @Min(1) rev?: number;
   @ApiPropertyOptional({ nullable: true, description: 'Исполнитель (persons); null — снять' }) @IsOptional() @ValidateIf((o: StepPatchDto) => o.assigneeId !== null) @IsMongoId() assigneeId?: string | null;
   @ApiPropertyOptional({ description: 'Норма часов на 1 шт.' }) @IsOptional() @IsNumber() @Min(0) @Max(1000) hours?: number;

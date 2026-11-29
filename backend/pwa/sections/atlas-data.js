@@ -232,13 +232,13 @@ export const NODES = [
     inside: [
       { id: 'po-poziciyam', t: 'По заказам', l: 'заказ › позиция › часть изделия (если задана) › операция', in: ['work'] },
       { id: 'po-lyudyam', t: 'По людям', l: 'только исполнители с видимыми операциями; неназначенные работы отдельно', in: ['staff'] },
-      { id: 'polosa-shaga', t: 'Полоса операции', l: 'тон — вид работ, пунктир — план, нижняя красная черта — просрочка' },
+      { id: 'polosa-shaga', t: 'Полоса операции', l: 'Тон — вид работ, пунктир — план, нижняя красная черта — просрочка. Карточка шага плана позиции показывает автора, время, сроки и исполнителя. В «Истории переносов» можно вернуть изменённые поля.' },
       { id: 'peredat-rabotu', t: 'Передать работу', l: 'перетащить полосу на другого человека, даты сохраняются', out: ['master'] },
       { id: 'moi-zadaniya', t: 'Мои задания', l: 'у исполнителя — свои шаги на «Сегодня»' },
     ],
     rules: ['«День» охватывает занятые даты и по одному дню с каждого края. «Неделя» и «Месяц» начинаются за день до первой работы каждого блока и заканчиваются на границе периода. «Занятые дни» показывает даты с операциями. Двойная линия отмечает пропущенные даты. Календарь отмечает дату, «К работам» снимает отметку.', 'Сдвиг полосы меняет даты операции, а её правый край — окончание. План позиции учитывает рабочие дни. Срок заказа сохраняется.', 'Если план позиции уже изменил другой сотрудник, обновите Гант и повторите перенос.'],
     docs: ['docs/MAP.md — order-line-plan, work, my-tasks'], tech: 'worktasks, orderlineplans',
-    code: ['backend/src/modules/order-line-plan', 'backend/src/modules/work', 'backend/src/modules/my-tasks', 'backend/pwa/sections/work-schedule.js', 'backend/pwa/sections/work-schedule-period.js'] },
+    code: ['backend/src/modules/order-line-plan', 'backend/src/modules/work', 'backend/src/modules/my-tasks', 'backend/pwa/sections/work-schedule.js', 'backend/pwa/sections/work-schedule-period.js', 'backend/pwa/sections/work-schedule-step.js', 'backend/pwa/sections/work-step-history.js'] },
 
   { id: 'master', tpl: 'queue', tplStatus: 'plan', band: 'make', col: 3, sec: null, plan: 'C050', t: 'Мастер, мои задания', l: ['экран рабочего на телефоне,', 'мастер распределяет'],
     seq: true, inside: [

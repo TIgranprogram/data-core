@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { Model, Types, type ClientSession } from 'mongoose';
 import { getCurrentUser } from '../../common/context/user-context';
 import { sharedFind } from '../../common/shared-collections';
 import { inScope, type StockScope } from '../../common/stock-scope';
@@ -65,10 +65,10 @@ export class AuditService {
 
   /**
    * Fire-and-forget log. Reads userId/userName from AsyncLocalStorage
-   * (set by UserContextInterceptor, TZ-04). Never throws — failures
-   * here must not break the main request.
+   * (set by UserContextInterceptor, TZ-04). A supplied transaction requires
+   * the audit record to commit with the change. Ordinary audit is best effort.
    */
-  async log(entry: LogEntry): Promise<void> {
+  async log(entry: LogEntry, session?: ClientSession): Promise<void> {
     try {
       // Prefer explicitly passed userId/userName (from interceptor) over
       // AsyncLocalStorage context (which may have lost scope in async tap()).
@@ -79,7 +79,7 @@ export class AuditService {
       const strId = typeof entry.entityId === 'string' ? entry.entityId : null;
       const okId = strId !== null && Types.ObjectId.isValid(strId) && /^[0-9a-f]{24}$/i.test(strId);
       const details = strId !== null && !okId ? { ...(entry.details ?? {}), id: (entry.details as { id?: unknown } | undefined)?.id ?? strId } : entry.details;
-      await this.model.create({
+      const document = {
         action: entry.action,
         entityType: entry.entityType,
         entityId: strId !== null ? (okId ? new Types.ObjectId(strId) : undefined) : entry.entityId,
@@ -88,8 +88,11 @@ export class AuditService {
         details,
         packageTag: entry.packageTag,
         ipAddress: entry.ipAddress,
-      });
+      };
+      if (session) await this.model.create([document], { session });
+      else await this.model.create(document);
     } catch (err) {
+      if (session) throw err; // Запись истории и изменение данных должны завершиться вместе.
       this.logger.error(
         `Failed to write audit log: ${(err as Error).message}`,
       );

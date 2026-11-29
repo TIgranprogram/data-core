@@ -37,8 +37,9 @@ function setup() {
   }) };
   const cache = new Map<string, unknown>();
   const versions = { cached: jest.fn(async (namespace: string, _colls: unknown, key: string, load: () => Promise<any[]>) => { if (active) throw new Error('GLOBAL_CACHE_IN_TRANSACTION'); const token = namespace + key; if (!cache.has(token)) cache.set(token, (await load()).map((r) => ({ ...r }))); return cache.get(token); }) };
-  const svc = new WorkScheduleService({ db, startSession: async () => session } as never, {} as never, versions as never);
-  return { svc, plan, planId, stepId, personId, typeId, session, reads, versions, rows };
+  const audit = { log: jest.fn() };
+  const svc = new WorkScheduleService({ db, startSession: async () => session } as never, {} as never, audit as never, versions as never);
+  return { svc, plan, planId, stepId, personId, typeId, session, reads, versions, rows, audit };
 }
 
 describe('Гант — session источников при переносе шага', () => {
@@ -51,6 +52,10 @@ describe('Гант — session источников при переносе ша
     await expect(t.svc.patchStep(String(t.planId), String(t.stepId), { rev: 2, start: '2026-11-25' })).rejects.toMatchObject({ status: 409 });
     expect(t.plan.rev).toBe(3);
     expect(t.plan.steps[0].plan.start).toEqual(new Date('2026-11-24T00:00:00.000Z'));
+    expect(t.audit.log).toHaveBeenCalledTimes(2);
+    expect(t.audit.log).toHaveBeenNthCalledWith(1, expect.objectContaining({ details:expect.objectContaining({
+      before:expect.objectContaining({ automatic:true }), meta:{ stepId:String(t.stepId), fields:['dates'] },
+    }) }), t.session);
     expect(t.reads.filter((r) => r.active).every((r) => r.session === t.session)).toBe(true);
     expect(t.versions.cached).toHaveBeenCalled(); // postcommit-проекция сохраняет обычный кэш.
   });

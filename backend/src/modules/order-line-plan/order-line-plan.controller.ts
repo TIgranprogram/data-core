@@ -1,5 +1,5 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiOkResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, Ip, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -46,12 +46,19 @@ export class OrderLinePlanController {
     return this.plans.save(id, dto, user?.id);
   }
 
+  @Get(':id/steps/:stepId/history')
+  @AppSection('work')
+  @Roles('admin', 'director', 'manager', 'user')
+  @ApiQuery({ name:'before', required:false, type:String, description:'Предыдущие записи до указанного ID' })
+  history(@Param('id') id: string, @Param('stepId') stepId: string, @Query('before') before?: string) {
+    return this.schedule.history(id, stepId, before);
+  }
+
   /** Гант: назначить исполнителя шага и/или сдвинуть даты. Ответ — полоса и загрузка затронутых людей. */
   @Patch(':id/steps/:stepId')
   @Roles('admin', 'manager')
-  @AuditAction({ action: 'orderlineplan.step', entityType: 'OrderLinePlan', idParam: 'id' })
-  patchStep(@Param('id') id: string, @Param('stepId') stepId: string, @Body() dto: StepPatchDto) {
-    return this.schedule.patchStep(id, stepId, dto);
+  patchStep(@Param('id') id: string, @Param('stepId') stepId: string, @Body() dto: StepPatchDto, @CurrentUser() user: AuthenticatedUser, @Ip() ip: string) {
+    return this.schedule.patchStep(id, stepId, dto, user, ip);
   }
 
   /** «Отметить начало / конец» шага. */

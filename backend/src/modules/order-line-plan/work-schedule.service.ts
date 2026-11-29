@@ -1,5 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { withPlanWrite } from './plan-write';
+import { AuditService } from '../audit/audit.service';
+import { moveFields, restoreStepInput, stepHistory, stepSnapshot } from './step-history';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { ClientSession, Connection } from 'mongoose';
 import { Types } from 'mongoose';
@@ -53,7 +55,7 @@ export const barOverdue = (deadline: Date | null, today: Date, status: BarStatus
  */
 @Injectable()
 export class WorkScheduleService {
-  constructor(@InjectConnection() private readonly connection: Connection, private readonly facts: WorkFactsService, @Optional() private readonly versions?: DataVersionService) {}
+  constructor(@InjectConnection() private readonly connection: Connection, private readonly facts: WorkFactsService, private readonly audit: AuditService, @Optional() private readonly versions?: DataVersionService) {}
 
   private db() { return this.connection.db!; }
 
@@ -223,10 +225,12 @@ export class WorkScheduleService {
   }
 
   /** Назначить исполнителя и/или сдвинуть шаг. Нет `end` — длительность сохраняется; `rev` старый — 409. Ответ: полоса и загрузка затронутых людей. */
-  async patchStep(planId: string, stepId: string, dto: StepPatchDto) {
+  history(planId: string, stepId: string, before?: string) { return stepHistory(this.db(), planId, stepId, before); }
+
+  async patchStep(planId: string, stepId: string, request: StepPatchDto, actor?: { id: string; username: string }, ipAddress?: string) {
     const plans = this.db().collection('orderlineplans');
     const saved = await withPlanWrite(this.connection, planId, async (plan, _line, session) => {
-      if (dto.rev !== undefined && dto.rev !== plan.rev) throw new ConflictException('План изменил другой человек — обновите');
+      if (request.rev !== undefined && request.rev !== plan.rev) throw new ConflictException('План изменил другой человек — обновите');
       const sid = String(oid(stepId, 'шага'));
       const steps = (plan.steps as StepRow[]) ?? [];
       const at = steps.findIndex((s) => String(s._id) === sid);
@@ -234,6 +238,13 @@ export class WorkScheduleService {
       const today = dayOf(new Date());
       const before = (await this.barsOf([plan], today, session)).find((b) => b.stepId === sid);
       if (!before) throw new NotFoundException('Позиция плана удалена или вид работ шага удалён');
+      if (request.restoreFrom && (!request.rev || Object.keys(request).some(k => !['restoreFrom', 'rev'].includes(k)))) {
+        throw new BadRequestException('Для возврата передайте запись истории и текущую версию плана');
+      }
+      if (request.restoreFrom && before.status === 'done') throw new ConflictException('Работа уже завершена');
+      const dto: StepPatchDto & { autoPlan?: boolean } = request.restoreFrom
+        ? await restoreStepInput(this.db(), plan._id, sid, request.restoreFrom, session) : request;
+      const original = stepSnapshot(before, !steps[at].plan);
 
       const set: Doc = {}, unset: Doc = {};
       if (dto.assigneeId !== undefined) {
@@ -251,6 +262,7 @@ export class WorkScheduleService {
         }
       }
       if (dto.hours !== undefined) set[`steps.${at}.hours`] = dto.hours; // норма часов на 1 шт.
+      if (dto.autoPlan) unset[`steps.${at}.plan`] = '';
       if (dto.start !== undefined || dto.end !== undefined) {
         const start = dto.start ? fromWorkday(new Date(dto.start)) : before.startAt;
         const end = dto.end ? dayOf(new Date(dto.end)) : dto.start ? lastDay(start, workDays(before.startAt, before.endAt).length) : before.endAt;
@@ -263,10 +275,18 @@ export class WorkScheduleService {
       if (!res.matchedCount) throw new ConflictException('План изменил другой человек — обновите');
 
       const fresh = (await plans.findOne({ _id: plan._id }, { session })) as Doc;
+      const after = (await this.barsOf([fresh], today, session)).find(b => b.stepId === sid)!;
+      const moved = stepSnapshot(after, !fresh.steps[at].plan);
+      const fields = moveFields(original, moved).filter(key =>
+        key === 'dates' ? dto.start !== undefined || dto.end !== undefined || dto.autoPlan : dto.assigneeId !== undefined);
+      await this.audit.log({ action:'orderlineplan.step', entityType:'OrderLinePlan', entityId:plan._id, userId:actor?.id, userName:actor?.username, ipAddress,
+        details:{ before:original, after:{ bar:this.strip(after), automatic:moved.automatic, rev:fresh.rev },
+          meta:{ stepId:sid, fields, ...(request.restoreFrom ? { restoredFrom:request.restoreFrom } : {}) } },
+      }, session);
       return { before, fresh, sid, today };
     });
     const { before, fresh, sid, today } = saved;
-    const after = (await this.barsOf([fresh], today)).find((b) => b.stepId === sid)!;
+    const after = (await this.barsOf([fresh], today)).find(b => b.stepId === sid)!;
     const who = [...new Set([before.assigneeId, after.assigneeId].filter(Boolean))] as string[];
     const from = new Date(Math.min(before.startAt.getTime(), after.startAt.getTime())), to = new Date(Math.max(before.endAt.getTime(), after.endAt.getTime()));
     const all = who.length ? await this.barsOf(await this.livePlans({ 'steps.assigneeId': { $in: who.map((w) => new Types.ObjectId(w)) } }), today) : [];

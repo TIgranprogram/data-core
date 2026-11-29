@@ -3,6 +3,7 @@ import { h } from '../core/dom.js';
 import { plural } from '../core/format.js';
 import { actions, button, sideForm, sideNote, stack, toast, toastError } from '../ui/kit/index.js';
 import { applyNorm, markStep } from './work-facts.js';
+import { readonlyStepHistory, stepHistoryField } from './work-step-history.js';
 import { SCHEDULE, day, dmy, iso, partOf, round, startOfWeek, steps, titleOf, DAY } from './work-schedule-shared.js';
 
 /* Правая панель шага Ганта (of=wsstep): исполнитель, даты, факт «Начал / Закончил», норма. Вызывается кликом по полосе work-schedule.js. */
@@ -88,6 +89,7 @@ export const wsStep = sideForm({
       { key: 'assigneeId', label: 'Исполнитель', type: 'select', wide: true, options: assigneeOptions(r), mount: assigneeMount, hint: r.assigneeHint },
       { key: 'start', label: 'Начало', type: 'date', span: 1, required: true },
       { key: 'end', label: 'Конец', type: 'date', span: 1, required: true },
+      stepHistoryField(r),
       { key: '_norm', type: 'widget', label: 'Норма', wide: true, widget: () => ({
         el: stack(sideNote(`Часов на 1 шт.: ${round(b.hoursPerUnit)}. Правка нормы — только в изделии («Части и работы»).`),
           session.canEdit ? actions(button({ label: 'Принять как норму', size: 'S', title: 'Записать фактические часы в норму изделия', onClick: async () => {
@@ -124,5 +126,6 @@ wsStep.card.view = ({ bar, people }) => [
   ['Начат', stamp(bar.startedAt) || 'Не отмечено'], ['Закончен', stamp(bar.finishedAt) || 'Не отмечено'],
 ];
 wsStep.card.editSub = wsStep.card.subheading;
+wsStep.card.extra = readonlyStepHistory;
 wsStep.card.startEdit = wsStep.card.editable = ({ bar }) => bar.status !== 'done' && !bar.locked;
 

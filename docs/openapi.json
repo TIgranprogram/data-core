@@ -11303,6 +11303,46 @@
         ]
       }
     },
+    "/api/orderline-plans/{id}/steps/{stepId}/history": {
+      "get": {
+        "operationId": "OrderLinePlanController_history",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "stepId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "description": "Предыдущие записи до указанного ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "В работе"
+        ]
+      }
+    },
     "/api/orderline-plans/{id}/steps/{stepId}": {
       "patch": {
         "operationId": "OrderLinePlanController_patchStep",
@@ -25761,6 +25801,10 @@
       "StepPatchDto": {
         "type": "object",
         "properties": {
+          "restoreFrom": {
+            "type": "string",
+            "description": "Вернуть прежние сроки или исполнителя из записи истории этого шага. Передаётся только с текущей rev."
+          },
           "rev": {
             "type": "number",
             "description": "Версия плана, которую видел экран; старая — 409"
