@@ -52,6 +52,7 @@ export function createIntakeView({ api, el }) {
   let draftRoot = '';
   let openReview = null;
   let restoreReview = '';
+  let material = null;
   let reportResultFor = '';
   let draftButtons = [];
   let preparationKey = '';
@@ -156,6 +157,13 @@ export function createIntakeView({ api, el }) {
   const reportTime = el('p', 'intake-updated');
   const reportStatus = feedback('intake-feedback');
   const reportItems = el('div', 'intake-report-items');
+  const clearMaterial = button('Показать весь отчёт', () => {
+    material = null;
+    history.replaceState(null, '', '#document-intake');
+    clearMaterial.hidden = true;
+    loadReport(true);
+  });
+  clearMaterial.hidden = true;
   const reportAction = feedback('intake-feedback');
   const retryReview = button('Повторить проверку сомнительных', () => perform('analyze', { scope: 'review' }, reportStatus));
   const diagnosticStatus = el('p', 'intake-updated');
@@ -171,7 +179,7 @@ export function createIntakeView({ api, el }) {
   const imageReview = createDocumentImages({ el, button, actionRow, call, getView: () => view,
     canRun: () => !pending && !view?.busy && !view?.running && !!view?.signedIn,
     setBusy: action => { pending = action; update(); }, refresh });
-  sideReport.append(el('h2', '', 'Результаты проверки'), confirmation, imageReview.element, retryReview, diagnosticPanel, reportTime, reportStatus, reportAction, reportItems);
+  sideReport.append(el('h2', '', 'Результаты проверки'), confirmation, imageReview.element, retryReview, diagnosticPanel, reportTime, reportStatus, clearMaterial, reportAction, reportItems);
   sideSettings.hidden = true;
   sideReport.hidden = true;
   side.append(actionRow(settingsButton, sideReportButton), sideSettings, sideReport);
@@ -517,6 +525,18 @@ export function createIntakeView({ api, el }) {
       if (reportRequest !== request) return;
       reportTime.textContent = `Обновлено в ${formatClock()}`;
       reportStatus.textContent = report.stopped || '';
+      if (material) {
+        clearMaterial.hidden = false;
+        let selected;
+        if (view.settings.apiBase?.replace(/\/$/, '') === material.target) {
+          for (const item of report.items) {
+            const arrival = [item, ...(item.copies || [])].find(row => row.arrivalId === material.arrival && row.batchId === material.batch);
+            if (arrival) { selected = { ...item, ...arrival }; break; }
+          }
+        }
+        report.items = selected ? [selected] : [];
+        reportStatus.textContent = selected ? 'Открыто поступление из журнала разбора.' : 'Поступление недоступно в выбранной папке, учётной записи или контуре.';
+      }
       diagnosticPanel.hidden = !report.diagnostics;
       if (report.diagnostics) {
         diagnosticStatus.textContent = 'Сбои обработки документов. Ожидают отправки: ' + report.diagnostics.pending + '. Подтверждены: ' + report.diagnostics.confirmed + '.';
@@ -904,7 +924,7 @@ export function createIntakeView({ api, el }) {
       if (action === 'modelprobe' && result.ready) message.classList.add('intake-model-ready');
       if (action === 'inbox') message.textContent = result.focused ? 'Входящие открыты. Положите туда PDF или XLSX.' : 'Проверьте Проводник на панели задач. Путь к входящим виден в настройках.';
       if (result.cancelled) message.textContent = 'Папка осталась прежней.';
-      if (action === 'analyze') showPane('report');
+      if (action === 'analyze' || (action === 'login' && material)) showPane('report');
       if (action === 'diagnostics') await loadReport(true);
     } catch (error) {
       message.textContent = error.message;
@@ -917,6 +937,13 @@ export function createIntakeView({ api, el }) {
 
   update();
   return {
+    selectMaterial(query) {
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      const arrival = query.get('arrival'), batch = query.get('batch'), target = query.get('target');
+      if (uuid.test(arrival) && uuid.test(batch) && target && target.length <= 400) {
+        material = { arrival, batch, target: target.replace(/\/$/, '') };
+      }
+    },
     mount(center, aside) {
       if (center.firstChild !== main) center.replaceChildren(main);
       if (aside.firstChild !== side) aside.replaceChildren(side);

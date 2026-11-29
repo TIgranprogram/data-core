@@ -29,7 +29,7 @@ async function check(body: Record<string, unknown>, type: typeof CreateClientErr
 function makeService() {
   const create = jest.fn(async (d: unknown) => d);
   const aggregate = jest.fn(() => ({ exec: async () => [{ sig: 'a', count: 3 }] }));
-  const service = new ClientErrorsService({ create, aggregate } as never);
+  const service = new ClientErrorsService({ create, aggregate } as never, {} as never);
   return { service, create, aggregate };
 }
 
@@ -177,7 +177,7 @@ describe('ClientErrorsService', () => {
       create, exists: () => exists,
       collection: { indexes: async () => [{ ...RECEIPT_INDEX.options, key: RECEIPT_INDEX.keys }] },
     };
-    const service = new ClientErrorsService(model as never);
+    const service = new ClientErrorsService(model as never, {} as never);
     for (let i = 1; i < CLIENT_ERROR_LIMIT_PER_MIN; i++) expect(service.allow(userId)).toBe(true);
     const event = { eventId: '44f3ad4c-1ff8-48f3-b938-d6b8fb16a994', message: 'сбой записи', kind: 'action' as const };
     await expect(service.record(event, { id: userId })).rejects.toBe(duplicate);

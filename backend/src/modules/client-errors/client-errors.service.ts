@@ -1,14 +1,17 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { Model, Types } from 'mongoose';
+import { ClientSession, Model, Types } from 'mongoose';
 import { ClientError, ClientErrorDocument, CLIENT_ERROR_TTL_DAYS, RECEIPT_INDEX } from './client-error.schema';
-import { CreateClientErrorDto } from './dto/create-client-error.dto';
+import { CreateClientErrorDto, CreateClientErrorEventDto } from './dto/create-client-error.dto';
+import { ExceptionJournalService, type PendingCase, prepareCase } from './exception-journal.service';
+import { REASONS } from './dto/exception.dto';
 
 /** Не больше стольких записей в минуту от одного пользователя; сверх — молча мимо. */
 export const CLIENT_ERROR_LIMIT_PER_MIN = 20;
 const WINDOW_MS = 60_000;
+const receiptTransaction = { readConcern: { level: 'snapshot' as const }, writeConcern: { w: 'majority' as const, j: true, wtimeoutMS: 5000 } };
 /** Сколько групп отдаёт top. */
 const TOP_LIMIT = 100;
 
@@ -88,9 +91,9 @@ export class ClientErrorsService {
   private readonly logger = new Logger('ClientErrors');
   /** Окно лимита по пользователю: начало минуты и счёт. В памяти процесса (один экземпляр backend). */
   private readonly windows = new Map<string, { start: number; count: number }>();
-  private readonly pending = new Map<string, Promise<boolean>>();
+  private readonly pending = new Map<string, { fingerprint?: string; result: Promise<boolean> }>();
 
-  constructor(@InjectModel(ClientError.name) private readonly model: Model<ClientErrorDocument>) {}
+  constructor(@InjectModel(ClientError.name) private readonly model: Model<ClientErrorDocument>, private readonly journal: ExceptionJournalService) {}
 
   /** true — можно записать; false — лимит минуты исчерпан. */
   allow(userId: string, now = Date.now()): boolean {
@@ -108,18 +111,26 @@ export class ClientErrorsService {
   }
 
   /** true — событие сохранено, в том числе при повторной доставке с UUID. */
-  async record(raw: CreateClientErrorDto & { eventId?: string }, user: { id: string; role?: string }): Promise<boolean> {
+  async record(raw: CreateClientErrorDto & Partial<CreateClientErrorEventDto>, user: { id: string; role?: string }, host?: string): Promise<boolean> {
     if (raw.eventId === undefined) {
       if (!this.allow(user.id)) return false;
       await this.insert(raw, user);
       return true;
     }
     const eventId = raw.eventId.toLowerCase();
+    const entry = raw.exception && prepareCase(eventId, user.id, raw.exception, host);
     const key = user.id + '/' + eventId;
     const pending = this.pending.get(key);
-    if (pending) return pending;
-    const result = this.recordEvent({ ...raw, eventId }, user);
-    this.pending.set(key, result);
+    if (pending) {
+      if (entry && !pending.fingerprint) {
+        if (!await pending.result) return false;
+        return this.record(raw, user, host);
+      }
+      if (entry && pending.fingerprint !== entry.fingerprint) throw new ConflictException('Этот UUID уже используется другим событием.');
+      return pending.result;
+    }
+    const result = this.recordEvent({ ...raw, eventId }, user, entry);
+    this.pending.set(key, { result, fingerprint: entry?.fingerprint });
     try {
       return await result;
     } finally {
@@ -137,25 +148,61 @@ export class ClientErrorsService {
     }
   }
 
-  private async recordEvent(raw: CreateClientErrorDto & { eventId: string }, user: { id: string; role?: string }): Promise<boolean> {
+  private async recordEvent(raw: CreateClientErrorDto & { eventId: string }, user: { id: string; role?: string }, entry?: PendingCase): Promise<boolean> {
     await this.verifyReceiptIndex();
     const ownerEvent = { userId: new Types.ObjectId(user.id), eventId: raw.eventId };
     const exists = () => this.model.exists(ownerEvent).hint(RECEIPT_INDEX.options.name).readConcern('linearizable').maxTimeMS(5000).exec();
-    if (await exists()) return true;
+    // Незакрытая карточка может пережить 30-дневную запись телеметрии.
+    if (entry && await this.journal.replay(entry)) return true;
+    const replay = async () => {
+      if (!await exists()) return false;
+      if (entry && !await this.journal.replay(entry)) await this.attachExisting(entry, raw);
+      return true;
+    };
+    if (await replay()) return true;
     if (!this.allow(user.id)) return false;
     const window = this.windows.get(user.id)!;
     try {
-      await this.insert(raw, user);
+      if (entry) {
+        // Для явного исключения статистика и карточка используют только закрытый словарь.
+        const stage = entry.context.stage;
+        const intake = ['pult', 'model'].includes(entry.context.source) && Boolean(entry.context.arrivalId);
+        const action = intake ? ({ extract: 'extracting', validate: 'validating', model: 'proposing' } as Record<string, string>)[stage] ?? stage : stage;
+        const report = { eventId: raw.eventId, kind: raw.kind, message: REASONS[entry.context.code], action,
+          name: entry.context.code, section: intake ? 'document-intake' : entry.context.source, version: entry.context.programVersion };
+        await this.model.db.transaction(async session => {
+          await this.insert(report, user, session, entry.fingerprint);
+          await this.journal.record(entry, session);
+        }, receiptTransaction);
+      } else {
+        await this.insert(raw, user);
+      }
     } catch (error) {
       window.count--;
       const e = error as { code?: number; keyPattern?: Record<string, number> };
-      if (e.code === 11000 && isDeepStrictEqual(e.keyPattern, RECEIPT_INDEX.keys) && await exists()) return true;
+      if (e.code === 11000 && (isDeepStrictEqual(e.keyPattern, RECEIPT_INDEX.keys) ||
+          (entry && isDeepStrictEqual(e.keyPattern, { _id: 1 }))) && await replay()) return true;
       throw error;
     }
     return true;
   }
 
-  private async insert(raw: CreateClientErrorDto & { eventId?: string }, user: { id: string; role?: string }): Promise<void> {
+  /** Предыдущая версия /events могла подтвердить только телеметрию. Сверяем исходный отчёт до привязки. */
+  private async attachExisting(entry: PendingCase, raw: CreateClientErrorDto) {
+    const incoming = sanitizeClientError(raw);
+    await this.model.db.transaction(async session => {
+      if (await this.journal.replay(entry, session)) return;
+      const previous = await this.model.findOne({ userId: entry.owner, eventId: entry.eventId }).session(session).lean().exec();
+      if (!previous) throw new ServiceUnavailableException('Перечитайте квитанцию события после истечения срока хранения.');
+      if (previous.caseFingerprint) throw new ConflictException('Ранее созданная карточка больше не доступна для подтверждения.');
+      const matches = previous.kind === incoming.kind && previous.message === incoming.message && previous.sig === clientErrorSig(incoming);
+      if (!matches) throw new ConflictException('Этот UUID принят для другого события.');
+      await this.model.updateOne({ _id: previous._id }, { $set: { caseFingerprint: entry.fingerprint } }, { session }).exec();
+      await this.journal.record(entry, session, previous.createdAt);
+    }, receiptTransaction);
+  }
+
+  private async insert(raw: CreateClientErrorDto & { eventId?: string }, user: { id: string; role?: string }, session?: ClientSession, caseFingerprint?: string): Promise<void> {
     const dto = sanitizeClientError(raw);
     const sig = clientErrorSig(dto);
     const oneLine = (s?: string) => (s ?? '').replace(/\s+/g, ' ').trim();
@@ -164,13 +211,16 @@ export class ClientErrorsService {
       sig,
       userId: new Types.ObjectId(user.id),
       role: user.role,
+      ...(caseFingerprint ? { caseFingerprint } : {}),
     };
-    if (raw.eventId) {
-      await this.model.create([doc], { writeConcern: { w: 'majority', j: true, wtimeoutMS: 5000 } });
+    if (session) {
+      await this.model.create([doc], { session });
+    } else if (raw.eventId) {
+      await this.model.create([doc], { writeConcern: receiptTransaction.writeConcern });
     } else {
       await this.model.create(doc);
     }
-    this.logger.warn(`[client-error] ${sig} ${oneLine(dto.section) || '-'} ${oneLine(dto.message)}`);
+    if (!session) this.logger.warn(`[client-error] ${sig} ${oneLine(dto.section) || '-'} ${oneLine(dto.message)}`);
   }
 
   /** Группы ошибок за последние `hours` часов, при необходимости по одной версии. */

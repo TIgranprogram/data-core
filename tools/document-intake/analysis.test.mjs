@@ -647,7 +647,7 @@ test('диагностика C171: владелец и контур, 404/429, о
       fresh.localNote = 'учебная параллельная правка';
       await saveArrival(box.store, fresh);
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.writeHead(200, { 'Content-Type': 'application/json', ...(mode === 'ack' ? { 'X-DataCore-Exception': 'recorded' } : {}) });
     res.end(JSON.stringify({ eventId: mode === 'ack' ? body.eventId : 'чужой' }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -690,7 +690,9 @@ test('диагностика C171: владелец и контур, 404/429, о
   assert.equal(posts.length, 5);
   assert.deepEqual([...accepted], [event.eventId]);
   for (const body of posts) {
-    assert.deepEqual(Object.keys(body).sort(), ['action', 'eventId', 'kind', 'message', 'name', 'section', 'version']);
+    assert.deepEqual(Object.keys(body).sort(), ['action', 'eventId', 'exception', 'kind', 'message', 'name', 'section', 'version']);
+    assert.deepEqual(body.exception, { source: 'pult', stage: 'extract', code: 'EXTRACTOR', attempts: 1,
+      rulesVersion: String(event.rulesVersion), batchId: entry.batchId, arrivalId: entry.arrivalId });
     assert.equal(body.eventId, event.eventId);
     assert.equal(body.name, 'EXTRACTOR');
     assert.equal(JSON.stringify(body).includes(marker), false);

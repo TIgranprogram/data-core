@@ -58,5 +58,10 @@ await withTestApp(async (origin, db, credentials) => {
   for (const expected of ['Учебная ошибка приложения', 'MODEL_UNAVAILABLE', 'EXTRACTOR']) {
     assert.ok(items.some(row => (row.message === expected || row.name === expected) && row.count === 1));
   }
+  const cases = await fetch(apiBase + '/client-errors/exceptions?status=open', { headers });
+  assert.equal(cases.status, 200);
+  const journal = await cases.json();
+  assert.deepEqual(journal.items.map(row => [row.source, row.code]).sort(), [['model', 'MODEL_UNAVAILABLE'], ['pult', 'EXTRACTOR']]);
+  assert.doesNotMatch(JSON.stringify(journal), /private|\.pdf/i);
   console.log('PASS: три синтетических события видны через штатный API обзора; повторы и закрытие/открытие журнала дают по одной записи.');
 });

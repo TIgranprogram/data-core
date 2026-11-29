@@ -175,7 +175,7 @@ function distinctCopies(items) {
     const digest = /^[\da-f]{64}$/.test(item.hash || '') ? item.hash : item.arrivalId;
     const key = item.sourceMismatch ? digest + ':mismatch:' + item.sourceMismatch.declared : digest + ':' + (item.reviewFormat || 'c171');
     if (!copies.has(key)) copies.set(key, []);
-    copies.get(key).push({ arrivalId: item.arrivalId, name: item.name, receivedAt: item.receivedAt });
+    copies.get(key).push({ arrivalId: item.arrivalId, batchId: item.batchId, name: item.name, receivedAt: item.receivedAt });
     const previous = documents.get(key);
     if (!previous || (rank[item.state] || 0) > (rank[previous.state] || 0)
       || (item.state === 'question' && previous.state === 'question' && previous.issues.some(issue => issue.code === 'DOCUMENT')

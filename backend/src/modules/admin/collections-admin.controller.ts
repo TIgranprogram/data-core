@@ -86,6 +86,11 @@ const CATEGORIES: CategoryDef[] = [
 export type CollectionKind = 'core' | 'link' | 'crm' | 'shared' | 'app';
 export const ORDER_ARCHIVE_COLLECTIONS: ReadonlySet<string> = new Set(['salesorderarchives', 'salesorderarchivereopens', 'salesorderarchivechunks', 'passporthandovers']);
 
+export function restrictedCollectionReadReason(name: string) {
+  if (ORDER_ARCHIVE_COLLECTIONS.has(name)) return 'Комплект архива доступен из истории договора';
+  if (name === 'clientexceptions') return 'Случаи доступны в журнале разбора';
+}
+
 export interface CollectionMeta {
   category: string;
   kind: CollectionKind;
@@ -124,6 +129,7 @@ export const COLLECTIONS: Record<string, CollectionMeta> = {
   app_control_daily: { category: 'system', kind: 'core', doc: 'Состояние сайта: показатели по дням (снимок в 23:30), 400 дней. «Нет данных» = null, не 0.' },
   app_control_monthly: { category: 'system', kind: 'core', doc: 'Состояние сайта: месячные свёртки показателей (мин/макс/среднее/последнее), хранятся всегда.' },
   clienterrors: { category: 'system', kind: 'core', doc: 'Ошибки приложения (ОШ2): что, в каком разделе, при каком действии; без данных форм, хранятся 30 дней.' },
+  clientexceptions: { category: 'system', kind: 'core', doc: 'Переданные на разбор случаи. Открытые сохраняются до решения, закрытые — ещё 30 дней.' },
   devlog_releases: { category: 'system', kind: 'core', doc: 'Ведение проекта: версии приложения и входящие в них коммиты.' },
   devlog_commits: { category: 'system', kind: 'core', doc: 'Ведение проекта: коммиты git (заголовок, раздел, дата, дом/работа).' },
   devlog_sessions: { category: 'system', kind: 'core', doc: 'Ведение проекта: сессии работы и часы (оценка по коммитам, ручная правка).' },
@@ -435,7 +441,7 @@ export class CollectionsAdminController {
     const raw = await db.listCollections({}, { nameOnly: true }).toArray();
     const names = raw
       .map((c) => c.name)
-      .filter((n) => n && !n.startsWith('system.') && !n.startsWith('private_desk.') && !ORDER_ARCHIVE_COLLECTIONS.has(n))
+      .filter((n) => n && !n.startsWith('system.') && !n.startsWith('private_desk.') && !restrictedCollectionReadReason(n))
       .sort((a, b) => a.localeCompare(b));
 
     const items: {
@@ -485,9 +491,8 @@ export class CollectionsAdminController {
     if (!name || !/^[A-Za-z0-9_\-]+$/.test(name)) {
       throw new BadRequestException('Invalid collection name');
     }
-    if (ORDER_ARCHIVE_COLLECTIONS.has(name)) {
-      throw new ConflictException('Комплект архива доступен из истории договора');
-    }
+    const restricted = restrictedCollectionReadReason(name);
+    if (restricted) throw new ConflictException(restricted);
     const query = parseDocsQuery(raw);
     const db = this.db();
     const known = (await db.listCollections({ name }, { nameOnly: true }).toArray()).length > 0;
@@ -517,7 +522,8 @@ export class CollectionsAdminController {
     if (!name || !/^[A-Za-z0-9_\-]+$/.test(name)) {
       throw new BadRequestException('Invalid collection name');
     }
-    if (ORDER_ARCHIVE_COLLECTIONS.has(name)) throw new ConflictException('Комплект архива доступен из истории договора');
+    const restricted = restrictedCollectionReadReason(name);
+    if (restricted) throw new ConflictException(restricted);
     const db = this.db();
     const known = (await db.listCollections({ name }, { nameOnly: true }).toArray()).length > 0;
     if (!known) throw new BadRequestException('Collection not found: ' + name);

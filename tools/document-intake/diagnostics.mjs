@@ -18,7 +18,7 @@ export async function recordDiagnostic(store, entry, stage, error) {
   if (!(error instanceof IntakeError) || !types.has(stage + '/' + error.code)) return;
   const rows = events(entry);
   if (rows.some(row => row.stage === stage && row.code === error.code)) return;
-  entry.diagnostics = [...rows, { eventId: uid(), stage, code: error.code, rulesVersion: RULES_VERSION,
+  entry.diagnostics = [...rows, { eventId: uid(), stage, code: error.code, rulesVersion: RULES_VERSION, caseVersion: 1,
     createdAt: new Date().toISOString(), state: 'pending' }];
   await saveArrival(store, entry);
 }
@@ -55,19 +55,24 @@ export async function sendDiagnostics({ root, apiBase, owner, token, signal }, {
   const store = await openRoot(root, { create: false });
   const entries = (await arrivalsOf(store)).filter(entry => bound(entry, owner, target));
   const pending = entries.flatMap(entry => events(entry).filter(row => row.state === 'pending')
-    .map(event => ({ arrivalId: entry.arrivalId, event })));
+    .map(event => ({ arrivalId: entry.arrivalId, batchId: entry.batchId, event })));
   // Сервер ограничивает частоту всего пользователя. Срок сохраняется между перезапусками.
   if (!pending.length || pending.some(({ event }) => event.retryAt > now())) return { sent: 0 };
   const access = await token();
   const api = connect({ apiBase: target, token: access, signal });
   if ((await authorize(api)).id !== owner) throw new IntakeError('ACTOR', 'Верните учётную запись владельца разбора.');
   let sent = 0;
-  for (const { arrivalId, event } of pending) {
+  for (const { arrivalId, batchId, event } of pending) {
     signal?.throwIfAborted();
     if (await token() !== access) break; // Пульт перепроверяет привязку сессии, папки и адреса.
     const result = await api.diagnosticEvent({
       eventId: event.eventId, kind: 'integration', section: 'document-intake', name: event.code,
       action: event.stage, message: types.get(event.stage + '/' + event.code), version: 'c171-rules-' + event.rulesVersion,
+      ...(event.caseVersion === 1 ? { exception: {
+        source: event.code === 'MODEL_UNAVAILABLE' ? 'model' : 'pult',
+        stage: { proposing: 'model', extracting: 'extract', validating: 'validate' }[event.stage],
+        code: event.code, attempts: 1, rulesVersion: String(event.rulesVersion), batchId, arrivalId,
+      } } : {}),
     });
     if (result.confirmed || result.retryAt) await saveResult(store, arrivalId, owner, target, event.eventId, result);
     if (!result.confirmed) break;

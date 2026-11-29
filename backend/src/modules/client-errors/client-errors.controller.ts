@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, HttpException, HttpStatus, Post, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Headers, HttpCode, HttpException, HttpStatus, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { SkipThrottle } from '@nestjs/throttler';
 import { ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
@@ -32,30 +32,36 @@ export class ClientErrorsController {
   }
 
   @Post('events')
+  @Header('Access-Control-Expose-Headers', 'Retry-After, X-DataCore-Exception')
   @SkipThrottle({ short: true, long: true })
   @HttpCode(200)
   @Roles('admin', 'manager', 'user')
   @ApiOperation({ summary: 'Подтвердить сохранение события по его UUID' })
-  @ApiResponse({ status: 200, description: 'Событие сохранено или уже было записано этим пользователем', schema: { type: 'object', required: ['eventId'], properties: { eventId: { type: 'string', format: 'uuid' } } } })
+  @ApiResponse({ status: 200, description: 'Событие сохранено или уже было записано этим пользователем', headers: {
+    'X-DataCore-Exception': { description: 'Только для подтверждённой карточки разбора', schema: { type: 'string', enum: ['recorded'] } },
+  }, schema: { type: 'object', required: ['eventId'], properties: { eventId: { type: 'string', format: 'uuid' } } } })
   @ApiResponse({ status: 400, description: 'Отсутствует или неверен UUID v4 либо поля события' })
   @ApiResponse({ status: 403, description: 'Ключу запрещена запись такого события' })
   @ApiResponse({ status: 429, description: 'Новое событие отложено из-за лимита 20/мин' })
-  async event(@CurrentUser() me: AuthenticatedUser, @Body() dto: CreateClientErrorEventDto, @Res({ passthrough: true }) res: Response) {
-    if (!await this.record(me, dto)) {
+  @ApiResponse({ status: 409, description: 'Ранее принят тот же UUID с другим назначением для разбора' })
+  async event(@CurrentUser() me: AuthenticatedUser, @Body() dto: CreateClientErrorEventDto, @Res({ passthrough: true }) res: Response, @Headers('host') host: string) {
+    if (me.keyScope && dto.exception?.source === 'web') throw new ForbiddenException('Ключ интеграции не регистрирует сбои сайта.');
+    if (!await this.record(me, dto, host)) {
       res.setHeader('Retry-After', '60');
       throw new HttpException('Лимит новых событий за минуту исчерпан', HttpStatus.TOO_MANY_REQUESTS);
     }
+    if (dto.exception) res.setHeader('X-DataCore-Exception', 'recorded');
     return { eventId: dto.eventId };
   }
 
-  private record(me: AuthenticatedUser, dto: CreateClientErrorDto | CreateClientErrorEventDto) {
+  private record(me: AuthenticatedUser, dto: CreateClientErrorDto | CreateClientErrorEventDto, host?: string) {
     if (me.keyScope && dto.kind !== 'integration') {
       throw new ForbiddenException('Ключ kppd_ пишет только kind=integration (лог для разработчиков)');
     }
     const body = me.keyScope
       ? { ...dto, kind: 'integration' as const, section: dto.section || '#ai-agent', name: dto.name || 'AiAgent' }
       : dto;
-    return this.service.record(body, { id: me.id, role: me.role });
+    return this.service.record(body, { id: me.id, role: me.role }, host);
   }
 
   @Get('top')

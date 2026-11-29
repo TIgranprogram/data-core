@@ -372,7 +372,8 @@ export async function sendClientError(body, owner) {
       if (res.status === 429) return { status: 429, retryAt: rateLimitDeadline(res.headers) };
       if (res.status !== 200) return { status: res.status };
       const receipt = await res.json().catch(() => null);
-      return { status: 200, eventId: receipt && Object.keys(receipt).length === 1 ? receipt.eventId : undefined };
+      const recorded = !body.exception || res.headers.get('X-DataCore-Exception') === 'recorded';
+      return { status: 200, eventId: recorded && receipt && Object.keys(receipt).length === 1 ? receipt.eventId : undefined };
     },
   }, access);
 }

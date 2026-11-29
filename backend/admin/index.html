@@ -245,8 +245,13 @@
 
     <main id="tab-questions" class="tab-panel" hidden>
       <div class="panel-head"><h2>Разбор</h2></div>
+      <div class="filters" role="group" aria-label="Что разобрать">
+        <button class="btn" type="button" data-review-list="questions" aria-pressed="true">Вопросы помощника</button>
+        <button class="btn" type="button" data-review-list="exceptions" aria-pressed="false">Сбои обработки</button>
+      </div>
       <p class="panel-note">Вопросы, на которые нужен ваш ответ: что нашёл помощник и что с этим сделать. Каждое действие сначала показывается, потом выполняется.</p>
       <div id="questions-root"></div>
+      <div id="exceptions-root" hidden></div>
     </main>
 
     <main id="tab-control" class="tab-panel" hidden>
@@ -388,6 +393,7 @@
 
   <script src="control-dashboard.js"></script>
   <script src="control-questions.js"></script>
+  <script src="exception-review.js"></script>
   <script src="control-switch-schedule.js"></script>
   <script src="control-switch.js"></script>
   <script src="backup-nudge.js"></script>

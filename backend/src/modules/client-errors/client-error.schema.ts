@@ -24,6 +24,10 @@ export class ClientError {
   @Prop()
   eventId?: string;
 
+  /** Отмечается в той же транзакции, что и карточка исключения. */
+  @Prop()
+  caseFingerprint?: string;
+
   /** Ключ группировки: хэш name + message (без чисел/id) + section + url. */
   @Prop({ required: true })
   sig!: string;

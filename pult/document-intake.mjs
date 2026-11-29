@@ -286,7 +286,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         && ['pdf', 'zip', 'png', 'jpeg', 'unknown'].includes(item.source.container)
         ? { source: { version: 1, byteLength: item.source.byteLength, container: item.source.container } } : {}),
       ...(Array.isArray(item.copies) ? { copies: item.copies.map(row => ({
-        arrivalId: asText(row.arrivalId, 36), name: asText(row.name, 400), receivedAt: asText(row.receivedAt, 40),
+        arrivalId: asText(row.arrivalId, 36), batchId: asText(row.batchId, 36), name: asText(row.name, 400), receivedAt: asText(row.receivedAt, 40),
       })) } : {}),
       ...(item.returnToManager ? { returnToManager: true } : {}),
       ...(item.reviewParties?.length ? { reviewParties: item.reviewParties.map(party => ({

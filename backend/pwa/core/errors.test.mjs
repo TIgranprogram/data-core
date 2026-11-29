@@ -59,6 +59,36 @@ const open = async () => {
 
 beforeEach(() => { stored.delete(KEY); stored.delete(OLD); stored.set('dca_access', token('A')); sent.length = requests.length = 0; reply = 200; nav.onLine = true; });
 
+test('необработанный сбой ждёт отдельного подтверждения карточки разбора', async () => {
+  const tab = await open();
+  reply = 400;
+  tab.reportError(failure(), { kind: 'unhandled' });
+  await until(() => requests.length === 1);
+  await tab.online();
+  const [row] = queued();
+  assert.deepEqual(row.exception, { source: 'web', stage: 'ui', code: 'WEB_ACTION_FAILED', attempts: 1 });
+  reply = 200;
+  await tab.online();
+  assert.equal(queued()[0].eventId, row.eventId);
+  reply = new Response(JSON.stringify({ eventId: row.eventId }), { headers: { 'X-DataCore-Exception': 'recorded' } });
+  await tab.online();
+  await until(() => queued().length === 0);
+});
+
+test('старая версия сервера получает обычную диагностику за неподтверждённым исключением', async () => {
+  const tab = await open();
+  nav.onLine = false;
+  tab.reportError(failure(), { kind: 'unhandled' });
+  tab.reportError(failure());
+  await until(() => queued().length === 2);
+  const ids = queued().map(row => row.eventId);
+  nav.onLine = true;
+  await tab.online();
+  await until(() => queued().length === 1);
+  assert.deepEqual(requests.map(request => request.body.eventId), ids);
+  assert.equal(queued()[0].eventId, ids[0]);
+});
+
 test('без сети: ошибка не падает и ложится в очередь, с сетью уходит и очередь пуста', async () => {
   const { reportError, online } = await open();
   nav.onLine = false;

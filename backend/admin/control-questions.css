@@ -1,4 +1,9 @@
 /* Вкладка «Разбор» (CC-18). Только токены. Правая панель — единственная в админке (DESIGN §8). */
+#tab-questions [data-review-list][aria-pressed="true"] { color: var(--primary); border-color: var(--primary); }
+.exception-list { display: grid; gap: var(--s3); margin-bottom: var(--s3); }
+.exception-list h3 { margin: 0; }
+.exception-list summary { cursor: pointer; color: var(--link); }
+.exception-list details { margin-top: var(--s3); }
 .cc-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 10px; margin-bottom: 14px; }
 .cc-chip { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 14px; text-align: left; font: inherit; color: var(--text);
   background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); cursor: pointer; min-height: 44px; }

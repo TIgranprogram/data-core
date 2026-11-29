@@ -15712,7 +15712,16 @@
       "post": {
         "operationId": "ClientErrorsController_event",
         "summary": "Подтвердить сохранение события по его UUID",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "host",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -15726,6 +15735,17 @@
         "responses": {
           "200": {
             "description": "Событие сохранено или уже было записано этим пользователем",
+            "headers": {
+              "X-DataCore-Exception": {
+                "description": "Только для подтверждённой карточки разбора",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "recorded"
+                  ]
+                }
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -15748,6 +15768,9 @@
           },
           "403": {
             "description": "Ключу запрещена запись такого события"
+          },
+          "409": {
+            "description": "Ранее принят тот же UUID с другим назначением для разбора"
           },
           "429": {
             "description": "Новое событие отложено из-за лимита 20/мин"
@@ -21223,6 +21246,123 @@
             "description": ""
           }
         }
+      }
+    },
+    "/api/client-errors/exceptions": {
+      "get": {
+        "operationId": "ExceptionJournalController_list",
+        "summary": "Случаи, переданные на разбор, от новых к старым",
+        "parameters": [
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "web",
+                "pult",
+                "handler",
+                "model"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "open",
+                "resolved"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Доступ менеджера ограничен его случаями.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExceptionListDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ошибки клиента"
+        ]
+      }
+    },
+    "/api/client-errors/exceptions/{id}/resolve": {
+      "post": {
+        "operationId": "ExceptionJournalController_resolve",
+        "summary": "Сохранить решение и ожидаемый результат по версии открытого случая",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveExceptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Точный повтор той же операции возвращает сохранённую карточку.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExceptionItemDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Версия устарела или сохранено другое решение."
+          }
+        },
+        "tags": [
+          "Ошибки клиента"
+        ]
       }
     }
   },
@@ -27688,6 +27828,14 @@
             "maxLength": 300,
             "description": "User-Agent"
           },
+          "exception": {
+            "description": "Передать на разбор типизированное исключение",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ExceptionContextDto"
+              }
+            ]
+          },
           "eventId": {
             "type": "string",
             "format": "uuid",
@@ -29293,6 +29441,328 @@
       "SetAttributeValueDto": {
         "type": "object",
         "properties": {}
+      },
+      "ExceptionContextDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "pult",
+              "handler",
+              "model"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "ui",
+              "intake",
+              "extract",
+              "classify",
+              "match",
+              "validate",
+              "publish",
+              "model"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "WEB_ACTION_FAILED",
+              "INTAKE",
+              "ORIGINAL",
+              "SOURCE_FORMAT",
+              "EXTRACTOR",
+              "MODEL_UNAVAILABLE",
+              "QUESTION",
+              "REVIEW_REQUIRED",
+              "API_UNAVAILABLE",
+              "VERSION",
+              "ACTOR",
+              "CONTOUR",
+              "JOURNAL"
+            ]
+          },
+          "attempts": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "arrivalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "programVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "rulesVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "modelVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          }
+        },
+        "required": [
+          "source",
+          "stage",
+          "code",
+          "attempts"
+        ]
+      },
+      "ExceptionMaterialDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pult-arrival"
+            ]
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "arrivalId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "kind",
+          "batchId",
+          "arrivalId"
+        ]
+      },
+      "SavedDecisionDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reasonCode": {
+            "type": "string",
+            "enum": [
+              "source_corrected",
+              "model_restored",
+              "settings_corrected",
+              "reviewed"
+            ]
+          },
+          "expectedResult": {
+            "type": "string",
+            "enum": [
+              "retry_original",
+              "verify_result",
+              "no_retry"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "description": "ID сотрудника, принявшего решение"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "requestId",
+          "expectedRevision",
+          "reasonCode",
+          "expectedResult",
+          "actor",
+          "at"
+        ]
+      },
+      "ExceptionItemDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "pult",
+              "handler",
+              "model"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "ui",
+              "intake",
+              "extract",
+              "classify",
+              "match",
+              "validate",
+              "publish",
+              "model"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "WEB_ACTION_FAILED",
+              "INTAKE",
+              "ORIGINAL",
+              "SOURCE_FORMAT",
+              "EXTRACTOR",
+              "MODEL_UNAVAILABLE",
+              "QUESTION",
+              "REVIEW_REQUIRED",
+              "API_UNAVAILABLE",
+              "VERSION",
+              "ACTOR",
+              "CONTOUR",
+              "JOURNAL"
+            ]
+          },
+          "attempts": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "arrivalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "programVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "rulesVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "modelVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "revision": {
+            "type": "number"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "material": {
+            "$ref": "#/components/schemas/ExceptionMaterialDto"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/SavedDecisionDto"
+          }
+        },
+        "required": [
+          "source",
+          "stage",
+          "code",
+          "attempts",
+          "id",
+          "eventId",
+          "reason",
+          "status",
+          "revision",
+          "createdAt"
+        ]
+      },
+      "ExceptionListDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExceptionItemDto"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "ResolveExceptionDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reasonCode": {
+            "type": "string",
+            "enum": [
+              "source_corrected",
+              "model_restored",
+              "settings_corrected",
+              "reviewed"
+            ]
+          },
+          "expectedResult": {
+            "type": "string",
+            "enum": [
+              "retry_original",
+              "verify_result",
+              "no_retry"
+            ]
+          }
+        },
+        "required": [
+          "requestId",
+          "expectedRevision",
+          "reasonCode",
+          "expectedResult"
+        ]
       }
     }
   }

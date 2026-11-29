@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Transform } from 'class-transformer';
-import { IsIn, IsInt, IsNotEmpty, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsIn, IsInt, IsNotEmpty, IsObject, IsOptional, IsString, IsUUID, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ExceptionContextDto } from './exception.dto';
 import { CLIENT_ERROR_KINDS, type ClientErrorKind } from '../client-error.schema';
 
 /** Строку — обрезать до max (не отказывать: отчёт об ошибке важнее точной длины); не строку — оставить валидатору. */
@@ -79,6 +80,11 @@ export class CreateClientErrorDto {
 }
 
 export class CreateClientErrorEventDto extends CreateClientErrorDto {
+  @ApiPropertyOptional({ type: ExceptionContextDto, description: 'Передать на разбор типизированное исключение' })
+  @ValidateIf((_dto, value) => value !== undefined)
+  @IsObject() @ValidateNested() @Type(() => ExceptionContextDto)
+  exception?: ExceptionContextDto;
+
   @ApiProperty({ format: 'uuid', description: 'UUID v4 одного события для подтверждения и повторной доставки' })
   @IsUUID('4')
   eventId!: string;

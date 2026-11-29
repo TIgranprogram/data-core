@@ -154,6 +154,7 @@ export function reportError(err, { kind = 'action', action, status, url } = {}) 
     section: cut(scrub(sectionNow()), 60),
     action: cut(scrub(action || ''), 120),
     kind,
+    ...(kind === 'unhandled' ? { exception: { source: 'web', stage: 'ui', code: 'WEB_ACTION_FAILED', attempts: 1 } } : {}),
     status: Number.isFinite(st) && st > 0 ? st : undefined,
     url: url ? cut(diagnosticPath(url), 200) : undefined,
     version: cut(currentVersion(), 40),
@@ -194,11 +195,12 @@ export function reportSlow(ms, since = 0) {
 /** В HTTPS браузер освобождает блокировку доставки при закрытии вкладки.
  * В режиме IndexedDB захват записи истекает при отсутствии ответа: HTTP-таймаут транспорта 10 с. */
 async function deliver() {
+  const awaitingCaseSupport = new Set();
   while (session.access && !viewAsActive(session.realUser) && navigator.onLine !== false) {
     const owner = clientErrorOwner();
     if (!owner) return;
     const head = await changeQueue(rows => {
-      const row = rows.find(item => !item.owner || item.owner === owner);
+      const row = rows.find(item => (!item.owner || item.owner === owner) && !awaitingCaseSupport.has(item.eventId));
       if (!row || row.claim?.until > Date.now() || row.retryAt > Date.now()) return;
       row.owner ??= owner; // В старых записях владелец отсутствовал. Закрепляем до первого POST.
       if (!navigator.locks) row.claim = { id: newKey(), until: Date.now() + 60000 };
@@ -212,7 +214,7 @@ async function deliver() {
     try { response = await sendClientError({ ...body, eventId }, ownerId); }
     catch { /* оставляем исходный UUID на случай потери ответа после записи */ }
     const confirmed = response?.status === 200 && response.eventId === eventId;
-    const rejected = response?.status === 400 || response?.status === 403;
+    const rejected = (response?.status === 400 && !body.exception) || response?.status === 403;
     await changeQueue(rows => {
       const i = rows.findIndex(row => row.eventId === eventId && row.owner === ownerId);
       if (i < 0 || rows[i].claim?.id !== claim?.id) return;
@@ -222,7 +224,10 @@ async function deliver() {
         if (response?.retryAt) rows[i].retryAt = response.retryAt;
       }
     });
-    if (!confirmed && !rejected) return;
+    if (!confirmed && !rejected) {
+      if (body.exception && [400, 200].includes(response?.status)) awaitingCaseSupport.add(eventId);
+      else return;
+    }
   }
 }
 

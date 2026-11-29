@@ -740,8 +740,9 @@ async function loadStatus() {
 
 async function start() {
   S.catalog = await api('/api/catalog');
-  const section = location.hash.slice(1);
+  const [section, query] = location.hash.slice(1).split('?');
   if (standaloneSections.has(section)) S.section = section;
+  if (section === intakeSection && query) intake.selectMaterial(new URLSearchParams(query));
   S.all = allMode();
   S.schedule = await api('/api/schedule').catch(() => null);
   renderLegend();

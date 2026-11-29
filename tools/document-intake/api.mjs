@@ -90,7 +90,8 @@ export function connectApi({ apiBase, token, signal }) {
           ? { retryAt: Date.now() + seconds * 1000 } : {};
       }
       const receipt = await r.json().catch(() => null);
-      return { confirmed: Boolean(receipt && Object.keys(receipt).length === 1 && receipt.eventId === body.eventId) };
+      const recorded = !body.exception || r.headers.get('X-DataCore-Exception') === 'recorded';
+      return { confirmed: Boolean(recorded && receipt && Object.keys(receipt).length === 1 && receipt.eventId === body.eventId) };
     },
     commitReviewed: (draftId, ticket, body) => json('/supply/invoices/intake/commit' + params({ draftId }), { method: 'POST', body, ticket }),
     async original(url, expectedLength) {
