@@ -76,7 +76,7 @@ try {
     env, execute: runAsync, signal: controller.signal, say: line => console.log(line) });
   if (result.code) throw new Error(result.out);
   await verifyOwner();
-  const report = { ...result.report, mongoVersion: version };
+  const report = { ...result.report, mongoVersion: version, mongoPid: mongo.pid };
   await fs.writeFile(path.join(logs, 'full-e2e.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(sha + ' · ' + result.out + ' · ' + path.join(logs, 'full-e2e.json'));
 } finally {

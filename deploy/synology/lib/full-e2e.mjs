@@ -78,7 +78,15 @@ export function verifyFullE2e(root) {
   const file = 'docs/' + last[1];
   const report = JSON.parse(git(root, ['show', 'HEAD:' + file]));
   checkInputs(root, report.commit, file);
-  checkGroups(report, suitePaths(root).length);
+  const files = suitePaths(root);
+  checkGroups(report, files.length);
+  if (report.groups.some(group => 'files' in group || 'DC_NIGHT_E2E' in group)) {
+    if (report.groups.some(group => !Array.isArray(group.files) || group.files.length !== group.suites || group.DC_NIGHT_E2E !== '1')) {
+      throw new Error('Неполный перечень файлов или признак изоляции группы E2E');
+    }
+    const actual = new Set(report.groups.flatMap(group => group.files));
+    if (actual.size !== files.length || files.some(file => !actual.has(file))) throw new Error('Имена наборов E2E отличаются от Jest');
+  }
   return `E2E ${report.commit.slice(0, 12)}: ${report.passedSuites} наборов, ${report.passedTests} тестов · ${file}`;
 }
 

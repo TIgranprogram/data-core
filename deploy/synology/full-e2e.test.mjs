@@ -94,7 +94,9 @@ test('пустые, частичные, повторные и упавшие г�
   const f = fixture(t);
   for (const change of [{ groups: [] }, { expectedSuites: 0 }, { skippedTests: 1 }, { missingSuites: 1 },
     { unexpectedSuites: 1 }, { duplicateSuites: 1 }, { failedTests: 1 }, { passedTests: 3 },
-    { groups: [{ ...f.report.groups[0], exitCode: 1 }] }, { groups: [...f.report.groups, ...f.report.groups] }]) {
+    { groups: [{ ...f.report.groups[0], exitCode: 1 }] }, { groups: [...f.report.groups, ...f.report.groups] },
+    { groups: [{ ...f.report.groups[0], files: ['wrong'], DC_NIGHT_E2E: '1' }] },
+    { groups: [{ ...f.report.groups[0], files: ['backend/test/e2e/sample.e2e-spec.ts'], DC_NIGHT_E2E: '0' }] }]) {
     f.publish({ ...f.report, ...change });
     assert.throws(() => verifyFullE2e(f.dir), /E2E/);
   }
@@ -171,6 +173,8 @@ test('сбор по трём БД проверяет имена каждого �
       assert.equal(result.report.passedSuites, 3);
       assert.equal(result.report.passedTests, 6);
       assert.equal(result.report.commit, f.tested);
+      assert.equal(result.report.groups.flatMap(g => g.files).length, 3);
+      assert.ok(result.report.groups.every(g => g.DC_NIGHT_E2E === '1'));
     }
   }
 });

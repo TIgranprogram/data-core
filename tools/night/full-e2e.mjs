@@ -78,7 +78,8 @@ export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, o
         fs.mkdirSync(uploads, { recursive: true });
         const args = ['--max-old-space-size=8192', path.join(backend, 'node_modules/jest/bin/jest.js'), '--config', './test/jest-e2e.json',
           '--runInBand', '--forceExit', '--json', '--outputFile', outFile, '--runTestsByPath', ...group.files.map(f => path.join(root, f))];
-        const run = await execute(process.execPath, args, { cwd: backend, env: groupEnvironment(env, owned, group, uploads), timeoutMs: 30 * 60000, signal });
+        const groupEnv = groupEnvironment(env, owned, group, uploads);
+        const run = await execute(process.execPath, args, { cwd: backend, env: groupEnv, timeoutMs: 30 * 60000, signal });
         const pw = decodeURIComponent(new URL(owned.uri).password);
         const safeLog = pw ? run.out.replaceAll(pw, '***') : run.out;
         fs.writeFileSync(path.join(runDir, group.name + '.log'), safeLog, { flag: 'wx' });
@@ -88,7 +89,7 @@ export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, o
         }
         const raw = JSON.parse(fs.readFileSync(outFile, 'utf8'));
         const proof = fromJest(root, commit, raw, group.name, group.files);
-        totals.push(proof.groups[0]);
+        totals.push({ ...proof.groups[0], files: group.files, DC_NIGHT_E2E: groupEnv.DC_NIGHT_E2E });
         say(`E2E ${group.name}: ${proof.passedSuites} наборов, ${proof.passedTests} тестов`);
       } catch (e) {
         failed.push(group.name + ': ' + e.message.split('\n')[0]);
