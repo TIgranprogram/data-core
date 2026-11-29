@@ -13,7 +13,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $projectSlug = 'data-core'
-$routineModel = 'hy4flash'
+$routineModel = 'glm-5.3-flash'
 $deepModel = 'glm-5.3'
 
 if (!$env:HERMES_HOME) {
