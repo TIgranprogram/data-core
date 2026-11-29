@@ -1,5 +1,5 @@
-import { ConflictException, ForbiddenException } from '@nestjs/common';
-import { createConnection, Types, type Connection } from 'mongoose';
+import { ForbiddenException } from '@nestjs/common';
+import { createConnection, Types, type Connection, type mongo } from 'mongoose';
 import { scopeOfZones } from '../../src/common/stock-scope';
 import { CounterService } from '../../src/modules/counter/counter.service';
 import { Material, MaterialSchema, type MaterialDocument } from '../../src/modules/material/material.schema';
@@ -16,6 +16,18 @@ function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>((r) => { resolve = r; });
   return { promise, resolve };
+}
+
+async function waitForCommand(signal: Promise<void>, operation: Promise<unknown>, stage: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('T26 не дождался события: ' + stage)), 15_000);
+  });
+  try {
+    await Promise.race([signal, deadline, operation.then(() => { throw new Error('Операция завершилась до события: ' + stage); })]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Отдельный opt-in, без AppModule, .env и test-db.ts; запуск только координатором на disposable rs0. */
@@ -82,62 +94,56 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
     await firstConnection?.close();
   });
 
-  async function race(options: { abortFirst?: boolean; renameId?: string; restoreId?: string } = {}) {
+  async function race(options: { abortFirst?: boolean; renameId?: string; restoreId?: string; beforeFirstAcquire?: () => Promise<void> } = {}) {
     const first = make(firstConnection, firstModels);
     const second = make(secondConnection, secondModels);
-    const arrived = deferred();
     const locked = deferred();
     const attempted = deferred();
     const release = deferred();
-    let arrivals = 0;
-    const enter = async () => { if (++arrivals === 2) arrived.resolve(); await arrived.promise; };
     const acquireFirst = first.names.acquire.bind(first.names);
-    const acquireSecond = second.names.acquire.bind(second.names);
+    let beforeFirstAcquire = options.beforeFirstAcquire;
     let firstEntry = true;
-    let secondEntry = true;
     // run([]) для rename: gate именно на непустом наборе ключей.
     jest.spyOn(first.names, 'acquire').mockImplementation(async (keys, session) => {
-      if (!keys.length) return acquireFirst(keys, session);
-      if (!firstEntry) return acquireFirst(keys, session);
-      firstEntry = false;
-      await enter();
+      if (!keys.length || !firstEntry) return acquireFirst(keys, session);
+      if (beforeFirstAcquire) {
+        const prepare = beforeFirstAcquire;
+        beforeFirstAcquire = undefined;
+        await prepare();
+      }
       await acquireFirst(keys, session);
+      firstEntry = false;
       locked.resolve();
       await release.promise;
       if (options.abortFirst) throw new Error('Управляемый abort первого запроса');
     });
-    jest.spyOn(second.names, 'acquire').mockImplementation(async (keys, session) => {
-      if (!secondEntry) return acquireSecond(keys, session);
-      secondEntry = false;
-      await enter();
-      await locked.promise;
-      return acquireSecond(keys, session);
-    });
     // Сигнал не до вызова: драйвер действительно начал вторую команду findAndModify.
     const client = secondConnection.getClient();
-    const observe = (event: { commandName: string; command: Record<string, unknown> }) => {
-      if (event.commandName === 'findAndModify' && event.command.findAndModify === 'stock_catalog_name_reservations') attempted.resolve();
+    const observe = (event: mongo.CommandStartedEvent) => {
+      if (event.commandName === 'findAndModify' && event.command.findAndModify === 'stock_catalog_name_reservations'
+        && event.command.query?._id === 'болт m8') attempted.resolve();
     };
     client.on('commandStarted', observe);
     const a = options.renameId
       ? first.catalog.updateItem(options.renameId, { name: 'Болт M8' })
       : options.restoreId ? first.catalog.restoreItem(options.restoreId)
       : first.catalog.createItem({ name: ' Болт\t  M8 ', article: 'A8' });
-    const b = second.catalog.createItem({ name: 'болт  m8', article: 'A8' });
-    // Подписываемся на reject сразу, чтобы управляемый abort не стал unhandled rejection.
-    const settled = Promise.allSettled([a, b]);
+    let b: ReturnType<typeof second.catalog.createItem> | undefined;
     try {
-      await attempted.promise;
+      await waitForCommand(locked.promise, a, 'первая операция захватила имя');
+      b = second.catalog.createItem({ name: 'болт  m8', article: 'A8' });
+      await waitForCommand(attempted.promise, b, 'вторая операция отправила findAndModify общего имени');
       release.resolve();
-      return await settled;
+      return await Promise.allSettled([a, b]);
     } finally {
       release.resolve();
       client.off('commandStarted', observe);
+      await Promise.allSettled(b ? [a, b] : [a]);
     }
   }
 
   it.each([false, true])('два create: новая/существующая резервация (%s), один Material и один остаток', async (seedReservation) => {
-    if (seedReservation) await firstModels.names.create({ _id: 'болт m8', revision: 10 });
+    if (seedReservation) await new firstModels.names({ _id: 'болт m8', revision: 10 }).save({ w: 'majority' });
     const results = await race();
     expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
     const ids = results.map((r) => r.status === 'fulfilled' ? (r.value as { id: string }).id : '');
@@ -157,18 +163,57 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
     expect(await firstModels.materials.countDocuments({})).toBe(1);
   });
 
+  it('ошибка rename до захвата имени возвращается сразу и не запускает соседний create', async () => {
+    await expect(race({ renameId: String(new Types.ObjectId()) })).rejects.toMatchObject({ status: 404 });
+    expect(await firstModels.materials.countDocuments({})).toBe(0);
+    expect(await firstModels.names.countDocuments({})).toBe(0);
+  });
+
+  it('rename повторяет транзакцию после WriteConflict и удерживает имя перед соседним create', async () => {
+    const existing = await new firstModels.materials({ name: 'Винт', article: 'A8', unit: 'шт' }).save({ w: 'majority' });
+    const key = 'болт m8';
+    await new firstModels.names({ _id: key, revision: 10 }).save({ w: 'majority' });
+    const failedCodes: number[] = [];
+    const client = firstConnection.getClient();
+    const observe = (event: mongo.CommandFailedEvent) => {
+      if (event.commandName === 'findAndModify' && 'code' in event.failure) failedCodes.push(Number(event.failure.code));
+    };
+    client.on('commandFailed', observe);
+    try {
+      const results = await race({ renameId: String(existing._id), beforeFirstAcquire: async () => {
+        // Снимок rename уже прочитал материал. Второе соединение меняет существующую резервацию.
+        const changed = await secondModels.names.updateOne({ _id: key }, { $inc: { revision: 1 } }, { writeConcern: { w: 'majority' } }).exec();
+        expect(changed.matchedCount).toBe(1);
+      } });
+      expect(failedCodes).toContain(112); // MongoDB WriteConflict
+      for (const result of results) expect(result).toMatchObject({ status: 'fulfilled', value: { id: String(existing._id) } });
+      expect((await firstModels.names.findById(key).lean().exec())?.revision).toBe(13);
+      expect(await firstModels.materials.countDocuments({})).toBe(1);
+    } finally {
+      client.off('commandFailed', observe);
+    }
+  });
+
   it('rename/create разделяют ключ нового имени; конфликт rename не делает дубль', async () => {
-    const existing = await firstModels.materials.create({ name: 'Винт', article: 'A8', unit: 'шт' });
+    // Оба независимых snapshot должны видеть исходную карточку до гонки за новым именем.
+    const existing = new firstModels.materials({ name: 'Винт', article: 'A8', unit: 'шт' });
+    await existing.save({ w: 'majority' });
     const results = await race({ renameId: String(existing._id) });
-    expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
+    expect(results).toEqual([
+      { status: 'fulfilled', value: expect.objectContaining({ id: String(existing._id) }) },
+      { status: 'fulfilled', value: expect.objectContaining({ id: String(existing._id) }) },
+    ]);
     expect(await firstModels.materials.countDocuments({})).toBe(1);
     const catalog = make(firstConnection, firstModels).catalog;
-    await catalog.createItem({ name: 'Гайка', article: 'G8' });
-    await expect(catalog.updateItem(String(existing._id), { name: 'ГАЙКА' })).rejects.toBeInstanceOf(ConflictException);
+    const nut = await catalog.createItem({ name: 'Гайка', article: 'G8' });
+    await expect(catalog.updateItem(String(existing._id), { name: 'ГАЙКА' })).rejects.toMatchObject({ status: 409 });
+    expect((await firstModels.materials.findById(existing._id).lean().exec())?.name).toBe('Болт M8');
+    expect((await firstModels.materials.findById(nut.id).lean().exec())?.name).toBe('Гайка');
+    expect(await firstModels.materials.countDocuments({})).toBe(2);
   });
 
   it('restore/create: одно активное имя, тот же восстановленный Material', async () => {
-    const existing = await firstModels.materials.create({ name: 'Болт M8', article: 'A8', unit: 'шт', deletedAt: new Date() });
+    const existing = await new firstModels.materials({ name: 'Болт M8', article: 'A8', unit: 'шт', deletedAt: new Date() }).save({ w: 'majority' });
     const results = await race({ restoreId: String(existing._id) });
     expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
     expect(await firstModels.materials.countDocuments({ deletedAt: null })).toBe(1);
