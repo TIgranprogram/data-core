@@ -11,7 +11,8 @@ const storage = {
 };
 const listeners = {};
 const on = (type, fn) => { (listeners[type] ||= []).push(fn); };
-const nav = { onLine: true, userAgent: 'test' };
+const browserLocks = navigator.locks;
+const nav = { locks: browserLocks, onLine: true, userAgent: 'test' };
 const stub = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 stub('localStorage', storage);
 stub('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} });
@@ -28,19 +29,27 @@ const sent = [];
 stub('fetch', async (url, opts) => {
   sent.push(JSON.parse(opts.body).message);
   if (reply === 'down') throw new TypeError('Failed to fetch');
-  return { status: reply };
+  return { status: await reply };
 });
 
 let n = 0;
 const failure = () => new TypeError('сбой ' + String(n++).replace(/\d/g, (d) => 'абвгдежзик'[d])); // цифры сборщик считает одной подписью
 const tick = () => new Promise((r) => setTimeout(r, 0));
+async function until(check) {
+  const deadline = Date.now() + 3000;
+  while (!check()) {
+    assert.ok(Date.now() < deadline, 'истекло ожидание состояния очереди');
+    await tick();
+  }
+}
 const queued = () => JSON.parse(stored.get(KEY) || '[]');
 /** Новая копия модуля — как новое открытие вкладки. */
 const open = async () => {
   listeners.online = [];
   listeners.visibilitychange = [];
   const m = await import(`./errors.js?${Math.random()}`);
-  return { ...m, online: async () => { listeners.online.forEach((f) => f()); await tick(); await tick(); } };
+  const online = [...listeners.online];
+  return { ...m, online: async () => { online.forEach((f) => f()); await tick(); await tick(); } };
 };
 
 beforeEach(() => { stored.delete(KEY); sent.length = 0; reply = 204; nav.onLine = true; });
@@ -111,4 +120,150 @@ test('старый сервер (404): очередь очищена, больш
   assert.equal(stored.has(KEY), false);
   reportError(failure());
   assert.equal(sent.length, 1);
+});
+
+test('онлайн и медленный экран: HTTP 429 и 5xx сохраняются до успешного повтора', async () => {
+  const { reportError, reportSlow, online } = await open();
+  reply = 429;
+  reportError(failure());
+  await tick();
+  const [head] = queued();
+  assert.ok(head, 'HTTP 429 оставляет отчёт в хранилище');
+  reply = 503;
+  await online();
+  assert.deepEqual(queued(), [head]);
+  reply = 204;
+  await online();
+  assert.deepEqual(queued(), []);
+  reply = 500;
+  reportSlow(3200);
+  await tick();
+  assert.equal(queued()[0].name, 'SlowScreen');
+  reply = 201;
+  await online();
+  assert.deepEqual(queued(), []);
+});
+
+test('закрытие с незавершённым POST: новая вкладка перечитывает запись из хранилища', async () => {
+  const first = await open();
+  let finish;
+  reply = new Promise(resolve => { finish = resolve; });
+  try {
+    first.reportError(failure());
+    await until(() => sent.length === 1);
+    const [pending] = queued();
+    assert.ok(pending, 'запись должна быть сохранена до ответа на онлайн-отправку');
+    const second = await open();
+    await second.online();
+    assert.deepEqual(sent, [pending.message], 'первый запрос ещё принадлежит живой вкладке');
+    reply = 204;
+    finish(503);
+    await until(() => !queued().length);
+    assert.deepEqual(sent, [pending.message, pending.message]);
+  } finally {
+    finish(503);
+    await tick();
+  }
+});
+
+test('online и visibilitychange при незавершённом POST не забирают запись дважды', async () => {
+  const { reportError, online } = await open();
+  nav.onLine = false;
+  reportError(failure());
+  nav.onLine = true;
+  let finish;
+  reply = new Promise(resolve => { finish = resolve; });
+  try {
+    await online();
+    for (const flush of listeners.visibilitychange) flush();
+    await online();
+    assert.equal(sent.length, 1);
+    assert.equal(queued().length, 1, 'ожидающий подтверждения POST по-прежнему занимает место');
+  } finally {
+    finish(201);
+    await tick();
+  }
+  assert.deepEqual(queued(), []);
+});
+
+test('неповторяемый HTTP 400 или 403 не блокирует отправку следующей записи', async () => {
+  for (const status of [400, 403]) {
+    const { reportError, online } = await open();
+    nav.onLine = false;
+    reportError(failure());
+    reportError(failure());
+    const messages = queued().map(row => row.message);
+    const start = sent.length;
+    nav.onLine = true;
+    reply = status;
+    await online();
+    assert.deepEqual(sent.slice(start), messages);
+    assert.deepEqual(queued(), []);
+  }
+});
+
+test('новые отчёты во время POST занимают оставшиеся места и сохраняют порядок при повторе', async () => {
+  const { reportError, online } = await open();
+  let finish;
+  reply = new Promise(resolve => { finish = resolve; });
+  try {
+    for (let i = 0; i < 25; i++) reportError(failure());
+    await until(() => queued().length === 20 && sent.length > 0);
+    assert.equal(queued().length, 20);
+    assert.equal(sent.length, 1);
+  } finally {
+    finish(429);
+    await tick();
+  }
+  const pending = queued().map(row => row.message);
+  assert.equal(pending.length, 20);
+  assert.equal(sent[0], pending[0]);
+  reply = 204;
+  await online();
+  await until(() => !queued().length);
+  assert.deepEqual(sent.slice(1), pending);
+  assert.deepEqual(queued(), []);
+});
+
+test('две вкладки сохраняют оба отчёта во время POST и один раз подтверждают каждую запись', async () => {
+  const a = await open();
+  const b = await open();
+  const one = failure();
+  const two = failure();
+  let ack;
+  reply = new Promise(resolve => { ack = resolve; });
+  try {
+    a.reportError(one);
+    await tick(); await tick();
+    b.reportError(two);
+    await b.online();
+    assert.deepEqual(queued().map(row => row.message), [one.message, two.message]);
+    assert.deepEqual(sent, [one.message]);
+    const fresh = await open();
+    await fresh.online();
+    assert.deepEqual(sent, [one.message]);
+  } finally {
+    reply = 204;
+    ack(204);
+    await tick(); await tick();
+  }
+  await until(() => !queued().length);
+  assert.deepEqual(sent, [one.message, two.message]);
+  assert.deepEqual(queued(), []);
+});
+
+test('старый массив и заполнение из двух вкладок делят один лимит 20', async () => {
+  nav.onLine = false;
+  stored.set(KEY, JSON.stringify([{ message: 'Старая запись', stack: 'кадр\nКонтекст действий:\nчужой след' }]));
+  const a = await open();
+  const b = await open();
+  for (let i = 0; i < 30; i++) (i % 2 ? a : b).reportError(failure());
+  await until(() => queued().length === 20);
+  assert.equal(queued()[0].message, 'Старая запись');
+  assert.equal(JSON.stringify(queued()).includes('чужой след'), false);
+  const expected = queued().map(row => row.message);
+  nav.onLine = true;
+  await Promise.all([a.online(), b.online()]);
+  await until(() => !queued().length);
+  assert.deepEqual(sent, expected);
 });

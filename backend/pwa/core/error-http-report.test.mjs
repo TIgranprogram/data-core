@@ -6,7 +6,7 @@ const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, valu
 const stub = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 stub('localStorage', storage);
 stub('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} });
-stub('navigator', { onLine: true, userAgent: 'test' });
+stub('navigator', { locks: navigator.locks, onLine: true, userAgent: 'test' });
 stub('location', { pathname: '/app/', hash: '#partners?open=undefined&search=PRIVATE-SEARCH', origin: 'http://local.test' });
 const listeners = {};
 stub('window', { addEventListener(name, callback) { (listeners[name] ||= []).push(callback); } });
@@ -79,5 +79,21 @@ test('logout и поздний отказ отправки не перенося
   for (const callback of listeners.online || []) callback();
   await tick(); await tick();
   assert.equal(JSON.stringify(reports.at(-1)).includes('Выбрать изделие'), false);
+  assert.equal(values.has('dc-client-errors'), false);
+});
+
+test('смена общего входа в другой вкладке не отправляет след прежнего пользователя', async () => {
+  session.access = 'first-training-user';
+  navigator.onLine = false;
+  errorContext.add('Выбрать документ', '#orders');
+  reportError(new TypeError('Смена входа'));
+  await tick();
+  assert.equal(values.get('dc-client-errors').includes('Выбрать документ'), false);
+  values.set('dca_access', 'second-training-user'); // другая вкладка меняет общее хранилище
+  navigator.onLine = true;
+  for (const callback of listeners.online || []) await callback();
+  assert.equal(reports.at(-1).message, 'Смена входа');
+  assert.equal(JSON.stringify(reports.at(-1)).includes('Выбрать документ'), false);
+  assert.equal(Object.hasOwn(reports.at(-1), 'localId'), false);
   assert.equal(values.has('dc-client-errors'), false);
 });
