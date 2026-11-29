@@ -28,7 +28,10 @@ const raw = {
   doubts: ['Модель нашла два итога, проверьте сумму к оплате.', suspicious],
 };
 const review = { counts: { pending: 0, checked: 1, question: 1, uploaded: 0 }, items: [
-  { arrivalId, name, state: 'question', version: 2, hash: 'a'.repeat(64), issues: [issue] },
+  { arrivalId, name, state: 'question', version: 2, hash: 'a'.repeat(64), issues: [issue], copies: [
+    { arrivalId, name, receivedAt: '2026-11-20T05:15:00Z' },
+    { arrivalId: '00000000-0000-4000-8000-000000000010', name: 'Учебная копия.pdf', receivedAt: '2026-11-20T07:15:00Z' },
+  ] },
   { arrivalId: '00000000-0000-4000-8000-000000000002', name: 'Счёт 2457 — проверен локально.pdf', kind: 'supplier_invoice', state: 'checked', version: 1, hash: 'b'.repeat(64), issues: [] },
 ] };
 let picked = false; const opened = []; let analyses = 0; let drafts = 0; let inboxCount = 3;
@@ -325,6 +328,13 @@ try {
   await sideButton('Отчёт').click();
   const reportTable = aside.locator('.intake-report-table');
   await reportTable.getByRole('columnheader', { name: 'Документ', exact: true }).waitFor();
+  await reportTable.getByText(formatItem.name, { exact: true }).waitFor();
+  const copies = reportTable.locator('details').filter({ hasText: 'Поступления · 2' });
+  await copies.locator('summary').press('Enter');
+  await copies.getByText('Учебная копия.pdf', { exact: false }).waitFor();
+  assert.equal(await copies.locator('li').count(), 2);
+  await screenshot('ui-inbox-copies.png', true);
+  await copies.locator('summary').click();
   assert.deepEqual(await reportTable.getByRole('columnheader').allTextContents(), ['Документ', 'Сверка', 'Действия']);
   const tableFits = () => reportTable.evaluate(table => table.offsetWidth <= table.parentElement.clientWidth && table.scrollWidth <= table.offsetWidth + 1);
   assert.equal(await tableFits(), true);

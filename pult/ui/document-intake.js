@@ -418,6 +418,20 @@ export function createIntakeView({ api, el }) {
           const row = el('tr', 'intake-report-row');
           const document = el('th', 'intake-report-doc', item.name);
           document.scope = 'row';
+          if (item.copies?.length > 1) {
+            const detail = el('details', 'intake-copies');
+            detail.append(el('summary', '', 'Поступления · ' + item.copies.length));
+            detail.addEventListener('toggle', () => {
+              if (!detail.open || detail.querySelector('ul')) return;
+              const list = el('ul');
+              for (const copy of item.copies) {
+                const when = new Date(copy.receivedAt);
+                list.append(el('li', '', copy.name + (Number.isNaN(when.getTime()) ? '' : ' · ' + when.toLocaleString('ru-RU'))));
+              }
+              detail.append(list);
+            });
+            document.append(detail);
+          }
           const evidence = el('td', 'intake-report-evidence');
           const actions = el('td', 'intake-report-controls');
           const people = item.reviewParties || [];

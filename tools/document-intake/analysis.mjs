@@ -2,7 +2,7 @@
 import path from 'node:path';
 import { diagnosticCounts, recordDiagnostic } from './diagnostics.mjs';
 import {
-  IntakeError, MAX_BYTES, arrivalsOf, claim, exists, finishArrival, inboxFiles, jsonAtomic, lock,
+  IntakeError, MAX_BYTES, arrivalsOf, claim, describeSource, exists, finishArrival, inboxFiles, jsonAtomic, lock,
   openRoot, readJson, readOriginal, reconcileArrival, reconcileRetry, saveArrival, sha256, startRetry, uid,
 } from './store.mjs';
 import { apiAddress, authorize, connectApi, decideInvoice, findOrderContract, lookupParty, resolveSalesParties } from './api.mjs';
@@ -19,6 +19,30 @@ function readOnly(api) {
   return Object.freeze({ get: api.get.bind(api) });
 }
 
+// Старые журналы сохраняют прежний путь. Совпадающие байты в другом контуре
+// или у другого владельца получают независимые версии и квитанции.
+async function readBoundDraft(store, hash, owner, target) {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new IntakeError('JOURNAL', 'Не подтверждён хеш черновика.');
+  const legacy = draftFile(store, hash);
+  if (!owner && !target) return { file: legacy, draft: await readJson(legacy) };
+  if (!owner || !target) throw new IntakeError('JOURNAL', 'Не подтверждена принадлежность поступления.');
+  const scope = sha256(JSON.stringify([owner, target]));
+  const scoped = path.join(store.documents, 'c171-' + hash + '-' + scope + '.json');
+  const separate = await readJson(scoped);
+  if (separate) {
+    if (separate.owner !== owner || separate.target !== target) throw new IntakeError('JOURNAL', 'Не подтверждена принадлежность черновика.');
+    return { file: scoped, draft: separate };
+  }
+  const prior = await readJson(legacy);
+  if (!prior || (prior.owner === owner && prior.target === target)) return { file: legacy, draft: prior };
+  return { file: scoped, draft: null };
+}
+
+export async function saveDraft(store, draft) {
+  const { file } = await readBoundDraft(store, draft.hash, draft.owner, draft.target);
+  await jsonAtomic(file, draft);
+}
+
 export function checkBinding(draft, target, actor) {
   if (draft.target !== target) throw new IntakeError('CONTOUR', 'Черновик относится к другому контуру.', 'Верните прежний адрес DataCore.');
   if (draft.owner !== actor.id) throw new IntakeError('ACTOR', 'Черновик создан другой учётной записью.', 'Войдите под прежней учётной записью.');
@@ -32,7 +56,7 @@ export async function findReview(store, arrivalId) {
   const location = moved ? destination : entry.state;
   const bytes = await readOriginal(store, entry, MAX_BYTES, location);
   if (sha256(bytes) !== entry.hash) throw new IntakeError('ORIGINAL', 'Оригинал изменён.', 'Восстановите неизменённый исходный файл.');
-  const draft = await readJson(draftFile(store, entry.hash));
+  const { draft } = await readBoundDraft(store, entry.hash, entry.reviewOwner, entry.reviewTarget);
   if (!draft || draft.hash !== entry.hash || draft.workflow !== 'c171') throw new IntakeError('JOURNAL', 'Черновик не соответствует оригиналу.');
   return { entry, draft, bytes, original: path.join(store.folders[location], entry.arrivalId, entry.name) };
 }
@@ -140,14 +164,17 @@ async function fileReviewResult(store, entry, draft) {
 function distinctCopies(items) {
   const rank = { uploaded: 5, existing: 4, checked: 3, sending: 2, question: 1 };
   const documents = new Map();
+  const copies = new Map();
   for (const item of items) {
     const key = /^[\da-f]{64}$/.test(item.hash || '') ? item.hash : item.arrivalId;
+    if (!copies.has(key)) copies.set(key, []);
+    copies.get(key).push({ arrivalId: item.arrivalId, name: item.name, receivedAt: item.receivedAt });
     const previous = documents.get(key);
     if (!previous || (rank[item.state] || 0) > (rank[previous.state] || 0)
       || (item.state === 'question' && previous.state === 'question' && previous.issues.some(issue => issue.code === 'DOCUMENT')
         && !item.issues.some(issue => issue.code === 'DOCUMENT'))) documents.set(key, item);
   }
-  return [...documents.values()];
+  return [...documents].map(([key, item]) => copies.get(key).length > 1 ? { ...item, copies: copies.get(key) } : item);
 }
 
 export async function reviewStatus({ root, owner, target, collapseCopies = false }) {
@@ -157,10 +184,12 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
   let automatic = 0;
   const diagnostics = diagnosticCounts(entries, owner, target);
   for (const entry of entries) {
+    if (owner && entry.reviewOwner && entry.reviewOwner !== owner) continue;
+    if (target && entry.reviewTarget && entry.reviewTarget !== target) continue;
     let draft = null, journalIssue = null;
     try {
       if (entry.hash && !/^[a-f0-9]{64}$/.test(entry.hash)) throw new IntakeError('JOURNAL', 'Не подтверждён хеш черновика.');
-      draft = entry.hash ? await readJson(draftFile(store, entry.hash)) : null;
+      draft = entry.hash ? (await readBoundDraft(store, entry.hash, entry.reviewOwner, entry.reviewTarget)).draft : null;
       if (draft && (draft.workflow !== 'c171' || draft.hash !== entry.hash || !Array.isArray(draft.issues))) {
         throw new IntakeError('JOURNAL', 'Черновик не соответствует поступлению.');
       }
@@ -181,6 +210,7 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
       return { field, name: party.name, inn: party.inn, ...(page ? { page } : {}) };
     }).filter(Boolean) : [];
     items.push({ arrivalId: entry.arrivalId, batchId: entry.batchId, name: entry.name, hash: entry.hash,
+      receivedAt: entry.createdAt, ...(entry.source ? { source: entry.source } : {}),
       kind: draft?.kind || draft?.proposal?.kind || null,
       state: entry.reviewIssue || journalIssue ? 'question' : draft?.state || 'pending', version: draft?.version || 0,
       issues, ...(reviewParties.length ? { reviewParties } : {}),
@@ -274,7 +304,7 @@ export async function reviewDecision(options, dependencies = {}) {
     delete draft.autoDispatch;
     draft.updatedAt = now;
     draft.version++;
-    await jsonAtomic(draftFile(store, draft.hash), draft);
+    await saveDraft(store, draft);
     await fileReviewResult(store, entry, draft);
     return getDraft({ root, arrivalId });
   } finally { await release(); }
@@ -312,7 +342,7 @@ export async function reviseDraft(options, dependencies = {}) {
     draft.updatedAt = new Date().toISOString();
     await validate(draft, api);
     abort(signal);
-    await jsonAtomic(draftFile(store, draft.hash), draft);
+    await saveDraft(store, draft);
     if (entry.pending) await reconcileArrival(store, entry);
     await fileReviewResult(store, entry, draft);
     return getDraft({ root, arrivalId });
@@ -354,6 +384,7 @@ export async function analyze(options, dependencies = {}) {
   };
   const layoutFile = path.join(store.root, '.intake', 'vision-layouts.json');
   let layouts;
+  let reportBinding;
   let current = '', stage = 'preparing', processed = 0, total = 0;
   let lastEventAt = new Date().toISOString();
   const notify = (event = false) => {
@@ -374,6 +405,7 @@ export async function analyze(options, dependencies = {}) {
     const target = apiAddress(options.apiBase);
     const api = readOnly(runtime.connect(options));
     const actor = await authorize(api);
+    reportBinding = { root, owner: actor.id, target };
     const entries = [];
     const candidates = existingEntries.filter(entry => entry.workflow === 'c171' && entry.reviewOwner === actor.id && entry.reviewTarget === target);
     const retrying = new Set(candidates.filter(entry => entry.state === 'processing' && entry.retryIntent).map(entry => entry.arrivalId));
@@ -402,8 +434,10 @@ export async function analyze(options, dependencies = {}) {
       const hash = sha256(bytes);
       if (entry.hash && entry.hash !== hash) throw new IntakeError('ORIGINAL', 'Оригинал изменён.', 'Восстановите исходные байты.');
       entry.hash = hash;
+      entry.source = describeSource(bytes);
       await saveArrival(store, entry);
-      let draft = await readJson(draftFile(store, hash));
+      const stored = await readBoundDraft(store, hash, actor.id, target);
+      let draft = stored.draft;
       if (draft) {
         checkBinding(draft, target, actor);
         if (draft.submission || draft.sendStarted || draft.state === 'uploaded' || draft.returnToManager) {
@@ -415,7 +449,7 @@ export async function analyze(options, dependencies = {}) {
         draft = { workflow: 'c171', hash, target, owner: actor.id, version: 1, history: [],
           engine: { rules: RULES_VERSION, extractor: EXTRACTOR_VERSION, model: options.model },
           state: 'extracting', pages: null, raw: null, issues: [], updatedAt: new Date().toISOString() };
-        await jsonAtomic(draftFile(store, hash), draft);
+        await jsonAtomic(stored.file, draft);
       }
       const filename = path.join(store.folders.processing, entry.arrivalId, entry.name);
       const loadColumns = () => runtime.extractColumns(filename, signal);
@@ -428,13 +462,13 @@ export async function analyze(options, dependencies = {}) {
               word ? 'Сохраните документ Word в PDF и положите его во «Входящие».' : 'Добавьте PDF.');
           }
           draft.pages = await runtime.extract(filename, bytes, signal);
-          await jsonAtomic(draftFile(store, hash), draft);
+          await jsonAtomic(stored.file, draft);
         }
         checkPages(draft.pages);
         if (!draft.raw) {
           stage = 'proposing'; draft.state = stage; notify(true);
           draft.raw = await runtime.propose({ pages: draft.pages, modelBase: options.modelBase, model: options.model, signal });
-          await jsonAtomic(draftFile(store, hash), draft);
+          await jsonAtomic(stored.file, draft);
         }
         stage = 'validating'; notify(true);
         let needsVision = await validate(draft, api, loadColumns);
@@ -485,7 +519,7 @@ export async function analyze(options, dependencies = {}) {
       abort(signal);
       if (automatic && draft.state === 'checked' && !draft.manualParties && !draft.manualFacts) draft.autoDispatch = true;
       draft.updatedAt = new Date().toISOString();
-      await jsonAtomic(draftFile(store, hash), draft);
+      await jsonAtomic(stored.file, draft);
       await fileReviewResult(store, entry, draft);
       return draft.state;
     };
@@ -520,9 +554,11 @@ export async function analyze(options, dependencies = {}) {
       if (!entry) continue; // Занятый или ещё сохраняемый файл не считается проверенным.
       await workSafely(entry);
     }
-    return { ...await reviewStatus({ root }), processed, total };
+    return { ...await reviewStatus(reportBinding), processed, total };
   } catch (error) {
-    return { ...await reviewStatus({ root }), processed, total, stopped: signal?.aborted
+    const report = reportBinding ? await reviewStatus(reportBinding)
+      : { items: [], counts: { pending: 0, checked: 0, question: 0, uploaded: 0 } };
+    return { ...report, processed, total, stopped: signal?.aborted
       ? problem('ABORTED', 'Проверка остановлена.', 'Нажмите «Возобновить».')
       : fileBusy.has(error.code) ? problem('FILE_BUSY', current
         ? 'Windows заблокировала файловую операцию при разборе «' + current + '».'

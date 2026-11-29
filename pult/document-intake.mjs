@@ -282,6 +282,12 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
     return { counts: result.counts, ...(result.diagnostics ? { diagnostics: { pending: asCount(result.diagnostics.pending), confirmed: asCount(result.diagnostics.confirmed) } } : {}), items: result.items.map(item => ({
       arrivalId: asText(item.arrivalId, 36), batchId: asText(item.batchId, 36), name: asText(item.name, 400),
       state: asText(item.state, 32), kind: asText(item.kind, 32), version: asCount(item.version), hash: asText(item.hash, 64), updatedAt: asText(item.updatedAt, 40),
+      ...(item.source?.version === 1 && Number.isSafeInteger(item.source.byteLength) && item.source.byteLength >= 0
+        && ['pdf', 'zip', 'png', 'jpeg', 'unknown'].includes(item.source.container)
+        ? { source: { version: 1, byteLength: item.source.byteLength, container: item.source.container } } : {}),
+      ...(Array.isArray(item.copies) ? { copies: item.copies.map(row => ({
+        arrivalId: asText(row.arrivalId, 36), name: asText(row.name, 400), receivedAt: asText(row.receivedAt, 40),
+      })) } : {}),
       ...(item.returnToManager ? { returnToManager: true } : {}),
       ...(item.reviewParties?.length ? { reviewParties: item.reviewParties.map(party => ({
         field: asText(party.field, 10), name: safeText(party.name), inn: asText(party.inn, 12), page: asCount(party.page),

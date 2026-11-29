@@ -702,3 +702,73 @@ test('диагностика C171: владелец и контур, 404/429, о
   await sendDiagnostics(options);
   assert.equal(posts.length, 5);
 });
+
+test('одинаковые оригиналы двух сотрудников и двух контуров сохраняют независимые версии', async t => {
+  const box = await setup(t);
+  const bytes = pdf('Одинаковые учебные байты для трёх сессий');
+  const scopes = [
+    { owner: 'synthetic-manager', target: box.options.apiBase, name: 'Первый.pdf' },
+    { owner: 'synthetic-second', target: box.options.apiBase, name: 'Второй.pdf' },
+    { owner: 'synthetic-manager', target: 'http://127.0.0.1:3104/api', name: 'Третий.pdf' },
+  ];
+  for (const scope of scopes) {
+    const { dependencies } = runtime();
+    const api = dependencies.connect();
+    const connect = () => ({ get: (url, ...args) => url === '/auth/me'
+      ? { id: scope.owner, role: 'manager', canMoney: true } : api.get(url, ...args) });
+    await box.drop(scope.name, bytes);
+    const options = { ...box.options, apiBase: scope.target };
+    const result = await analyze(options, { ...dependencies, connect });
+    assert.equal(result.stopped, undefined);
+    assert.deepEqual(result.items.map(item => item.name), [scope.name]);
+    const row = result.items[0];
+    assert.equal(row.state, 'checked');
+    scope.arrivalId = row.arrivalId;
+    if (scope.name === 'Второй.pdf') {
+      const changed = await reviseDraft({ ...options, arrivalId: row.arrivalId, version: 1, raw: invoice().raw }, { connect });
+      assert.equal(changed.version, 2);
+    }
+  }
+  for (const scope of scopes) {
+    const report = await reviewStatus({ root: box.root, owner: scope.owner, target: scope.target });
+    assert.deepEqual(report.items.map(item => item.arrivalId), [scope.arrivalId]);
+    const draft = await getDraft({ root: box.root, arrivalId: scope.arrivalId });
+    assert.equal(draft.owner, scope.owner);
+    assert.equal(draft.target, scope.target);
+    assert.equal(draft.version, scope.name === 'Второй.pdf' ? 2 : 1);
+    assert.equal(draft.hash, sha256(bytes));
+  }
+  const failedLogin = await analyze(box.options, { connect: () => ({
+    get: async () => { throw new IntakeError('AUTH', 'Требуется вход.'); },
+  }) });
+  assert.equal(failedLogin.stopped.code, 'AUTH');
+  assert.deepEqual(failedLogin.items, []);
+});
+
+
+
+test('историческая квитанция и ручная версия остаются доступны после нового поступления с теми же байтами', async t => {
+  const box = await setup(t);
+  const bytes = pdf('Прежний учебный счёт');
+  await box.drop('Исторический.pdf', bytes);
+  const first = await analyze(box.options, runtime().dependencies);
+  const id = first.items[0].arrivalId;
+  const { hash } = await getDraft({ root: box.root, arrivalId: id });
+  const original = path.join(box.store.documents, 'c171-' + hash + '.json');
+  const old = JSON.parse(await fs.readFile(original, 'utf8'));
+  const receipt = { id: 'historical-receipt' };
+  Object.assign(old, { state: 'uploaded', receipt, version: 5 });
+  await fs.writeFile(original, JSON.stringify(old));
+  // До записи привязки в журнале поступления владелец хранился в самом черновике.
+  const [entry] = await arrivalsOf(box.store);
+  delete entry.reviewOwner;
+  delete entry.reviewTarget;
+  await saveArrival(box.store, entry);
+  await box.drop('Копия.pdf', bytes);
+  const same = await analyze(box.options, runtime().dependencies);
+  assert.equal(same.counts.uploaded, 2);
+  const reopened = await getDraft({ root: box.root, arrivalId: id });
+  assert.equal(reopened.version, 5);
+  assert.deepEqual(reopened.receipt, receipt);
+  assert.deepEqual(JSON.parse(await fs.readFile(original, 'utf8')), old);
+});
