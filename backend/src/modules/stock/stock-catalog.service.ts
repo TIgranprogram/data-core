@@ -246,11 +246,16 @@ export class StockCatalogService {
     }
   }
 
+  private withExistingMaterial<T>(_id: Types.ObjectId, work: (session: ClientSession) => Promise<T>) {
+    // Первое чтение задаёт нижнюю границу времени снимка. Живую карточку или корзину проверяет work внутри транзакции.
+    return this.names.run([], work, session => this.materials.collection.findOne({ _id }, { session, projection: { _id: 1 } }));
+  }
+
   async updateItem(materialId: string, dto: StockItemInput) {
     if (!Types.ObjectId.isValid(materialId)) throw new BadRequestException('Некорректный id позиции');
     const _id = new Types.ObjectId(materialId);
     const categoryId = await this.resolveItemCategory(dto);
-    await this.names.run([], async (session) => {
+    await this.withExistingMaterial(_id, async (session) => {
       const mat = await this.materials.findOne({ _id, deletedAt: null }).session(session).exec();
       if (!mat) throw new NotFoundException('Позиция не найдена');
       // Старое и новое имя — в одном фиксированном порядке. Stale Material даст WriteConflict и retry callback.
@@ -371,7 +376,7 @@ export class StockCatalogService {
 
   async restoreItem(materialId: string) {
     const _id = oid(materialId, 'позиции');
-    const when = await this.names.run([], async (session) => {
+    const when = await this.withExistingMaterial(_id, async (session) => {
       const mat = await this.materials.findOne({ _id, deletedAt: { $ne: null } }).setOptions({ includeSoftDeleted: true }).session(session).lean().exec();
       if (!mat) throw new NotFoundException('Позиции нет в корзине');
       await this.names.acquire([mat.name], session);

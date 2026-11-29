@@ -34,10 +34,11 @@ export class StockCatalogNameService implements OnModuleInit {
     }
   }
 
-  async run<T>(names: string[], work: (session: ClientSession) => Promise<T>): Promise<T> {
+  async run<T>(names: string[], work: (session: ClientSession) => Promise<T>, beforeSnapshot?: (session: ClientSession) => Promise<unknown>): Promise<T> {
     for (let attempt = 0; ; attempt++) {
       const session = await this.connection.startSession();
       try {
+        if (beforeSnapshot) await beforeSnapshot(session);
         // Драйвер повторяет callback на TransientTransactionError и commit на UnknownTransactionCommitResult.
         return await session.withTransaction(async () => {
           await this.acquire(names, session);

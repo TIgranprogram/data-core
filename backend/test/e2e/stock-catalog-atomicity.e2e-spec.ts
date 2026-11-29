@@ -46,6 +46,16 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
   });
   let firstModels: ReturnType<typeof schemaModels>;
   let secondModels: ReturnType<typeof schemaModels>;
+  const majority = { writeConcern: { w: 'majority' as const } };
+  async function seedMaterial(name: string, article: string, deletedAt?: Date) {
+    const row = { _id: new Types.ObjectId(), name, article, unit: 'шт', ...(deletedAt ? { deletedAt } : {}) };
+    await firstModels.materials.collection.insertOne(row, majority);
+    return row;
+  }
+  async function seedReservation(key: string) {
+    await firstConnection.db!.collection<{ _id: string; revision: number }>(firstModels.names.collection.name)
+      .insertOne({ _id: key, revision: 10 }, majority);
+  }
 
   const make = (connection: Connection, models: ReturnType<typeof schemaModels>) => {
     const names = new StockCatalogNameService(connection, models.names);
@@ -142,8 +152,8 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
     }
   }
 
-  it.each([false, true])('два create: новая/существующая резервация (%s), один Material и один остаток', async (seedReservation) => {
-    if (seedReservation) await new firstModels.names({ _id: 'болт m8', revision: 10 }).save({ w: 'majority' });
+  it.each([false, true])('два create: новая/существующая резервация (%s), один Material и один остаток', async (existingReservation) => {
+    if (existingReservation) await seedReservation('болт m8');
     const results = await race();
     expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
     const ids = results.map((r) => r.status === 'fulfilled' ? (r.value as { id: string }).id : '');
@@ -151,7 +161,7 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
     expect(await firstModels.materials.countDocuments({})).toBe(1);
     expect(await firstModels.storage.countDocuments({})).toBe(1);
     const reservation = await firstModels.names.findById('болт m8').lean().exec();
-    expect(reservation?.revision).toBe(seedReservation ? 12 : 2);
+    expect(reservation?.revision).toBe(existingReservation ? 12 : 2);
   });
 
   it('abort первого: второй создаёт один Material; повтор первого переиспользует id', async () => {
@@ -170,9 +180,9 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
   });
 
   it('rename повторяет транзакцию после WriteConflict и удерживает имя перед соседним create', async () => {
-    const existing = await new firstModels.materials({ name: 'Винт', article: 'A8', unit: 'шт' }).save({ w: 'majority' });
+    const existing = await seedMaterial('Винт', 'A8');
     const key = 'болт m8';
-    await new firstModels.names({ _id: key, revision: 10 }).save({ w: 'majority' });
+    await seedReservation(key);
     const failedCodes: number[] = [];
     const client = firstConnection.getClient();
     const observe = (event: mongo.CommandFailedEvent) => {
@@ -196,8 +206,7 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
 
   it('rename/create разделяют ключ нового имени; конфликт rename не делает дубль', async () => {
     // Оба независимых snapshot должны видеть исходную карточку до гонки за новым именем.
-    const existing = new firstModels.materials({ name: 'Винт', article: 'A8', unit: 'шт' });
-    await existing.save({ w: 'majority' });
+    const existing = await seedMaterial('Винт', 'A8');
     const results = await race({ renameId: String(existing._id) });
     expect(results).toEqual([
       { status: 'fulfilled', value: expect.objectContaining({ id: String(existing._id) }) },
@@ -213,11 +222,46 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
   });
 
   it('restore/create: одно активное имя, тот же восстановленный Material', async () => {
-    const existing = await new firstModels.materials({ name: 'Болт M8', article: 'A8', unit: 'шт', deletedAt: new Date() }).save({ w: 'majority' });
+    const existing = await seedMaterial('Болт M8', 'A8', new Date());
     const results = await race({ restoreId: String(existing._id) });
     expect(results.every((r) => r.status === 'fulfilled')).toBe(true);
     expect(await firstModels.materials.countDocuments({ deletedAt: null })).toBe(1);
     expect(await firstModels.materials.countDocuments({})).toBe(1);
+  });
+
+  it.each(['rename', 'restore'] as const)('%s видит позицию до начала транзакции, включая старые карточки без версии', async action => {
+    const writer = firstConnection.getClient();
+    const inserted: mongo.Document[] = [];
+    const captureInsert = (event: mongo.CommandStartedEvent) => {
+      if (event.command.insert === 'materials') inserted.push(event.command);
+    };
+    writer.on('commandStarted', captureInsert);
+    const material = await seedMaterial('Исходная', 'V1', action === 'restore' ? new Date() : undefined)
+      .finally(() => writer.off('commandStarted', captureInsert));
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].writeConcern?.w).toBe('majority');
+    const id = String(material._id);
+    const catalog = make(secondConnection, secondModels).catalog;
+    const apply = () => action === 'rename' ? catalog.updateItem(id, { name: 'Новое имя' }) : catalog.restoreItem(id);
+    const reads: mongo.CommandStartedEvent[] = [];
+    const client = secondConnection.getClient();
+    const capture = (event: mongo.CommandStartedEvent) => {
+      if (event.command.find === 'materials' && String(event.command.filter?._id) === id) reads.push(event);
+    };
+    client.on('commandStarted', capture);
+    try {
+      expect((await apply()).id).toBe(id);
+    } finally {
+      client.off('commandStarted', capture);
+    }
+    const snapshot = reads.findIndex(event => event.command.startTransaction);
+    expect(snapshot).toBeGreaterThan(0);
+    expect(reads[snapshot].command.lsid).toEqual(reads[0].command.lsid);
+    expect(reads[snapshot].command.readConcern.afterClusterTime).toBeDefined();
+
+    // Транзакция по-прежнему проверяет актуальное состояние и возвращает настоящий 404.
+    if (action === 'rename') await firstModels.materials.updateOne({ _id: material._id }, { $set: { deletedAt: new Date() } }, { writeConcern: { w: 'majority' } });
+    await expect(apply()).rejects.toMatchObject({ status: 404 });
   });
 
   it.each([['Straße', 'STRAẞE'], ['Σ', 'ς'], ['ſ', 'S'], ['K', 'K']])('caseless %s/%s использует один Material', async (left, right) => {
