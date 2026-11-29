@@ -223,7 +223,7 @@ async function buildInvoiceForm(opts = {}) {
       const body2 = {
         title: r.title.value.trim(), qty: parseNum(r.q.value), unit: r.unit.value.trim() || 'шт', categoryName: r.cat.value.trim(),
         supplierName: sup.value.trim(), companyName: company.value, invoiceType: type.value.trim(), invoiceNo, invoiceDate: date.value || '',
-        productUrl: r.url.value.trim(), photoIds: r.photos.ids(), statusLabel: 'В работе', priorityLabel: 'Обычный', requestDate: date.value || isoDay(),
+        productUrl: r.url.value.trim(), photoIds: r.photos.ids(), statusLabel: invoiceNo ? 'Заказать' : 'В работе', priorityLabel: 'Обычный', requestDate: date.value || isoDay(),
         clientUid: r.uid, costCenter: cc, ...((r.extra.article || r.srcArticle) ? { article: r.extra.article || r.srcArticle } : {}),
       };
       if (session.canMoney && parseNum(r.sum.value) > 0) body2.priceHint = parseNum(r.sum.value);
