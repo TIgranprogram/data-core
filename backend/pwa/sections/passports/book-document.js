@@ -2,6 +2,7 @@ import { h } from '../../core/dom.js';
 import { button } from '../../ui/kit/index.js';
 import { heading } from './common.js';
 import { buildBook } from './book-blocks.js';
+import { currentPageIndex } from './book-focus-keys.js';
 
 export function bindBookScroll(scroller, tocPagesList, pages) {
   const markCurrent = (idx) => {
@@ -13,17 +14,17 @@ export function bindBookScroll(scroller, tocPagesList, pages) {
     });
   };
   let ticking = false;
-  scroller.addEventListener('scroll', () => {
-    if (ticking || !pages().length) return;
-    ticking = true;
-    requestAnimationFrame(() => {
-      ticking = false;
-      const top = scroller.scrollTop + 24;
-      let current = 0;
-      pages().forEach((p, i) => { if (p.offsetTop <= top) current = i; });
-      markCurrent(current);
-    });
-  }, { passive: true });
+    // C141: активная страница — по фактическому положению листов, а не offsetTop
+    // (у прокручиваемой области есть padding, из-за него подсветка отставала на страницу).
+    const line = (scroller, p) => p.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    scroller.addEventListener('scroll', () => {
+      if (ticking || !pages().length) return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        ticking = false;
+        markCurrent(currentPageIndex(pages().map((p) => line(scroller, p))));
+      });
+    }, { passive: true });
   return markCurrent;
 }
 

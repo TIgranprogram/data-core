@@ -363,6 +363,7 @@ async function runNight(quick, ctx, t0, signal) {
   let preparationFailed = false;
   let releaseProof;
   let proofIssue;
+  let gateNext = null;
   try {
     const wt = prepareWorktree(ctx);
     if (wt.error) {
@@ -427,6 +428,10 @@ async function runNight(quick, ctx, t0, signal) {
         await doStep('stock-filters', process.execPath, ['tools/stock-filter-check.mjs', `http://localhost:${run.apiPort}`], { cwd: WORKTREE, env: { ...baseEnv, STAND_LOGIN: 'qa', STAND_PASSWORD: qaPw }, timeoutMs: 5 * MIN });
       }
     }
+    // C128 A2: ночная очередь читает «next» тем же инструментом, что ворота, и кладёт итог в summary.
+    const gateRun = await runAsync(process.execPath, ['tools/dc.mjs', 'gate', 'next'], { cwd: WORKTREE, env: baseEnv, signal, timeoutMs: 2 * MIN });
+    gateNext = gateRun.out.trim().split('\n').filter(line => line && !/^(Журнал|Сохранённые)/u.test(line));
+    if (gateNext.length) ctx.say(`Очередь ворот: ${gateNext.length} участков ждут проверки (summary.json).`);
   } catch (e) {
     ctx.say('Сбой инструмента: ' + e.message);
     slog(e.stack || '');
@@ -444,7 +449,7 @@ async function runNight(quick, ctx, t0, signal) {
     } catch (e) { proofIssue = e.message.split('\n')[0]; }
   }
   if (proofIssue) ctx.say('Выпускной отчёт E2E не сохранён: ' + proofIssue);
-  const summary = { date: new Date(t0).toISOString(), commit, quick, durationMs: Date.now() - t0, ...sum, steps };
+  const summary = { date: new Date(t0).toISOString(), commit, quick, durationMs: Date.now() - t0, ...sum, gateNext, steps };
   const summaryFile = path.join(runDir, 'summary.json');
   fs.writeFileSync(summaryFile + '.tmp', JSON.stringify(summary, null, 2), { flag: 'wx' });
   fs.renameSync(summaryFile + '.tmp', summaryFile);

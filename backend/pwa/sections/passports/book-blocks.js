@@ -82,8 +82,8 @@ export function buildBook(ctx) {
     return cell(shown(value), fieldSpec('maintenance', index, value, part === 'what' ? refs.maintenance?.[index] : null, 2, orig('maintenance', key), { label, part, remove }));
   };
 
-  const hd = (s) => h('h3', { class: 'bk-h' }, s);
-  const sub = (s) => h('h4', { class: 'bk-sub bk-h' }, s);
+  const hd = (s, focus) => h('h3', { class: 'bk-h', ...(focus ? { 'data-focus': focus } : {}) }, s);
+    const sub = (s, focus) => h('h4', { class: 'bk-sub bk-h', ...(focus ? { 'data-focus': focus } : {}) }, s);
   const cap = (key, s) => h('p', { class: 'bk-cap' }, `Таблица ${tabs[key]} — ${s}`);
   const table = (cols, rows) => kitTable({ columns: cols.map((label) => ({ label })), rows: rows.map((cells) => ({ cells })) });
   const cell = (text, spec) => ctx.editable(h('span', { class: 'bk-cell' }, text || h('span', { class: 'muted' }, '—')), spec);
@@ -111,6 +111,7 @@ export function buildBook(ctx) {
       : null,
     ctx.imageStrip('overview', 'Общий вид'));
   cover.dataset.title = 'Обложка';
+  cover.dataset.focus = 'name description img_overview';
 
   // таблицы описания
   const specTable = () => {
@@ -131,32 +132,32 @@ export function buildBook(ctx) {
     push(hd(`${plan.descrNo} Описание и назначение`));
     let k = 0;
     if (template && short) {
-      push(sub(`${plan.descrNo}.${++k} Краткое описание`), textP(t.description,
+      push(sub(`${plan.descrNo}.${++k} Краткое описание`, 'description'), textP(t.description,
         { open: ctx.openSimple }, t.src?.description));
     } else if (t.description || template) {
-      push(sub(`${plan.descrNo}.${++k} Описание изделия`), textP(t.description,
+      push(sub(`${plan.descrNo}.${++k} Описание изделия`, 'description'), textP(t.description,
         short && statusOf(r) !== 'issued' ? { readonly: true } : fieldSpec('description', undefined, t.description, refs.description, 6, orig('description')),
         t.src?.description, { edit: edited('description') }));
     }
-    if (t.purpose) push(sub(`${plan.descrNo}.${++k} Назначение`), textP(t.purpose, fieldSpec('purpose', undefined, t.purpose, refs.purpose, 3, orig('purpose')), t.src?.purpose, { edit: edited('purpose') }));
-    push(sub(`${plan.descrNo}.${++k} Основные технические данные`), ...specTable());
+    if (t.purpose) push(sub(`${plan.descrNo}.${++k} Назначение`, 'purpose'), textP(t.purpose, fieldSpec('purpose', undefined, t.purpose, refs.purpose, 3, orig('purpose')), t.src?.purpose, { edit: edited('purpose') }));
+    push(sub(`${plan.descrNo}.${++k} Основные технические данные`, 'dimensions weightKg heightMin heightMax weightMax maxUsers seatsCount siteLength siteWidth fallHeight ageFrom ageTo'), ...specTable());
     // C148: проекция из ответа паспорта; у выпущенного — собственный снимок. Старые модули — резерв.
     const live = ctx.compTree;
     if (!short && live?.lines?.length) {
       const sheet = compositionSheet(live.lines);
-      if (sheet) push(sub(`${plan.descrNo}.${++k} Состав изделия`), sheet);
+      if (sheet) push(sub(`${plan.descrNo}.${++k} Состав изделия`, 'composition elements'), sheet);
     }
     if (!short && modules.length && r.compositionPresentation !== 'tree') {
-      push(sub(`${plan.descrNo}.${++k} Модули: сохранённое описание`), modulesBlock());
+      push(sub(`${plan.descrNo}.${++k} Модули: сохранённое описание`, 'modules'), modulesBlock());
     }
-    if (plan.rulesNo === plan.descrNo && t.rules?.length) { push(sub(`${plan.descrNo}.${++k} Правила пользования`)); rulesList(); }
+    if (plan.rulesNo === plan.descrNo && t.rules?.length) { push(sub(`${plan.descrNo}.${++k} Правила пользования`, 'rules')); rulesList(); }
   };
-  const rulesSection = () => { if (plan.rulesNo && plan.rulesNo !== plan.descrNo && t.rules?.length) { push(hd(`${plan.rulesNo} Правила пользования`)); rulesList(); } };
+  const rulesSection = () => { if (plan.rulesNo && plan.rulesNo !== plan.descrNo && t.rules?.length) { push(hd(`${plan.rulesNo} Правила пользования`, 'rules')); rulesList(); } };
   const installBlocks = () => {
     const steps = String(t.install?.text || '').split(/\r?\n/).filter(Boolean);
     const e = edited('install');
     if (steps.length || can) {
-      const view = h('div', { class: 'bk-p' }, steps.length ? h('ol', null, ...steps.map((x) => h('li', null, shown(x)))) : h('span', { class: 'muted' }, 'Шаги монтажа — нажмите, чтобы заполнить'),
+      const view = h('div', { class: 'bk-p', 'data-focus': 'installation' }, steps.length ? h('ol', null, ...steps.map((x) => h('li', null, shown(x)))) : h('span', { class: 'muted' }, 'Шаги монтажа — нажмите, чтобы заполнить'),
         e ? h('span', { class: 'bk-mark' }, ' · изменено для этого паспорта') : null);
       srcPaint(view, e ? 'manual' : t.src?.install, SRC_LABEL);
       push(ctx.editable(view, fieldSpec('install', undefined, t.install?.text || '', refs.install, 8, orig('install'))));
@@ -171,7 +172,7 @@ export function buildBook(ctx) {
   let exerciseShown = false;
   (t.sections || []).forEach((s, si) => {
     if (!plan.sectionNo[si] || !s.items?.length) return;
-    push(hd(`${plan.sectionNo[si]} ${shown(s.title)}`));
+    push(hd(`${plan.sectionNo[si]} ${shown(s.title)}`, s.key));
     for (const i of s.items) push(textP(i.text, itemSpec(s, i), i.src, { prefix: plan.itemNo(si, i.number) || (i.bullet && !dashed(i.text) ? '—' : ''), edit: i.edited }));
     if (s.key === 'use' && !exerciseShown) { push(...exerciseBookBlocks(ctx)); exerciseShown = true; }
     if (plan.mergeInstall && si === plan.mountIdx) installBlocks();
@@ -181,7 +182,7 @@ export function buildBook(ctx) {
 
   const maint = (t.maintenance || []).filter((m) => m.rows?.length);
   if (plan.toNo && maint.length) {
-    push(hd(`${plan.toNo} Техническое обслуживание (чек-лист)`));
+    push(hd(`${plan.toNo} Техническое обслуживание (чек-лист)`, 'maintenance'));
     let mi = 0;
     for (const m of maint) {
       push(cap('to:' + m.period, 'Осмотр и обслуживание: ' + m.period), table(['Отм.', 'Что проверить', 'Где', 'Мера', 'Допуск'], m.rows.map((x) => {
@@ -194,7 +195,7 @@ export function buildBook(ctx) {
       })));
     }
   }
-  if (!plan.mergeInstall && plan.installNo) { push(hd(`${plan.installNo} Монтаж`)); installBlocks(); }
+  if (!plan.mergeInstall && plan.installNo) { push(hd(`${plan.installNo} Монтаж`, 'install installation installationTypeId foundationDepth')); installBlocks(); }
 
   // комплектность и журналы: номера идут за последним разделом (passport-numbering)
   const last = Math.max(0, ...[plan.descrNo, plan.rulesNo, plan.toNo, plan.installNo, ...(plan.sectionNo || [])].map((x) => parseInt(x, 10) || 0));
@@ -224,6 +225,7 @@ export function buildBook(ctx) {
     r.warrantyMonths ? h('p', { class: 'bk-p' }, `Гарантийный срок: ${numText(r.warrantyMonths)} мес.`) : null,
     h('p', { class: 'bk-p' }, 'Отметки о продаже и установке — заполняются после печати.'));
   talon.dataset.title = 'Гарантийный талон';
+  talon.dataset.focus = 'warrantyMonths serviceLifeYears';
   out.push({ blocks: [talon] });
   return out;
 }

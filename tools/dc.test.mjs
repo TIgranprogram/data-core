@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listPwaTests } from './dc.mjs';
+import { parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listPwaTests, parseGateArgs } from './dc.mjs';
 import { areaCheckSnapshot, areaGatePack, formatAreaGate, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
 import { atlasCodeHashes } from './atlas-code.mjs';
 
@@ -183,4 +183,16 @@ test('C128: журнал берёт последний коммит участк
   assert.match(readAreaGate(root, nodes).find(area => area.id === 'orders').open.join(), /starozhil\/PLAN\.md:3 C100 · готово к работе · Проверить/);
   const dirty = readAreaGate(root, nodes).find(area => area.id === 'requests');
   assert.equal(dirty.checks['dc-check'].current, false, 'старый тест не относится к локальной правке');
+});
+
+test('parseGateArgs: свой запуск, чужой источник с отчётом, --since и ошибки', () => {
+  assert.deepEqual(parseGateArgs(['requests', '--json']), { release: null, id: 'requests', json: true, record: null, report: null, result: null });
+  assert.equal(parseGateArgs(['requests', '--record']).record, 'dc-check');
+  assert.deepEqual(parseGateArgs(['requests', '--record', 'ai-tester', '--report', 'tools/logs/x.md', '--result', 'passed']),
+    { release: null, id: 'requests', json: false, record: 'ai-tester', report: 'tools/logs/x.md', result: 'passed' });
+  assert.equal(parseGateArgs(['--record=starozhil', '--report', 'docs/crew/x.md', '--result', 'findings', 'requests']).record, 'starozhil');
+  assert.equal(parseGateArgs(['--since', '4cff0608']).release, '4cff0608');
+  assert.ok(parseGateArgs(['requests', '--report']).error);
+  assert.ok(parseGateArgs(['requests', '--bogus']).error);
+  assert.ok(parseGateArgs(['--since']).error);
 });

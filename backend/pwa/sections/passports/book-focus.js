@@ -8,16 +8,13 @@ import { button, hint } from '../../ui/kit/index.js';
 import { openMaterialsInBook, openDimsInBook, openCompositionInBook } from './book-side-edit.js';
 import { installationPlanOf, imageKindAllowed, imageKindLabel } from './common.js';
 import { isBookSetting } from './book-template-edit.js';
+import { focusMatches } from './book-focus-keys.js';
 
-const PAGE_HINTS = [
-  [/обложк|наименован|паспорт\s*№/i, ['name', 'description', 'img_overview']],
-  [/описан|назначен/i, ['description', 'purpose', 'blg.material', 'materials']],
-  [/уход|обслужив|то\b|провер/i, ['maintenance']],
-  [/монтаж|установ/i, ['install', 'installation', 'installationTypeId', 'foundationDepth', 'img_mounting', 'img_foundation']],
-  [/габарит|характерист|размер|вес/i, ['dimensions', 'weightKg', 'heightMin', 'heightMax', 'weightMax', 'maxUsers', 'seatsCount', 'siteLength', 'siteWidth', 'fallHeight', 'ageFrom', 'ageTo', 'img_dimensions']],
-  [/комплект|состав/i, ['composition', 'elements', 'modules']],
-  [/гарант/i, ['warrantyMonths', 'serviceLifeYears']],
-];
+// C141: страницы «Сначала» ищутся по `data-focus` на блоках листа, без текстовых эвристик.
+function pageForKey(pagesEl, key) {
+  const pages = [...(pagesEl?.children || [])];
+  return pages.find((p) => [...p.querySelectorAll('[data-focus]')].some((node) => focusMatches(node, key))) || null;
+}
 
 function focusLabel(it) {
   if (['parts', 'materials'].includes(String(it.key || ''))) return 'Описание конструкции и материалов';
@@ -29,17 +26,7 @@ function focusLabel(it) {
   return raw;
 }
 
-function pageForKey(pagesEl, key) {
-  const pages = [...(pagesEl?.children || [])];
-  const byKey = pages.find((p) => [...p.querySelectorAll('[data-focus]')].some((node) => node.dataset.focus === key));
-  if (byKey) return byKey;
-  for (const [re, keys] of PAGE_HINTS) {
-    if (!keys.includes(key)) continue;
-    const hit = pages.find((p) => re.test(p.textContent || ''));
-    if (hit) return hit;
-  }
-  return null;
-}
+
 
 function flash(el) {
   if (!el) return;
@@ -118,7 +105,7 @@ export function mountBookFocus(host, ctx) {
           return;
         }
         const page = pageForKey(ctx.pagesEl, key);
-        const slot = page && ([...page.querySelectorAll('[data-focus]')].find((el) => el.dataset.focus === key) || page);
+        const slot = page && ([...page.querySelectorAll('[data-focus]')].find((el) => focusMatches(el, key)) || page);
         if (slot) { flash(slot); return; }
         // нет якоря на листе — без тоста: рамка некуда; пользователь видит клик в списке
       };

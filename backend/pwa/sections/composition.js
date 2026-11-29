@@ -9,14 +9,14 @@ import { stockLookup } from '../core/stock-list.js';
  * «Состав изделия» (TASKS БЗ-5, СИ) — правая панель: из чего состоит изделие — материалы склада и другие изделия
  * «Продукции» (модули CRM — показываются, если есть, и сохраняются как были). Открывается из карточки «Продукции»
  * («Изменить состав»); сервер — PUT /api/showcase/:id/composition { lines, types }, изделие внутри самого себя — 400.
- * Строки — по разделам («Материалы со склада», «Изделия»): количество со степпером, цена и сумма (если известна), «×».
+ * Строки — по разделам («Детали и материалы со склада», «Изделия»): количество со степпером, цена и сумма (если известна), «×».
  * «Добавить» — один список с поиском «как на складе», по разделам: материалы по категориям склада, изделия по
  * «Раздел › Группа»; сверху — «Часто в похожих изделиях» (составы изделий той же группы); чипы Все · Материалы · Изделия.
  */
 let target = null;
 export const setCompositionTarget = (row) => { target = row; };
 
-const GROUPS = { material: 'Материалы со склада', product: 'Изделия', module: 'Модули (из CRM)' };
+const GROUPS = { material: 'Детали и материалы со склада', product: 'Изделия', module: 'Модули (из CRM)' };
 const keyOf = (l) => `${l.lineType}:${l.refId}`;
 
 async function buildCompositionForm() {
@@ -66,7 +66,7 @@ async function buildCompositionForm() {
       if (!list.length) continue;
       parts.push(h('div', { class: 'comp-group' }, h('div', { class: 'section-title' }, `${GROUPS[t]} (${list.length})`), ...list.map(row)));
     }
-    listEl.replaceChildren(...(parts.length ? parts : [h('p', { class: 'muted' }, 'Состав пока пуст — добавьте материалы со склада или изделия ниже')]));
+    listEl.replaceChildren(...(parts.length ? parts : [h('p', { class: 'muted' }, 'Состав пока пуст — добавьте детали или материалы со склада, либо изделия ниже')]));
     drawTotal();
   }
   const add = (lineType, item) => {
@@ -78,7 +78,7 @@ async function buildCompositionForm() {
 
   // ── «Добавить»: чипы, поиск, список по разделам ──
   let kind = 'all'; let query = '';
-  const kindTabs = tabs({ items: [{ key: 'all', label: 'Все' }, { key: 'material', label: 'Материалы' }, { key: 'product', label: 'Изделия' }], value: kind, label: 'Что добавить', onChange: (k) => { kind = k; drawPick(); } });
+  const kindTabs = tabs({ items: [{ key: 'all', label: 'Все' }, { key: 'material', label: 'Детали и материалы' }, { key: 'product', label: 'Изделия' }], value: kind, label: 'Что добавить', onChange: (k) => { kind = k; drawPick(); } });
   const chips = kindTabs.el;
   const input = h('input', { type: 'text', placeholder: 'Найти: название или артикул (м10 = M10, слова в любом порядке)', 'aria-label': 'Найти, что добавить', autocomplete: 'off' });
   const pick = h('ul', { class: 'pick-list', role: 'listbox', 'aria-label': 'Материалы и изделия' });
@@ -100,7 +100,7 @@ async function buildCompositionForm() {
     if (kind !== 'product') sections.push([GROUPS.material, take(mats)]);
     if (kind !== 'material') sections.push([GROUPS.product, take(prods)]);
     const out = []; let shown = 0;
-    if (kind !== 'product' && stockState !== 2) out.push(h('li', { class: 'sg-row muted static' }, stockState === 1 ? 'Загружаю материалы со склада…' : stockFailed ? 'Не удалось загрузить склад — нажмите на поиск ещё раз' : 'Материалы со склада подгрузятся, когда нажмёте на поиск'));
+    if (kind !== 'product' && stockState !== 2) out.push(h('li', { class: 'sg-row muted static' }, stockState === 1 ? 'Загружаю детали и материалы со склада…' : stockFailed ? 'Не удалось загрузить склад — нажмите на поиск ещё раз' : 'Детали и материалы со склада подгрузятся, когда нажмёте на поиск'));
     for (const [title, list] of sections) {
       if (!list.length) continue;
       out.push(h('li', { class: 'pick-head' }, `${title} · ${qty(list.length)}`));

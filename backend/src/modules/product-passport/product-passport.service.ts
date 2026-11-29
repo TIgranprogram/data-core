@@ -594,6 +594,27 @@ export class ProductPassportService {
     return this.create({ ...(dto as unknown as CreateProductPassportDto), ...over });
   }
 
+  /**
+   * C141: старый образец → книжный вид по явному действию администратора или директора.
+   * Номер, статус и редакции сохраняются; дальше паспорт правится в книжке.
+   */
+  async convertToBook(id: string, variant?: string): Promise<ProductPassportDocument> {
+    const doc = await this.findById(id);
+    const cur = doc.toObject() as unknown as Doc;
+    if (cur.presentationVersion === 1) return doc;
+    if (cur.status === 'annulled') throw new ConflictException('Паспорт аннулирован — перевести его нельзя');
+    if (cur.printSource === 'file' || (cur.printFile as Doc | undefined)?.hasFile) throw new ConflictException('К номеру прикреплён готовый PDF — снимите его, чтобы перевести паспорт');
+    if (!cur.textSnapshot) throw new ConflictException('У паспорта нет сохранённого текста — выпустите его заново');
+    const manual = (Array.isArray(cur.manualText) ? (cur.manualText as string[]) : [])
+      .filter((key) => (INSTANCE_TEXT_FIELDS as readonly string[]).includes(key));
+    await withStoredPassportWrite(this.connection, id, (session) => this.model.updateOne(
+      { _id: doc._id, presentationVersion: { $ne: 1 }, deletedAt: null },
+      { $set: { presentationVersion: 1, variant: variantOf(variant ?? 'full'), instanceManualText: manual }, $inc: { __v: 1 } },
+      { session },
+    ).exec());
+    return this.findById(id);
+  }
+
   async update(id: string, dto: UpdateProductPassportDto, opts: { session?: ClientSession; newRevision?: boolean; user?: { id?: string; role?: string; isOwner?: boolean } } = {}): Promise<ProductPassportDocument> {
     const doc = await this.findById(id, opts.session);
     // Выпуск пишет снимок транзакционным updateOne. Пустые maps в нём нужны для точного сравнения с BSON при сохранении.

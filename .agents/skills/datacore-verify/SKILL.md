@@ -13,8 +13,8 @@ description: Проверка изменений в data-core — typecheck, ю�
 |--|--|--|
 | — | только доки | ничего |
 | smoke | только `backend/pwa/**`, `backend/admin/**` | `node backend/scripts/pwa-import-check.mjs` (синтаксис и импорты всех файлов, 0,4 с) + `npx jest src/pwa-guards --silent`; QA не пересобирать (pwa/admin смонтированы папками) |
-| smoke | `backend/src/**` (одна область) | `npx tsc --noEmit` + `npx jest src/modules/<модуль> --silent` + eslint модуля; e2e — только своего файла |
-| full | перед выкладкой L/XL; класс XL; если с последней строки `docs/TEST-LOG.md` менялся `backend/src`/`backend/test` | весь юнит + e2e (нужен Docker) → строка в TEST-LOG; без изменений с прошлой записи — не повторять |
+| smoke | `backend/src/**` (одна область) | `npx tsc --noEmit` + `npx jest src/modules/<модуль> --silent` + eslint модуля; `node scripts/audit-cycles.js` (код 0: пар 0, новых длинных 0; белый список в скрипте — известный долг C256); `node scripts/audit-domain-boundaries.js` (C255: закрытые файлы трёх доменов и платформа; полное «только index» не включено); e2e — только своего файла |
+| full | перед выкладкой L/XL; класс XL; если с последней строки `docs/TEST-LOG.md` менялся `backend/src`/`backend/test` | весь юнит + e2e `npm run test:e2e` (нужен Docker; память 8 ГБ уже в скрипте — без неё Node падает, 15.11) → строка в TEST-LOG; без изменений с прошлой записи — не повторять |
 
 Приёмка UI — `docs/UI-ACCEPTANCE.md`, экономная последовательность — `docs/DESIGN-WORKFLOW.md`. Снимки изменённых состояний входят в порученную проверку интерфейса. Пересборка QA — только при изменении `backend/src`. Длинные прогоны и разбор падений — агенту qa (sonnet).
 
@@ -75,7 +75,10 @@ e2e без root-пароля: Mongo-пользователь `datacoretest` (rea
 docker compose exec backend node dist/src/export-openapi.js /app/openapi.json
 docker compose cp backend:/app/openapi.json docs/openapi.json
 ```
-(образ должен быть пересобран с изменением). Затем skill `datacore-docs-sync`.
+Сначала `docker compose up -d --build backend` и дождаться healthy: старый образ молча выгружает старый контракт (14.11: стенд от 12.11 стёр 6 путей). Сверка — `git diff docs/openapi.json` не должен удалять пути без причины. Затем skill `datacore-docs-sync`.
+Без своего стека — из backend-контейнера стенда после `node tools/stand-look.mjs --refresh` (15.11): `C=$(docker ps --format "{{.Names}}" | grep night-backend)`, затем `MSYS_NO_PATHCONV=1 docker exec $C node dist/src/export-openapi.js /tmp/openapi.json` и `MSYS_NO_PATHCONV=1 docker cp $C:/tmp/openapi.json docs/openapi.json`.
+
+Новый или суженный DTO на уже живом маршруте — не пакетом. Шаги и `forbidNonWhitelisted`: `docs/crew/C258-dto-by-touch-playbook/PLAYBOOK.md` (L-258). Лишний ключ в e2e виден только при `createTestApp({ strictValidation: true })`.
 
 ## Отчёт
 

@@ -14,7 +14,7 @@ import { link } from './kit/index.js';
  * productId — изделие: сервер не пришлёт тексты, привязанные к чужим признакам и группам («грузовой блок» у тренажёра без грузов).
  * only — один корень (id, section или название) или список: в el только они. onPaint — после каждой отрисовки (можно разнести корни по разделам).
  * facetFirst — плитки с byFacet (подходит признаку изделия) идут первыми. load(category, productId, force) — свой источник дерева { sections }, иначе GET /passports/funnel.
- * Без facetFirst и load вызов как раньше (окно «Новый паспорт» в passports/form.js). Событие change всплывает от el при каждом выборе.
+ * Без facetFirst и load вызов как раньше (прежняя форма паспорта; удалена по C141). Событие change всплывает от el при каждом выборе.
  */
 const cache = new Map();
 export function loadFunnel(category, force, productId = '') {

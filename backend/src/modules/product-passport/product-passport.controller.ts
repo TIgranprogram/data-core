@@ -596,6 +596,15 @@ export class ProductPassportController {
     return this.service.copy(id, dto);
   }
 
+  /** C141: старый образец → книжный вид; номер, статус и история сохраняются, дальше — правка в книжке. */
+  @Post('passports/:id/convert-to-book')
+  @HttpCode(200)
+  @Roles(...EDIT)
+  @AuditAction({ action: 'passport.converted', entityType: 'ProductPassport', idParam: 'id' })
+  convertToBook(@Param('id') id: string, @Body() dto: PassportPresentationDto) {
+    return this.service.convertToBook(id, dto.variant);
+  }
+
   @Patch('passports/:id')
   @Roles(...WORK)
   @AuditAction({ action: 'passport.updated', entityType: 'ProductPassport', idParam: 'id' })

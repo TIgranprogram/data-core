@@ -22,6 +22,7 @@ import { SRC_LABEL } from './card-blocks.js';
 import { bindBookInlineEvents } from './book-inline-events.js';
 import { loadBookTemplate, saveBookTemplate, templateDocument } from './book-template.js';
 import { issueBookInstance } from './book-issue.js';
+import { convertBook } from './book-convert.js';
 import { paintBookHead, canEditBookInstance, bookEditMessage } from './book-head.js';
 import { editBookTemplateText, openBookCategory, openBookSetting, openDescriptionSetup, openSimpleDescription, openBookInstanceInstallation } from './book-template-edit.js';
 import { openCompositionInBook, openDimsInBook, openMaterialsInBook } from './book-side-edit.js';
@@ -99,10 +100,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
   };
 
   let edits = []; // открывалки по порядку на странице — для Tab
-  const patchPassport = (body) => {
-    if (S.template) throw new Error('Откройте экземпляр, чтобы изменить его реквизиты.');
-    return api('/passports/' + pid(), { method: 'PATCH', body });
-  };
+  const patchPassport = (body) => { if (S.template) throw new Error('Откройте экземпляр, чтобы изменить его реквизиты.'); return api('/passports/' + pid(), { method: 'PATCH', body }); };
   const patchTemplate = async (changes, baseline) => {
     setTemplate(await saveBookTemplate(S.template, changes, baseline));
     S.changed = true;
@@ -292,7 +290,6 @@ export async function openBookEditor(passport, { template = null, position, onCl
     ctl.focus();
     view.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-
   function render(openNext) {
     releaseSlot(() => renderNow(openNext));
   }
@@ -359,6 +356,9 @@ export async function openBookEditor(passport, { template = null, position, onCl
     S.changed = true;
     updateBook();
   }
+  /** C141: старый образец → новый вид; после перевода паспорт открывается на правку. */
+  const convertToNewFormat = (row) => convertBook(row, { ask: confirmDlg, lock, post: api, notify: toast,
+    after: async () => { await refreshRow(); S.changed = true; updateBook(); } });
   const zoom = (fit) => {
     if (actionBusy) return;
     S.fit = fit;
@@ -370,6 +370,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     S, position, can, zoom, run: runHeadAction, switchTemplate, changeInstanceVariant, showInstance,
     openTemplate: editDraftTemplate, returnToInstance: draftId ? returnToDraft : null, openName: () => { const i = edits.findIndex(({ spec }) => spec.fieldKey === 'name'); if (i >= 0) openEditor(i); },
     issueInstance: (row) => lock(() => issueBookInstance(row)), isMounted: () => back.isConnected, requestClose,
+    convertToNewFormat, canConvert: canEdit(),
   });
 
   if (!S.template && can()) {

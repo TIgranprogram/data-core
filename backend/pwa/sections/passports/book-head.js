@@ -23,10 +23,14 @@ export function bookEditMessage(row, editable) {
 export function paintBookHead(head, {
   S, position, can, zoom, run, switchTemplate, changeInstanceVariant,
   showInstance, issueInstance, isMounted, requestClose, openTemplate, returnToInstance, openName,
+  convertToNewFormat, canConvert,
 }) {
   const r = S.r;
   const tpl = S.template;
   const issued = statusOf(r) === 'issued';
+  // C141: старый образец можно один раз перевести в новый вид — после этого он редактируется.
+  const oldFormat = !tpl && r.presentationVersion !== 1 && ['draft', 'issued'].includes(statusOf(r))
+    && r.printSource !== 'file' && !r.printFile?.hasFile;
   const variant = tpl?.variant || (r.presentationVersion === 1 ? r.variant : null);
   const confirmVariant = async (next) => {
     if (next === variant) return;
@@ -82,6 +86,9 @@ export function paintBookHead(head, {
         onClick: (e) => run(e.currentTarget, 'Открываю…', returnToInstance) }) : null,
       !tpl && can() && r.productId ? button({ label: 'Шаблон изделия', size: 'S', kind: 'ghost',
         onClick: (e) => run(e.currentTarget, 'Открываю…', openTemplate) }) : null,
+      oldFormat && canConvert && convertToNewFormat ? button({ label: 'Перевести в новый вид', size: 'S', kind: 'primary',
+        title: 'Старый образец станет редактируемым; PDF будет собран по новому образцу, номер и история сохранятся',
+        onClick: (e) => run(e.currentTarget, 'Перевожу…', () => convertToNewFormat(r)) }) : null,
       button({ label: S.fit ? '100 %' : 'По ширине', size: 'S', kind: 'ghost', onClick: () => zoom(!S.fit) }),
       tpl ? button({ label: 'Образец', size: 'S', disabled: !r.passportCategory,
         onClick: (e) => run(e.currentTarget, null, () => openBookSample(tpl.productId, tpl.variant)) }) : null,

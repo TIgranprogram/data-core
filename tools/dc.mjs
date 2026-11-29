@@ -270,25 +270,70 @@ function checkAndRecordArea(area) {
   return result.code;
 }
 
+/** Источники записанных результатов, кроме собственного dc check. */
+export const GATE_SOURCES = ['screen-walk', 'ai-tester', 'design-checks', 'starozhil', 'audit'];
+
+/** Разбор аргументов dc gate: участок, --json, --record [источник] --report <файл> --result passed|findings, --since <база>. */
+export function parseGateArgs(args) {
+  const out = { release: null, id: '', json: false, record: null, report: null, result: null };
+  if (args[0] === '--since') {
+    if (args.length !== 2 || !args[1] || args[1].startsWith('-')) return { error: 'для --since нужна одна база' };
+    return { ...out, release: args[1] };
+  }
+  for (let i = 0; i < args.length; i += 1) {
+    const a = args[i];
+    if (a === '--json') out.json = true;
+    else if (a === '--record') {
+      const next = args[i + 1];
+      if (next && !next.startsWith('--')) { out.record = next; i += 1; } else out.record = 'dc-check';
+    } else if (a.startsWith('--record=')) out.record = a.slice('--record='.length);
+    else if (a === '--report' || a === '--result') {
+      const next = args[i + 1];
+      if (!next || next.startsWith('--')) return { error: `для ${a} нужно значение` };
+      out[a.slice(2)] = next; i += 1;
+    } else if (!a.startsWith('-') && !out.id) out.id = a;
+    else return { error: 'лишний аргумент ' + a };
+  }
+  return out;
+}
+
+function recordExternalArea(area, { record: source, report, result }) {
+  if (!GATE_SOURCES.includes(source)) {
+    console.error(`Неизвестный источник «${source}». Допустимо: ${GATE_SOURCES.join(', ')}.`);
+    return 2;
+  }
+  if (!report || !result) {
+    console.error('Для чужого источника нужны --report <файл> и --result passed|findings.');
+    return 2;
+  }
+  if (!['passed', 'findings'].includes(result)) { console.error('--result: passed или findings.'); return 2; }
+  if (!fs.existsSync(path.resolve(ROOT, report))) { console.error('Отчёта нет: ' + report); return 2; }
+  const snap = areaCheckSnapshot(ROOT);
+  if (snap.paths.length) { console.error('Для записи результата нужна сохранённая версия кода, инструментов и Пульта.'); return 1; }
+  recordAreaCheck(ROOT, area, { commit: snap.commit, date: new Date().toISOString(), result, report }, source);
+  console.log(`Результат «${source}» записан для участка ${area.id}.`);
+  return 0;
+}
+
 async function cmdGate(args) {
-  const [id, option] = args;
-  const release = id === '--since' && args.length === 2 && !!option;
-  if (!release && (args.length > 2 || id?.startsWith('-') || (option && (!id || id === 'next' || !['--json', '--record'].includes(option))))) {
-    console.error('Использование — dc gate [участок|next], dc gate <участок> --json или --record');
+  const parsed = parseGateArgs(args);
+  if (parsed.error) {
+    console.error('Использование — dc gate [участок|next], dc gate <участок> --json, dc gate <участок> --record [источник] --report <файл> --result passed|findings');
     return 2;
   }
   try {
     const { NODES, LINKS } = await atlasNodes();
-    if (release) {
-      const areas = unverifiedReleaseAreas(ROOT, NODES, option);
+    if (parsed.release) {
+      const areas = unverifiedReleaseAreas(ROOT, NODES, parsed.release);
       if (areas.length) console.log('В реестре нет актуальной проверки участков: ' + areas.join(', '));
       return 0;
     }
     const areas = readAreaGate(ROOT, NODES);
-    const area = areas.find(item => item.id === id);
-    if (area && option === '--json') { console.log(JSON.stringify(areaGatePack(area, NODES, LINKS, ETALON_GATES[area.id]))); return 0; }
-    if (area && option === '--record') return checkAndRecordArea(area);
-    const result = formatAreaGate(areas, id);
+    const area = areas.find(item => item.id === parsed.id);
+    if (area && parsed.json) { console.log(JSON.stringify(areaGatePack(area, NODES, LINKS, ETALON_GATES[area.id]))); return 0; }
+    if (area && parsed.record === 'dc-check') return checkAndRecordArea(area);
+    if (area && parsed.record) return recordExternalArea(area, parsed);
+    const result = formatAreaGate(areas, parsed.id);
     console.log(result.lines.join('\n'));
     return result.code;
   } catch (error) {

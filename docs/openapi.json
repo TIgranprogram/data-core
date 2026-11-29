@@ -20769,6 +20769,39 @@
         ]
       }
     },
+    "/api/passports/{id}/convert-to-book": {
+      "post": {
+        "operationId": "ProductPassportController_convertToBook",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassportPresentationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Паспорта изделий"
+        ]
+      }
+    },
     "/api/passports/{id}/restore": {
       "post": {
         "operationId": "ProductPassportController_restore",
