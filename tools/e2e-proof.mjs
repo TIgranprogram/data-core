@@ -9,7 +9,9 @@ const root = process.cwd();
 const backend = path.join(root, 'backend');
 const runId = process.env.PROOF_ID || 'ac6f3d20b7e14f5d8a9c2e61';
 const commit = process.env.PROOF_COMMIT || execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-const base = new URL(`mongodb://${encodeURIComponent(process.env.MONGO_ROOT_USER)}:${encodeURIComponent(process.env.MONGO_ROOT_PASSWORD)}@127.0.0.1:${process.env.MONGO_PORT}/?authSource=admin&replicaSet=rs0&directConnection=true`);
+const port = process.env.PROOF_PORT || process.env.MONGO_PORT;
+const auth = process.env.PROOF_NOAUTH === '1' ? '' : `${encodeURIComponent(process.env.MONGO_ROOT_USER)}:${encodeURIComponent(process.env.MONGO_ROOT_PASSWORD)}@`;
+const base = new URL(`mongodb://${auth}127.0.0.1:${port}/?authSource=admin&replicaSet=rs0&directConnection=true`);
 const uri = db => { const u = new URL(base); u.pathname = '/' + db; return u.toString(); };
 
 const files = suitePaths(root);
@@ -31,7 +33,8 @@ for (const group of groups) {
   console.log(`E2E ${group.name}: ${group.files.length} наборов...`);
   const run = spawnSync(process.execPath, args, { cwd: backend, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, timeout: 30 * 60000 });
   const safe = (run.stdout || '') + (run.stderr || '');
-  fs.writeFileSync(logFile, safe.replaceAll(process.env.MONGO_ROOT_PASSWORD, '***'));
+  const pw = process.env.MONGO_ROOT_PASSWORD;
+  fs.writeFileSync(logFile, pw ? safe.replaceAll(pw, '***') : safe);
   if (run.status !== 0) { failed.push(group.name + ': код ' + run.status); console.log('FAIL ' + failed.at(-1)); continue; }
   const raw = JSON.parse(fs.readFileSync(outFile, 'utf8'));
   const proof = fromJest(root, commit, raw, group.name, group.files);
