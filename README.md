@@ -1,7 +1,6 @@
 # Personal Data Core
 
-**Единая личная база данных.** MongoDB + REST API (NestJS) + админка на своём сервере (Synology VM).
-Данные живут здесь и не зависят от приложений: приложения пишутся, стираются и переписываются, а база остаётся — актуальная и с бэкапами.
+**Data Core** объединяет заказы, снабжение, склад и финансы в приложении «Рабочее место». Сотрудники работают с одной базой MongoDB через API на NestJS. Приложение и панель администратора размещены на виртуальной машине Synology.
 
 ```
 Google-таблица / скрипт / приложение / ИИ-агент
@@ -11,14 +10,14 @@ Google-таблица / скрипт / приложение / ИИ-агент
           MongoDB datacore (rs0, --auth, ежедневный бэкап)
 ```
 
-Внешние клиенты работают через API. Старая CRM раньше подключалась к Mongo напрямую. Последняя проверка прав на рабочей VM 24.11.2026 зафиксировала остановленный `kppdf-backend` и пустой список ролей пользователя Mongo `kppdf`. [Свидетельства по домену и базе](docs/crew/C283-project-reliability/ARCHITECTURE.md).
+Внешние клиенты работают через API. Старая CRM раньше подключалась к Mongo напрямую. Последняя проверка прав на рабочей VM 24.11.2026 зафиксировала остановленный `kppdf-backend` и пустой список ролей пользователя Mongo `kppdf`. [Проверка состояния CRM и ролей MongoDB](docs/crew/C260-warehouses-api-slice/CHECKLIST.md).
 
 ## Адреса
 
 | Что | Где |
 |--|--|
 | Админка | `https://kppdf-crm.ru/db/admin/` (из домашней сети также `http://<IP-VM>:3001/admin`) |
-| Приложение «Снабжение / Склад» | `https://kppdf-crm.ru/db/app/` (ПК и телефон, работает офлайн) |
+| Приложение «Рабочее место» | `https://kppdf-crm.ru/db/app/` (ПК и телефон) |
 | API | `https://kppdf-crm.ru/db/api/...` |
 | Корень домена `/` | Исторический вход CRM. Текущее назначение требует отдельной проверки. Для «Рабочего места» используйте `/db/app/`. |
 | Контракт API | [docs/openapi.json](docs/openapi.json) (Swagger UI в prod выключен) |
@@ -30,12 +29,12 @@ Google-таблица / скрипт / приложение / ИИ-агент
 | Документ | Что внутри |
 |--|--|
 | [docs/CONNECT.md](docs/CONNECT.md) | Как подключить любое приложение: ключ, примеры, хранилище `/api/apps` |
-| [starozhil/PLAN.md](starozhil/PLAN.md) | Главный план обязательных работ и их состояние |
+| [starozhil/PLAN.md](starozhil/PLAN.md) | План проекта и состояние работ |
 | [ROADMAP.md](ROADMAP.md) | Где мы и куда дальше |
 | [VISION.md](VISION.md) | Зачем проект и принципы |
 | [docs/MAP.md](docs/MAP.md) · [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · [docs/data-model.md](docs/data-model.md) | Код, устройство, сущности |
 | [deploy/synology/README.md](deploy/synology/README.md) | Сервер: деплой, туннель `/db/`, единая база, откат |
-| [deploy/supply-app/README.md](deploy/supply-app/README.md) | Приложение «Снабжение / Склад» и переход с таблиц |
+| [docs/PRODUCT.md](docs/PRODUCT.md) | Возможности «Рабочего места» и принятые решения по продукту |
 | [deploy/backup-pull/README.md](deploy/backup-pull/README.md) | Копия бэкапов на Windows-ПК, восстановление |
 | [docs/HISTORY.md](docs/HISTORY.md) | Что сделано и как проверялось |
 
