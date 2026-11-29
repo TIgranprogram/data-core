@@ -174,7 +174,7 @@ try {
   const control = name => page.getByRole('main').getByRole('button', { name, exact: true });
   const aside = page.getByRole('complementary', { name: 'Настройки и отчёт разбора документов' });
   const sideButton = name => aside.getByRole('button', { name, exact: true });
-  await page.getByText('Откройте входящие и сложите туда PDF.').waitFor();
+  await page.getByText('Откройте входящие и сложите туда PDF или XLSX.').waitFor();
   assert.ok(await control('Разобрать входящие').isDisabled());
   assert.equal(await control('Продолжить разбор').count(), 0);
   await control('Отчёт').click(); await aside.getByText('Выберите папку, чтобы открыть её отчёт.').waitFor();
@@ -184,7 +184,7 @@ try {
   await sideButton('Папка…').click(); await page.getByText('Папка осталась прежней.').waitFor();
   const address = page.getByRole('textbox', { name: 'Путь к входящим' });
   await control('Открыть входящие').click();
-  await page.getByText('Входящие открыты. Положите туда PDF.').waitFor();
+  await page.getByText('Входящие открыты. Положите туда PDF или XLSX.').waitFor();
   assert.equal(await address.inputValue(), path.join(temporary, 'default-intake', 'Входящие'));
   await sideButton('Отключить папку').click();
   await page.getByText('Папка отключена. Файлы остались на диске.').waitFor();
@@ -250,7 +250,7 @@ try {
   await page.reload(); await page.getByText('Обработано 1 из 3', { exact: true }).waitFor();
   await control('Остановить').click(); await page.getByText('Разбор остановлен.', { exact: false }).waitFor();
   await control('Разобрать входящие').click();
-  await page.getByText('Обработано 3 из 3. Входящих PDF нет.', { exact: true }).waitFor();
+  await page.getByText('Обработано 3 из 3. Во входящих нет новых файлов.', { exact: true }).waitFor();
   assert.ok(await control('Разобрать входящие').isDisabled());
   const disabledBackground = await control('Разобрать входящие').evaluate(button => getComputedStyle(button).backgroundColor);
   assert.equal(disabledBackground, await page.locator('.intake-counts div').first().evaluate(box => getComputedStyle(box).backgroundColor));
@@ -304,7 +304,7 @@ try {
   assert.equal(await page.getByText('Готово к отправке', { exact: false }).count(), 0);
   assert.equal(actions.some(action => ['run', 'resume', 'retry'].includes(action)), false);
   await sideButton('Повторить проверку сомнительных').click();
-  await page.getByText('Обработано 1 из 1. Входящих PDF нет.', { exact: true }).waitFor();
+  await page.getByText('Обработано 1 из 1. Во входящих нет новых файлов.', { exact: true }).waitFor();
   assert.equal(analyses, 3);
   assert.ok(await control('Разобрать входящие').isDisabled());
   await control('Отправить на сайт…').click();

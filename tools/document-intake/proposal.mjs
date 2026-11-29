@@ -14,6 +14,18 @@ const pdfScript = fileURLToPath(new URL('./extract-pdf.py', import.meta.url));
 
 export const question = (message, action) => new IntakeError('QUESTION', message, action);
 
+export async function inspectWorkbook(file, signal) {
+  const script = fileURLToPath(new URL('./extract-xlsx.py', import.meta.url));
+  try {
+    const { stdout } = await exec('python', [script, file], { signal, timeout: 15000, maxBuffer: 1_500_000, windowsHide: true });
+    return JSON.parse(stdout);
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return { reason: error.code === 'ENOENT' ? 'Для чтения XLSX нужен Python 3 в PATH этого компьютера.'
+      : 'Не удалось завершить чтение XLSX. Проверьте размер и формат книги.' };
+  }
+}
+
 export async function extractDocument(file, bytes, signal) {
   const ext = path.extname(file).toLowerCase();
   if (ext === '.pdf') {

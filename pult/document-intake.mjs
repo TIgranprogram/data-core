@@ -401,9 +401,12 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
     heartbeat?.unref?.();
     task = Promise.resolve().then(engine).then(async (intake) => {
       controller.signal.throwIfAborted();
+      const workbookOnly = mode === 'analyze' && session.claims && await intake.workbookBatch?.({
+        root, owner: session.claims.sub, target: apiBase, scope,
+      });
       if (mode === 'analyze') {
         const preparationSteps = [];
-        preparation = await prepare({ root, apiBase, token, modelBase, model, signal: controller.signal,
+        preparation = await prepare({ root, apiBase, token, modelBase, model, workbookOnly, signal: controller.signal,
           onStep: step => {
             const index = preparationSteps.findIndex(item => item.id === step.id);
             if (index < 0) preparationSteps.push(step); else preparationSteps[index] = step;
@@ -413,10 +416,10 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (!preparation.ready) return { stopped: { code: 'PREPARATION', message: 'Подготовка не завершена.',
           action: preparation.steps.filter(step => step.status === 'blocked').map(step => step.recovery).join(' ') } };
       }
-      const options = { root, apiBase, token, modelBase, model, onProgress, signal: controller.signal,
+      const options = { root, apiBase, token, modelBase, model, onProgress, ...(workbookOnly ? { workbookOnly: true } : {}), signal: controller.signal,
         ...(arrivalIds ? { arrivalIds } : {}), ...(scope ? { scope } : {}) };
       const result = await intake[mode](mode === 'analyze' ? { ...options, automatic } : options);
-      if (!automatic || result?.stopped) return result;
+      if (workbookOnly || !automatic || result?.stopped) return result;
       controller.signal.throwIfAborted();
       onProgress({ ...progress, state: 'processing', stage: 'sending', current: '', message: 'Проверяем дубли и отправляем подтверждённые документы.' });
       const batch = await intake.prepareBatch({ ...options, automatic: true });
@@ -559,7 +562,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (settings.root && loggedIn()) {
           const { reviewCounts } = await view();
           if (reviewCounts && body.scope === 'incoming' && !reviewCounts.inbox && !reviewCounts.processing && !(automatic && reviewCounts.automatic)) {
-            return fail(409, 'Во входящих нет PDF. Сомнительные файлы можно повторно проверить в отчёте.');
+            return fail(409, 'Во входящих нет документов. Сомнительные файлы можно повторно проверить в отчёте.');
           }
           if (reviewCounts && body.scope === 'review' && !reviewCounts.question) return fail(409, 'Документов для повторной проверки нет.');
         }
@@ -591,7 +594,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         }
         // История и служебные поля не нужны для просмотра оператором.
         return ok({ arrivalId: body.arrivalId, name: draft.name, version: draft.version, state: draft.state,
-          pages: draft.pages, partyColumns: draft.partyColumns, printedRows: draft.printedRows, raw: draft.evidence || draft.raw, kind: draft.kind || draft.proposal?.kind,
+          workbook: draft.workbook, pages: draft.pages, partyColumns: draft.partyColumns, printedRows: draft.printedRows, raw: draft.evidence || draft.raw, kind: draft.kind || draft.proposal?.kind,
           reference: draft.orderReference, issues: draft.issues,
           manualParties: draft.manualParties, returnToManager: Boolean(draft.returnToManager),
           vision: draft.vision && { state: draft.vision.state, pages: draft.vision.pages, fields: draft.vision.fields },

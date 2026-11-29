@@ -251,16 +251,16 @@ export function createIntakeView({ api, el }) {
     else if (running) statusText.textContent = job?.total ? `Обработано ${job.processed} из ${job.total}` : 'Готовим документы к проверке…';
     else if (stalled) statusText.textContent = job.message;
     else if (view?.reviewCounts?.processing) statusText.textContent = 'Есть незавершённый разбор. Нажмите «Продолжить разбор».';
-    else if (!settings?.root) statusText.textContent = view ? 'Откройте входящие и сложите туда PDF.' : '';
+    else if (!settings?.root) statusText.textContent = view ? 'Откройте входящие и сложите туда PDF или XLSX.' : '';
     else if (!settings.apiBase || !settings.model) statusText.textContent = 'Сохраните адрес сайта и параметры своей локальной модели.';
     else if (!view.signedIn) statusText.textContent = 'Войдите в DataCore через «Настройки».';
     else if (job?.state === 'finished' && job.message) statusText.textContent = job.message;
-    else if (job?.state === 'finished' && job.processed) statusText.textContent = `Обработано ${job.processed} из ${job.total}. ${incoming ? 'Результаты в отчёте.' : 'Входящих PDF нет.'}`;
+    else if (job?.state === 'finished' && job.processed) statusText.textContent = `Обработано ${job.processed} из ${job.total}. ${incoming ? 'Результаты в отчёте.' : 'Во входящих нет новых файлов.'}`;
     else if (!incoming) statusText.textContent = hasQuestions
-      ? 'Входящих PDF нет. Сомнительные файлы можно проверить повторно в отчёте.'
-      : 'Входящих PDF нет. Положите новые файлы в папку «Входящие».';
+      ? 'Во входящих нет новых файлов. Сомнительные файлы можно проверить повторно в отчёте.'
+      : 'Во входящих нет новых файлов. Положите новые файлы в папку «Входящие».';
     else if (job?.state === 'finished' && job.total && !job.processed) statusText.textContent = 'Файлы ещё не готовы к чтению. Проверьте, завершилось ли копирование.';
-    else statusText.textContent = 'Во входящих есть PDF. Нажмите «Разобрать входящие».';
+    else statusText.textContent = 'Во входящих есть документы. Нажмите «Разобрать входящие».';
     progress.hidden = !running;
     if (job?.total) { progress.max = job.total; progress.value = job.processed; }
     else progress.removeAttribute('value');
@@ -606,6 +606,26 @@ export function createIntakeView({ api, el }) {
   }
 
   function renderDraft(draft, draftContent, draftFeedback, editField) {
+    if (draft.workbook) {
+      const book = draft.workbook;
+      if (book.reason) { draftContent.replaceChildren(el('p', 'intake-report-issue', book.reason)); return; }
+      const table = el('table', 'intake-report-table');
+      const headers = table.createTHead().insertRow();
+      for (const title of ['Строка', 'Наименование', 'Количество', 'Ед. изм.']) headers.append(el('th', '', title));
+      const body = table.createTBody();
+      for (const item of book.rows) {
+        const row = body.insertRow();
+        row.append(el('th', '', String(item.row)));
+        for (const key of ['title', 'quantity', 'unit']) {
+          const cell = row.insertCell();
+          cell.append(el('span', '', item[key].value), el('small', 'intake-updated', ' · ' + item[key].address));
+        }
+      }
+      draftContent.replaceChildren(el('h3', '', 'Таблица позиций · ' + book.sheet),
+        el('p', 'intake-updated', 'Листы книги: ' + book.sheets.join(', ') + '. Заголовки в строке ' + book.headerRow + '.'),
+        table);
+      return;
+    }
     const raw = draft.raw;
     const pages = Array.isArray(draft.pages) ? draft.pages : [];
     const issues = (draft.issues || []).filter(issue => issue?.message);
@@ -882,7 +902,7 @@ export function createIntakeView({ api, el }) {
       const result = await call(action, { ...body, revision: view?.revision });
       message.textContent = success;
       if (action === 'modelprobe' && result.ready) message.classList.add('intake-model-ready');
-      if (action === 'inbox') message.textContent = result.focused ? 'Входящие открыты. Положите туда PDF.' : 'Проверьте Проводник на панели задач. Путь к входящим виден в настройках.';
+      if (action === 'inbox') message.textContent = result.focused ? 'Входящие открыты. Положите туда PDF или XLSX.' : 'Проверьте Проводник на панели задач. Путь к входящим виден в настройках.';
       if (result.cancelled) message.textContent = 'Папка осталась прежней.';
       if (action === 'analyze') showPane('report');
       if (action === 'diagnostics') await loadReport(true);

@@ -80,8 +80,13 @@ export async function preflight(options, dependencies = {}) {
     if (!Number.isSafeInteger(freeBytes) || freeBytes < MIN_FREE) throw new Error();
     return { freeBytes, requiredBytes: MIN_FREE };
   });
-  await check('pdf', 'Чтение текстового PDF', 'Для чтения текста PDF на этом компьютере нужен Python с PyMuPDF.', () => pdfProbe(runtime.exec, signal));
-  await check('model', 'Ответ локальной модели по схеме', 'Запустите локальный сервер LM Studio, загрузите выбранную модель и проверьте её имя и локальный адрес.', () => probeLocalModel({ modelBase, model, signal, fetchFn: runtime.fetchFn }));
+  if (options.workbookOnly) {
+    await check('xlsx', 'Чтение книги XLSX', 'Установите Python 3 и добавьте python в PATH этого компьютера.',
+      () => runtime.exec('python', ['-c', 'import zipfile, xml.etree.ElementTree'], { signal, windowsHide: true, timeout: 10000 }).then(() => ({})));
+  } else {
+    await check('pdf', 'Чтение текстового PDF', 'Для чтения текста PDF на этом компьютере нужен Python с PyMuPDF.', () => pdfProbe(runtime.exec, signal));
+    await check('model', 'Ответ локальной модели по схеме', 'Запустите локальный сервер LM Studio, загрузите выбранную модель и проверьте её имя и локальный адрес.', () => probeLocalModel({ modelBase, model, signal, fetchFn: runtime.fetchFn }));
+  }
   await check('datacore', 'Контур DataCore и права', 'Проверьте выбранный контур и войдите с правами менеджера и доступом к суммам.', async () => {
     contour = apiAddress(apiBase).replace(/\/$/, '');
     const api = runtime.connectApi({ apiBase, token, signal });
