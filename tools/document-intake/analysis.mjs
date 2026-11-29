@@ -1,5 +1,6 @@
 // C171: локальная проверка не имеет средств записи в DataCore.
 import path from 'node:path';
+import { classifyRows, invoiceRoute, pageRows, sheetRows } from './routing.mjs';
 import { diagnosticCounts, recordDiagnostic } from './diagnostics.mjs';
 import {
   IntakeError, MAX_BYTES, arrivalsOf, claim, describeSource, exists, finishArrival, inboxFiles, jsonAtomic, lock,
@@ -76,6 +77,7 @@ async function validate(draft, api, loadColumns, raw = draft.raw) {
   draft.kind = null;
   draft.orderContract = null;
   draft.orderReference = null;
+  delete draft.route;
   delete draft.evidence;
   try {
     checkPages(draft.pages);
@@ -143,6 +145,9 @@ async function validate(draft, api, loadColumns, raw = draft.raw) {
     } else {
       const result = await decideInvoice(api, proposal);
       draft.kind = result.kind;
+      const proofs = [evidence.kindEvidence, evidence.seller, evidence.buyer].map(({ page, quote }) => ({ page, quote }));
+      draft.route = invoiceRoute(result.kind, { number: proposal.number, date: proposal.date },
+        { seller: proposal.seller, buyer: proposal.buyer }, result.parties, proofs);
       if (result.kind !== 'supplier_invoice') throw new IntakeError('QUESTION', 'Счёт выставлен нашей компанией.', 'Добавьте PDF в комплект документов договора заказчика.');
       draft.proposal = { ...proposal, kind: result.kind };
       draft.parties = result.parties;
@@ -271,7 +276,7 @@ export async function reviewDecision(options, dependencies = {}) {
     const api = readOnly((dependencies.connect || connectApi)(options));
     const actor = await authorize(api);
     checkBinding(draft, apiAddress(options.apiBase), actor);
-    if (draft.workbook) throw new IntakeError('SELECTION', 'Книга XLSX доступна для локальной сверки.');
+    if (draft.workbook || draft.routeOnly) throw new IntakeError('SELECTION', 'Документ доступен для локальной сверки маршрута.');
     if (draft.version !== version || draft.version >= 100 || draft.state !== 'question'
       || draft.submission || draft.sendStarted || entry.pending) {
       throw new IntakeError('VERSION', 'Документ уже изменился. Откройте его из отчёта ещё раз.');
@@ -334,7 +339,7 @@ export async function reviseDraft(options, dependencies = {}) {
     const api = readOnly(connection);
     const actor = await authorize(api);
     checkBinding(draft, apiAddress(options.apiBase), actor);
-    if (draft.workbook) throw new IntakeError('SELECTION', 'Книга XLSX доступна для локальной сверки.');
+    if (draft.workbook || draft.routeOnly) throw new IntakeError('SELECTION', 'Документ доступен для локальной сверки маршрута.');
     if (draft.submission) {
       const { withdrawReview } = await import('./delivery.mjs');
       await withdrawReview(store, draft, connection);
@@ -488,8 +493,18 @@ export async function analyze(options, dependencies = {}) {
       const loadColumns = () => runtime.extractColumns(filename, signal);
       const canRender = path.extname(entry.name).toLowerCase() === '.pdf' && bytes.subarray(0, 5).toString() === '%PDF-';
       try {
+        delete draft.route;
+        delete draft.routeOnly;
         if (xlsxName(entry.name)) {
           draft.workbook = await inspectWorkbook(filename, signal);
+          draft.kind = null;
+          if (!draft.workbook.reason) {
+            draft.route = await classifyRows(sheetRows(draft.workbook), api, { workbook: true, routingIssue: draft.workbook.routingIssue });
+            draft.kind = draft.route?.kind || null;
+            if (draft.route) throw new IntakeError(draft.route.handler ? 'ROUTE_REVIEW' : 'ROUTE_QUESTION',
+              draft.route.message || 'Назначение и стороны установлены. Сверьте реквизиты перед передачей.',
+              'Откройте источники маршрута и строки книги.');
+          }
           throw new IntakeError(draft.workbook.reason ? 'XLSX_QUESTION' : 'XLSX_REVIEW',
             draft.workbook.reason || 'Таблица позиций извлечена из книги XLSX.',
             draft.workbook.reason ? 'Сверьте книгу и положите исправленную копию во «Входящие».' : 'Откройте строки и сверьте значения с указанными ячейками.');
@@ -504,6 +519,16 @@ export async function analyze(options, dependencies = {}) {
           await jsonAtomic(stored.file, draft);
         }
         checkPages(draft.pages);
+        const route = await classifyRows(pageRows(draft.pages), api);
+        if (route) {
+          draft.route = route;
+          draft.routeOnly = true;
+          draft.proposal = null;
+          draft.kind = route.kind || null;
+          delete draft.autoDispatch;
+          throw new IntakeError(route.handler ? 'ROUTE_REVIEW' : 'ROUTE_QUESTION', route.message || 'Найден исходный договор дополнения.',
+            'Сверьте документ и основание в журнале перед прикреплением.');
+        }
         if (!draft.raw) {
           stage = 'proposing'; draft.state = stage; notify(true);
           draft.raw = await runtime.propose({ pages: draft.pages, modelBase: options.modelBase, model: options.model, signal });

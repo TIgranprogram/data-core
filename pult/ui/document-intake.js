@@ -4,8 +4,8 @@ const endpoint = '/api/document-intake/';
 const production = 'https://kppdf-crm.ru/db/api';
 const defaultModel = 'google/gemma-4-12b-qat';
 const folderLabels = { inbox: 'Входящие', processing: 'Разбираются', checked: 'Проверено в Пульте', question: 'Нужна сверка', uploaded: 'Отправлено на сайт' };
-const kinds = { supplier_invoice: 'Счёт поставщика', customer_invoice: 'Счёт покупателю', contract: 'Договор заказчика', order: 'Заказ покупателя', offer: 'Коммерческое предложение', acceptance: 'Акт' };
-const destination = { supplier_invoice: 'Снабжение → Счета', contract: 'Заказы → Договоры заказчиков', offer: 'КП', order: 'Комплект договора заказчика', customer_invoice: 'Комплект договора заказчика', acceptance: 'Комплект договора заказчика' };
+const kinds = { supplier_invoice: 'Счёт поставщика', customer_invoice: 'Счёт покупателю', contract: 'Договор заказчика', amendment: 'Дополнительное соглашение', order: 'Заказ покупателя', offer: 'Коммерческое предложение', acceptance: 'Акт' };
+const destination = { supplier_invoice: 'Снабжение → Счета', contract: 'Заказы → Договоры заказчиков', amendment: 'Комплект договора заказчика', offer: 'КП', order: 'Комплект договора заказчика', customer_invoice: 'Комплект договора заказчика', acceptance: 'Комплект договора заказчика' };
 const fileStages = [['extracting', 'Чтение PDF'], ['proposing', 'Ожидаем ответ LM Studio'], ['validating', 'Проверка реквизитов'], ['viewing', 'ИИ смотрит страницу PDF']];
 
 export function createIntakeView({ api, el }) {
@@ -626,6 +626,19 @@ export function createIntakeView({ api, el }) {
   }
 
   function renderDraft(draft, draftContent, draftFeedback, editField) {
+    const routing = [];
+    if (draft.route) {
+      const route = draft.route;
+      routing.push(el('h3', '', route.handler ? kinds[route.kind] + ' · ' + destination[route.kind] : 'Маршрут требует сверки'));
+      if (route.message) routing.push(el('p', 'intake-report-issue', route.message));
+      if (route.reference) routing.push(el('p', '', 'Основание: договор № ' + route.reference.number + ' от ' + route.reference.date));
+      const list = el('ul', 'intake-model-doubts');
+      for (const proof of route.evidence) {
+        const at = proof.page ? 'Стр. ' + proof.page : proof.sheet + '!' + proof.cells.join(', ');
+        list.append(el('li', '', at + ' · ' + proof.quote));
+      }
+      routing.push(list);
+    }
     if (draft.workbook) {
       const book = draft.workbook;
       if (book.reason) { draftContent.replaceChildren(el('p', 'intake-report-issue', book.reason)); return; }
@@ -641,7 +654,8 @@ export function createIntakeView({ api, el }) {
           cell.append(el('span', '', item[key].value), el('small', 'intake-updated', ' · ' + item[key].address));
         }
       }
-      draftContent.replaceChildren(el('h3', '', 'Таблица позиций · ' + book.sheet),
+      draftContent.replaceChildren(...routing, el('h3', '', 'Таблица позиций · ' + book.sheet),
+        ...(book.routingIssue && !draft.route ? [el('p', 'intake-report-issue', book.routingIssue)] : []),
         el('p', 'intake-updated', 'Листы книги: ' + book.sheets.join(', ') + '. Заголовки в строке ' + book.headerRow + '.'),
         table);
       return;
@@ -826,7 +840,7 @@ export function createIntakeView({ api, el }) {
       return section;
     }
 
-    const content = [];
+    const content = [...routing];
     if (draft.vision?.pages?.length && draft.vision.state !== 'unavailable') {
       const detail = draft.vision.fields?.length ? ' · подтверждено полей: ' + draft.vision.fields.length : '';
       content.push(el('p', 'intake-updated', 'ИИ посмотрел страницы PDF ' + draft.vision.pages.join(', ') + detail));
@@ -851,7 +865,7 @@ export function createIntakeView({ api, el }) {
       const otherFields = fields.filter(row => !flagged.has(row.key));
       if (otherFields.length) content.push(folded('Остальные реквизиты', comparison(otherFields, 'Остальные реквизиты')));
     } else if (fields.length) content.push(comparison(fields, 'Реквизиты'));
-    else content.push(el('p', 'intake-updated', 'Пульт не прочитал реквизиты документа.'));
+    else if (!draft.route) content.push(el('p', 'intake-updated', 'Пульт не прочитал реквизиты документа.'));
     const otherLines = lines.filter(row => !flagged.has(row.key));
     if (otherLines.length) {
       const section = folded('Позиции · ' + otherLines.length, comparison(otherLines, 'Позиции документа'));

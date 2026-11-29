@@ -17,6 +17,8 @@ HEADERS = {
     "quantity": {"количество", "кол-во", "кол."},
     "unit": {"единица", "единица измерения", "ед. изм.", "ед. изм", "ед."},
 }
+DOCUMENT_TITLE = re.compile(r"^(?:сч[её]т(?:-фактура|-оферта)?|дополнительное\s+соглашение|"
+                            r"спецификация|договор|контракт|акт|заказ|коммерческое\s+предложение)(?=\s|№|$)", re.I)
 
 
 class Review(Exception):
@@ -75,6 +77,7 @@ def workbook(file):
         formats = [xf.get("numFmtId", "0") for xf in styles] if styles is not None else ["0"]
         sheets = []
         candidates = []
+        populated = []
         total = 0
         for sheet in book.findall(MAIN + "sheets/" + MAIN + "sheet"):
             name = sheet.get("name", "")
@@ -139,6 +142,8 @@ def workbook(file):
                     if number in rows:
                         raise Review("Номер строки повторяется на листе «" + name + "».")
                     rows[number] = values
+            if rows:
+                populated.append(name)
             for number, values in rows.items():
                 columns = {}
                 for col, (_, value, kind, _) in values.items():
@@ -161,17 +166,17 @@ def workbook(file):
                             raise Review("Не удалось проверить диапазон объединённых ячеек.")
                         if int(end[2]) >= number and int(start[2]) <= max(rows) and any(column_index(start[1]) <= c <= column_index(end[1]) for c in used):
                             raise Review("В таблице позиций объединены ячейки " + coordinate(name, region) + ".")
-                    candidates.append((name, number, columns, rows))
+                    candidates.append((name, number, columns, rows, hidden_rows, hidden_columns))
         for name in names:
             if name.endswith(".rels"):
                 if any(r.get("TargetMode") == "External" for r in xml(archive, name)):
                     raise Review("В книге есть внешняя ссылка. Используйте копию со статическими значениями.")
         if len(candidates) > 1:
-            addresses = [coordinate(s, cols["title"] + str(n)) for s, n, cols, _ in candidates[:4]]
+            addresses = [coordinate(s, cols["title"] + str(n)) for s, n, cols, *_ in candidates[:4]]
             raise Review("Несколько таблиц позиций: " + ", ".join(addresses) + ". Разделите книгу.")
         if not candidates:
             raise Review("Не найдена одна строка заголовков «Наименование», «Количество», «Ед. изм.».")
-        sheet, header, cols, rows = candidates[0]
+        sheet, header, cols, rows, hidden_rows, hidden_columns = candidates[0]
         items = []
         for n in sorted(rows):
             if n <= header:
@@ -202,7 +207,31 @@ def workbook(file):
                 raise Review("В таблице больше 200 позиций. Разделите книгу для сверки.")
         if not items:
             raise Review("Под заголовками на листе «" + sheet + "» нет позиций.")
-        return {"format": "xlsx", "sheets": sheets, "sheet": sheet, "headerRow": header, "rows": items}
+        book = {"format": "xlsx", "sheets": sheets, "sheet": sheet, "headerRow": header, "rows": items}
+        prefix = []
+        for n, values in rows.items():
+            for col, (address, value, _, _) in values.items():
+                if DOCUMENT_TITLE.match(value) and (n >= header or column_index(col) != min(map(column_index, values))):
+                    book["routingIssue"] = "Проверьте отдельный деловой заголовок в " + coordinate(sheet, address) + "."
+                    break
+            if "routingIssue" in book:
+                break
+        for n in sorted(rows):
+            if n >= header:
+                break
+            values = rows[n]
+            if n in hidden_rows or any(lo <= column_index(c) <= hi for c in values for lo, hi in hidden_columns):
+                book["routingIssue"] = "Среди реквизитов есть скрытая строка или столбец."
+                break
+            cells = [{"address": values[c][0], "value": values[c][1]} for c in sorted(values, key=column_index)]
+            if len(prefix) >= 40 or len(cells) > 12 or sum(len(c["value"]) for c in cells) > 1000:
+                book["routingIssue"] = "Заголовок книги слишком велик для однозначной классификации."
+                break
+            prefix.append(cells)
+        if len(populated) > 1:
+            book["routingIssue"] = "Заполнены несколько листов. Подтвердите, что они относятся к одному документу."
+        book["headingRows"] = prefix
+        return book
 
 
 try:
