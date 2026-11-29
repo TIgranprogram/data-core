@@ -4,7 +4,7 @@ import { AppSection } from '../../common/decorators/app-section.decorator';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
-import { BulkMatchDto, ConfirmMatchDto, NoneMatchDto } from './dto';
+import { BulkMatchDto, ConfirmMatchDto, NoneMatchDto, UnlinkMatchDto } from './dto';
 import { MatchingService } from './matching.service';
 
 /** Сопоставление позиций договора с изделиями (КМ2–КМ3). Смотреть — все, менять — admin и manager. */
@@ -45,6 +45,13 @@ export class MatchingController {
   @Roles('admin', 'manager')
   confirm(@Body() dto: ConfirmMatchDto, @CurrentUser() user?: AuthenticatedUser) {
     return this.svc.confirm(dto.lineId, dto.productId, user?.id);
+  }
+
+  @Post('unlink')
+  @HttpCode(200)
+  @Roles('admin', 'manager')
+  unlink(@Body() dto: UnlinkMatchDto) {
+    return this.svc.unlink(dto.lineId, dto.expectedProductId);
   }
 
   @Post('none')

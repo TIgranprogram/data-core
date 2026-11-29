@@ -1,5 +1,5 @@
 import { loadFinancialArticles, articleChoices } from './financial-articles.js';
-import { grp, sku as kitSku, section, stack } from '../ui/kit/index.js';
+import { confirmDlg, grp, sku as kitSku, section, stack } from '../ui/kit/index.js';
 import { api, patchVersioned, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, isoDay, money, newUid, parseNum, qty } from '../core/format.js';
@@ -76,6 +76,15 @@ export function pickProduct(row, ctx) {
     reload: ctx.reload,
     setRow: (saved) => { incomeLookups.reset(); ctx.setRow(saved); },
   }, parent);
+}
+
+async function unlinkProduct(row, ctx) {
+  const accepted = await confirmDlg('Отменить сопоставление?', 'Позиция вернётся в очередь сопоставления. Выпущенные паспорта сохранятся.', { okText: 'Снять связь' });
+  if (!accepted) return;
+  await api('/matching/unlink', { method: 'POST', body: { lineId: row.id, expectedProductId: linkedProductId(row) } });
+  ctx.setRow(await api(`/incomes/${row.id}`));
+  window.dispatchEvent(new Event('data-changed'));
+  toast('Позиция возвращена в очередь сопоставления');
 }
 
 /** «Вписать сумму» — правая панель (П3): цена за единицу или сумма строки целиком. */
@@ -248,6 +257,7 @@ export const orders = {
     ],
     actions: (r) => [
       session.canEdit && { label: linkedProductId(r) ? 'Сменить изделие' : 'Выбрать изделие', more: !!linkedProductId(r), title: 'Связать позицию с изделием из «Продукции» — для паспорта и единого названия', primary: !linkedProductId(r) && !!r.orderId, run: pickProduct },
+      session.canEditOrders && r.orderId && !r.cancelledAt && !['service', 'new_product'].includes(r.lineType) && linkedProductId(r) && { label: 'Отменить сопоставление', more: true, run: unlinkProduct },
       session.canMoney && { label: r.amount ? 'Изменить сумму' : 'Вписать сумму', more: !!r.amount, primary: !r.amount, run: async (row, ctx) => { const s = await priceDialog(row); if (s) ctx.setRow(s); } },
       session.canMoney && !r.paidDate && !!r.amount && r.debt !== 0 && { label: 'Принять оплату', primary: !!r.shipDate, run: async (row, ctx) => { const s = await paymentDialog(row); if (s) ctx.setRow(s); } },
       session.canMoney && (r.payments || []).length > 1 && { label: 'Удалить последний платёж', more: true, danger: true, run: async (row, ctx) => { const saved = await removeIncomePayment(row); ctx.setRow(saved); toast('Платёж удалён'); } },

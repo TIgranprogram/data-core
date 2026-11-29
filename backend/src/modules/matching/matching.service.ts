@@ -1,7 +1,7 @@
-import { matchIncomeLine } from '../../common/income-owner-port';
+import { matchIncomeLine, unlinkIncomeProduct } from '../../common/income-owner-port';
 import { fillEmptyOrderName } from '../product';
 import { claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Connection, Model } from 'mongoose';
 import { Types } from 'mongoose';
@@ -158,6 +158,25 @@ export class MatchingService {
 
   async none(lineId: string, userId?: string) {
     return (await this.bulk([{ lineId, productId: null }], userId)).items[0];
+  }
+
+  async unlink(lineId: string, expectedProductId?: string) {
+    const db = this.connection.db!;
+    const id = oid(lineId, 'позиции');
+    const before = await withOrderWrite(this.connection, [], async session => {
+      const line = await db.collection('incomes').findOne({ _id: id, deletedAt: null }, { session, projection: { orderId: 1, productId: 1, matchStatus: 1, lineType: 1, cancelledAt: 1 } });
+      if (!line) throw new NotFoundException('Позиция не найдена');
+      if (!line.orderId || line.cancelledAt || line.lineType === 'service' || line.lineType === 'new_product')
+        throw new ConflictException('Снять связь можно у действующей позиции изделия в договоре');
+      await claimWritableOrders(db, session, [line.orderId]);
+      if (!line.productId || (expectedProductId && String(line.productId) !== expectedProductId.toLowerCase()))
+        throw new ConflictException('Сопоставление уже изменилось — перечитайте позицию');
+      await unlinkIncomeProduct(db, id, line.productId, session);
+      return { productId: String(line.productId), matchStatus: line.matchStatus ?? null };
+    });
+    const details = { partial: true, before, after: { productId: null, matchStatus: null }, meta: { via: 'matching.unlink' } };
+    await this.audit.log({ action: 'income.updated', entityType: 'Income', entityId: lineId, details });
+    return { lineId, state: 'unmatched', productId: null };
   }
 
   /** Пачка: сначала проверка всех (позиции и изделия существуют), потом запись. `productId: null` = «не изделие». */

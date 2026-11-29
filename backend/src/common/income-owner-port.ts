@@ -10,4 +10,5 @@ export {
   matchIncomeLine,
   renameCustomerLines,
   setIncomePassportSelection,
+  unlinkIncomeProduct,
 } from '../modules/incomes/income-writes';

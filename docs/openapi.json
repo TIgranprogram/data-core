@@ -10465,6 +10465,30 @@
         ]
       }
     },
+    "/api/matching/unlink": {
+      "post": {
+        "operationId": "MatchingController_unlink",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UnlinkMatchDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Сопоставление позиций"
+        ]
+      }
+    },
     "/api/matching/none": {
       "post": {
         "operationId": "MatchingController_none",
@@ -25465,6 +25489,22 @@
         "required": [
           "lineId",
           "productId"
+        ]
+      },
+      "UnlinkMatchDto": {
+        "type": "object",
+        "properties": {
+          "lineId": {
+            "type": "string",
+            "description": "Позиция договора для повторного сопоставления"
+          },
+          "expectedProductId": {
+            "type": "string",
+            "description": "Изделие в открытой карточке позиции"
+          }
+        },
+        "required": [
+          "lineId"
         ]
       },
       "NoneMatchDto": {

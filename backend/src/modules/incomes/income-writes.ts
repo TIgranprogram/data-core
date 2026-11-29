@@ -74,6 +74,17 @@ export async function matchIncomeLine(db: Db, lineId: Types.ObjectId, productId:
   ], { session });
 }
 
+/** Возврат позиции договора в очередь сопоставления. Выпущенные паспорта хранят исходную связь. */
+export async function unlinkIncomeProduct(db: Db, lineId: Types.ObjectId, productId: unknown, session: ClientSession) {
+  const result = await db.collection('incomes').updateOne(
+    { _id: lineId, productId, deletedAt: null, cancelledAt: null },
+    [passportContextStage(true), { $unset: ['productId', 'matchStatus', 'matchedAt', 'matchedBy'] },
+      { $set: { editedInApp: true, updatedAt: '$$NOW', version: { $add: [{ $ifNull: ['$version', 0] }, 1] } } }],
+    { session },
+  );
+  if (!result.matchedCount) throw new ConflictException('Сопоставление уже изменилось — перечитайте позицию');
+}
+
 /** Переименование заказчика на уже отобранных живых позициях. Повтор с тем же именем ничего не меняет по смыслу. */
 export function renameCustomerLines(db: Db, ids: readonly unknown[], customer: string, session: ClientSession) {
   return db.collection('incomes').updateMany({ _id: { $in: ids as Types.ObjectId[] } }, { $set: { customer, editedInApp: true } }, { session });

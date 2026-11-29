@@ -11,6 +11,11 @@ export class NoneMatchDto {
   @ApiProperty({ description: 'Позиция договора, которая не является изделием' }) @IsMongoId() lineId!: string;
 }
 
+export class UnlinkMatchDto {
+  @ApiProperty({ description: 'Позиция договора для повторного сопоставления' }) @IsMongoId() lineId!: string;
+  @ApiPropertyOptional({ description: 'Изделие в открытой карточке позиции' }) @ValidateIf((_, value) => value !== undefined) @IsMongoId() expectedProductId?: string;
+}
+
 export class BulkMatchItemDto {
   @ApiProperty() @IsMongoId() lineId!: string;
   @ApiPropertyOptional({ description: 'Изделие; null — «не изделие»', nullable: true }) @IsOptional() @ValidateIf((_, v) => v !== null) @IsMongoId() productId?: string | null;
