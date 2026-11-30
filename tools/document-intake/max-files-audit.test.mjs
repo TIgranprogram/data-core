@@ -1,0 +1,87 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {chromium} from '../design-checks/node_modules/playwright-core/index.mjs';
+import {openRoot, sha256} from './store.mjs';
+import {auditMaxFiles, auditMaxInstances, retryMaxInstances, refreshMaxFiles, reconcileMaxFiles} from './max-files-audit.mjs';
+
+test('Имена в разных группах и одинаковые имена не подтверждают покрытие',()=>{
+  const matches = new Map([['с.pdf',[{hash:'1',owned:false,intact:true}]],['д.pdf',[{hash:'2',owned:true,intact:true}]]]);
+  const result = reconcileMaxFiles(['С .PDF','д.pdf','д.pdf','е.xlsx'],matches,[['е.xlsx','повтор']],true);
+  assert.equal(result.verifiedCount,0);
+  assert.deepEqual(result.rows.map(r=>r.state),['группа не подтверждена','совпадение имён — проверить документы','отсутствует локальная квитанция']);
+  assert.equal(reconcileMaxFiles([],new Map(),[],false).status,'требуется сверка');
+  assert.equal(reconcileMaxFiles([],matches,[],true).status,'требуется сверка');
+});
+
+test('Независимая вкладка в Edge и SHA оригинала', async t=>{
+  const root = await fs.mkdtemp(path.join(os.tmpdir(),'dc-audit-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const store=await openRoot(root,{localized:true}), group='СПОРТИН-ЮГ счета 2026';
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.setContent('<button id="group"></button><button aria-controls="files">Файлы</button><div id="files" style="height:130px;overflow:auto"><button aria-label="Скачать"><span class="title">Оригинал</span><span class="info">PDF • 1.2 KB</span></button></div>');
+  await page.locator('#group').evaluate((el,g)=>el.textContent=g,group);
+  const bytes=Buffer.from('%PDF-тест'), hash=sha256(bytes);
+  const folder=path.join(root,'.max-invoices');
+  await fs.mkdir(folder);
+  await fs.writeFile(path.join(folder,hash+'.json'),JSON.stringify({name:'Оригинал.pdf', groups:[group]}));
+  const source=path.join(store.folders.inbox,'MAX-'+hash.slice(0,16)+'-Оригинал.pdf');
+  await fs.writeFile(source,bytes);
+  const good=await auditMaxFiles({page,group,store});
+  assert.equal(good.status,'сверено по списку');
+  assert.equal(good.verifiedCount,1);
+  await fs.writeFile(source,'замена');
+  const bad=await auditMaxFiles({page,group,store});
+  assert.match(bad.rows[0].state,/изменился/);
+  assert.match(await fs.readFile(bad.reportPath,'utf8'),/требуется сверка/);
+});
+
+test('Два одинаковых имени сверяются по отдельным скачанным байтам', async t=>{
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'dc-instance-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const store=await openRoot(root,{localized:true}), group='СПОРТИН-ЮГ счета 2026';
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.setContent('<button id="group"></button><button aria-controls="files">Файлы</button><div id="files" style="height:160px;overflow:auto"></div>');
+  await page.evaluate(group=>{
+    document.querySelector('#group').textContent=group;
+    for (const n of [1,2]) {
+      const button=document.createElement('button');
+      button.style.display='block';
+      button.innerHTML='<span class="title">Счёт</span><span class="info">PDF • 9 B</span>';
+      button.onclick=()=>{const a=document.createElement('a');a.download='Счёт.pdf';a.href='data:application/pdf,%25PDF-test'+n;a.click();};
+      document.querySelector('#files').append(button);
+    }
+  },group);
+  assert.equal((await auditMaxFiles({page,group,store})).remoteCount,2);
+  const result=await auditMaxInstances({page,group,store});
+  assert.equal(result.verified,2);
+  assert.equal(result.added,2);
+  assert.equal(result.complete,true);
+  assert.equal(new Set(result.records.map(r=>r.hash)).size,2);
+  const file=path.join(root,'.intake','max-instances-'+sha256(group).slice(0,12)+'.json');
+  const saved=JSON.parse(await fs.readFile(file,'utf8'));
+  saved.records[0]={...saved.records[0],verified:false,issue:'контроль повтора'};
+  delete saved.records[0].hash;
+  await fs.writeFile(file,JSON.stringify(saved));
+  const openGroup=async()=>{
+    const fresh=await browser.newPage();
+    await fresh.setContent(await page.content());
+    await fresh.locator('#files button').first().evaluate(button=>{
+      button.onclick=()=>{const a=document.createElement('a');a.download='Изменённое имя.pdf';a.href='data:application/pdf,%25PDF-test1';a.click();};
+    });
+    return fresh;
+  };
+  const retry=await retryMaxInstances({store,group,openGroup,workers:1});
+  assert.equal(retry.verified,2);
+  assert.equal(retry.records[0].remoteName,'Изменённое имя.pdf');
+  assert.equal(retry.records[0].hash,result.records[0].hash);
+  const merged=await refreshMaxFiles({store,group});
+  assert.equal(merged.verifiedCount,2);
+  assert.equal(merged.rows[0].state,'сверено по отдельным скачиваниям');
+});
