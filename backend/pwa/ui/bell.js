@@ -99,8 +99,9 @@ export function bellButton() {
   document.addEventListener('click', (e) => { if (!wrap.contains(e.target)) close(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { close(); btn.focus(); } });
   onNotices(() => { if (!pop.hidden) paint(); });
-  document.addEventListener(REFRESH, counts);
-  window.addEventListener('focus', counts);
+  const refreshVisible = () => { if (wrap.isConnected) counts(); };
+  document.addEventListener(REFRESH, refreshVisible);
+  window.addEventListener('focus', refreshVisible);
   setInterval(() => { if (document.visibilityState === 'visible' && wrap.isConnected) counts(); }, 120000);
   paintBadge(); counts();
   return wrap;

@@ -7537,6 +7537,13 @@
         "operationId": "ProductionOrdersController_list",
         "parameters": [
           {
+            "name": "linePreviews",
+            "required": false,
+            "in": "query",
+            "description": "1 — добавить positionThumbs, до четырёх разных фотографий позиций по порядку заказа",
+            "schema": {}
+          },
+          {
             "name": "overdue",
             "required": false,
             "in": "query",
