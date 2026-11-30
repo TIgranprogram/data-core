@@ -116,9 +116,14 @@ export function navList({ groups = [], value, onPick, label = 'Разделы' }
 }
 
 /** photoStrip(list) → .k-photostrip: ряд квадратов 56 px из [{ url, thumb }]; клик — крупно (как posPic). Пусто → null. */
-export function photoStrip(list = []) {
+export function photoStrip(list = [], { preview = false } = {}) {
   const pics = list.filter((p) => p && (p.url || p.thumb));
   if (!pics.length) return null;
-  return mark(h('div', { class: 'k-photostrip' }, ...pics.map((p, i) => h('button', { type: 'button', class: 'k-photostrip-item', title: 'Открыть фото крупно', 'aria-label': 'Открыть фото крупно', onclick: (e) => { e.stopPropagation(); openZoom(pics.map((x) => ({ url: x.url || x.thumb })), i); } },
-    h('img', { src: PREFIX + (p.thumb || p.url), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' })))), 'photoStrip');
+  const images = pics.map((p, i) => {
+    const img = h('img', { src: PREFIX + (p.thumb || p.url), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false',
+      onerror: preview ? e => e.currentTarget.remove() : undefined });
+    if (preview) return img;
+    return h('button', { type: 'button', class: 'k-photostrip-item', title: 'Открыть фото крупно', 'aria-label': 'Открыть фото крупно', onclick: (e) => { e.stopPropagation(); openZoom(pics.map((x) => ({ url: x.url || x.thumb })), i); } }, img);
+  });
+  return mark(h('div', { class: 'k-photostrip' + (preview ? ' k-photostrip-preview' : ''), 'aria-hidden': preview ? 'true' : undefined }, images), 'photoStrip');
 }
