@@ -188,14 +188,14 @@ await scenario('C', 'Проектирование: «Заказы» слева, 
   await nav('#design', 1800);
   await until(`document.querySelector('.board')`, 10000);
   // Слева — заказы с нераспределёнными позициями или с открытыми задачами.
-  const side = await ev(`(()=>{const t=[...document.querySelectorAll('.toolbar b')].find(b=>/^Заказы · \\d+/.test(b.innerText));if(!t)return null;const items=[...t.closest('.toolbar').parentElement.querySelectorAll(':scope > .k-side-item')].filter(x=>x.offsetParent);return {total:Number(t.innerText.match(/\\d+/)[0]),cards:items.length,active:items.filter(x=>/(?:не взято|распределение|в работе|пауза)\\s*\\d+/.test(x.firstElementChild?.innerText || '')).length}})()`);
-  if (check(!!side, 'слева нет блока «Заказы · N»')) {
+  const side = await ev(`(()=>{const t=document.querySelector('.design-board-layout .k-side-item .toolbar h3');if(!t||!/^Заказы к распределению · \\d+/.test(t.innerText))return null;const items=[...t.closest('.k-side-item').querySelectorAll(':scope > .design-side-order')].filter(x=>x.offsetParent);return {total:Number(t.innerText.match(/\\d+/)[0]),cards:items.length,active:items.filter(x=>/не взято\\s*\\d+/.test(x.querySelector('.design-order-badges')?.innerText || '')).length}})()`);
+  if (check(!!side, 'слева нет блока «Заказы к распределению · N»')) {
     notes.push(`слева: Заказы · ${side.total}, карточек ${side.cards}, с открытой работой ${side.active}`);
     check(side.cards === side.total, `счётчик заказов ${side.total} не совпадает с числом карточек ${side.cards}`);
     check(side.active === side.cards, 'слева показаны завершённые заказы при выключенном фильтре «Завершённые»');
   }
   // Ключ mountBoard для пути /design-tasks. На выходе возвращаем настройки тестовой учётки целиком для этой доски.
-  const prefKey = 'bgrp:_design-tasks';
+  const prefKey = 'bgrp:design-board';
   const prefsBefore = (await jget('/auth/me')).uiPrefs;
   if (!check(!!prefsBefore, 'не удалось прочитать исходные настройки доски')) return;
   const g = `document.querySelector('.board article.db-order.k-gfold')`;
@@ -241,26 +241,26 @@ await scenario('C', 'Проектирование: «Заказы» слева, 
 });
 
 // ── D. Продукция ──
-await scenario('D', 'Продукция: плитки, фильтр «Раздел», галочка и панель «Выбрано»', async (check, notes) => {
+await scenario('D', 'Продукция: плитки, разделы каталога, галочка и панель «Выбрано»', async (check, notes) => {
   await ev(`sessionStorage.removeItem('dc-prod-sec');1`);
   await nav('#products', 1500);
   const tiles = await ev(`document.querySelectorAll('.k-landing > .k-tilegrid > .tile, .k-landing > .k-tilegrid > .k-tile-wrap > .tile').length`);
   check(tiles > 0, 'на старте «Продукции» нет стартовых плиток разделов');
   notes.push('плиток: ' + tiles);
   await nav('#products?all=1', 1800);
-  // фильтр «Раздел»: раскрыт, значения с иконками
-  const ff = await ev(`(()=>{const h=document.querySelector('.ff-gh[data-fk="g:sec"]');return h?{exp:h.getAttribute('aria-expanded'),ico:document.querySelectorAll('.ff-body .ff-ico').length}:null})()`);
-  if (check(!!ff, 'в «Продукции» (все изделия) нет фильтра «Раздел» (.ff-gh g:sec)')) {
-    check(ff.exp !== 'false', 'фильтр «Раздел» свёрнут, а должен быть раскрыт');
-    check(ff.ico > 0, 'у значений фильтра «Раздел» нет иконок (.ff-ico)');
-    notes.push(`«Раздел»: иконок ${ff.ico}`);
+  // Галерея использует путь каталога, а не прежнюю группу фильтров g:sec.
+  check(await until(`document.querySelector('nav[aria-label="Разделы продукции"] button')`), 'в галерее нет перехода «Разделы продукции»');
+  if (check(await clickText('^Разделы продукции$', 'nav[aria-label="Разделы продукции"] button'), 'не удалось вернуться к разделам каталога')) {
+    check(await until(`document.querySelector('.k-landing .tile')`), 'переход к разделам не открыл плитки каталога');
+    check(await ev(`!!document.querySelector('.k-landing .tile svg, .k-landing .tile img')`), 'у разделов каталога нет иллюстраций');
   }
+  await nav('#products?all=1', 1800);
   check(!(await ev(`[...document.querySelectorAll('button,a,.btn')].some(x=>x.offsetParent&&/^\\s*Выбрать\\s*$/.test(x.innerText))`)), 'на экране «Продукция» есть кнопка «Выбрать» (должна быть убрана)');
   // галочка → «Выбрано: 1» → снять → панель исчезла
-  const cb = `document.querySelector('.t-pick input, input.pick-cb[type=checkbox]:not(.pick-all)')`;
+  const cb = `document.querySelector('label.gc-pick input.pick-cb[type=checkbox]')`;
   if (check(await until(cb, 8000), 'на карточках изделий нет галочки выбора')) {
     await ev(`${cb}.click();1`); await sleep(500);
-    const bar = () => ev(`(()=>{const b=[...document.querySelectorAll('.bulk-bar, .bulkbar, [class*=bulk]')].find(x=>x.offsetParent&&/Выбрано/.test(x.innerText));return b?b.innerText.replace(/\\s+/g,' ').slice(0,80):(/Выбрано: \\d+/.test(document.body.innerText)?document.body.innerText.match(/Выбрано: \\d+/)[0]:'')})()`);
+    const bar = () => ev(`(()=>{const b=document.querySelector('.bulk-bar[aria-label="Выбранные записи"]');return b&&!b.hidden&&b.offsetParent?b.innerText.replace(/\\s+/g,' ').slice(0,80):''})()`);
     const t1 = await bar();
     check(/Выбрано:\s*1\b/.test(t1), `после галочки нет панели «Выбрано: 1» (на экране: «${t1}»)`);
     await ev(`${cb}.click();1`); await sleep(500);

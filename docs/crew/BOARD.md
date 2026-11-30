@@ -6,6 +6,7 @@
 | ID | Суть | Статус |
 |--|--|--|
 | C285 | Ноутбук ASUS: отдельная Ubuntu VM, тесты из Пульта и по расписанию | [Схема и доказательства](C285-laptop-test-lab/REPORT.md) · [Главный план](../../starozhil/PLAN.md#task-C285) |
+| C285-QA | Устойчивость HTTP-тестов и актуальные сценарии интерфейса, затем штатный выпуск | [ТЗ](C285-laptop-test-lab/QA-TZ.md) · [Приёмка](C285-laptop-test-lab/QA-REPORT.md) · [План](../../starozhil/PLAN.md#task-C285-QA) |
 | C284 | Пульт, единая входящая папка и обработчики документов | [ТЗ и приёмка](C284-document-routing/TZ.md) · [Статус в главном плане](../../starozhil/PLAN.md#task-C284-АУДИТ) |
 | C283 | Надёжность Data Core и единый план | [Поручение](C283-project-reliability/PROMPT.md) · [План](../../starozhil/PLAN.md) · [Приёмка](C283-project-reliability/REPORT.md) |
 | C282 | Проход открытых чек-листов DataCore | принятые части и открытые условия · [ТЗ](C282-open-checklists/TZ.md) · [Отчёт](C282-open-checklists/REPORT.md) |

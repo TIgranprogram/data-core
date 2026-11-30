@@ -100,7 +100,11 @@ export async function createTestApp(options: { strictValidation?: boolean; regis
   registerAppDataBodyParser(app); // как в main.ts
   registerReviewedOriginalRoute(app);
   if (options.intakeUploads) app.use('/uploads/document-intake', serveStatic(join(options.intakeUploads, 'document-intake')));
-  await app.init();
+  // Один listener на весь набор: автоматический listen/close Supertest закрывает
+  // общий сервер после первого из параллельных запросов и обрывает остальные.
+  // Для вложенных запросов в тестах гонок close также ждёт собственный запрос.
+  // Порт случайный, доступ только с loopback; cleanup закрывает его через app.close().
+  await app.listen(0, '127.0.0.1');
 
   const connection = app.get<Connection>(getConnectionToken());
 
