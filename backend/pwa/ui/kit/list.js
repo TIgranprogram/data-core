@@ -20,6 +20,7 @@ import { paintChips } from './list-chips.js';
 import { listFilterState } from '../../core/list-filter-state.js';
 import { periodState, paintPeriods } from './list-periods.js';
 import { rowActions, longPress, paintGallery, paintRows, emptyBlock } from './list-rows.js';
+import { selectionActions } from './selection-actions.js';
 // Контракт section.list (все опции) описан в ./list-view.js
 export function mountList(section, params, { onOpen, onCreate, quick, onChanged }) {
   const L = { ...section.list, columns: section.list.columns.filter((c) => !c.money || session.canMoney) };
@@ -62,9 +63,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
   moreBtn.onclick = () => openPopMenu({ anchor: moreBtn, side: 'down', groups: moreGroups() });
   moreBtn.hidden = !canExport && !(L.moreActions && canEditSection(section));
   const exportBtn = moreBtn;
-  // «Выбрать» — явный вход в выбор нескольких строк (на ПК без Ctrl+клик, на телефоне без долгого нажатия)
-  const selBtn = false ? h('button', { class: 'btn btn-ghost', type: 'button', title: 'Отметить несколько строк и изменить их разом (на ПК — Ctrl+клик, на телефоне — долгое нажатие)',
-    onclick: () => (bulkMode ? exitBulkMode() : enterBulkMode()) }, 'Выбрать') : null;
   // ---------- Поиск и фильтры (создаются один раз) ----------
   // общий поиск (ПО.3): пусто = весь список — q убирается из адреса и запроса, страница — на первую
   const defaultSearch = L.searchPlaceholder || 'Поиск…';
@@ -79,7 +77,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
     h('h1', null, section.title, ' ', countEl),
     h('span', { class: 'spacer' }),
     viewSwitch,
-    selBtn,
     ...(L.headActions && (L.canHeadActions ? L.canHeadActions() : canEditSection(section)) ? L.headActions(() => load()) : []),
     exportBtn,
     canCreate ? h('button', { class: 'btn btn-primary', type: 'button', onclick: onCreate, title: 'Клавиша N' }, '+ ' + (L.createLabel || 'Создать')) : null);
@@ -128,7 +125,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
   const theadRow = h('tr');
   function renderHead() {
     const { sort } = st();
-    if (bulkOn) headCb = h('input', { type: 'checkbox', class: 'pick-all', 'aria-label': 'Отметить все на странице', onchange: (e) => { for (const r of rows) { if (!canPick(r)) continue; if (e.target.checked) picked.add(r.id); else picked.delete(r.id); } if (!bulkMode) enterBulkMode(); syncPicks(); paintBulk(); leaveIfEmpty(); } }); // ПРД.1: «все» включает режим выбора — иначе отмеченного не видно
+    if (bulkOn) headCb = h('input', { type: 'checkbox', class: 'pick-all', disabled: selection.busy, 'aria-label': 'Отметить все на странице', onchange: (e) => { for (const r of rows) { if (!canPick(r)) continue; if (e.target.checked) picked.add(r.id); else picked.delete(r.id); } syncPicks(); paintBulk(); } }); // ПРД.1: «все» включает режим выбора — иначе отмеченного не видно
     theadRow.replaceChildren(...[bulkOn ? h('th', { class: 'pick' }, headCb) : null, ...L.columns.map((c) => {
       const field = c.sort;
       const isSorted = field && sort.replace(/^-/, '') === field;
@@ -149,38 +146,38 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
   const quickBox = quick && canCreate ? quick : null;
   // БЗ-9: отметка записей и «Изменить выбранные» — только где раздел объявил L.bulk и есть право правки
   const bulkOn = !!L.bulk && canEditSection(section);
-  const picked = new Set(); const canPick = (r) => !L.bulk?.can || L.bulk.can(r); const always = !!L.bulk; /* bulk.can — какие строки отмечать; bulk.always — флажки сразу, без «Выбрать» */
-  let bulkMode = false;
-  const bulkBar = bulkOn ? h('div', { class: 'bulk-bar', hidden: true, role: 'region', 'aria-label': 'Выбранные записи' }) : null;
+  const picked = new Set(); const canPick = (r) => !L.bulk?.can || L.bulk.can(r);
+  const bulkBar = bulkOn ? h('div', { class: L.bulk.actions ? 'board-bar' : 'bulk-bar', hidden: true, role: 'region', 'aria-label': 'Выбранные записи' }) : null;
+  const selection = selectionActions({ config: () => L.bulk, selected: picked, repaint: () => { syncPicks(); paintBulk(); },
+    refresh: () => load({ keep: true }), clear: () => exitBulkMode(), active: () => !destroyed });
   const paintBulk = () => {
     if (!bulkBar) return;
-    // полоса видна весь режим выбора (и при 0 отмеченных): иначе из режима не выйти
-    bulkBar.hidden = always ? !picked.size : (!bulkMode && !picked.size);
-    if (selBtn) selBtn.classList.toggle('active', bulkMode);
+    bulkBar.hidden = !picked.size;
     const pickedRows = () => rows.filter((r) => picked.has(r.id));
-    bulkBar.replaceChildren(h('b', null, picked.size ? `Выбрано: ${qty(picked.size)}` : 'Отметьте строки — клик по строке или галочке'),
+    if (L.bulk.actions) {
+      const selectedRows = pickedRows();
+      bulkBar.hidden = !selectedRows.length || st().board || st().gantt;
+      bulkBar.replaceChildren(...(bulkBar.hidden ? [] : selection.buttons(selectedRows)));
+    } else bulkBar.replaceChildren(h('b', null, picked.size ? `Выбрано: ${qty(picked.size)}` : 'Отметьте строки — клик по строке или галочке'),
       picked.size && L.bulk.open ? h('button', { type: 'button', class: 'btn btn-sm', disabled: !!L.bulk.disabled?.(pickedRows()), onclick: () => L.bulk.open([...picked], { done: () => { exitBulkMode(); load({ keep: true }); }, rows: pickedRows() }) }, (typeof L.bulk.label === 'function' ? L.bulk.label(pickedRows()) : L.bulk.label) || 'Изменить выбранные') : null,
       ...(picked.size ? (L.bulk.extra || []).filter((a) => !a.when || a.when(pickedRows())).map((a) => h('button', { type: 'button', class: 'btn btn-sm', onclick: () => a.run([...picked], pickedRows()) }, a.label)) : []),
-      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => exitBulkMode() }, always ? 'Снять выбор' : 'Готово'));
-    const all = headPick(); if (all) { const ids = rows.filter(canPick).map((r) => r.id); all.checked = ids.length > 0 && ids.every((id) => picked.has(id)); all.indeterminate = !all.checked && ids.some((id) => picked.has(id)); }
+      h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => exitBulkMode() }, 'Снять выбор'));
+    const all = headCb; if (all) { const ids = rows.filter(canPick).map((r) => r.id); all.disabled = selection.busy || !ids.length; all.checked = ids.length > 0 && ids.every((id) => picked.has(id)); all.indeterminate = !all.checked && ids.some((id) => picked.has(id)); }
   };
-  const pickBox = (row) => !canPick(row) ? h('span', { class: 'pick-cb pick-none' }) : h('input', { type: 'checkbox', class: 'pick-cb', checked: picked.has(row.id), dataset: { id: row.id }, 'aria-label': 'Отметить запись',
-    onclick: (e) => e.stopPropagation(), onchange: (e) => { if (e.target.checked) picked.add(row.id); else picked.delete(row.id); if (!bulkMode) enterBulkMode(); syncPicks(); paintBulk(); leaveIfEmpty(); } });
-  const syncPicks = () => panel.querySelectorAll('.pick-cb').forEach((cb) => { cb.checked = picked.has(cb.dataset.id); });
+  const pickBox = (row) => !canPick(row) ? h('span', { class: 'pick-cb pick-none' }) : h('input', { type: 'checkbox', class: 'pick-cb', checked: picked.has(row.id), disabled: selection.busy, dataset: { id: row.id }, 'aria-label': 'Отметить запись',
+    onclick: (e) => e.stopPropagation(), onchange: (e) => { if (e.target.checked) picked.add(row.id); else picked.delete(row.id); syncPicks(); paintBulk(); } });
+  const syncPicks = () => panel.querySelectorAll('input.pick-cb').forEach((cb) => { cb.checked = picked.has(cb.dataset.id); cb.disabled = selection.busy; });
   let headCb = null;
-  const headPick = () => headCb;
   // L.top(reload) — свой блок над списком (полоса состояния загрузки и т. п.), создаётся один раз
   const topBox = L.top ? L.top(() => load()) : null;
   topBox?.onParams?.(P, st()); // top может следить за адресом (крошки)
-  const panel = h('div', { class: 'panel list-panel' }, chipFilters.length && !sideChips ? chipsBox : null, topBox, hintBox, side ? null : toolbar, bulkBar, quickBox, tableBox, galleryBox, foot);
+  const panel = h('div', { class: 'panel list-panel' }, chipFilters.length && !sideChips ? chipsBox : null, topBox, hintBox, side ? null : toolbar, L.bulk?.actions ? null : bulkBar, quickBox, tableBox, galleryBox, L.bulk?.actions ? bulkBar : null, foot);
   const boardBox = h('div');
   const ganttBox = h('div', { hidden: true });
   let board = null; let gantt = null;
-  const enterBulkMode = (id) => { if (!bulkOn) return; bulkMode = true; panel.classList.add('bulk-mode'); if (id) picked.add(id); syncPicks(); paintBulk(); };
-  const leaveIfEmpty = () => { if (!always && bulkMode && !picked.size) exitBulkMode(); }; // сняли все галочки — режим выбора выключается сам
-  const togglePick = (id) => { if (picked.has(id)) picked.delete(id); else picked.add(id); syncPicks(); paintBulk(); leaveIfEmpty(); };
-  const exitBulkMode = () => { bulkMode = always; if (!always) panel.classList.remove('bulk-mode'); picked.clear(); syncPicks(); paintBulk(); };
-  if (always && bulkOn) { bulkMode = true; panel.classList.add("bulk-mode"); }
+  const enterBulkMode = (id) => { if (!bulkOn || selection.busy || (id && !rows.some(r => r.id === id && canPick(r)))) return; if (id) picked.add(id); syncPicks(); paintBulk(); };
+  const exitBulkMode = () => { picked.clear(); syncPicks(); paintBulk(); };
+  if (bulkOn) panel.classList.add('bulk-mode');
   const bindLong = bulkOn ? longPress(enterBulkMode) : null;
 
   // Плитки (категории склада)
@@ -200,6 +197,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
     filters ? filters.el : [tilesBox, panel, boardBox, ganttBox]), 'list');
   function syncControls() {
     const { board: isBoard, gallery: isGallery, gantt: isGantt } = st();
+    if (board && !isBoard) { board.destroy?.(); board = null; boardBox.replaceChildren(); }
     const chipHost = inlineChipTools && (isBoard ? inlineChipTools : panel);
     if (chipHost && chipsBox.parentElement !== chipHost) chipHost.insertBefore(chipsBox, isBoard ? null : panel.firstChild);
     sb.set(P.q || '');
@@ -332,6 +330,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
     countEl.textContent = qty(resp.total);
     renderChips();
     rows = L.map ? resp.items.map(L.map) : resp.items; // L.map — привести строку ответа к виду { id, … } (список «Заказов»: key → id)
+    if (L.bulk?.actions && picked.size) selection.retain(rows);
     if (bulkOn) queueMicrotask(paintBulk); // «все на странице» — по новой странице
     const active = anyFilter() || P.q;
     if (!rows.length) {
@@ -356,8 +355,8 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
   }
 
   /* ---------- Галерея: карточки с фото по группам (ПС: паспорта по категориям) ---------- */
-  const openOrPick = (row) => { if (bulkMode && !always) { togglePick(row.id); return; } onOpen(row); };
-  const rowClick = (row, e) => { if (bulkMode && !always) { if (canPick(row)) togglePick(row.id); return; } if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } onOpen(row); };
+  const openOrPick = onOpen;
+  const rowClick = (row, e) => { if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } onOpen(row); };
   function renderGallery() { paintGallery({ galleryBox, rows, L, P, bindLong, bulkOn, pickBox, openOrPick }); }
 
   const pstate = periodState(section.id, () => renderPeriods(L.periods(P)));
@@ -382,6 +381,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
     const dataKeys = new Set([...Object.keys(prev), ...Object.keys(P)].filter((k) => !['open', 'new', 'title', 'unit', 'categoryName'].includes(k)));
     const onlyOpen = [...dataKeys].every(same);
     if (onlyOpen) { markSelected(); return; }
+    if (L.bulk?.actions && picked.size) exitBulkMode();
     syncControls();
     extra?.update(P, st());
     topBox?.onParams?.(P, st());

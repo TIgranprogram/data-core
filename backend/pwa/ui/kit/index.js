@@ -10,7 +10,7 @@ export { entityPanel } from './entity-panel.js';
 export { mobile, catArt, typeArt, typeIconList } from './mobile.js';
 
 // ---- Реэкспорт существующих эталонов ----
-export { modal, confirmDlg } from './dialog.js';
+export { modal, confirmDlg, withConfirm } from './dialog.js';
 export { openPdfPreview } from './pdf-preview.js';
 export { toast, toastError } from './toast.js';
 export { failBlock, busyBlock } from './busy.js';

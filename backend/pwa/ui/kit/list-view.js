@@ -18,6 +18,8 @@
  *   gallery?: { default?, limit, sort, lastGroup?, groupBy(row, params) → подпись группы, card(row) → { pic, title, meta, price?, badge } } — вид «Галерея» (?view=gallery): карточки с фото по группам,
  *   bulk?: { label?, open?(ids, { done }), extra?: [{label, run(ids, rows)}] } — отметка записей галочками (таблица, карточки, галерея; «все на странице») и
  *     полоса «Выбрано: N · Изменить выбранные · Снять выбор» (БЗ-9); open — панель массового изменения справа, done() — снять отметки и обновить.
+ *   bulk.actions — нижняя панель с действиями { label, visible?(rows), disabled?(rows), danger?, run(rows) → { succeededIds } }.
+ *     bulk.can(row) определяет доступные флажки, bulk.hint(rows) — подсказку. Успешные строки выходят из выбора.
  *   tiles?: { key, title?, load: async () => [{ value, label, n, sub, head? }] } — плитки-фильтр над списком; с sidebar — список «Категории» в левой панели (head — раздел-заголовок),
  *   chipsTop?: true — с sidebar чипы-фильтры не в панели, а строкой над таблицей (СКФ.2: «Состояние» сверху, слева — только «что ищем»),
  *   sidebar?: true — категории и чипы в левой панели; поля отбора и toolbarExtra включают её автоматически. Поиск всегда доступен,

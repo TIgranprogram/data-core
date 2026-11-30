@@ -11,26 +11,55 @@ const errorSource = apiSource.slice(apiSource.indexOf('async function errorOf(re
 const settle = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
-function fixture(reply) {
+function fixture(reply, multi) {
   const calls = [], totals = [], classes = new Set(); let unsubscribed = 0;
   const cols = ['requested', 'paid'].map(key => {
     const body = { children: [], replaceChildren(...children) { this.children = children; }, append(child) { this.children.push(child); } };
     const col = { children: [body], insertBefore(node, before) { this.children.splice(this.children.indexOf(before), 0, node); } };
-    return { c: { key }, col, body, n: {}, sum: {}, rows: [], page: 1 };
+    return { c: { key, multi }, col, body, n: {}, sum: {}, rows: [], page: 1 };
   });
   const el = { classList: { add: name => classes.add(name), toggle: (name, on) => on ? classes.add(name) : classes.delete(name) } };
   const context = vm.createContext({
     query: {}, seq: 0, destroyed: false, navTimer: 0, cols, el, board: { headCount: true },
-    sel: { clear() {} }, dropBar() {}, qty: String, money: String, AbortController, clearTimeout,
+    sel: new Map(), dropBar() {}, paintBar() {}, config: () => multi, qty: String, money: String, AbortController, clearTimeout,
     unsub: () => { unsubscribed++; }, onTotal: total => totals.push(total),
-    fetchCol: async (column, page, generation, signal) => { calls.push({ key: column.key, signal }); return reply(column.key, calls.filter(c => c.key === column.key).length, signal); },
+    fetchCol: async (column, page, generation, signal) => { calls.push({ key: column.key, signal }); return reply(column.key, calls.filter(c => c.key === column.key).length, signal, page); },
     paint: (col, response) => { col.rows = response.items; col.body.replaceChildren(...response.items); },
     failBlock: (error, retry) => ({ error, retry, remove() { for (const col of cols) { col.body.children = col.body.children.filter(node => node !== this); col.col.children = col.col.children.filter(node => node !== this); } } }),
   });
   const board = vm.runInContext('(function () {\n' + lifecycle + '\n})()', context);
-  return { board, cols, calls, totals, classes, unsubscribed: () => unsubscribed };
+  return { board, cols, calls, totals, classes, selected: context.sel, unsubscribed: () => unsubscribed };
 }
 const rows = key => ({ items: [{ id: key }], total: 1 });
+
+test('после частичного успеха доступная заявка второй порции остаётся на доске для повтора', async () => {
+  const box = fixture(async (key, count, signal, page) => ({
+    items: [{ id: key + page }], total: 2,
+  }), { actions: [] });
+  await settle();
+  const col = box.cols[0];
+  col.c.portion = true;
+  col.page = 2;
+  const failed = { id: 'requested2' };
+  col.rows.push(failed);
+  box.selected.set(failed.id, failed);
+  await box.board.reload();
+  assert.deepEqual([...box.selected.keys()], [failed.id]);
+  assert.deepEqual(col.rows.map(row => row.id), ['requested1', 'requested2']);
+  assert.equal(col.page, 2);
+});
+
+test('автообновление доски сохраняет доступные отметки, смена запроса очищает выбор', async () => {
+  const multi = { actions: [], can: row => !row.closed };
+  const box = fixture(async (key, count) => ({ items: [{ id: key, closed: key === 'paid' && count > 1 }], total: 1 }), multi);
+  await settle();
+  for (const col of box.cols) box.selected.set(col.rows[0].id, col.rows[0]);
+  await box.board.reload();
+  assert.deepEqual([...box.selected.keys()], ['requested']);
+  box.board.setQuery({ q: 'новый фильтр' });
+  await settle();
+  assert.equal(box.selected.size, 0);
+});
 
 test('ApiError сохраняет именованный срок 429, но не назначает его другим ошибкам', async () => {
   const now = Date.UTC(2026, 10, 24, 12);

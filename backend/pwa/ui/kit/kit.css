@@ -1619,6 +1619,8 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 @media (max-width: 720px), (pointer: coarse) {
   .ff-num, .ff-step, .ff-pipe-q input { min-height: var(--tap); }
 }
+.list-panel > .board-bar { position: static; flex: none; margin: 0; max-width: none; border-radius: 0; border-inline: 0; box-shadow: none; }
+body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s2)); bottom: auto; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); background: var(--gold-soft, var(--surface-2)); border-bottom: 1px solid var(--border); }
 
 /* C269: рабочие pg-сетки только native pipe/sheet, остальные таблицы прежние. */
