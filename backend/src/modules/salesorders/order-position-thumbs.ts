@@ -20,16 +20,14 @@ export async function orderPositionThumbs(db: NonNullable<Connection['db']>, gro
     byContract.set(id, rows);
   }
   for (const [key, contracts] of groups) {
-    const thumbs = new Set<string>();
+    const thumbs: string[] = [];
     for (const contract of contracts) {
       for (const line of sortLines(byContract.get(String(contract)) ?? [])) {
         const photo = photos.get(String(line._id));
-        if (photo) thumbs.add(photo.thumb);
-        if (thumbs.size === 4) break;
+        if (photo?.thumb) thumbs.push(photo.thumb);
       }
-      if (thumbs.size === 4) break;
     }
-    result.set(key, [...thumbs]);
+    result.set(key, thumbs);
   }
   return result;
 }

@@ -22,7 +22,8 @@ it('выбирает фото одной пачкой для текущей ст
     { projection: { orderId: 1, lineNo: 1, createdAt: 1, photoIds: 1, productId: 1 } },
   );
   expect(readPhotos).toHaveBeenCalledTimes(2);
-  expect(thumbs.get('24-26')).toEqual(['/uploads/small.jpg', '/uploads/1.jpg', '/uploads/2.jpg', '/uploads/3.jpg']);
+  expect(thumbs.get('24-26')).toEqual(['/uploads/small.jpg', '/uploads/small.jpg', '/uploads/1.jpg',
+    '/uploads/2.jpg', '/uploads/3.jpg', '/uploads/4.jpg']);
   expect(thumbs.get('25-26')).toEqual(['/uploads/5.jpg']);
   expect(thumbs.get('26-26')).toEqual([]);
 });

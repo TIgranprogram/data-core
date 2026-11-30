@@ -7540,7 +7540,7 @@
             "name": "linePreviews",
             "required": false,
             "in": "query",
-            "description": "1 — добавить positionThumbs, до четырёх разных фотографий позиций по порядку заказа",
+            "description": "1 — добавить positionThumbs: по одной миниатюре каждой позиции с фотографией, в порядке заказа",
             "schema": {}
           },
           {
