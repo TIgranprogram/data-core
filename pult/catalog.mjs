@@ -212,6 +212,10 @@ export const COMMANDS = [
     hint: 'Полный вывод каждого запуска.' },
 
   // ---------- Локальный ИИ (C019) ----------
+  { id: 'max-invoices', section: 'day', sub: 'Открыть', title: 'Забрать счета из MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-invoices.mjs'] },
+    hint: 'В отдельном окне Edge войдите в MAX. Помощник скачает PDF и Excel из двух групп счетов во «Входящие».' },
+  { id: 'max-invoices-retry', section: 'day', sub: 'Открыть', extra: true, title: 'Повторить пропущенные файлы MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-invoices.mjs','--retry-only'] },
+    hint: 'Проверяет историю обеих групп, повторяет вложения из журнала ошибок и обновляет отчёты.' },
   { id: 'lai-inbox', section: 'localai', title: 'Входящие документы', risk: 'read', time: 'сразу', run: { folder: 'tools/local-ai-order/inbox' },
     hint: 'Сюда кладите ТЗ, ВОР, КП, контракт. Затем «Собрать Excel заказа».' },
   { id: 'lai-build', section: 'localai', title: 'Собрать Excel заказа', risk: 'local', time: '1–10 мин', run: { node: ['tools/local-ai-order/run.mjs'] },
@@ -292,7 +296,6 @@ export const ADVICE = [
 
 // Скрипты без кнопки: ИИ / внутренние / убраны из пульта администратора.
 export const NOT_ON_BUTTONS = {
-  'tools/e2e-proof.mjs': 'низкоуровневый сборщик доказательства E2E; обычный запуск — кнопкой полного прогона, параметры реплики проверяет координатор',
   'tools/c134-promote-601.mjs': 'разовая запись справочников по паспорту 601 — уже выполнена; повтор только координатор через remote-access/run-script',
   'deploy/synology/c054-passport-plan.sh': 'разовая воронка паспортов C054 — выполнена; не кнопка оператора',
   'deploy/synology/c054-parts-coatings.sh': 'разовая разметка частей/покрытий C054 — выполнена',
@@ -308,6 +311,7 @@ export const NOT_ON_BUTTONS = {
   'deploy/synology/iz21-regroup.sh': 'разовая перегруппировка изделий ИЗ-21 — выполнена',
   'backend/scripts/c169-intake-indexes.js': 'подготовка пяти служебных индексов C169 в backend runtime: план по умолчанию; --apply только координатор в порученной выкладке после бэкапа',
   'tools/document-intake/cli.mjs': 'внутренний CLI для диагностики загрузчика; оператор работает в экране «Разбор документов», который вызывает тот же index.mjs',
+  'tools/document-intake/max-register.py': 'внутренний шаг команды max-invoices: сверка хэшей и реквизитов из оригиналов перед итоговым отчётом',
   'tools/document-intake/live-analysis.fixture.mjs': 'внутренний readonly-сценарий C171 для агента доступа: копируется в tools/logs и запускается только через api.sh stand BROWSER, сессия только stdin',
   'tools/document-intake/review-roundtrip.fixture.mjs': 'внутренняя синтетическая проверка Пульта из e2e C171 на выделенном API',
   'tools/document-intake/delivery.mjs': 'внутренний модуль кнопок подготовки и отправки в разделе «Разбор документов»',
@@ -398,6 +402,7 @@ export const NOT_ON_BUTTONS = {
   'tools/night-stand.mjs': 'часть night runner',
   'tools/setup-task.ps1': 'из tools/setup.cmd task',
   'tools/release-qa.mjs': 'пакет показателей для ИИ, не для администратора',
+  'tools/e2e-proof.mjs': 'служебное подтверждение выпуска на выделенной тестовой реплике MongoDB',
   'tools/run-all.mjs': 'локальный прогон для ИИ',
   'tools/screen-walk.mjs': 'часть полной проверки / ИИ',
   'tools/scenarios.mjs': 'часть полной проверки / ИИ',

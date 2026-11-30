@@ -8,7 +8,7 @@ export async function createBookDraft(body, isCurrent = () => true, onFirm) {
   try {
     return await api('/passports', { method: 'POST', body });
   } catch (error) {
-    if (error.status !== 400 || error.message !== 'Выберите фирму' || body.supplierOrgId) throw error;
+    if (error.status !== 400 || !['Выберите фирму', 'Выберите нашу фирму'].includes(error.message) || body.supplierOrgId) throw error;
     if (!isCurrent()) return null;
     const firms = await ourCompanies();
     const suggestion = body.presentationVersion === 1 ? { id: firms.length === 1 ? firms[0].id : '' } : await firmFor(body.salesOrderId);

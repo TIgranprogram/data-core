@@ -278,7 +278,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
 
   async function reviewReport() {
     if (!settings.root) return { counts: {}, items: [] };
-    const result = await (await engine()).reviewStatus({ root: settings.root, owner: auth.claims.sub, target: settings.apiBase, collapseCopies: true });
+    const result = await (await engine()).reviewStatus({ root: settings.root, owner: auth.claims.sub, target: settings.apiBase, collapseCopies: true, includeMaxNotes: true });
     return { counts: result.counts, ...(result.diagnostics ? { diagnostics: { pending: asCount(result.diagnostics.pending), confirmed: asCount(result.diagnostics.confirmed) } } : {}), items: result.items.map(item => ({
       arrivalId: asText(item.arrivalId, 36), batchId: asText(item.batchId, 36), name: asText(item.name, 400),
       state: asText(item.state, 32), kind: asText(item.kind, 32), version: asCount(item.version), hash: asText(item.hash, 64), updatedAt: asText(item.updatedAt, 40),
@@ -289,6 +289,11 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         arrivalId: asText(row.arrivalId, 36), batchId: asText(row.batchId, 36), name: asText(row.name, 400), receivedAt: asText(row.receivedAt, 40),
       })) } : {}),
       ...(item.returnToManager ? { returnToManager: true } : {}),
+      ...(item.maxNotes?.length ? { maxNotes: item.maxNotes.map(note => ({
+        kind: asText(note.kind, 12), group: asText(note.group, 400), text: asText(note.text, 8000),
+        ...(note.suggestion ? { suggestion: asText(note.suggestion, 400) } : {}),
+      })) } : {}),
+      ...(item.maxNotesUnavailable ? { maxNotesUnavailable: true } : {}),
       ...(item.reviewParties?.length ? { reviewParties: item.reviewParties.map(party => ({
         field: asText(party.field, 10), name: safeText(party.name), inn: asText(party.inn, 12), page: asCount(party.page),
       })) } : {}),

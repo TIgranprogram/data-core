@@ -1,5 +1,6 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { printableText, type PrintGap } from './passport-blanks';
+import { currentGameText, gamePrintStyle } from './passport-game-equipment';
 import { has as hasNum } from './passport-pdf-v2-common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { promises as fs } from 'fs';
@@ -20,6 +21,7 @@ import { renderPassportCoverPreview, renderPassportPdfV2, renderPassportsPdfV2, 
 import { PassportLookService } from './passport-look.service';
 import { packOf, type PrintPack } from './print-pack';
 import { readPrintFile } from './passport-print-file';
+import { checkPassportPackBytes, PassportOrderPages } from './passport-order-pages';
 import { IMAGE_KIND_LABELS, imageRules } from './passport-rules';
 import { readPassportImage } from './passport-image-files';
 import { boostFaint } from './passport-print-tune';
@@ -137,29 +139,39 @@ export class PassportPdfService {
     const p = noDraftNumber(await this.withText(raw, readOnly));
     const { orgIn, asset } = await this.orgOf(p);
     const frozen = this.sources(p);
-    const buf = await renderStandPdf({ passport: p as never, org: orgIn, text: printableText(p.textSnapshot as PdfV2Text, { draft: p.status === 'draft' }), style: frozen ? frozen.style : await this.styleOf(p), logo: await this.asset(asset('logo')) });
+    const text = printableText(p.textSnapshot as PdfV2Text, { draft: p.status === 'draft' });
+    const style = gamePrintStyle(frozen ? frozen.style : await this.styleOf(p), text.gameEquipment);
+    const buf = await renderStandPdf({ passport: (text.gameEquipment ? { ...p, maxUsers: null } : p) as never, org: orgIn, text, style, logo: await this.asset(asset('logo')) });
     return { buf, filename: standFileName(p) };
   }
 
   /** Пакет по фильтру списка (те же параметры, что GET /passports), не больше 200 паспортов. */
   async zip(q: Record<string, unknown>, opts: PdfOpts) {
-    const { items } = await this.passports.list({ ...q, page: 1, limit: 200 }, { full: true });
+    const items = await this.passports.rowsForZip(q);
     const files: Array<{ name: string; data: Buffer }> = [];
+    const included: Types.ObjectId[] = [];
+    let bytes = 0;
     for (const raw of items as Doc[]) {
       if (!isIssued(raw)) continue; // НМ: в пакет — только выпущенные (черновики и аннулированные — нет)
-      // C072: свой PDF номера кладём в архив как есть (склеивать PDF нечем); собирать вместо него с сайта нельзя
-      const attached = await readPrintFile(raw).catch(() => null);
-      if (attached) {
-        files.push({ name: fileName(raw, opts.stamp), data: attached.buf });
-        if (!opts.readOnly) await this.passports.markIssued(raw._id as Types.ObjectId);
-        continue;
-      }
-      const it = await this.withText(raw, opts.readOnly).catch(() => null);
+      const attached = await readPrintFile(raw);
+      const it = attached ? raw : await this.withText(raw, opts.readOnly).catch(() => null);
       if (!it) continue; // без категории PDF не собирается — в архив не попадает
-      files.push({ name: fileName(it, opts.stamp), data: await this.render(it, opts) });
-      if (!opts.readOnly) await this.passports.markIssued(it._id as Types.ObjectId);
+      const data = attached ? attached.buf : await this.render(it, opts);
+      bytes += data.length;
+      checkPassportPackBytes(bytes);
+      files.push({ name: fileName(it, attached ? true : opts.stamp), data });
+      included.push(it._id as Types.ObjectId);
     }
-    return zipStore(files);
+    const used = new Set<string>();
+    for (const file of files) {
+      const base = file.name.slice(0, -4);
+      let n = 2;
+      while (used.has(file.name.toLowerCase())) file.name = `${base} (${n++}).pdf`;
+      used.add(file.name.toLowerCase());
+    }
+    const buf = zipStore(files);
+    if (!opts.readOnly) for (const id of included) await this.passports.markIssued(id);
+    return buf;
   }
 
   /** C188: историческая печать строго по переданной редакции, без чтения текущей карточки паспорта. */
@@ -238,28 +250,36 @@ export class PassportPdfService {
     const items = want.size ? all.items.filter((it) => want.has(String((it as Doc)._id))) : all.items;
     if (want.size && !items.length && !(all.skipped ?? []).some(r => want.has(String(r._id)))) throw new BadRequestException('Выбранные паспорта не найдены среди выпущенных паспортов этого заказа');
     const inputs = [];
-    // C072: паспорт со своим PDF в общий файл не склеить — отдаём списком, экран покажет ссылки на `GET /passports/:id/pdf`
+    const included: Types.ObjectId[] = [];
+    const title = `Паспорта заказа ${orderNo ?? ''}`.trim();
+    const merged = items.some(r => (r.printFile as { path?: string } | undefined)?.path)
+      ? await PassportOrderPages.create(title) : undefined;
     const skipped: Array<{ id: string; passportNumber: string; name: string; reason?: string }> = (all.skipped ?? []).filter(r => !want.size || want.has(String(r._id))).map(r => ({ id: String(r._id), passportNumber: String(r.passportNumber ?? ''), name: String(r.name ?? ''), reason: 'SOURCE_ATTACHMENT' }));
     // Р5 (C112): паспорт, который не собрался, не рушит печать остальных — он идёт списком с причиной
     const failed: Array<{ id: string; passportNumber: string; name: string; reason: string }> = [];
     for (const raw of items) {
       const r = raw as Doc;
-      if ((r.printFile as { path?: string } | undefined)?.path) { skipped.push({ id: String(r._id), passportNumber: String(r.passportNumber ?? ''), name: String(r.name ?? '') }); continue; }
       try {
-        inputs.push(await this.input(await this.withText(r, opts.readOnly), opts));
+        if (merged) {
+          const attached = await readPrintFile(r);
+          await merged.append(attached ? attached.buf : await this.render(await this.withText(r, opts.readOnly), opts));
+        } else {
+          inputs.push(await this.input(await this.withText(r, opts.readOnly), opts));
+        }
+        included.push(r._id as Types.ObjectId);
       } catch (e) {
+        if (e instanceof PayloadTooLargeException) throw e;
         failed.push({ id: String(r._id), passportNumber: String(r.passportNumber ?? ''), name: String(r.name ?? ''), reason: failReason(e) });
       }
     }
-    if (!inputs.length) {
-      if (skipped.some(s => s.reason === 'SOURCE_ATTACHMENT')) throw new BadRequestException({ code: 'SOURCE_ATTACHMENT', message: 'Выбранные позиции используют вложенные паспорта — скачайте их отдельно', details: { skipped } });
-      if (skipped.length) throw new BadRequestException({ message: `Все паспорта заказа — готовые файлы, отдельным файлом: № ${skipped.map((x) => x.passportNumber).join(', ')}`, skipped });
+    if (!included.length) {
       if (failed.length) throw new BadRequestException({ message: `Ни один паспорт заказа не собрался: ${failed.map((x) => `№ ${x.passportNumber} — ${x.reason}`).join('; ')}`, failed });
+      if (skipped.length) throw new BadRequestException({ code: 'SOURCE_ATTACHMENT', message: 'Выбранные позиции используют вложенные паспорта — скачайте их отдельно', details: { skipped } });
       throw new BadRequestException('По заказу нет выпущенных паспортов, которые можно напечатать');
     }
-    const bad = new Set(failed.map((x) => x.id));
-    if (!opts.readOnly) for (const it of items) if (!bad.has(String((it as Doc)._id))) await this.passports.markIssued((it as Doc)._id as Types.ObjectId);
-    return { skipped, failed, buf: await renderPassportsPdfV2(inputs, `Паспорта заказа ${orderNo ?? ''}`.trim()), filename: `Паспорта_заказа_${String(orderNo ?? orderId).replace(/[\/:*?"<>|«»]/g, '').replace(/s+/g, ' ').trim()}.pdf`, count: inputs.length };
+    const buf = merged ? await merged.save() : await renderPassportsPdfV2(inputs, title);
+    if (!opts.readOnly) for (const id of included) await this.passports.markIssued(id);
+    return { skipped, failed, buf, filename: `Паспорта_заказа_${String(orderNo ?? orderId).replace(/[\/:*?"<>|«»]/g, '').replace(/s+/g, ' ').trim()}.pdf`, count: included.length };
   }
 
   private async input(p: Doc, opts: PdfOpts) {
@@ -336,12 +356,12 @@ export class PassportPdfService {
     }); // выпуск: пустые фразы выпадают; черновик: «не заполнено» (passport-blanks.ts)
     return {
       watermark: this.watermark(p),
-      passport: { ...p, ...((!frozen || frozen.installationPlan) && ctx.installationPlan?.known && !ctx.installationPlan.depthApplicable ? { foundationDepth: null } : {}) } as never,
+      passport: { ...p, ...(text.gameEquipment ? { maxUsers: null } : {}), ...((!frozen || frozen.installationPlan) && ctx.installationPlan?.known && !ctx.installationPlan.depthApplicable ? { foundationDepth: null } : {}) } as never,
       org: orgIn,
       text,
       images,
       missingImages: p.status === 'draft' ? absent.map((kind) => ({ kind, label: IMAGE_KIND_LABELS[kind] ?? kind })) : [],
-      style: frozen ? frozen.style : await this.styleOf(p),
+      style: gamePrintStyle(frozen ? frozen.style : await this.styleOf(p), text.gameEquipment),
       logo: await this.asset(asset('logo')),
       defectImages: await this.defectImages(text, frozen ? frozen.photoUrls ?? {} : undefined),
       moduleImages: brief ? {} : await this.photosById(((p.modules as Array<{ photoId?: string }> | undefined) || []).map((m) => String(m.photoId || '')), frozen ? frozen.photoUrls ?? {} : undefined),
@@ -387,6 +407,11 @@ export class PassportPdfService {
    * категории нет — 400 с подсказкой.
    */
   private async withText(p: Doc, readOnly = false): Promise<Doc> {
+    const snap = p.textSnapshot as PdfV2Text | null;
+    if (snap?.sections?.length && p.status !== 'annulled' && !p.deletedAt) {
+      const text = currentGameText(p, snap);
+      if (text !== snap) return { ...p, textSnapshot: text };
+    }
     if (p.presentationVersion === 1) {
       if (!p.textSnapshot) throw new BadRequestException('У паспорта нет текста — заполните тип и проверьте готовность');
       return p;

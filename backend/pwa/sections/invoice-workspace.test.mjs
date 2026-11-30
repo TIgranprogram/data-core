@@ -9,6 +9,14 @@ const clean = (value) => JSON.parse(JSON.stringify(value));
 const base = (extra = {}) => ({ id: 'invoice', status: 'issued', version: 8, amount: 100, requests: [{ id: 'line', title: 'Болт', qty: 3, priceHint: 100, lineAmount: 100, status: 'ordered' }], ...extra });
 const rights = { canEdit: true, canMoney: true, role: 'admin', isAdmin: true };
 
+test('удаление всего счёта учитывает оплату, приёмку, область склада и права', () => {
+  assert.equal(pure.permissions(base(), rights).deleteInvoice, true);
+  assert.equal(pure.permissions(base(), { ...rights, canEdit: false }).deleteInvoice, false);
+  for (const state of [{ partial: true }, { status: 'paid' }, { status: 'cancelled' }, { receiptBoundaryAt: '2026-11-30' }, { requiresPaymentDate: true }, { paymentAccountingVersion: 1, paidAmount: 1 }, { reconciliationRequired: true }]) {
+    assert.equal(pure.permissions(base(state), rights).deleteInvoice, false, JSON.stringify(state));
+  }
+});
+
 class Element {
   constructor(tag, attrs = {}, ...children) {
     this.tag = tag; this.attrs = attrs || {}; this.dataset = { ...(attrs?.dataset || {}) }; this.listeners = {}; this.value = attrs?.value ?? ''; this.disabled = !!attrs?.disabled; this.hidden = !!attrs?.hidden; this.children = []; this.parentNode = null;

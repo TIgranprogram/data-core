@@ -10,6 +10,7 @@ import { canWorkPassport as canEditTexts } from './passports/common.js';
 
 import { table, tabs, button, badge, searchBox, clamp, link } from '../ui/kit/index.js';
 import { openOrderPassports } from './order-passport-plan.js';
+import { passportLineName } from './order-passport-text.js';
 /**
  * Вкладка «К выпуску» (ТЗ ОП): позиции заказов, где проектирование готово, а выпущенного паспорта нет.
  * Данные — GET /passports/queue (по сроку отгрузки; «горит» — до отгрузки ≤ 3 дней или просрочено).
@@ -26,6 +27,7 @@ export function mountQueueTab(params) {
   const el = h('div', { class: 'dq' }, h('div', { class: 'page-head' }, h('div', { class: 'field' }, q.el), chips.el), summary, list);
 
   const make = async (r, btn) => {
+    if (r.ambiguousPassport) return openOrderPassports(r.orderId);
     if (r.passportId) {
       const of = r.passportState === 'draft' ? 'passports' : 'passarchive';
       go('docs', { tab: 'archive', of, open: r.passportId });
@@ -37,15 +39,15 @@ export function mountQueueTab(params) {
   };
   const row = (r) => {
     const [stLabel, stTone] = STATE[r.passportState] || STATE.none;
-    const wait = !r.passportId && r.work && r.work.status !== 'done'; // позиция в работе, ещё не изготовлена
-    const btn = wait ? h('span', { class: 'muted shp-why', title: 'Позиция ещё в производстве. Паспорт выпускается, когда изделие изготовлено.' }, 'Ждёт изготовления') : button({ label: r.passportId ? 'Открыть' : 'Выпустить', kind: 'primary', size: 'S' });
+    const wait = !r.ambiguousPassport && !r.passportId && r.work && r.work.status !== 'done'; // позиция в работе, ещё не изготовлена
+    const btn = wait ? h('span', { class: 'muted shp-why', title: 'Позиция ещё в производстве. Паспорт выпускается, когда изделие изготовлено.' }, 'Ждёт изготовления') : button({ label: r.ambiguousPassport ? 'Проверить паспорта' : r.passportId ? 'Открыть' : 'Выпустить', kind: 'primary', size: 'S' });
     if (!wait) btn.addEventListener('click', () => make(r, btn));
     return h('tr', { class: r.hot ? 'tone-danger k-toned' : '' },
       h('td', { class: 'nowrap' }, r.shipDate ? h('span', { class: r.hot ? 'neg' : '' }, date(r.shipDate)) : h('span', { class: 'muted' }, 'без срока'), r.hot ? h('span', { title: 'До отгрузки не больше 3 дней или срок прошёл' }, badge('горит', 'danger')) : null),
       // C111 Ш6: длинные заказчик и описание — до 2 строк (kit.clamp), таблица не шире области; «Состояние» и кнопка видны
       h('td', null, h('div', null, h('b', { class: 'nowrap' }, '№ ' + (r.productionNo || r.orderNo || '—') + ((r.seqNo ?? r.lineNo) ? '-' + (r.seqNo ?? r.lineNo) : '')), r.customer ? clamp(r.customer, { lines: 2, cls: 'muted' }) : null,
         r.orderId ? h('div', null, link({ label: 'Все паспорта заказа ›', title: 'Выпустить и распечатать паспорта по всем позициям заказа', onClick: () => openOrderPassports(r.orderId) })) : null)), // одна колонка: на телефоне ячейка flex — ссылка липла к номеру (дизайнер 15.11)
-      h('td', null, h('div', null, clamp(r.productName || r.title || '—', { lines: 2 }), r.productName && r.title && r.title !== r.productName ? clamp(r.title, { lines: 2, cls: 'muted' }) : null)), // одна колонка: на телефоне ячейка flex — без обёртки имя и описание шли рядом «столбиком» (обход 15.11, правило e)
+      h('td', null, h('div', null, clamp(passportLineName(r), { lines: 2 }), r.title && r.title !== r.printName ? clamp('В заказе: ' + r.title, { lines: 2, cls: 'muted' }) : null)),
       h('td', null, badge(stLabel, stTone)),
       h('td', { class: 'right' }, canEditTexts() && session.canEdit ? btn : null));
   };

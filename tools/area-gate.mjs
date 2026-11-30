@@ -200,7 +200,14 @@ export function unverifiedReleaseAreas(root, nodes, base) {
   return [...changed].sort();
 }
 
-export function formatAreaGate(areas, id) {
+function areaSummary(area) {
+  const change = area.change
+    ? `${area.change.commit.slice(0, 12)} · ${area.change.date}`
+    : 'без изменений в истории HEAD';
+  return `${area.id} · файлов ${area.n} · ${change} · ${mapStatusText[area.mapStatus]}`;
+}
+
+export function formatAreaGate(areas, id, { json = false } = {}) {
   const lines = [
     'Журнал сверки карты по локальным файлам и истории HEAD.',
     'Сохранённые проверки приведены у участков. Подробности — в журналах и отчётах.',
@@ -213,14 +220,12 @@ export function formatAreaGate(areas, id) {
     shown = [...areas.filter(area => area.mapStatus === 'changed'), ...areas.filter(area => area.mapStatus === 'missing')];
     const needsReview = areas.filter(area => Object.values(area.checks).some(check => !check.current || check.result === 'findings'));
     shown = [...new Set([...shown, ...needsReview])];
+    if (json) return { code: 0, lines: [JSON.stringify(shown.map(areaSummary))] };
     if (!shown.length) lines.push('В существующих отметках нет задач на повторную проверку.');
   } else if (id) shown = areas.filter(area => area.id === id);
 
   for (const area of shown) {
-    const change = area.change
-      ? `${area.change.commit.slice(0, 12)} · ${area.change.date}`
-      : 'без изменений в истории HEAD';
-    lines.push(`${area.id} · файлов ${area.n} · ${change} · ${mapStatusText[area.mapStatus]}`);
+    lines.push(areaSummary(area));
     if (id === area.id) {
       for (const file of area.change?.files ?? []) lines.push('  ' + file);
       for (const [source, check] of Object.entries(area.checks)) {

@@ -15,7 +15,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { StockScoped } from '../../common/decorators/stock-scoped.decorator';
 import type { StockScope } from '../../common/stock-scope';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
-import { RestoreSupplyRequestDeliveryNoteDto, RestoreSupplyRequestNoteDto, SupplyBulkDto, SupplyPhotoDto, SupplyReceiveDto, SupplyRequestDto } from './dto';
+import { CreateSupplyRequestDto, RestoreSupplyRequestDeliveryNoteDto, RestoreSupplyRequestNoteDto, SupplyBulkDto, SupplyPhotoDto, SupplyReceiveDto, SupplyRequestDto } from './dto';
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
@@ -413,7 +413,12 @@ export class SupplyController {
   @Post('requests')
   @Roles('admin', 'manager')
   @AuditAction({ action: 'supply.request.created', entityType: 'SupplyRequest' })
-  async create(@Body() dto: SupplyRequestDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  async create(@Body() dto: CreateSupplyRequestDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    if (dto.documentLine) {
+      if (!canSeeMoney(user)) throw new ForbiddenException('Нет доступа к суммам счетов');
+      return this.supply.createDocumentLine(dto, user?.id, scope);
+    }
+    if (dto.payerCompanyId !== undefined) throw new BadRequestException('payerCompanyId относится к строке документа');
     await this.supply.assertNew(dto, scope);
     return this.supply.create(dto, user?.id, scope);
   }

@@ -13,6 +13,31 @@ const supplier = { id: '111111111111111111111111', name: 'ООО Альфа', in
 const payer = { id: '222222222222222222222222', name: 'ООО Бета', inn: '7702070139', isOurCompany: true };
 const pdf = suffix => Buffer.from(`%PDF-1.4\nОбезличенный оригинал для теста C171: ${suffix}.`);
 
+test('Отчёт связывает поздние сообщения MAX с оригиналом по содержимому', async t => {
+  const box = await setup(t);
+  const bytes = pdf('Объект');
+  await box.drop('Поставка.pdf', bytes);
+  await box.drop('Другая поставка.pdf');
+  const initial = await analyze(box.options, runtime().dependencies);
+  const folder = path.join(box.root, '.max-invoices');
+  await fs.mkdir(folder);
+  const file = path.join(folder, sha256(bytes) + '.json');
+  const notes = [{ group: 'Счета', kind: 'caption', text: 'Аванс, объект: <А>' },
+    { group: 'Счета', kind: 'reply', text: 'Оплачено' },
+    { group: 'Счета', kind: 'reply', text: 'Крепёж на объект Донбасская, заказ № 36-26.' },
+    { group: 'Счета', kind: 'nearby', text: 'Заказ № 11-26' }];
+  await fs.writeFile(file, JSON.stringify({ notes: [...notes, { kind: 'invalid', text: 'ошибка' }] }));
+  const report = await reviewStatus({ root: box.root, collapseCopies: true, includeMaxNotes: true });
+  assert.deepEqual(report.items.find(item => item.hash === sha256(bytes)).maxNotes, [
+    { ...notes[0], suggestion: 'объект <А>' }, notes[1],
+    { ...notes[2], suggestion: 'заказ № 36-26 · объект Донбасская' }, notes[3],
+  ]);
+  assert.equal(report.items.find(item => item.hash !== sha256(bytes)).maxNotes, undefined);
+  assert.deepEqual(report.counts, initial.counts);
+  await fs.writeFile(file, '{');
+  assert.ok((await reviewStatus({ root: box.root, includeMaxNotes: true })).items.find(item => item.hash === sha256(bytes)).maxNotesUnavailable);
+});
+
 test('входящие и повторная сверка запускаются отдельно', async t => {
   const box = await setup(t);
   const { raw } = invoice();

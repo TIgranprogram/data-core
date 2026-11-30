@@ -115,22 +115,16 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     Dim supportCount As Integer=0
     Dim foundation As Settings=Nothing
     Dim bodies As New Global.System.Collections.Generic.List(Of Inventor.SurfaceBody)
-    Dim embedment As Double=0
     If concrete Then
         Collect(model,bodies)
         If bodies.Count=0 Then Throw New Exception("В модели нет видимых твёрдых тел.")
-        Dim mins As Double()={Double.MaxValue,Double.MaxValue,Double.MaxValue}
-        For Each body In bodies
-            Dim point=body.RangeBox.MinPoint
-            mins(0)=Math.Min(mins(0),point.Z*10)
-            mins(1)=Math.Min(mins(1),point.Y*10)
-            mins(2)=Math.Min(mins(2),point.X*10)
-        Next
-        foundation=ReadSettings(mins,1)
+        ' При исходной плоскости XZ предлагаем вверх в сторону основной высоты изделия.
+        ' Выбранный конструктором знак и отметка определяют, с какой стороны измеряется Г.
+        Dim low=bodies.Min(Function(body) body.RangeBox.MinPoint.Y)
+        Dim high=bodies.Max(Function(body) body.RangeBox.MaxPoint.Y)
+        foundation=ReadSettings(low<0 AndAlso -low>2*Math.Max(0,high))
         If foundation Is Nothing Then Return
-        Dim axes As String()={"XY","XZ","YZ"}
-        embedment=Math.Max(0,foundation.Level-mins(Array.IndexOf(axes,foundation.Axis)))
-        Orient(app,bodies,foundation.Axis,foundation.Level)
+        Orient(app,bodies,foundation.Axis,foundation.Level,foundation.ReverseUp)
     End If
     Dim folder=System.IO.Path.Combine(Global.System.Environment.GetFolderPath(Global.System.Environment.SpecialFolder.DesktopDirectory),"Рисунки паспортов",System.IO.Path.GetFileNameWithoutExtension(model.FullFileName) & "_" & Date.Now.ToString("yyyyMMdd_HHmmss_fff"))
     stage="Проверка материалов"
@@ -238,7 +232,7 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     Dim dimensions As Double() = AddDimensions(sheet, front, top, tg)
     drawing.Update()
 
-    Dim depthMm As Double=embedment
+    Dim depthMm As Double=0
     Dim picture As String
     stage = "Экспорт габаритного листа в PNG"
     drawing.Activate()
@@ -263,7 +257,7 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     SaveSheetPng(app, cam, System.IO.Path.Combine(folder, "02_Габаритные размеры.png"), boxW, boxH)
     If concrete Then
         stage="План и разрез бетонирования"
-        supportCount=MakeDrawing(app,bodies,foundation.Side,foundation.Depth,foundation.Gravel,folder,foundation.RoundPit)
+        supportCount=MakeDrawing(app,bodies,foundation.Side,foundation.Depth,foundation.Gravel,folder,foundation.RoundPit,depthMm)
         picture=System.IO.Path.Combine(folder,"04_Бетонирование.png")
     ElseIf installationCode="BOLTED" Then
         stage="Чертёж болтового соединения"
@@ -710,7 +704,7 @@ Function UploadPassportImages(model As Inventor.Document, folder As String,
             Dim writeMass As Boolean = writeSizeAndMass AndAlso massKnown
             Dim writeDepth As Boolean = depthApplicable AndAlso depthMm >= 0 AndAlso Not Double.IsInfinity(depthMm) AndAlso Not Double.IsNaN(depthMm) AndAlso
                 MessageBox.Show(
-                    "Записать в карточку изделия глубину Г = " & FormatMm(depthMm) & " мм?" & vbCrLf & vbCrLf &
+                    "Записать заглубление опоры от уровня земли Г = " & FormatMm(depthMm) & " мм?" & vbCrLf & vbCrLf &
                     "«Нет» — на сайте останется прежнее значение.",
                     "Глубина Г", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button1) = DialogResult.Yes
@@ -775,11 +769,13 @@ Function UploadPassportImages(model As Inventor.Document, folder As String,
             Next
             ' Ни привязок, ни чисел отдельно не пишем: весь результат подтверждает одна серверная транзакция.
             importSummary = PassportImportSummary(saved)
-            Return PassportTarget(saved,productId,importSummary)
+            stage = "Выбор карточки после успешной отправки"
+            Return PassportTarget(saved,productId,importSummary,client,contextToken)
     End Using
 End Function
 
-Function PassportTarget(saved As Global.System.Text.Json.JsonElement, productId As String, summary As String) As String
+Function PassportTarget(saved As Global.System.Text.Json.JsonElement, productId As String, summary As String,
+                        client As Global.System.Net.Http.HttpClient, contextToken As String) As String
     Dim routes As New Global.System.Collections.Generic.List(Of String)
     Dim labels As New Global.System.Collections.Generic.List(Of String)
     For Each item In ImportArray(saved,"issued").EnumerateArray()
@@ -790,9 +786,34 @@ Function PassportTarget(saved As Global.System.Text.Json.JsonElement, productId 
         routes.Add("#passports?open=" & item.GetString())
         labels.Add("Черновик " & item.GetString())
     Next
+    If JsonString(saved,"status")="unchanged" Then
+        ' Сервер уже исключил закрытые заказы, вложенные PDF и неподходящий монтаж.
+        ' Реестр по заказам читает текущие записи, включая группу «Без заказа».
+        Dim excluded As New Global.System.Collections.Generic.HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each item In ImportArray(saved,"skipped").EnumerateArray()
+            excluded.Add(ApiId(item))
+        Next
+        Dim groups=RequestJson(client,Global.System.Net.Http.HttpMethod.Get,"passports/by-order?productId=" & productId & "&limit=500")
+        Dim rows=ImportArray(groups,"items")
+        Dim context=RequestJson(client,Global.System.Net.Http.HttpMethod.Get,"products/" & productId & "/passport-import-context")
+        If rows.GetArrayLength()<>groups.GetProperty("total").GetInt32() OrElse JsonString(context,"contextToken")<>contextToken Then
+            MessageBox.Show(summary & vbCrLf & "Список паспортов изменился или получен не полностью. Откроется шаблон изделия.", "Результат отправки")
+            Return "#products?templateFor=" & productId
+        End If
+        For Each group In rows.EnumerateArray()
+            For Each item In ImportArray(group,"items").EnumerateArray()
+                Dim id=ApiId(item)
+                If excluded.Contains(id) Then Continue For
+                Dim number=JsonString(item,"passportNumber")
+                Dim draft=JsonString(item,"status")="draft" OrElse number="" OrElse number.StartsWith("draft-",StringComparison.OrdinalIgnoreCase)
+                routes.Add("#passports?open=" & id)
+                labels.Add(If(draft,"Черновик " & id,"Паспорт № " & number))
+            Next
+        Next
+    End If
     If routes.Count=1 Then Return routes(0)
     If routes.Count=0 Then
-        MessageBox.Show(summary & vbCrLf & "Обновлённых экземпляров нет. Откроется шаблон этого изделия.", "Результат отправки")
+        MessageBox.Show(summary & vbCrLf & "Подходящих экземпляров нет. Откроется шаблон этого изделия.", "Результат отправки")
         Return "#products?templateFor=" & productId
     End If
     Using form As New WF.Form With {.Text="Какой паспорт открыть?",.Width=490,.Height=145,.StartPosition=WF.FormStartPosition.CenterScreen}
@@ -1032,6 +1053,7 @@ End Sub
 
     Class Settings
         Public Axis As String
+        Public ReverseUp As Boolean
         Public RoundPit As Boolean
         Public Level,Side,Depth,Gravel As Double
     End Class
@@ -1044,7 +1066,7 @@ End Sub
         Return Double.TryParse(text.Trim().Replace(","c,"."c), Global.System.Globalization.NumberStyles.AllowLeadingSign Or Global.System.Globalization.NumberStyles.AllowDecimalPoint,Global.System.Globalization.CultureInfo.InvariantCulture,n) AndAlso Double.IsFinite(n)
     End Function
 
-    Function ReadSettings(mins As Double(), defaultAxis As Integer) As Settings
+    Function ReadSettings(suggestNegativeY As Boolean) As Settings
         Using dialog As New WF.Form()
             dialog.Text="Схема бетонирования"
             dialog.StartPosition=WF.FormStartPosition.CenterScreen
@@ -1056,8 +1078,8 @@ End Sub
             Dim grid As New WF.TableLayoutPanel With {.AutoSize=True,.ColumnCount=2,.Padding=New WF.Padding(14),.Dock=WF.DockStyle.Fill}
             dialog.Controls.Add(grid)
             Dim axis As New WF.ComboBox With {.DropDownStyle=WF.ComboBoxStyle.DropDownList}
-            axis.Items.AddRange(New Object() {"XY  ·  вверх Z","XZ  ·  вверх Y","YZ  ·  вверх X"})
-            axis.SelectedIndex=defaultAxis
+            axis.Items.AddRange(New Object() {"XY  ·  вверх +Z","XY  ·  вверх −Z","XZ  ·  вверх +Y","XZ  ·  вверх −Y","YZ  ·  вверх +X","YZ  ·  вверх −X"})
+            axis.SelectedIndex=If(suggestNegativeY,3,2)
             Dim level As New WF.TextBox With {.Text="0"}
             Dim side As New WF.TextBox With {.Text="400"}
             Dim depth As New WF.TextBox With {.Text="700"}
@@ -1110,6 +1132,7 @@ End Sub
                     End If
                 Next
                 result.Axis=axis.Text.Substring(0,2)
+                result.ReverseUp=(axis.SelectedIndex Mod 2)=1
                 result.Level=nums(0)
                 result.Side=nums(1)
                 result.Depth=nums(2)
@@ -1150,12 +1173,14 @@ End Sub
             Next
         End If
     End Sub
-    Public Sub Orient(app As Inventor.Application,bodies As System.Collections.Generic.List(Of Inventor.SurfaceBody),axis As String,level As Double)
+    Public Sub Orient(app As Inventor.Application,bodies As System.Collections.Generic.List(Of Inventor.SurfaceBody),axis As String,level As Double,Optional reverseUp As Boolean=False)
         Dim tg=app.TransientGeometry
         Dim rot=tg.CreateMatrix()
-        If axis="XY" Then rot.SetToRotation(-Math.PI/2,tg.CreateVector(1,0,0),tg.CreatePoint(0,0,0))
-        If axis="YZ" Then rot.SetToRotation(Math.PI/2,tg.CreateVector(0,0,1),tg.CreatePoint(0,0,0))
-        rot.SetTranslation(tg.CreateVector(0,-level/10,0),False)
+        Dim sign As Double=If(reverseUp,-1.0,1.0)
+        If axis="XY" Then rot.SetToRotation(-sign*Math.PI/2,tg.CreateVector(1,0,0),tg.CreatePoint(0,0,0))
+        If axis="YZ" Then rot.SetToRotation(sign*Math.PI/2,tg.CreateVector(0,0,1),tg.CreatePoint(0,0,0))
+        If axis="XZ" AndAlso reverseUp Then rot.SetToRotation(Math.PI,tg.CreateVector(1,0,0),tg.CreatePoint(0,0,0))
+        rot.SetTranslation(tg.CreateVector(0,-sign*level/10,0),False)
         For i As Integer=0 To bodies.Count-1
             Dim copy=app.TransientBRep.Copy(bodies(i))
             app.TransientBRep.Transform(copy,rot)
@@ -1217,38 +1242,139 @@ End Sub
         Return True
     End Function
 
-    Function MakeDrawing(app As Inventor.Application, bodies As System.Collections.Generic.List(Of Inventor.SurfaceBody), side As Double, depth As Double, gravel As Double, folder As String, roundPit As Boolean) As Integer
+    Function GroundContours(app As Inventor.Application, solid As Inventor.SurfaceBody, plane As Inventor.Plane) As System.Collections.Generic.List(Of Profile)
+        Dim contours As New System.Collections.Generic.List(Of Profile)
+        Dim cut = app.TransientBRep.CreateIntersectionWithPlane(solid,plane)
+        If cut Is Nothing Then Return contours
+        For Each wire As Inventor.Wire In cut.Wires
+            Dim poly As New Profile()
+            poly.solid=solid
+            For Each edge As Inventor.Edge In wire.Edges
+                Dim ev = edge.Evaluator
+                Dim lo, hi As Double
+                ev.GetParamExtents(lo,hi)
+                Dim count As Integer, coords() As Double = New Double() {}
+                ev.GetStrokes(lo,hi,0.02,count,coords)
+                If count < 2 Then Continue For
+                ' У кольца первая и последняя точки могут различаться на машинное округление.
+                For vertex As Integer=0 To coords.Length-1
+                    coords(vertex)=Math.Round(coords(vertex),8)
+                Next
+                poly.lines.Add(coords)
+                For j As Integer = 0 To count-1
+                    poly.x0=Math.Min(poly.x0,coords(j*3)*10)
+                    poly.x1=Math.Max(poly.x1,coords(j*3)*10)
+                    poly.z0=Math.Min(poly.z0,coords(j*3+2)*10)
+                    poly.z1=Math.Max(poly.z1,coords(j*3+2)*10)
+                Next
+            Next
+            If poly.lines.Count>0 Then
+                contours.Add(poly)
+            End If
+        Next
+        Return contours
+    End Function
+
+    ' Общий отрезок шва или пересечение рёбер. Простая близость осей и касание угла оснований не объединяют.
+    Function ConnectedSections(a As Profile, b As Profile) As Boolean
+        Const eps As Double = 0.0001 ' см
+        If a.x0>b.x1+eps*10 OrElse b.x0>a.x1+eps*10 OrElse a.z0>b.z1+eps*10 OrElse b.z0>a.z1+eps*10 Then Return False
+        For Each sa In a.lines
+            For i As Integer=3 To sa.Length-1 Step 3
+                Dim ax=sa(i-3), az=sa(i-1), dx=sa(i)-ax, dz=sa(i+2)-az
+                Dim length=Math.Sqrt(dx*dx+dz*dz)
+                If length<=eps Then Continue For
+                Dim ux=dx/length, uz=dz/length
+                For Each sb In b.lines
+                    For j As Integer=3 To sb.Length-1 Step 3
+                        Dim bx=sb(j-3)-ax, bz=sb(j-1)-az, ex=sb(j)-ax, ez=sb(j+2)-az
+                        Dim d0=ux*bz-uz*bx, d1=ux*ez-uz*ex
+                        Dim u0=ux*bx+uz*bz, u1=ux*ex+uz*ez
+                        If Math.Abs(d0)<=eps AndAlso Math.Abs(d1)<=eps Then
+                            If Math.Min(length,Math.Max(u0,u1))-Math.Max(0,Math.Min(u0,u1))>eps Then Return True
+                        ElseIf (d0>eps AndAlso d1< -eps) OrElse (d1>eps AndAlso d0< -eps) Then
+                            Dim crossing=u0+(u1-u0)*d0/(d0-d1)
+                            If crossing>eps AndAlso crossing<length-eps Then Return True
+                        End If
+                    Next
+                Next
+            Next
+        Next
+        Return False
+    End Function
+
+    ' Геометрическое объединение выполняется на временных копиях. Исходные детали сборки не изменяются.
+    Sub JoinWeldedSections(app As Inventor.Application, plane As Inventor.Plane, feet As System.Collections.Generic.List(Of Profile), members As System.Collections.Generic.Dictionary(Of Profile,System.Collections.Generic.List(Of Profile)))
+        Dim index As Integer=0
+        While index<feet.Count
+            Dim a=feet(index)
+            Dim other=feet.FindIndex(index+1,Function(candidate) ConnectedSections(a,candidate))
+            If other<0 Then
+                index+=1
+                Continue While
+            End If
+            Dim b=feet(other), joined=app.TransientBRep.Copy(a.solid)
+            app.TransientBRep.DoBoolean(joined,b.solid,Inventor.BooleanTypeEnum.kBooleanTypeUnion)
+            Dim shell=GroundContours(app,joined,plane).FirstOrDefault(Function(c) EnclosesSupport(c,a) AndAlso EnclosesSupport(c,b))
+            If shell Is Nothing Then Throw New Exception("Стыкующиеся детали не образуют один внешний контур в сечении. Проверьте соединение модели на отметке земли.")
+            Dim parts=members(a)
+            parts.AddRange(members(b))
+            parts.Add(shell)
+            members.Remove(a)
+            members.Remove(b)
+            members.Add(shell,parts)
+            feet(index)=shell
+            feet.RemoveAt(other)
+            index=0
+        End While
+    End Sub
+
+    ' Интервалы внешнего контура на центральной секущей, в миллиметрах модели.
+    ' Полость закрытой трубы входит во внешний контур; открытая часть швеллера остаётся снаружи.
+    Function SectionIntervals(p As Profile, alongZ As Boolean) As Global.System.Collections.Generic.List(Of Double())
+        Dim axis=If(alongZ,(p.x0+p.x1)/20,(p.z0+p.z1)/20)
+        Dim cuts As New Global.System.Collections.Generic.List(Of Double)
+        For Each seg In p.lines
+            For i As Integer=3 To seg.Length-1 Step 3
+                Dim n0=If(alongZ,seg(i-3),seg(i-1)), n1=If(alongZ,seg(i),seg(i+2))
+                Dim v0=If(alongZ,seg(i-1),seg(i-3)), v1=If(alongZ,seg(i+2),seg(i))
+                If Math.Abs(n1-n0)<0.0000001 Then
+                    If Math.Abs(axis-n0)<0.0000001 Then
+                        cuts.Add(v0)
+                        cuts.Add(v1)
+                    End If
+                ElseIf axis>=Math.Min(n0,n1) AndAlso axis<=Math.Max(n0,n1) Then
+                    cuts.Add(v0+(v1-v0)*(axis-n0)/(n1-n0))
+                End If
+            Next
+        Next
+        cuts.Sort()
+        Dim bands As New Global.System.Collections.Generic.List(Of Double())
+        For i As Integer=1 To cuts.Count-1
+            Dim lo=cuts(i-1),hi=cuts(i)
+            If hi-lo<0.0000001 Then Continue For
+            Dim mid=(lo+hi)/2
+            If Not InSupportLoop(p,If(alongZ,axis,mid),If(alongZ,mid,axis)) Then Continue For
+            If bands.Count>0 AndAlso Math.Abs(bands.Last()(1)-lo*10)<0.000001 Then
+                bands.Last()(1)=hi*10
+            Else
+                bands.Add(New Double(){lo*10,hi*10})
+            End If
+        Next
+        Return bands
+    End Function
+
+    Function MakeDrawing(app As Inventor.Application, bodies As System.Collections.Generic.List(Of Inventor.SurfaceBody), side As Double, depth As Double, gravel As Double, folder As String, roundPit As Boolean, Optional ByRef supportDepthMm As Double=0) As Integer
         Dim tg = app.TransientGeometry
         Dim plane = tg.CreatePlane(tg.CreatePoint(0,0,0),tg.CreateVector(0,1,0))
         Dim outlines As New System.Collections.Generic.List(Of Profile)
         Dim feet As New System.Collections.Generic.List(Of Profile)
         For Each b As Inventor.SurfaceBody In bodies
-            If b.RangeBox.MinPoint.Y >= 0 OrElse b.RangeBox.MaxPoint.Y <= 0 Then Continue For
+            ' Касание горизонтальной плоскости площадкой не является проходящей через землю опорой.
+            Const cutToleranceCm As Double=0.0001
+            If b.RangeBox.MinPoint.Y >= -cutToleranceCm OrElse b.RangeBox.MaxPoint.Y <= cutToleranceCm Then Continue For
             Dim solid=app.TransientBRep.Copy(b)
-            Dim cut = app.TransientBRep.CreateIntersectionWithPlane(solid,plane)
-            If cut Is Nothing Then Continue For
-            For Each wire As Inventor.Wire In cut.Wires
-                Dim poly As New Profile()
-                poly.solid=solid
-                For Each edge As Inventor.Edge In wire.Edges
-                    Dim ev = edge.Evaluator
-                    Dim lo, hi As Double
-                    ev.GetParamExtents(lo,hi)
-                    Dim count As Integer, coords() As Double = New Double() {}
-                    ev.GetStrokes(lo,hi,0.02,count,coords)
-                    If count < 2 Then Continue For
-                    poly.lines.Add(coords)
-                    For j As Integer = 0 To count-1
-                        poly.x0=Math.Min(poly.x0,coords(j*3)*10)
-                        poly.x1=Math.Max(poly.x1,coords(j*3)*10)
-                        poly.z0=Math.Min(poly.z0,coords(j*3+2)*10)
-                        poly.z1=Math.Max(poly.z1,coords(j*3+2)*10)
-                    Next
-                Next
-                If poly.lines.Count>0 Then
-                    outlines.Add(poly)
-                End If
-            Next
+            outlines.AddRange(GroundContours(app,solid,plane))
         Next
         Dim members As New Global.System.Collections.Generic.Dictionary(Of Profile,Global.System.Collections.Generic.List(Of Profile))
         For Each candidate In outlines.OrderByDescending(Function(p) (p.x1-p.x0)*(p.z1-p.z0))
@@ -1267,6 +1393,14 @@ End Sub
             End If
         Next
         If feet.Count=0 Then Throw New Exception("На выбранной отметке нет пересечений. Проверьте выбранную плоскость и отметку земли.")
+        JoinWeldedSections(app,plane,feet,members)
+        Dim first=feet.OrderBy(Function(p) members(p).Min(Function(m) m.solid.RangeBox.MinPoint.Y)).First()
+        Dim post=members(first).OrderBy(Function(p) Math.Round(p.solid.RangeBox.MinPoint.Y,5)).ThenByDescending(Function(p) (p.x1-p.x0)*(p.z1-p.z0)).First()
+        Dim postDepth=-post.solid.RangeBox.MinPoint.Y*10
+        supportDepthMm=Math.Max(0,Math.Round(postDepth))
+        If postDepth>depth+gravel+0.01 Then
+            Throw New Exception("Низ опоры в модели на глубине " & MmLabel(postDepth) & " мм. Задана глубина основания " & MmLabel(depth+gravel) & " мм. Проверьте направление вверх, отметку земли и размеры по проекту.")
+        End If
         Dim xmin=Double.MaxValue, xmax=Double.MinValue, zmin=Double.MaxValue, zmax=Double.MinValue
         For Each p As Profile In feet
             Dim fits=Math.Max(p.x1-p.x0,p.z1-p.z0)<side-0.01
@@ -1306,9 +1440,18 @@ End Sub
             Dim mapX As Func(Of Double,Double)=Function(x) w*0.29+(x-(xmin+xmax)/2)*sc
             Dim mapZ As Func(Of Double,Double)=Function(z) h*0.50-(z-(zmin+zmax)/2)*sc
             Dim left=w*0.73-side*rs/2,right=left+side*rs,top=h*0.70,joinY=top-depth*rs,baseY=joinY-gravel*rs
-            Dim first=feet.OrderBy(Function(p) members(p).Min(Function(m) m.solid.RangeBox.MinPoint.Y)).First()
-            Dim post=members(first).OrderBy(Function(p) p.solid.RangeBox.MinPoint.Y).ThenByDescending(Function(p) (p.x1-p.x0)*(p.z1-p.z0)).First()
+            Dim xBands=SectionIntervals(post,False), zBands=SectionIntervals(post,True)
+            Dim xSpan=If(xBands.Count=0,0.0,xBands.Last()(1)-xBands(0)(0))
+            Dim zSpan=If(zBands.Count=0,0.0,zBands.Last()(1)-zBands(0)(0))
+            Dim alongZ=zSpan>xSpan+0.001
+            Dim cutBands=If(alongZ,zBands,xBands)
+            If cutBands.Count=0 Then Throw New Exception("На центральной секущей не найден внешний контур стойки.")
             Dim fx=(first.x0+first.x1)/2, fz=(first.z0+first.z1)/2
+            Dim toSectionX As Func(Of Double,Double)=Function(v) (left+right)/2+(v-If(alongZ,fz,fx))*rs
+            Dim sheetBands As New Global.System.Collections.Generic.List(Of Double())
+            For Each band In cutBands
+                sheetBands.Add(New Double(){toSectionX(band(0)),toSectionX(band(1))})
+            Next
             Dim xs As New System.Collections.Generic.SortedDictionary(Of Double, Double)
             Dim zs As New System.Collections.Generic.SortedDictionary(Of Double, Double)
             For Each pt As Profile In feet
@@ -1324,6 +1467,9 @@ End Sub
             Dim verticalLabels As New Global.System.Collections.Generic.List(Of Tuple(Of Double,Double,String))
             Dim labels As New System.Collections.Generic.List(Of Tuple(Of Double,Double,String))
             Dim dimY=mapZ(first.z0+(first.z1-first.z0)/2)+side*sc/2+0.55
+            Dim postX As Double=Double.NegativeInfinity, postY As Double=0
+            Dim anchorGap As Double=Double.PositiveInfinity
+            Dim shelfY=top+h*0.045+0.38
             Dim sk=sh.Sketches.Add()
             sk.Edit()
             Try
@@ -1386,7 +1532,9 @@ End Sub
                     labels.Add(Tuple.Create(w*0.27,h*0.19,"Правая группа: смещение осей вниз по плану, мм"))
                     labels.Add(Tuple.Create(w*0.27,h*0.16,"Верхний ряд " & MmLabel(shift1,True) & "     Нижний ряд " & MmLabel(shift2,True)))
                 End If
-                Dim vertical=app.TransientBRep.CreateIntersectionWithPlane(post.solid,tg.CreatePlane(tg.CreatePoint(0,0,(post.z0+post.z1)/20),tg.CreateVector(0,0,1)))
+                Dim sectionPlane=If(alongZ,tg.CreatePlane(tg.CreatePoint((post.x0+post.x1)/20,0,0),tg.CreateVector(1,0,0)),
+                                          tg.CreatePlane(tg.CreatePoint(0,0,(post.z0+post.z1)/20),tg.CreateVector(0,0,1)))
+                Dim vertical=app.TransientBRep.CreateIntersectionWithPlane(post.solid,sectionPlane)
                 If vertical IsNot Nothing Then
                     For Each ed As Inventor.Edge In vertical.Edges
                         Dim ev=ed.Evaluator
@@ -1394,9 +1542,9 @@ End Sub
                         ev.GetParamExtents(lo,hi)
                         ev.GetStrokes(lo,hi,0.02,n,pts)
                         For k As Integer=3 To pts.Length-1 Step 3
-                            Dim ax=(pts(k-3)*10-fx)*rs, ay=pts(k-2)*10*rs
-                            Dim bx=(pts(k)*10-fx)*rs, by=pts(k+1)*10*rs
-                            Dim maxY=h*0.08, minY=-depth*rs
+                            Dim ax=(If(alongZ,pts(k-1)*10-fz,pts(k-3)*10-fx))*rs, ay=pts(k-2)*10*rs
+                            Dim bx=(If(alongZ,pts(k+2)*10-fz,pts(k)*10-fx))*rs, by=pts(k+1)*10*rs
+                            Dim maxY=h*0.08, minY=-(depth+gravel)*rs
                             If Math.Max(ay,by)<minY OrElse Math.Min(ay,by)>maxY Then Continue For
                             Dim t0 As Double=0,t1 As Double=1
                             If Math.Abs(by-ay)>0.000001 Then
@@ -1407,6 +1555,15 @@ End Sub
                             If (Math.Abs(dx)+Math.Abs(dy))*(t1-t0)<0.00001 Then Continue For
                             If Math.Max(Math.Abs(ax+t0*dx),Math.Abs(ax+t1*dx))>side*rs/2+0.001 Then Continue For
                             AddLine(sk,tg,(left+right)/2+ax+t0*dx,top+ay+t0*dy,(left+right)/2+ax+t1*dx,top+ay+t1*dy)
+                            ' Точка на отрисованном ребре, чуть ниже уровня земли; выбираем внешний правый край.
+                            Dim targetY=-depth*rs*0.12
+                            Dim u=If(Math.Abs(dy)>0.000001,Math.Max(t0,Math.Min(t1,(targetY-ay)/dy)),If(dx>=0,t1,t0))
+                            Dim gap=Math.Abs(ay+u*dy-targetY), edgeX=(left+right)/2+ax+u*dx
+                            If gap<anchorGap-0.000001 OrElse (Math.Abs(gap-anchorGap)<=0.000001 AndAlso edgeX>postX) Then
+                                anchorGap=gap
+                                postX=edgeX
+                                postY=top+ay+u*dy
+                            End If
                         Next
                     Next
                 End If
@@ -1414,16 +1571,12 @@ End Sub
                     edge.LineWeight=OutlineWeightCm
                 Next
                 AddLine(sk,tg,left-0.7,top,right+0.7,top)
-                If gravel>0 Then AddLine(sk,tg,left,joinY,right,joinY)
-                Dim centre=(left+right)/2
-                Dim postHalf=(post.x1-post.x0)*rs/2
-                Dim postBottom=Math.Max(joinY,top+post.solid.RangeBox.MinPoint.Y*10*rs)
-                Dim postY=top+h*0.045
-                Dim postX=centre+(post.x1-fx)*rs
-                AddLine(sk,tg,postX,postY,right+0.28,postY+0.38)
-                AddLine(sk,tg,right+0.28,postY+0.38,right+2.38,postY+0.38)
+                If Not Double.IsNegativeInfinity(postX) Then
+                    AddLine(sk,tg,postX,postY,right+0.28,shelfY)
+                    AddLine(sk,tg,right+0.28,shelfY,right+2.38,shelfY)
+                End If
                 Dim ledX=left-0.65
-                AddLine(sk,tg,left+(centre-postHalf-left)*0.5,top-(top-joinY)*0.36,ledX,top-(top-joinY)*0.36+0.50)
+                AddLine(sk,tg,(left+sheetBands(0)(0))/2,top-(top-joinY)*0.36,ledX,top-(top-joinY)*0.36+0.50)
                 AddLine(sk,tg,ledX,top-(top-joinY)*0.36+0.50,ledX-2.3,top-(top-joinY)*0.36+0.50)
                 If gravel>0 Then
                     AddLine(sk,tg,left+0.20,(joinY+baseY)/2,ledX,(joinY+baseY)/2+0.35)
@@ -1447,15 +1600,11 @@ End Sub
             For Each foot As Profile In feet
                 HatchPlan(sh,tg,cp,foot,mapX,mapZ,side*sc,roundPit)
             Next
-            Dim mid=(left+right)/2+((post.x0+post.x1)/2-fx)*rs, half=(post.x1-post.x0)*rs/2
-            FillRegion(sh,tg,cp,left,mid-half,joinY,top)
-            FillRegion(sh,tg,cp,mid+half,right,joinY,top)
-            Dim postEnd=Math.Max(joinY,Math.Min(top,top+post.solid.RangeBox.MinPoint.Y*10*rs))
-            FillRegion(sh,tg,cp,mid-half,mid+half,joinY,postEnd)
-            ' В типовом разрезе полость стойки оставляем без обозначения бетона.
-            If gravel>0 Then FillRegion(sh,tg,pm.Item("DC_FILL"),left,right,baseY,joinY)
+            Dim postEnd=top-postDepth*rs
+            FillAroundPost(sh,tg,cp,left,right,joinY,top,sheetBands,postEnd)
+            If gravel>0 Then FillAroundPost(sh,tg,pm.Item("DC_FILL"),left,right,baseY,joinY,sheetBands,postEnd)
             Dim notes=sh.DrawingNotes.GeneralNotes
-            AddLabel(notes,tg,right+1.33,top+h*0.045+0.67,"Стойка")
+            If Not Double.IsNegativeInfinity(postX) Then AddLabel(notes,tg,right+1.33,shelfY+0.29,"Стойка")
             AddLabel(notes,tg,left-1.8,top-(top-joinY)*0.36+0.78,"Бетон")
             If gravel>0 Then AddLabel(notes,tg,left-1.8,(joinY+baseY)/2+0.63,"Щебень")
             For Each label In verticalLabels
@@ -1649,6 +1798,44 @@ Sub HatchPlan(sheet As Inventor.Sheet,tg As Inventor.TransientGeometry,pattern A
     Finally
         sk.ExitEdit()
     End Try
+End Sub
+
+Sub FillAroundPost(sheet As Inventor.Sheet,tg As Inventor.TransientGeometry,pat As Inventor.DrawingHatchPattern,l As Double,r As Double,b As Double,t As Double,bands As Global.System.Collections.Generic.List(Of Double()),postEnd As Double)
+    If postEnd>=t-0.00001 Then
+        FillRegion(sheet,tg,pat,l,r,b,t)
+    ElseIf postEnd<=b+0.00001 Then
+        Dim startX=l
+        For Each band In bands
+            FillRegion(sheet,tg,pat,startX,band(0),b,t)
+            startX=band(1)
+        Next
+        FillRegion(sheet,tg,pat,startX,r,b,t)
+    Else
+        ' Материал вокруг торца образует один контур без ложных вертикальных швов.
+        Dim fill=sheet.Sketches.Add()
+        fill.Edit()
+        Try
+            Dim points As New Global.System.Collections.Generic.List(Of Inventor.SketchPoint)
+            Dim vertex As Action(Of Double,Double)=Sub(x,y) points.Add(fill.SketchPoints.Add(tg.CreatePoint2d(x,y),False))
+            vertex(l,b)
+            vertex(r,b)
+            vertex(r,t)
+            For i As Integer=bands.Count-1 To 0 Step -1
+                Dim band=bands(i)
+                vertex(band(1),t)
+                vertex(band(1),postEnd)
+                vertex(band(0),postEnd)
+                vertex(band(0),t)
+            Next
+            vertex(l,t)
+            For i As Integer=0 To points.Count-1
+                fill.SketchLines.AddByTwoPoints(points(i),points((i+1) Mod points.Count))
+            Next
+            fill.SketchHatchRegions.Add(fill.Profiles.AddForSolid(),pat,Angle:=0.0,Scale:=1.0,LineWeight:=FineWeightCm)
+        Finally
+            fill.ExitEdit()
+        End Try
+    End If
 End Sub
 
 Sub FillRegion(sheet As Inventor.Sheet, tg As Inventor.TransientGeometry, pat As Inventor.DrawingHatchPattern, l As Double,r As Double,b As Double,t As Double)

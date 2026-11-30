@@ -1,3 +1,5 @@
+import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
+import type { CreateSupplyRequestDto } from './dto';
 import { claimStockLinks, withOrderWrite } from '../../common/order-archive/write';
 import type { DirectReceiptTarget } from './cost-center';
 import { invoicePaymentSummaries as loadInvoicePaymentSummaries } from './invoice-payment-summary';
@@ -458,10 +460,11 @@ export class SupplyService {
     await this.assertRequestApi();
     // строка счёта: удаление сломало бы сумму счёта и оплату — сначала убрать из счёта (пересчёт и журнал там)
     const cur = await this.model.findOne({ _id: oid(id, 'заявки'), deletedAt: null }, { invoiceId: 1, paid: 1 }).lean().exec() as { invoiceId?: unknown; paid?: boolean } | null;
+    if (!cur) throw new NotFoundException('Заявка не найдена');
     if (cur?.invoiceId) throw new BadRequestException('Заявка входит в счёт — сначала уберите её из счёта (кнопка «Убрать» в счёте)');
     if (cur?.paid) throw new BadRequestException('Заявка оплачена — сначала снимите оплату (статус «В работе»), потом удаляйте');
-    const res = await this.writeRequest(id, session => this.model.updateOne({ _id: oid(id, 'заявки'), deletedAt: null }, { $set: { deletedAt: new Date(), editedInApp: true } }, { session }).exec());
-    if (!res.matchedCount) throw new NotFoundException('Заявка не найдена');
+    const res = await this.writeRequest(id, session => this.model.updateOne({ _id: oid(id, 'заявки'), deletedAt: null, invoiceId: null, paid: { $ne: true } }, { $set: { deletedAt: new Date(), editedInApp: true } }, { session }).exec());
+    if (!res.matchedCount) throw new ConflictException('Заявка изменилась — обновите список перед удалением');
     return { id, deleted: true };
   }
 
@@ -604,6 +607,20 @@ export class SupplyService {
     }
   }
 
+  private async nextRequestNumber() {
+    const last = await this.model.findOne({ num: { $ne: null } }).sort({ num: -1 }).lean().exec();
+    await this.counters.setSeqAtLeast('SupplyRequest', 'N', Number(last?.num) || 0);
+    return this.counters.nextSeq('SupplyRequest', 'N');
+  }
+
+  async createDocumentLine(dto: CreateSupplyRequestDto, actorId: string | undefined, scope: StockScope | null) {
+    await this.assertRequestApi();
+    const line = prepareDocumentLine(dto);
+    await this.assertNew({}, scope);
+    const result = await storeDocumentLine(this.connection, this.model, line, actorId, () => this.nextRequestNumber());
+    return this.get(String(result), scope);
+  }
+
   async create(dto: SupplyInput, userId?: string, scope?: StockScope | null,
     stockRequest?: { id: Types.ObjectId; auditActor: Pick<LogEntry, 'userName' | 'ipAddress'> }) {
     await this.assertRequestApi();
@@ -622,9 +639,7 @@ export class SupplyService {
     const photoIds = dto.photoIds ? await this.photoOids(dto.photoIds) : [];
     if (fields.num === undefined) {
       // номер из счётчика, засеянного текущим максимумом: два одновременных создателя не получат одно число (HARDEN-1 п.11)
-      const last = await this.model.findOne({ num: { $ne: null } }).sort({ num: -1 }).lean().exec();
-      await this.counters.setSeqAtLeast('SupplyRequest', 'N', Number(last?.num) || 0);
-      fields.num = await this.counters.nextSeq('SupplyRequest', 'N');
+      fields.num = await this.nextRequestNumber();
     }
     const document = {
       ...(stockRequest ? { _id: stockRequest.id } : {}),

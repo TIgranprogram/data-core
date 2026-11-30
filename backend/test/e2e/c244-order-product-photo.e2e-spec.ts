@@ -38,6 +38,11 @@ describe('C244 — фото сопоставленного изделия в з�
     expect(actual.url).toBe(`/uploads/c244-${String(overviewId)}.png`);
     const production = (await http().get('/api/production-orders/22-26').set(auth()).expect(200)).body;
     expect(production.orders[0].lines[0].photo).toEqual(actual);
+    const list = () => http().get('/api/production-orders').set(auth());
+    expect((await list().expect(200)).body.items[0]).not.toHaveProperty('positionThumbs');
+    expect((await list().query({ linePreviews: '0' }).expect(200)).body.items[0]).not.toHaveProperty('positionThumbs');
+    expect((await list().query({ linePreviews: '1' }).expect(200)).body.items[0].positionThumbs).toEqual([actual.thumb]);
+    await list().query({ linePreviews: 'да' }).expect(400);
     const lookup = (await http().get('/api/salesorders/lookup').query({ filter: 'all', lines: '1' }).set(auth()).expect(200)).body;
     expect(lookup.items.find((o: { id: string }) => o.id === orderId).lines[0].photo).toEqual(actual);
     expect(await db().collection('products').findOne({ _id: productId })).toEqual(productBefore);

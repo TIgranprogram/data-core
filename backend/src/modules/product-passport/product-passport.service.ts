@@ -1,6 +1,6 @@
 import { withStoredPassportWrite } from '../../common/order-archive/write';
 import { passportProductVersion, withPassportProductWrite } from './passport-product-write';
-import { assertSitePassport, copyPassportValue, lineBaseline, passportLine, stalePassport, withPassportSite } from '../../common/passport/line-source';
+import { assertSitePassport, copyPassportValue, lineBaseline, passportLine, stalePassport, withPassportSite, type PassportLine } from '../../common/passport/line-source';
 import { parseModules } from '../../common/passport/modules';
 import { foundationPlan, reconcileInstallationRules, installationProfile, imageKindAllowed, installKindOf, variantOf, PASSPORT_VARIANTS, type PassportVariant } from './passport-variants';
 import { blankItems } from './passport-blanks';
@@ -47,6 +47,7 @@ import { assertOneLive, assertScopeIndex, bindDraft, bindPresentation, isScopeDu
 import { assertPdf, presentPrint, storePrintPdf, unlinkPrint } from './passport-print-file';
 import { PassportIssue } from './passport-issue';
 import { orderIssue, orderPlan, type OrderHost } from './passport-order';
+import type { DraftNameReader } from './passport-print-name';
 import { PassportNumbers } from './passport-numbers';
 import { lastByFirm } from './passport-last-numbers';
 import { createReadyPassport } from './passport-ready';
@@ -98,14 +99,18 @@ export class ProductPassportService {
 
   // ─── список, подсказки, выпуск, массовые действия — passport-queries.ts / passport-issue.ts / passport-bulk.ts ───
   /** Список; у паспортов с изделием добавлено `productCategory` и `categoryDiffers` (тип паспорта ≠ категории изделия — знак в списке). */
-  async list(q: Record<string, unknown> = {}, opts: { full?: boolean } = {}) {
-    const r = await this.queries.list(q, opts);
+  async list(q: Record<string, unknown> = {}) {
+    const r = await this.queries.list(q);
     const cats = await productCategories(this.connection.db!, r.items.filter((x) => x.productId).map((x) => x.productId as Types.ObjectId));
     r.items = r.items.map((x) => {
       const pc = x.productId ? cats.get(String(x.productId)) ?? null : null;
       return x.productId ? { ...x, productCategory: pc, categoryDiffers: !!pc && !!x.passportCategory && pc !== x.passportCategory } : x;
     });
     return r;
+  }
+  async rowsForZip(q: Record<string, unknown>) {
+    const { items } = await this.queries.list({ ...q, page: 1, limit: 200 }, { forPrint: true });
+    return items;
   }
   phrases() { return this.queries.phrases(); }
   models() { return this.queries.models(); }
@@ -121,7 +126,12 @@ export class ProductPassportService {
   annul(id: string, reason: unknown) { return this.issueOps.annul(id, reason); }
   /** НМ-2: похожие паспорта той же модели (черновик, тот же заказ / покупатель / адрес). */
   /** Очередь «Нужно сделать» (passport-queue.ts). */
-  queue(q: Record<string, unknown>) { return loadQueue(this.connection.db!, { due: q.due as string | undefined, search: q.search as string | undefined, limit: Number(q.limit) || undefined }); }
+  readonly draftPrintName: DraftNameReader = async (doc) => {
+    const inherited = await this.fromProductDiff(doc, undefined, { installationMismatch: false, existing: true });
+    return inherited.name ?? doc.name;
+  };
+
+  queue(q: Record<string, unknown>) { return loadQueue(this.connection.db!, { due: q.due as string | undefined, search: q.search as string | undefined, limit: Number(q.limit) || undefined }, this.draftPrintName); }
 
   /** ПН: следующие номера — только показ. */
   nextNumbers() { return this.numbers.nextNumbers(); }
@@ -354,6 +364,8 @@ export class ProductPassportService {
     const set: Doc = { ...dto };
     delete set.confirmNumbers;
     delete set.creationKey;
+    delete set.nameSource;
+    delete set.expectedUpdatedAt;
     for (const f of OID_FIELDS) if (f in set) set[f] = set[f] ? this.oid(set[f]) : null;
     if ('date' in set) set.date = set.date ? new Date(String(set.date)) : null;
     for (const k of ['saleDate', 'installedAt'] as const) if (k in set) set[k] = set[k] ? new Date(String(set[k])) : null;
@@ -367,12 +379,23 @@ export class ProductPassportService {
     return set;
   }
 
+  private async checkNameSource(dto: Pick<CreateProductPassportDto, 'name' | 'nameSource'>, line: PassportLine | null, session?: ClientSession) {
+    if (!dto.nameSource) return;
+    if (!line || !dto.name?.trim()) throw new BadRequestException('Для подстановки названия нужна позиция заказа и её название');
+    // После claimPassportLine транзакция держит запись позиции до сохранения паспорта.
+    const current = session ? await this.connection.collection('incomes').findOne({ _id: line._id }, { projection: { title: 1 }, session }) : line;
+    if (String(current?.title ?? '').trim() !== dto.name.trim()) {
+      throw new ConflictException('Название позиции заказа изменилось. Откройте паспорт заново и проверьте название.');
+    }
+  }
+
   /** Новый паспорт: номера выдаёт сервер (если не заданы явно), описание собирается из частей, комплектность по умолчанию. */
   async create(dto: CreateProductPassportDto, actorId?: string): Promise<ProductPassportDocument> {
     if (dto.presentationVersion === 1) return this.createPresentation(dto, actorId);
     const baseline = dto.incomeId ? await passportLine(this.connection.db!, dto.incomeId) : null;
     assertSitePassport(baseline);
     const set = this.normalize(await bindDraft(this.connection.db!, dto));
+    if (dto.nameSource) set.manualText = [...new Set([...(dto.manualText ?? []), 'name'])];
     const productVersion = await passportProductVersion(this.connection, set.productId);
     delete set.variant;
     if (set.incomeId) await assertOneLive(this.model, set.incomeId);
@@ -406,6 +429,7 @@ export class ProductPassportService {
     }
     try {
       const doc = await withPassportSite(this.connection, baseline, outer => withPassportProductWrite(this.connection, productVersion, outer, async session => {
+        await this.checkNameSource(dto, baseline, session);
         const attempt = copyPassportValue(set);
         if (attempt.status === 'issued') await this.allocate(attempt, date, session);
         await this.assertFree(attempt, undefined, session);
@@ -438,6 +462,7 @@ export class ProductPassportService {
     const db = this.connection.db!;
     await this.requireScopeIndex();
     const baseline = dto.incomeId ? await passportLine(db, dto.incomeId) : null;
+    await this.checkNameSource(dto, baseline);
     const bound = await bindPresentation(db, dto as unknown as Doc);
     const findExisting = async (expectedBound = bound) => {
       const rows = expectedBound.incomeId
@@ -466,10 +491,20 @@ export class ProductPassportService {
     const diff = await this.fromProductDiff(set, undefined, { installationMismatch: false, captureExercise: true });
     if ((dto as unknown as Doc).exerciseInstructions) diff.exerciseInstructions = (dto as unknown as Doc).exerciseInstructions;
     Object.assign(set, diff);
+    if (dto.manualText?.includes('name') || dto.nameSource === 'orderLine') {
+      const name = dto.name?.trim();
+      if (!name) throw new BadRequestException('Введите название для этого паспорта');
+      set.name = name;
+      set.instanceManualText = ['name'];
+      set.manualText = [...new Set([...(set.manualText as string[] ?? []), 'name'])];
+    }
     const draft = new this.model(set);
     await this.applySnapshot(draft, { ...set });
     const prepared = draft.toObject({ minimize: false });
-    try { return await withPassportSite(this.connection, baseline, outer => withPassportProductWrite(this.connection, productVersion, outer, session => new this.model(copyPassportValue(prepared)).save({ session })), [{ salesOrderId: bound.salesOrderId }]); }
+    try { return await withPassportSite(this.connection, baseline, outer => withPassportProductWrite(this.connection, productVersion, outer, async session => {
+      await this.checkNameSource(dto, baseline, session);
+      return new this.model(copyPassportValue(prepared)).save({ session });
+    }), [{ salesOrderId: bound.salesOrderId }]); }
     catch (e) {
       const stale = e instanceof ConflictException && (e.getResponse() as { code?: string }).code === 'STALE_CONTEXT';
       if (!isScopeDuplicate(e) && !stale) throw e;
@@ -478,6 +513,7 @@ export class ProductPassportService {
       if (baseline) {
         try {
           const live = await passportLine(db, baseline._id, baseline.orderId);
+          await this.checkNameSource(dto, live);
           if (JSON.stringify({ ...lineBaseline(live), passportEpoch: 0 }) !== JSON.stringify({ ...lineBaseline(baseline), passportEpoch: 0 })) throw stalePassport();
           assertSitePassport(live);
           replayBound = await bindPresentation(db, dto as unknown as Doc);
@@ -520,6 +556,7 @@ export class ProductPassportService {
   private orderHost(): OrderHost {
     return {
       db: () => this.connection.db!,
+      draftPrintName: this.draftPrintName,
       templateMissing: async (productId, variant, presentationVersion) => {
         try { return (await this.check({ productId, mode: 'template', variant, presentationVersion })).missing.map((m) => m.label); }
         catch (e) { if (e instanceof NotFoundException) return ['Изделие не найдено']; throw e; }
@@ -620,6 +657,12 @@ export class ProductPassportService {
     // Выпуск пишет снимок транзакционным updateOne. Пустые maps в нём нужны для точного сравнения с BSON при сохранении.
     const cur = doc.toObject({ minimize: doc.presentationVersion !== 1 }) as unknown as Doc;
     if (cur.status === 'annulled') throw new ConflictException('Паспорт аннулирован — изменить его нельзя');
+    if (dto.expectedUpdatedAt !== undefined && new Date(dto.expectedUpdatedAt).getTime() !== new Date(cur.updatedAt as Date).getTime()) {
+      throw new ConflictException('Паспорт изменён другим действием. Откройте его заново и проверьте название.');
+    }
+    if (dto.name !== undefined && dto.name !== cur.name && presentPrint(cur).printSource === 'file') {
+      throw new ConflictException('Название на обложке задаёт готовый PDF. Для изменения замените файл печати.');
+    }
     const targetIncome = dto.incomeId ?? cur.incomeId;
     const baseline = targetIncome ? await passportLine(this.connection.db!, targetIncome) : null;
     assertSitePassport(baseline);
@@ -627,6 +670,7 @@ export class ProductPassportService {
     if (cur.exerciseInstructions && 'productId' in set && String(set.productId ?? '') !== String(cur.productId ?? '')) throw new ConflictException('Инструкция привязана к прежнему изделию; создайте новый паспорт выбранного изделия');
     const issued = isIssued(cur);
     const presentation = cur.presentationVersion === 1;
+    if (dto.nameSource && !presentation) set.manualText = [...new Set([...(dto.manualText ?? instanceManualText(cur)), 'name'])];
     if (!presentation && (dto.presentationVersion !== undefined || dto.variant !== undefined)) throw new ConflictException('Сохранённый паспорт прежней формы остаётся в своей версии');
     if (issued && (dto.presentationVersion !== undefined || dto.variant !== undefined)) throw new ConflictException('Вариант выданного паспорта изменить нельзя');
     if (presentation) {
@@ -643,11 +687,12 @@ export class ProductPassportService {
         await assertOneLive(this.model, set.incomeId, doc._id);
         set.creationScopeKey = lineScopeKey(set.incomeId);
       }
-      if (dto.manualText !== undefined) {
+      if (dto.manualText !== undefined || dto.nameSource === 'orderLine') {
         const own = new Set(instanceManualText(cur));
-        const requested = dto.manualText ?? [];
+        const requested = new Set(dto.manualText ?? own);
+        if (dto.nameSource === 'orderLine') requested.add('name');
         for (const key of INSTANCE_TEXT_FIELDS) {
-          if (!requested.includes(key)) own.delete(key);
+          if (!requested.has(key)) own.delete(key);
           else if (dto[key] !== undefined) own.add(key);
         }
         set.instanceManualText = [...own];
@@ -727,7 +772,8 @@ export class ProductPassportService {
     const prepared = doc.toObject({ minimize: false });
     // toObject опускает undefined: переносим явные удаления в каждую новую попытку отдельно.
     const unsetPaths = baseline || cur.salesOrderId || cur.incomeId || set.salesOrderId ? Object.keys(doc.getChanges().$unset ?? {}) : [];
-    try { return await withPassportSite(this.connection, baseline, session => {
+    try { return await withPassportSite(this.connection, baseline, async session => {
+      await this.checkNameSource(dto, baseline, session);
       if (!session) return this.saveCurrent(doc, cur);
       const attempt = this.model.hydrate(copyPassportValue(cur));
       attempt.set(copyPassportValue(prepared));
@@ -1211,7 +1257,7 @@ export class ProductPassportService {
           : makeIssue('simpleDescription', 'Краткое описание не определено', 'Карточка изделия → Паспорт → Добавьте фразу для изделия'));
       }
       if (!savedText && !installation && !listed.some((m) => m.key === 'installationTypeId')) missing.push(makeIssue('installationTypeId', 'Способ установки не найден'));
-      for (const m of missingKeyed(old as never, cat, options())) {
+      for (const m of missingKeyed({ ...old, textSnapshot: snap } as never, cat, options())) {
         if (defaultFields.includes(m.key) && keep(m) && !listed.some((l) => l.key === m.key)) defaulted.push({ key: m.key, label: m.label });
       }
       if (defaultFields.includes('warrantyMonths') && !defaulted.some((m) => m.key === 'warrantyMonths')) defaulted.push({ key: 'warrantyMonths', label: 'Гарантия, мес.' });
@@ -1510,6 +1556,7 @@ export class ProductPassportService {
     const cat = cats.get(String(p.passportCategory ?? '')) ?? null;
     // C112 А0-рис: способ установки — из раздела «Установка» текстов, иначе изделия, иначе умолчание типа; только потом схемы
     const built = p.passportCategory ? await this.buildText({ ...p }, usedFields).catch(() => null) : null;
+    if (built) p.textSnapshot = built.text;
     if (built?.instLeaf?.installTypeId) p.installationTypeId = new Types.ObjectId(built.instLeaf.installTypeId);
     const full0 = this.withSchemes(p, inst);
     // C112 А1: умолчания типа паспорта считаются заполненными; что они закрыли — в `defaulted` (для экрана «чего не хватает»)
@@ -1532,7 +1579,7 @@ export class ProductPassportService {
       if (!listed.some((m) => m.key === key)) listed.push({ key, label: `${IMAGE_KIND_LABELS[kind] ?? kind}: файл на сервере повреждён или пропал — замените фото` });
     }
     const extra = blanks.filter((b) => !listed.some((m) => m.key === b.key));
-    return { mode: template ? 'template' : 'instance', installationPlan: vopts.installationPlan, missing: [...listed, ...extra, ...choices, ...(built?.text.needJoints ? [JOINTS_MISSING] : [])].filter(keep).map(noHint), defaulted, requiredImages: rules.required.map((k) => (k === 'safety_zone' ? 'safety' : k)), imageSlots: rules.slots };
+    return { mode: template ? 'template' : 'instance', ...(usedFields && built?.text.gameEquipment ? { gameEquipment: built.text.gameEquipment } : {}), installationPlan: vopts.installationPlan, missing: [...listed, ...extra, ...choices, ...(built?.text.needJoints ? [JOINTS_MISSING] : [])].filter(keep).map(noHint), defaulted, requiredImages: rules.required.map((k) => (k === 'safety_zone' ? 'safety' : k)), imageSlots: rules.slots };
   }
 
   private async checkPresentation(body: Doc) {

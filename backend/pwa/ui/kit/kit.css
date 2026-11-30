@@ -768,6 +768,9 @@ table.list .k-nowrap { white-space: nowrap; }
 @media (pointer: coarse) { .k-nav-item { min-height: 44px; } }
 /* photoStrip */
 .k-photostrip { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.k-photostrip-preview { gap: var(--s1); }
+.k-photostrip-preview:empty { display: none; }
+.k-photostrip-preview img { width: var(--tap); height: var(--tap); object-fit: contain; border-radius: var(--radius-sm); background: var(--photo-bg); }
 .k-photostrip-item { width: 56px; height: 56px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-3); overflow: hidden; cursor: pointer; }
 .k-photostrip-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .k-photostrip-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
@@ -1619,6 +1622,8 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 @media (max-width: 720px), (pointer: coarse) {
   .ff-num, .ff-step, .ff-pipe-q input { min-height: var(--tap); }
 }
+.list-panel > .board-bar { position: static; flex: none; margin: 0; max-width: none; border-radius: 0; border-inline: 0; box-shadow: none; }
+body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s2)); bottom: auto; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); background: var(--gold-soft, var(--surface-2)); border-bottom: 1px solid var(--border); }
 
 /* C269: рабочие pg-сетки только native pipe/sheet, остальные таблицы прежние. */

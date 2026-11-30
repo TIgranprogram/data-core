@@ -11,6 +11,7 @@ import { openPopMenu } from './pop-menu.js';
 import { link, iconButton, button, actions } from './index.js';
 import { getPref, setPref } from '../../core/prefs.js';
 import { retryRateLimitedRead } from '../../core/rate-limit-retry.js';
+import { selectionActions } from './selection-actions.js';
 
 /**
  * Доска — колонки слева направо (по статусу). Один компонент на все разделы с доской.
@@ -27,6 +28,7 @@ import { retryRateLimitedRead } from '../../core/rate-limit-retry.js';
  *   headCount — сумма по колонкам уходит в onTotal (счётчик в шапке)
  *   columns[].hint — строка «что здесь делать» под названием; columns[].money — сумма колонки (resp.sum) для денежных ролей;
  *   columns[].multi = { label, run(rows) → число переведённых } — чекбоксы на карточках и полоса «Выбрано N · label»;
+ *   columns[].multi = { actions, can?(row), hint?(rows) } — общие действия выбора, как у list.bulk.actions;
  *   group(row) → { key, label, sub?, date?, actions? } | null — позиции одной группы (счёт) собраны в карточку ▸/▾, как заказ на доске «Проектирование»; groupSum(row) — сумма группы
  *   groupActions?(rows) → [{ label, kind, title, run(rows) → true (доска перечитается) | иначе ничего }] — кнопки внизу карточки группы (клик не раскрывает группу); то же можно положить в group().actions
 
@@ -45,6 +47,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   const el = mark(h('div', { class: 'board' + (board.density === 'pics' ? ' board-pics' : '') + (board.cls ? ' ' + board.cls : '') }), 'board');
   const per = board.perColumn || 30;
   const canMove = !!board.move && (board.canMove ? board.canMove() : session.canEdit);
+  const canSelect = c => !!c.multi && (c.multi.actions ? session.canEdit : canMove);
   // board.canDrop(row, toKey) — можно ли бросить эту карточку на колонку (доска «В работе»: колонки, которых нет в маршруте изделия, не принимают)
 
   const cols = board.columns.map((c) => {
@@ -53,7 +56,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const body = h('div', { class: 'col-body' }, h('div', { class: 'skel', style: { margin: '8px 4px' } }));
     const tog = board.group ? iconButton({ icon: '⇕', size: 'S', label: 'Раскрыть все группы', cls: 'col-fold', onClick: (e) => { e?.stopPropagation?.(); foldAll(me); } }) : null;
     if (tog) tog.hidden = true;
-    const all = c.multi && canMove ? link({ cls: 'col-all', title: 'Отметить все карточки колонки', onClick: () => pickAll(me), label: 'Выбрать все' }) : null;
+    const all = canSelect(c) ? link({ cls: 'col-all', title: 'Отметить все карточки колонки', onClick: () => pickAll(me), label: 'Выбрать все' }) : null;
     const col = h('section', { class: 'col tone-' + (c.tone || 'dim'), 'aria-label': c.label, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('span', { class: 'dot' }), h('span', null, c.label), n, sum, tog),
       all ? h('div', { class: 'col-tools' }, all) : null,
@@ -64,28 +67,46 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   });
   /** «Выбрать все» в шапке колонки: отметить (или снять, если все уже отмечены) показанные карточки. */
   function pickAll(col) {
-    const every = col.rows.length && col.rows.every((r) => sel.has(r.id));
-    col.rows.forEach((r) => { if (every) sel.delete(r.id); else sel.set(r.id, r); });
-    col.body.querySelectorAll('.tcard').forEach((x, i) => { const on = !every; x.classList.toggle('selected', on); const cb = x.querySelector('.t-pick input'); if (cb) cb.checked = on; });
-    col.all.textContent = every ? 'Выбрать все' : 'Снять все';
+    if (selection.busy) return;
+    const rows = selectable(col);
+    const every = rows.length && rows.every((r) => sel.has(r.id));
+    rows.forEach((r) => { if (every) sel.delete(r.id); else sel.set(r.id, r); });
     paintBar();
+  }
+  const selectable = col => col.rows.filter(r => !col.c.multi?.can || col.c.multi.can(r));
+  function syncChecks() {
+    for (const col of cols.filter(c => c.all)) {
+      const rows = selectable(col);
+      col.all.textContent = rows.length && rows.every(r => sel.has(r.id)) ? 'Снять все' : 'Выбрать все';
+      col.all.disabled = selection.busy || !rows.length;
+      for (const cb of col.body.querySelectorAll('.t-pick input')) {
+        cb.checked = sel.has(cb.dataset.id);
+        cb.disabled = selection.busy;
+        cb.closest('.tcard')?.classList.toggle('selected', cb.checked);
+      }
+    }
   }
 
   // ---------- Выбор нескольких карточек (columns[].multi) ----------
   const sel = new Map();
+  const config = () => cols.find(x => x.c.multi)?.c.multi;
+  const selection = selectionActions({ config, selected: sel, repaint: paintBar, refresh: () => load(undefined, true),
+    clear: () => { sel.clear(); paintBar(); }, active: () => !destroyed });
   let bar = null;
   const dropBar = () => { bar?.remove(); bar = null; document.body.classList.remove('has-board-bar'); };
   const unsub = onChange(() => { clearTimeout(navTimer); navTimer = setTimeout(() => { if (!el.isConnected) destroy(); }, 60); });
   function paintBar() {
-    const mc = cols.find((x) => x.c.multi)?.c.multi;
+    const mc = config();
+    syncChecks();
     if (!mc || !sel.size) { dropBar(); return; }
     if (!bar) { bar = h('div', { class: 'board-bar', role: 'toolbar', 'aria-label': 'Выбранные заявки' }); document.body.append(bar); document.body.classList.add('has-board-bar'); }
+    if (mc.actions) { bar.replaceChildren(...selection.buttons([...sel.values()])); return; }
     const go = h('button', { class: 'btn btn-primary', type: 'button', onclick: async () => {
       go.disabled = true; go.classList.add('is-busy');
       try { const n = await mc.run([...sel.values()]); sel.clear(); dropBar(); if (n) onChanged(); else load(); }
       catch (ex) { toastError(ex); go.disabled = false; go.classList.remove('is-busy'); }
     } }, mc.label);
-    bar.replaceChildren(h('b', null, `Выбрано ${sel.size}`), go, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { sel.clear(); dropBar(); cols.forEach(({ body, all }) => { if (all) all.textContent = 'Выбрать все'; }); cols.forEach(({ body }) => body.querySelectorAll('.tcard.selected').forEach((x) => { x.classList.remove('selected'); const i = x.querySelector('.t-pick input'); if (i) i.checked = false; })); } }, 'Снять'));
+    bar.replaceChildren(h('b', null, `Выбрано ${sel.size}`), go, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { sel.clear(); paintBar(); } }, 'Снять'));
   }
 
   // ---------- Перетаскивание: общее для всех досок, ui/drag.js ----------
@@ -153,7 +174,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   };
   function cardEl(row, c) {
     const v = board.card(row, c, { changed: onChanged });
-    const multi = !!c.multi && canMove;
+    const multi = canSelect(c) && (!c.multi.can || c.multi.can(row));
     const card = h('article', { class: 'tcard' + (canMove ? ' movable' : '') + (c.compact || board.density === 'compact' ? ' compact' : '') + (v.cls ? ' ' + v.cls : ''), tabindex: '0', role: 'group', 'aria-label': 'Открыть: ' + (v.title || ''), // group, не button: внутри «⋯» и галочка (axe nested-interactive, обход 15.11)
       onclick: () => onOpen(row), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(row); } } },
     multi ? pickEl(row) : null,
@@ -256,7 +277,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     return node;
   }
   function pickEl(row) {
-    const cb = h('input', { type: 'checkbox', 'aria-label': 'Выбрать заявку', checked: sel.has(row.id) });
+    const cb = h('input', { type: 'checkbox', 'aria-label': 'Выбрать заявку', dataset: { id: row.id }, checked: sel.has(row.id), disabled: selection.busy });
     cb.addEventListener('change', () => { if (cb.checked) sel.set(row.id, row); else sel.delete(row.id); cb.closest('.tcard')?.classList.toggle('selected', cb.checked); paintBar(); });
     return quiet(h('label', { class: 't-pick', title: 'Выбрать' }, cb));
   }
@@ -266,7 +287,12 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     col.more?.remove(); col.addLink?.remove();
     col.shown = (append ? col.shown : 0) + r.items.length;
     col.rows = append ? [...col.rows, ...r.items] : [...r.items];
-    if (col.all) col.all.textContent = 'Выбрать все';
+    if (col.all) {
+      const eligible = selectable(col);
+      for (const row of eligible) if (sel.has(row.id)) sel.set(row.id, row);
+      col.all.textContent = eligible.length && eligible.every(row => sel.has(row.id)) ? 'Снять все' : 'Выбрать все';
+      col.all.disabled = selection.busy || !eligible.length;
+    }
     if (board.group && col.rows.length) { body.replaceChildren(...groupEls(col.rows, c, col)); syncTog(col); } // группы (счёт) — колонка целиком, порция встаёт в свою группу
     else {
       const cards = r.items.map((row) => cardEl(row, c));
@@ -295,16 +321,17 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     if (Date.now() - loadedAt < 1000) return Promise.resolve(); // доска только что перезагружена (перенос карточки)
     const to = row && board.colOf ? board.colOf(row) : null;
     const from = row ? cols.find((x) => x.rows.some((q) => q.id === row.id)) : null;
-    if (!from) return load(); // записи нет на экране — не угадываем, обновляем всё
+    if (!from) return reload(); // записи нет на экране — не угадываем, обновляем всё
     const list = cols.filter((x) => x === from || x.c.key === to);
-    return load(list);
+    return load(list, !!config()?.actions);
   }
-  async function load(only) {
+  const reload = () => load(undefined, cols.some(col => col.c.multi?.actions));
+  async function load(only, keepSelection = false) {
     if (destroyed) return;
     if (!only) seq++;
     const my = seq;
     loadedAt = Date.now();
-    if (!only) { sel.clear(); dropBar(); }
+    if (!only && !keepSelection) { sel.clear(); dropBar(); }
     el.classList.add('loading');
     await Promise.all((only || cols).map(async (col) => {
       const { c, n, body } = col;
@@ -314,9 +341,21 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       col.waiting?.remove(); col.waiting = null;
       const current = () => !destroyed && my === seq && !pending.signal.aborted;
       try {
-        col.page = 1;
+        const previous = keepSelection && c.multi?.actions ? col.rows : [];
+        const depth = previous.length && c.portion ? col.page : 1;
+        let page = 1;
         const r = await fetchCol(c, 1, my, pending.signal);
+        while (current() && page < depth && r.items.length < r.total) {
+          const next = await fetchCol(c, ++page, my, pending.signal);
+          r.items = r.items.concat(next.items);
+          r.total = next.total;
+        }
         if (!current()) return;
+        col.page = page;
+        if (previous.length) {
+          const eligible = new Set(r.items.filter(row => !c.multi.can || c.multi.can(row)).map(row => row.id));
+          for (const row of previous) if (!eligible.has(row.id)) sel.delete(row.id);
+        }
         n.textContent = qty(r.total); col.total = r.total;
         if (c.money && session.canMoney && r.sum != null) { col.sum.textContent = money(r.sum); col.sum.hidden = false; } else col.sum.hidden = true;
         paint(col, r, false, my);
@@ -324,7 +363,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
         if (!current()) return;
         n.textContent = '—';
         col.total = null;
-        col.failure = failBlock(e, () => load([col]), { cls: 'col-more' });
+        col.failure = failBlock(e, () => load([col], keepSelection), { cls: 'col-more' });
         if (!col.rows.length) body.replaceChildren();
         col.col.insertBefore(col.failure, body);
       } finally {
@@ -333,6 +372,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     }));
     if (!destroyed && my === seq) {
       el.classList.toggle('loading', cols.some(col => col.loading));
+      if (keepSelection) paintBar();
       if (board.headCount && cols.every(col => col.total != null)) onTotal?.(cols.reduce((sum, col) => sum + col.total, 0));
     }
   }
@@ -343,5 +383,5 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     clearTimeout(navTimer); unsub(); dropBar();
   }
   load();
-  return { el, reload: () => load(), reloadFor, setQuery: (q) => { query = q; load(); }, destroy };
+  return { el, reload, reloadFor, setQuery: (q) => { query = q; load(); }, destroy };
 }

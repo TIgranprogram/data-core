@@ -12,7 +12,7 @@ describe('паспорта на весь заказ', () => {
     { _id: i4, title: 'Уже выпущена', qty: 1, lineNo: 4, productId: p1 },
   ];
   const make = (over: Partial<OrderHost> = {}, opt: { orgs?: Array<Record<string, unknown>>; companyId?: Types.ObjectId } = {}) => {
-    const passports: Array<Record<string, unknown>> = [{ _id: new Types.ObjectId(), incomeId: i4, status: 'issued', passportNumber: '777' }];
+    const passports: Array<Record<string, unknown>> = [{ _id: new Types.ObjectId(), incomeId: i4, status: 'issued', passportNumber: '777', name: 'Название на обложке' }];
     const orgs = opt.orgs || [];
     const made: string[] = [], drafts: string[] = [], issuedIds: string[] = [], discarded: string[] = [], supplied: string[] = [];
     const col = (name: string) => ({
@@ -29,6 +29,7 @@ describe('паспорта на весь заказ', () => {
     });
     const host: OrderHost = {
       db: () => ({ collection: col }) as never,
+      draftPrintName: async (p) => p.name,
       templateMissing: async (id) => (id === String(p2) ? ['Тип паспорта', 'Размеры'] : []),
       createDraft: async (incomeId, _title, supplierOrgId) => { const _id = new Types.ObjectId(); made.push(incomeId); if (supplierOrgId) drafts.push(supplierOrgId); passports.push({ _id, incomeId: new Types.ObjectId(incomeId), status: 'draft', passportNumber: 'draft' }); return { id: String(_id) }; },
       setSupplier: async (_id, supplierOrgId) => { supplied.push(supplierOrgId); },
@@ -37,21 +38,32 @@ describe('паспорта на весь заказ', () => {
       discard: async (id) => { discarded.push(id); },
       ...over,
     };
-    return { host, made, drafts, issuedIds, discarded, supplied };
+    return { host, made, drafts, issuedIds, discarded, supplied, passports };
   };
 
   it('план: выпущен / готов / не хватает', async () => {
     const r = await orderPlan(make().host, String(o));
     expect(r).toMatchObject({ orderNo: '12-3', customerName: 'Школа', total: 4, issued: 1, ready: 1, blocked: 2 });
     expect(r.lines.map((l) => l.state)).toEqual(['ready', 'blocked', 'blocked', 'issued']);
-    expect(r.lines[0]).toMatchObject({ qty: 2, productName: 'Урна «А»', article: 'У-1', photo: { url: '/uploads/a.jpg', thumb: '/uploads/a.jpg' } });
+    expect(r.lines[0]).toMatchObject({ qty: 2, productName: 'Урна «А»', printName: 'Урна «А»', article: 'У-1', photo: { url: '/uploads/a.jpg', thumb: '/uploads/a.jpg' } });
     expect(r.lines[1].photo).toBeNull();
     expect(r.lines[1].missing).toEqual(['Тип паспорта', 'Размеры']);
     expect(r.lines[2].missing).toEqual(['К позиции не привязано изделие']);
     expect(r.lines[3].passport).toMatchObject({ status: 'issued', number: '777' });
+    expect(r.lines[3].printName).toBe('Название на обложке');
     expect(r.firm).toBeNull();
     expect(r.firmChoices).toEqual([]);
     expect(r.cancelled).toBe(2);
+  });
+
+  it('готовый внешний PDF и неоднозначная позиция не получают вымышленное название обложки', async () => {
+    const { host, passports } = make();
+    passports[0].printFile = { path: '/uploads/test.pdf', originalName: 'Внешний.pdf' };
+    for (const number of ['41', '42']) passports.push({ _id: new Types.ObjectId(), incomeId: i1, status: 'issued', passportNumber: number, name: 'Чужой выбор' });
+    const plan = await orderPlan(host, String(o), 'short', undefined, 1);
+    expect(plan.lines[0]).toMatchObject({ state: 'blocked', printName: null, printFileName: null });
+    expect(plan.lines[2]).toMatchObject({ printName: null, printFileName: null });
+    expect(plan.lines[3]).toMatchObject({ printName: null, printFileName: 'Внешний.pdf' });
   });
 
   it('новый план пропускает legacy, появившийся после чтения позиции, до записи фирмы', async () => {

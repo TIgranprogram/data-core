@@ -150,3 +150,15 @@ test('ссылка блока доступна без money и при receipt; s
   const box = c.ui.invoiceBlock({ invoiceId: 'source' }, {});
   assert.ok(find(box, (x) => x.tag === 'a')); assert.doesNotMatch(text(box), /Фактически оплачено|250|300/); assert.equal(c.calls.length, 0);
 });
+
+test('групповой заказ сохраняет выбор строк, которым не хватило количества или единицы', async () => {
+  const c = await component({ normalSave: true });
+  const run = c.ui.bulkOrder([
+    { id: 'a', title: 'Профиль', qty: 5, unit: 'м' },
+    { id: 'b', title: 'Краска', qty: 0, unit: 'л' },
+  ]);
+  const dialog = await c.nextDialog();
+  dialog.resolve('Металлснаб');
+  assert.deepEqual([...(await run).succeededIds], ['a']);
+  assert.deepEqual(c.posts().map(({ path, body }) => [path, [...body.requestIds]]), [['/supply/invoices', ['a']]]);
+});

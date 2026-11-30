@@ -20,6 +20,7 @@ import { promises as fs } from 'fs';
 import sharp from 'sharp';
 import { safeUploadPath } from '../../common/uploads/safe-path';
 import { renderOrderPdf, ruDate, ruNum } from './order-pdf';
+import { orderPositionThumbs } from './order-position-thumbs';
 
 type Doc = Record<string, unknown>;
 type See = { requests?: boolean; stock?: boolean };
@@ -160,9 +161,13 @@ export class ProductionOrdersService {
   }
 
   async list(q: Record<string, unknown> = {}) {
+    if (q.linePreviews !== undefined && q.linePreviews !== '0' && q.linePreviews !== '1') {
+      throw new BadRequestException('Параметр linePreviews должен быть 0 или 1');
+    }
     const p = parseList(q, { sortable: SORT, defaultSort: '-createdAt', defaultLimit: 25 });
     // группы, счётчики вкладок и порядок не зависят от страницы — считаются один раз на версию данных и фильтр
-    const pure = Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'page' && k !== 'limit'));
+    const withPreviews = q.linePreviews === '1';
+    const pure = Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'page' && k !== 'limit' && k !== 'linePreviews'));
     const build = () => this.groupsAndCounts(q, p.sort);
     const { shown, counts, fresh } = this.versions
       ? await this.versions.cached('production-orders.list', ['salesorders', 'incomes', 'designtasks', 'designorders', 'shipments'], JSON.stringify(pure), build) // incomes: сопоставление и отмена позиций меняют счётчики (2026-11-10)
@@ -173,13 +178,13 @@ export class ProductionOrdersService {
 
     // сводка по позициям и названия компаний — по одному запросу на страницу
     const ids = page.flatMap((g) => g.docs.map((d) => d._id as Types.ObjectId));
-    // обложку заказа на список/доску не грузим (C017: фото только у позиций) — экономия тяжёлого loadLinePhotos
-    const [agg, companies] = await Promise.all([
+    const [agg, companies, previews] = await Promise.all([
       ids.length ? this.connection.db!.collection('incomes').aggregate([
         { $match: { orderId: { $in: ids }, deletedAt: null, cancelledAt: null } },
         { $group: { _id: '$orderId', lines: { $sum: 1 }, unassigned: { $sum: { $cond: [UNASSIGNED, 1, 0] } }, amount: { $sum: '$amount' }, paid: { $sum: { $cond: [{ $ifNull: ['$paidDate', false] }, '$amount', { $ifNull: ['$paidAmount', 0] }] } } } },
       ]).toArray() : [],
       ourCompanies(this.connection),
+      withPreviews ? orderPositionThumbs(this.connection.db!, new Map(page.map(g => [g.key, g.docs.map(d => d._id as Types.ObjectId)]))) : null,
     ]);
     const sum = new Map(agg.map((a) => [String(a._id), a]));
     const facts = await loadReadinessFacts(this.connection.db!, new Map(page.map((g) => [g.key, this.liveIds(g.docs)])));
@@ -197,6 +202,7 @@ export class ProductionOrdersService {
         lineCount: part.reduce((a, s) => a + (s?.lines ?? 0), 0), amount: part.reduce((a, s) => a + (s?.amount ?? 0), 0), paidAmount: part.reduce((a, s) => a + (s?.paid ?? 0), 0),
         archived: g.archived, deadline: g.deadline, stage: g.stage, stageLabel: STAGE_LABELS[g.stage], stagesDiffer: g.stagesDiffer, priority: g.priority,
         createdAt: new Date(created(g)), coverPhoto: null,
+        ...(previews && { positionThumbs: previews.get(g.key) ?? [] }),
         readiness: { ready: readinessChecks(facts.get(g.key)!, g.key, String(g.docs[0]._id)).ready },
         unassignedCount: part.reduce((a, s) => a + (s?.unassigned ?? 0), 0),
         counts: { design: facts.get(g.key)!.openDesign, requests: facts.get(g.key)!.openRequests, inWork: facts.get(g.key)!.openWork, reservations: facts.get(g.key)!.activeReservations, shipments: g.docs.reduce((a, d) => a + (ships.get(String(d._id)) ?? 0), 0) },

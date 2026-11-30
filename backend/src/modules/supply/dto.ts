@@ -42,6 +42,14 @@ export class SupplyRequestDto {
   @ApiPropertyOptional({ description: 'Причина (от 3 символов) — нужна администратору, когда он правит то, что заблокировано остальным; уходит в журнал' }) @IsOptional() @IsString() @Length(0, 500) reason?: string;
 }
 
+/** Дополнительные поля только для POST /supply/requests. */
+export class CreateSupplyRequestDto extends SupplyRequestDto {
+  @ApiPropertyOptional({ description: 'Проверенная строка документа без создания номенклатуры. Обязательны clientUid, title, unit, qty, priceHint (сумма строки), supplierId, payerCompanyId, invoiceNo, invoiceDate (ГГГГ-ММ-ДД). Допускается salesOrderId.' })
+  @ValidateIf((_, value) => value !== undefined) @IsBoolean() documentLine?: boolean;
+  @ApiPropertyOptional({ description: 'Действующая наша компания для строки документа (organizations.id)' })
+  @ValidateIf((_, value) => value !== undefined) @IsMongoId() payerCompanyId?: string;
+}
+
 export class SupplyPhotoDto {
   @ApiPropertyOptional({ description: 'id из POST /api/photos/upload' }) @IsMongoId() photoId!: string;
 }

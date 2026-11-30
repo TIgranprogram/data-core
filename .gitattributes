@@ -5,6 +5,8 @@
 *.sh text eol=lf
 .githooks/* text eol=lf
 Dockerfile text eol=lf
+# Файл iLogic в архиве выпуска должен побайтно совпадать с проверенным в Inventor.
+backend/pwa/ilogic/passport-images.iLogicVb -text
 # Двоичные
 *.png binary
 *.jpg binary

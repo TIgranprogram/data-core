@@ -219,7 +219,7 @@ export async function advance(r, to, patchStatus) {
   return (await patchStatus(r, to)) || true; // ответ — обновлённая запись (вызывающий кладёт её в карточку без лишнего GET)
 }
 
-/** «Заказал у поставщика» для нескольких заявок: поставщика спрашиваем один раз. Возвращает число переведённых. */
+/** «Заказал у поставщика» для нескольких заявок: поставщика спрашиваем один раз. Возвращает идентификаторы заявок, вошедших в счёт. */
 export async function bulkOrder(rows) {
   const lk = await lookups();
   const names = [...new Set(rows.map((r) => String(r.supplierName || '').trim()).filter(Boolean))];
@@ -233,18 +233,22 @@ export async function bulkOrder(rows) {
       h('label', { class: 'field' }, h('span', null, 'Поставщик'), input)),
     onOk: async () => { const v = input.value.trim(); if (!v) throw new Error('Укажите поставщика'); return v; },
   });
-  if (!supplier) return 0;
-  let done = 0; const skipped = []; const ids = [];
+  if (!supplier) return;
+  const ids = [], failures = [];
   for (const r of rows) {
-    const x = { ...r, supplierName: supplier };
-    if (missingFor(x, 'ordered').length) { skipped.push(heading(r)); continue; }
-    if (String(r.supplierName || '').trim() !== supplier) await api(`/supply/requests/${r.id}`, { method: 'PATCH', body: { supplierName: supplier } });
-    ids.push(r.id);
+    if (missingFor({ ...r, supplierName: supplier }, 'ordered').length) {
+      failures.push(heading(r) + ' — укажите количество и единицу');
+      continue;
+    }
+    try {
+      if (String(r.supplierName || '').trim() !== supplier) await api(`/supply/requests/${r.id}`, { method: 'PATCH', body: { supplierName: supplier } });
+      ids.push(r.id);
+    } catch (error) { failures.push(heading(r) + ' — ' + error.message); }
   }
-  if (ids.length) { await api('/supply/invoices', { method: 'POST', body: { requestIds: ids } }); done = ids.length; } // счета делятся по поставщику
+  if (ids.length) await api('/supply/invoices', { method: 'POST', body: { requestIds: ids } });
   lookups.reset();
-  toast(`Заказано у «${supplier}»: ${done}` + (skipped.length ? `. Не переведены (нет количества или единицы): ${skipped.length}` : ''), skipped.length ? { error: true } : undefined);
-  return done;
+  toast(`Заказано у «${supplier}»: ${ids.length}`, { error: !!failures.length, sub: failures.length ? 'Не заказано: ' + failures.length + '. ' + failures[0] : undefined });
+  return { succeededIds: ids };
 }
 
 /** Краткий router-only блок. Никаких финансовых полей, оплаты или немедленного PATCH. */

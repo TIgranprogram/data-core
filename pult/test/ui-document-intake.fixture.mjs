@@ -28,7 +28,9 @@ const raw = {
   doubts: ['Модель нашла два итога, проверьте сумму к оплате.', suspicious],
 };
 const review = { counts: { pending: 0, checked: 1, question: 1, uploaded: 0 }, items: [
-  { arrivalId, name, state: 'question', version: 2, hash: 'a'.repeat(64), issues: [issue], copies: [
+  { arrivalId, name, state: 'question', version: 2, hash: 'a'.repeat(64), issues: [issue],
+    maxNotes: [{ kind: 'nearby', group: 'Учебные счета', text: 'Объект <А> · расходы цеха' },
+      { kind: 'caption', group: 'Учебные счета', text: 'Заказ № 12-26', suggestion: 'заказ № 12-26' }], copies: [
     { arrivalId, name, receivedAt: '2026-11-20T05:15:00Z' },
     { arrivalId: '00000000-0000-4000-8000-000000000010', name: 'Учебная копия.pdf', receivedAt: '2026-11-20T07:15:00Z' },
   ] },
@@ -330,6 +332,12 @@ try {
   await reportTable.getByRole('columnheader', { name: 'Документ', exact: true }).waitFor();
   await reportTable.getByText(formatItem.name, { exact: true }).waitFor();
   const copies = reportTable.locator('details').filter({ hasText: 'Поступления · 2' });
+  const notes = reportTable.locator('details').filter({ hasText: 'Сообщения MAX · 2' });
+  await notes.locator('summary').click();
+  await notes.getByText('Объект <А> · расходы цеха', { exact: true }).waitFor();
+  await notes.getByText('Соседнее сообщение · проверьте связь со счётом', { exact: true }).waitFor();
+  await notes.getByText('Назначение для сверки · заказ № 12-26', { exact: true }).waitFor();
+  await notes.locator('summary').click();
   await copies.locator('summary').press('Enter');
   await copies.getByText('Учебная копия.pdf', { exact: false }).waitFor();
   assert.equal(await copies.locator('li').count(), 2);

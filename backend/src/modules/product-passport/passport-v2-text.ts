@@ -8,6 +8,7 @@ import { describeProduct, installText, maintenanceTables, usageRulesFrom, type D
 import type { FieldRef, FieldRefs } from './passport-snapshot-field';
 import { boltedTextBlock } from './passport-bolted-text';
 import { installationProfile } from './passport-variants';
+import { gameBlocks, gameEquipment, type GameEquipment } from './passport-game-equipment';
 
 /**
  * Полный текст паспорта v2 (БЗ-6 Э4a3) — чистая функция: шаблон «Для всех» + версия категории (пункт категории с тем же
@@ -42,6 +43,7 @@ export interface FunnelText {
 }
 
 export interface V2Text {
+  gameEquipment?: GameEquipment | null;
   exerciseInstructions?: ExerciseSnapshot;
   templateVersion: number;
   ownVersion: number | null;
@@ -91,7 +93,10 @@ export function buildV2Text(input: V2TextInput): V2Text {
   const ownBlocks: PassportTextBlock[] = own ? legacyTemplateToBlocks(own).map((b) => ({ ...b, category, src: 'type' as TextSrc })) : [];
   const install = (dicts.install || []).find((r) => idOf(r) === String(p.installationTypeId ?? '')) ?? null;
   const bolted = installationProfile(install).kind === 'bolted';
-  const templateBlocks = [...legacyTemplateToBlocks(all).map((b) => ({ ...b, src: 'all' as TextSrc })), ...ownBlocks];
+  const elements = pick(dicts.elements, p.elements as unknown[]);
+  const game = gameEquipment(category, p.name, elements);
+  const baseBlocks = [...legacyTemplateToBlocks(all).map((b) => ({ ...b, src: 'all' as TextSrc })), ...ownBlocks];
+  const templateBlocks = game ? gameBlocks(baseBlocks, game) : baseBlocks;
   const blocks = bolted ? templateBlocks.map(boltedTextBlock) : templateBlocks;
   let purposeSrc: TextSrc = 'product'; let installSrc: TextSrc = 'product';
   const productId = p.productId ? String(p.productId) : '';
@@ -129,7 +134,6 @@ export function buildV2Text(input: V2TextInput): V2Text {
       blocks.push({ category, sectionKey: root.section, sectionTitle: host?.sectionTitle || root.name, sectionOrder: host?.sectionOrder, key: `p${root.slot}`, order: root.slot - 1, text, src });
     }
   }
-  const elements = pick(dicts.elements, p.elements as unknown[]);
   const materials = pick(dicts.materials, p.materialIds as unknown[]);
   // признаки изделия: справочники + «Конструкция»; условия when пунктов и дефектов смотрят на них
   const info = collectTraits(p.joints, { elements, materials, install }, category);
@@ -158,6 +162,7 @@ export function buildV2Text(input: V2TextInput): V2Text {
   const rowRefs = new Map<MaintenanceRow, FieldRef>();
   const maintenance = maintenanceTables(materials, elements, defects.kept, install, rowRefs);
   return {
+    ...(category === 'WRK' ? { gameEquipment: game } : {}),
     ...(p.exerciseInstructions ? { exerciseInstructions: { ...exerciseInstructions(p.exerciseInstructions), source: { kind: 'product' as const, productId } } } : {}),
     templateVersion: all.version ?? 0,
     ownVersion: own?.version ?? null,

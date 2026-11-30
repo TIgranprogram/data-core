@@ -189,7 +189,43 @@ function distinctCopies(items) {
   return [...documents].map(([key, item]) => copies.get(key).length > 1 ? { ...item, copies: copies.get(key) } : item);
 }
 
-export async function reviewStatus({ root, owner, target, collapseCopies = false }) {
+function suggestedPurpose({ kind, text }) {
+  if (kind === 'nearby') return;
+  const order = text.match(/(?:^|[^\p{L}\p{N}])заказ\s*№\s*([\p{L}\d]+(?:[-/.][\p{L}\d]+)*)/iu);
+  const object = text.match(/(?:^|[^\p{L}\p{N}])(?:объект\s*[:—]|на\s+объект(?=\s|:))\s*:?\s*([^\r\n,;.!?]{1,160})(?=$|[\r\n,;.!?])/iu);
+  return [order && 'заказ № ' + order[1], object && 'объект ' + object[1].trim()].filter(Boolean).join(' · ') || undefined;
+}
+
+async function addMaxNotes(store, items) {
+  const folder = path.join(store.root, '.max-invoices');
+  if (!(await exists(folder))?.isDirectory()) return;
+  const byHash = new Map();
+  for (const item of items) {
+    if (!/^[a-f0-9]{64}$/.test(item.hash || '') || item.sourceMismatch) continue;
+    if (!byHash.has(item.hash)) {
+      const file = path.join(folder, item.hash + '.json');
+      let notes = [];
+      try {
+        if ((await exists(file))?.isFile()) {
+          const receipt = await readJson(file);
+          if (Array.isArray(receipt?.notes)) notes = receipt.notes
+            .filter(note => note && ['caption', 'reply', 'nearby'].includes(note.kind)
+              && typeof note.text === 'string' && note.text.trim() && typeof note.group === 'string')
+            .map(({ kind, group, text }) => {
+              const suggestion = suggestedPurpose({ kind, text });
+              return { kind, group, text, ...(suggestion ? { suggestion } : {}) };
+            });
+        }
+      } catch { notes = null; }
+      byHash.set(item.hash, notes);
+    }
+    const notes = byHash.get(item.hash);
+    if (notes?.length) item.maxNotes = notes;
+    if (notes === null) item.maxNotesUnavailable = true;
+  }
+}
+
+export async function reviewStatus({ root, owner, target, collapseCopies = false, includeMaxNotes = false }) {
   const store = await openRoot(root, { create: false });
   const entries = (await arrivalsOf(store)).filter(row => row.workflow === 'c171');
   let items = [];
@@ -231,6 +267,7 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
       updatedAt: draft?.updatedAt || entry.updatedAt });
   }
   if (collapseCopies) items = distinctCopies(items);
+  if (includeMaxNotes) await addMaxNotes(store, items);
   return { items, ...(diagnostics ? { diagnostics } : {}), counts: {
     pending: items.filter(row => ['pending', 'extracting', 'proposing'].includes(row.state)).length,
     checked: items.filter(row => row.state === 'checked').length,

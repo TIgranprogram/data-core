@@ -1,4 +1,5 @@
 import { buildQueue } from './passport-queue';
+import { changedDraftNames } from './passport-print-name';
 
 const NOW = new Date('2026-10-28T09:00:00Z');
 const d = (s: string) => new Date(s + 'T00:00:00Z');
@@ -48,5 +49,21 @@ describe('очередь паспортов', () => {
     expect(ids(buildQueue(inp, {}, NOW))).toEqual(['i2', 'i1']);
     expect(ids(buildQueue(base, { due: 'soon' }, NOW))).toEqual(['i2']);
     expect(ids(buildQueue(base, { search: 'урна i1' }, NOW))).toEqual(['i1']);
+  });
+  it('имя старого черновика показывается только при однозначной позиции, даже если вторая ещё проектируется', () => {
+    const one = income('i1', 'o1'), two = income('i3', 'o1');
+    const legacy = { _id: 'd', salesOrderId: 'o1', productId: 'p1', status: 'draft', name: 'Своё имя' };
+    const inp = { ...base, incomes: [one], tasks: [task('i1')], passports: [legacy] };
+    expect(buildQueue(inp, {}, NOW).items[0]).toMatchObject({ passportId: 'd', printName: 'Своё имя', ambiguousPassport: false });
+    expect(buildQueue({ ...inp, legacyLines: [one, two] }, {}, NOW).items[0]).toMatchObject({ passportId: null, printName: null, ambiguousPassport: true });
+  });
+  it('для ста одинаковых автоматических черновиков изменение имени проверяется один раз на вариант установки', async () => {
+    const drafts = Array.from({ length: 100 }, (_, i) => ({ _id: String(i), name: 'Прежнее', productId: 'p1', status: 'draft', installationTypeId: i === 99 ? 'bolts' : 'anchors' }));
+    const read = jest.fn(async (p) => p.installationTypeId === 'bolts' ? 'Прежнее' : 'Новое');
+    const names = await changedDraftNames(drafts, [{ _id: 'p1', name: 'Новое' }], read);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(names.size).toBe(100);
+    expect(names.get('0')).toBe('Новое');
+    expect(names.get('99')).toBe('Прежнее');
   });
 });

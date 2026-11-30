@@ -25,8 +25,9 @@ export function chatButton() {
     try { const t = await api('/messages/threads'); paint(Number(t?.unread) || 0); } catch { /* нет связи — оставляем прежнее число */ }
   };
   document.addEventListener(CHAT_WINDOW, (e) => { btn.setAttribute('aria-pressed', String(!!e.detail)); btn.classList.toggle('on', !!e.detail); });
-  document.addEventListener(CHAT_REFRESH, counts);
-  window.addEventListener('focus', counts);
+  const refreshVisible = () => { if (btn.isConnected) counts(); };
+  document.addEventListener(CHAT_REFRESH, refreshVisible);
+  window.addEventListener('focus', refreshVisible);
   setInterval(() => { if (document.visibilityState === 'visible' && btn.isConnected) counts(); }, 120000);
   counts();
   return btn;

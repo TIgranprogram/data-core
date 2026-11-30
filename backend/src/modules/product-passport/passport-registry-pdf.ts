@@ -9,6 +9,7 @@ interface RegistryPrintInput {
   productionNo: string;
   customer: string;
   rows: RegistryLine[];
+  printNames?: Record<string, string | null>;
   ready: number;
   handed: number;
 }
@@ -16,7 +17,7 @@ interface RegistryPrintInput {
 const labels = { missing: 'Не выпущен', draft: 'Черновик', check: 'Нужно уточнить', issued: 'Выпущен', attached: 'Вложенный PDF' };
 const cols = [
   { title: '№', width: 28 }, { title: 'Позиция', width: 160 }, { title: 'Кол-во', width: 45 },
-  { title: 'Номер / файл', width: 123 }, { title: 'Состояние', width: 89 }, { title: 'Передача', width: 78 },
+  { title: 'Паспорт / файл', width: 123 }, { title: 'Состояние', width: 89 }, { title: 'Передача', width: 78 },
 ];
 const margin = 36;
 
@@ -65,7 +66,7 @@ export function renderRegistryPdf(input: RegistryPrintInput): Promise<Buffer> {
   input.rows.forEach((row, index) => {
     const doc = row.document;
     draw([String(row.lineNo ?? index + 1), row.title, row.qty == null ? '—' : String(row.qty),
-      [doc?.number && '№ ' + doc.number, doc?.revision && 'ред. ' + doc.revision, doc?.fileName].filter(Boolean).join(' · ') || '—',
+      [input.printNames?.[row.incomeId], doc?.number && '№ ' + doc.number, doc?.revision && 'ред. ' + doc.revision, doc?.fileName].filter(Boolean).join(' · ') || '—',
       labels[row.state], row.handedOn?.split('-').reverse().join('.') || '—']);
   });
   if (!input.rows.length) pdf.text('Позиций для паспорта нет.', margin, y + 12);

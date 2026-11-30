@@ -10,6 +10,8 @@ import { safeUploadPath } from '../../common/uploads/safe-path';
 import { selectedAttachments, effectiveAttachment } from '../productattachments/attachment-availability';
 import { isIssued, readinessOf } from './passport-consts';
 import { PassportHandover, PassportHandoverDocument } from './passport-handover.schema';
+import { changedDraftNames, printedTitle, PRINT_NAME_FIELDS, type DraftNameReader } from './passport-print-name';
+import { ProductPassportService } from './product-passport.service';
 
 type Db = NonNullable<Connection['db']>;
 type Row = mongo.Document;
@@ -75,7 +77,7 @@ async function registryLine(line: mongo.WithId<Row>, docs: Row[], attachments: A
   return { ...base, state: 'issued', document };
 }
 
-async function currentLines(db: Db, orderId: Types.ObjectId, session?: ClientSession) {
+async function currentLines(db: Db, orderId: Types.ObjectId, session?: ClientSession, readName?: DraftNameReader) {
   const incomes = await db.collection('incomes').find(
     { orderId, deletedAt: null, cancelledAt: null, lineType: { $ne: 'service' } },
     { projection: { lineNo: 1, title: 1, qty: 1, productId: 1, passportSelection: 1 }, session },
@@ -83,11 +85,11 @@ async function currentLines(db: Db, orderId: Types.ObjectId, session?: ClientSes
   const all = await db.collection('productpassports').find({
     deletedAt: null, status: { $ne: 'annulled' },
     $or: [{ incomeId: { $in: incomes.map((line) => line._id) } }, { incomeId: null, salesOrderId: orderId }],
-  }, { projection: { incomeId: 1, productId: 1, status: 1, readiness: 1, passportNumber: 1, name: 1, revision: 1, printFile: 1 }, session }).toArray();
-  const productIds = [...new Set(incomes.filter((line) => selectionOf(line).mode === 'attachment').map((line) => asId(line.productId)))]
+  }, { projection: { ...(readName ? PRINT_NAME_FIELDS : {}), incomeId: 1, productId: 1, status: 1, readiness: 1, passportNumber: 1, name: 1, revision: 1, 'printFile.uploadedAt': 1, 'printFile.path': 1, 'printFile.originalName': 1 }, session }).toArray();
+  const productIds = [...new Set(incomes.filter((line) => readName || selectionOf(line).mode === 'attachment').map((line) => asId(line.productId)))]
     .filter(Types.ObjectId.isValid).map((id) => new Types.ObjectId(id));
   const liveProducts = productIds.length ? await db.collection('products').find(
-    { _id: { $in: productIds }, deletedAt: null }, { projection: { _id: 1 }, session },
+    { _id: { $in: productIds }, deletedAt: null }, { projection: { _id: 1, name: 1 }, session },
   ).toArray() : [];
   const attached = await selectedAttachments(db, incomes, session);
   const direct = group(all.filter((p) => p.incomeId), 'incomeId');
@@ -107,8 +109,21 @@ async function currentLines(db: Db, orderId: Types.ObjectId, session?: ClientSes
     const batch = incomes.slice(at, at + 8);
     rows.push(...await Promise.all(batch.map((line) => registryLine(line, direct.get(asId(line._id)) || [], attached, live))));
   }
+  // Отдельно от подписываемых строк: название на экране не входит в отпечаток прежней ведомости.
+  const printNames: Record<string, string | null> = {};
+  if (readName) {
+    const draftNames = await changedDraftNames(all, liveProducts, readName);
+    const products = new Map(liveProducts.map(product => [String(product._id), product.name]));
+    for (const line of incomes) {
+      const id = String(line._id);
+      const docs = direct.get(id) || [];
+      if (selectionOf(line).mode === 'site' && docs.length < 2) {
+        printNames[id] = printedTitle(docs[0], products.get(asId(line.productId)), draftNames).printName;
+      }
+    }
+  }
   return {
-    rows, unlinked: [...legacy.values()].flat().map((row) => ({ id: String(row._id), name: row.name, number: isIssued(row) ? row.passportNumber : null })),
+    rows, printNames, unlinked: [...legacy.values()].flat().map((row) => ({ id: String(row._id), name: row.name, number: isIssued(row) ? row.passportNumber : null })),
   };
 }
 
@@ -117,6 +132,7 @@ export class PassportRegistryService implements OnModuleInit {
   constructor(
     @InjectConnection() private readonly connection: Connection,
     @InjectModel(PassportHandover.name) private readonly receipts: Model<PassportHandoverDocument>,
+    private readonly passports: ProductPassportService,
   ) {}
 
   async onModuleInit() {
@@ -131,7 +147,7 @@ export class PassportRegistryService implements OnModuleInit {
       { projection: { productionNo: 1, orderNo: 1, customer: 1, activeArchiveVersion: 1, cancelledAt: 1 }, session },
     );
     if (!order) throw new NotFoundException('Заказ не найден');
-    const { rows, unlinked } = await currentLines(db, orderId, session);
+    const { rows, unlinked, printNames } = await currentLines(db, orderId, session, includeHistory ? this.passports.draftPrintName : undefined);
     const ready = rows.filter(stateReady).length;
     const fingerprint = legalHash(rows);
     const history = await this.receipts.find({ orderId }).select(includeHistory ? '-__v -clientUid -selectionHash' : 'rows handedOn')
@@ -156,7 +172,7 @@ export class PassportRegistryService implements OnModuleInit {
     const current = handed > 0 && handed === rows.length ? history[lastReceipt] : null;
     return {
       orderId: String(orderId), orderNo: order.orderNo || '', productionNo: order.productionNo || '', customer: order.customer || '',
-      rows, unlinked, ready, handed, fingerprint, current, history,
+      rows, unlinked, printNames, ready, handed, fingerprint, current, history,
       canHandover: !order.activeArchiveVersion && !order.cancelledAt && ready > handed,
     };
   }
@@ -229,7 +245,7 @@ export class PassportRegistryService implements OnModuleInit {
         }
         return this.view(orderId, session);
       }
-      const view = await this.view(orderId, session);
+      const view = await this.view(orderId, session, false);
       if (view.fingerprint !== dto.fingerprint) throw new ConflictException('Комплект изменился. Откройте реестр заново.');
       if (!view.canHandover) throw new ConflictException('В этом договоре сейчас нет позиций, доступных для передачи.');
       if (!selected && view.ready !== view.rows.length) throw new ConflictException('Комплект ещё не готов. Выберите готовые позиции.');

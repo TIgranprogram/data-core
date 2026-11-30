@@ -47,7 +47,7 @@ function registryRows(registry, pick) {
     groups: [{ rows: registry.rows.map((line, i) => {
       const [label, tone] = STATES[line.state] || STATES.check;
       const doc = line.document;
-      const name = [doc?.number ? '№ ' + doc.number : '', doc?.revision ? 'ред. ' + doc.revision : '', doc?.fileName].filter(Boolean).join(' · ');
+      const name = [registry.printNames?.[line.incomeId], doc?.number ? '№ ' + doc.number : '', doc?.revision ? 'ред. ' + doc.revision : '', doc?.fileName].filter(Boolean).join(' · ');
       const handedOn = line.handedOn || registry.current?.handedOn;
       const ready = line.state === 'issued' || line.state === 'attached';
       return { key: ready && !handedOn ? line.incomeId : null, cells: [

@@ -158,6 +158,8 @@ const stockTheme = () => { if (isPipeRole()) startRain('cats'); else if (isSheet
 const stockNavLabel = () => (isPipeRole() ? 'Трубы' : isSheetRole() ? 'Листы' : stockView(session.user) === 'wood' ? 'Деревообработка' : 'Остатки');
 
 function showLogin(message) {
+  // Несколько фоновых запросов могут сообщить об одной завершившейся сессии.
+  if (root.querySelector('form.login-card')) return;
   stopRain();
   stopLiveSync();
   let last = ''; try { last = localStorage.getItem('dca_last_user') || ''; } catch { /* приватный режим */ }

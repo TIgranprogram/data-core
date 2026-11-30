@@ -78,7 +78,7 @@ export function paintBookHead(head, {
     h('div', { class: 'bk-acts' },
       r.printSource === 'file' || r.printFile?.hasFile ? h('span', { class: 'bk-mark' }, 'К номеру прикреплён свой PDF — печать отдаёт его. ') : null,
       issued && can() ? h('span', { class: 'bk-mark' }, 'Правки сохраняются новой редакцией с прежним номером.') : null,
-      !tpl && can() && openName ? button({ label: 'Изменить название', size: 'S', kind: 'ghost', onClick: (e) => run(e.currentTarget, null, openName) }) : null,
+      can() && openName ? button({ label: 'Изменить название', size: 'S', kind: 'ghost', onClick: (e) => run(e.currentTarget, null, openName) }) : null,
       formats?.el,
       tpl ? button({ label: 'Обновить', size: 'S', kind: 'ghost', title: 'Перечитать шаблон после изменений в справочниках',
         onClick: (e) => run(e.currentTarget, null, () => switchTemplate(tpl.productId, tpl.variant)) }) : null,

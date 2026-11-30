@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const missingFirm = () => Object.assign(new Error('Выберите фирму'), { status: 400 });
-function load({ firstError, selected = 'firm-b', cancel = false, failRetry = false, onModal = () => {} } = {}) {
+function load({ firstError, selected = 'firm-b', suggested = 'firm-a', cancel = false, failRetry = false, onModal = () => {} } = {}) {
   const calls = [], remembered = [], dialogs = [];
   const context = vm.createContext({
     api: async (_path, options) => {
@@ -17,7 +17,7 @@ function load({ firstError, selected = 'firm-b', cancel = false, failRetry = fal
     firmFor: async () => ({ id: 'firm-a', from: 'memory' }),
     rememberFirm: (id) => remembered.push(id),
     field: () => ({}), hint: () => ({}), stack: (...children) => children,
-    select: (options) => { assert.equal(options.value, 'firm-a'); return { value: selected }; },
+    select: (options) => { assert.equal(options.value, suggested); return { value: selected }; },
     modal: async (options) => { dialogs.push(options); onModal(); return cancel ? null : options.onOk(); },
   });
   const source = readFileSync(new URL('./create-book-draft.js', import.meta.url), 'utf8')
@@ -44,6 +44,12 @@ test('отмена выбора не делает повторный POST и н�
   const t = load({ firstError: missingFirm(), cancel: true });
   assert.equal(await t.create({ productId: 'product' }), null);
   assert.equal(t.calls.length, 1); assert.deepEqual(t.remembered, []);
+});
+test('номерной формат просит нашу фирму и повторяет то же индивидуальное название и ключ без выпуска номера', async () => {
+  const t = load({ firstError: Object.assign(new Error('Выберите нашу фирму'), { status: 400 }), suggested: '' });
+  const body = { presentationVersion: 1, variant: 'short', productId: 'product', creationKey: 'same', name: 'Мой паспорт', manualText: ['name'] };
+  await t.create(body);
+  assert.deepEqual(structuredClone(t.calls), [body, { ...body, supplierOrgId: 'firm-b' }]);
 });
 test('пустой выбор остаётся ошибкой поля, случайная фирма не подставляется', async () => {
   const t = load({ firstError: missingFirm(), selected: '' });

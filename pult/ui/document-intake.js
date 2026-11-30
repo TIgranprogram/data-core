@@ -426,6 +426,17 @@ export function createIntakeView({ api, el }) {
           const row = el('tr', 'intake-report-row');
           const document = el('th', 'intake-report-doc', item.name);
           document.scope = 'row';
+          if (item.maxNotes?.length) {
+            const detail = el('details', 'intake-copies');
+            detail.append(el('summary', '', 'Сообщения MAX · ' + item.maxNotes.length));
+            const labels = { caption: 'Подпись к файлу', reply: 'Ответ на счёт', nearby: 'Соседнее сообщение · проверьте связь со счётом' };
+            for (const note of item.maxNotes) {
+              detail.append(el('strong', '', labels[note.kind]), el('p', '', note.text), el('small', 'intake-updated', note.group));
+              if (note.suggestion) detail.append(el('p', '', 'Назначение для сверки · ' + note.suggestion));
+            }
+            document.append(detail);
+          }
+          if (item.maxNotesUnavailable) document.append(el('p', 'intake-report-issue', 'Не удалось прочитать сообщения MAX.'));
           if (item.copies?.length > 1) {
             const detail = el('details', 'intake-copies');
             detail.append(el('summary', '', 'Поступления · ' + item.copies.length));

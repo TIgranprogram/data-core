@@ -333,7 +333,7 @@ async function cmdGate(args) {
     if (area && parsed.json) { console.log(JSON.stringify(areaGatePack(area, NODES, LINKS, ETALON_GATES[area.id]))); return 0; }
     if (area && parsed.record === 'dc-check') return checkAndRecordArea(area);
     if (area && parsed.record) return recordExternalArea(area, parsed);
-    const result = formatAreaGate(areas, parsed.id);
+    const result = formatAreaGate(areas, parsed.id, { json: parsed.json });
     console.log(result.lines.join('\n'));
     return result.code;
   } catch (error) {

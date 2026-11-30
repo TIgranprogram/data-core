@@ -41,8 +41,9 @@ test('клик в поле и по сохранению не открывает 
 });
 
 test('своё имя паспорта сохраняет прочие ручные поля и не меняет исходный объект', () => {
-  const row = { name: 'Каталожное', manualText: ['purpose', 'name'] };
-  assert.deepEqual(passportNamePatch(row, 'Название заказа'), { name: 'Название заказа', manualText: ['purpose', 'name'] });
+  const row = { name: 'Каталожное', updatedAt: '2026-11-30T12:00:00.000Z', manualText: ['purpose', 'name'] };
+  assert.deepEqual(passportNamePatch(row, 'Название заказа', 'orderLine'), { name: 'Название заказа', manualText: ['purpose', 'name'], expectedUpdatedAt: row.updatedAt, nameSource: 'orderLine' });
   assert.equal(row.name, 'Каталожное');
   assert.deepEqual(passportNamePatch({}, 'Новое'), { name: 'Новое', manualText: ['name'] });
+  assert.throws(() => passportNamePatch(row, '   '), /Введите название/);
 });

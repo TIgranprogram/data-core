@@ -576,10 +576,18 @@ describe('SupplyService', () => {
 
   describe('remove / restore', () => {
     it('remove: мягкое удаление с editedInApp', async () => {
-      const id = String(new Types.ObjectId());
+      current = reqDoc({});
+      const id = String(current._id);
       await expect(service.remove(id)).resolves.toEqual({ id, deleted: true });
       expect(setOf().deletedAt).toBeInstanceOf(Date);
       expect(setOf().editedInApp).toBe(true);
+    });
+
+    it('remove: привязка к счёту или оплата после открытия списка защищена условием записи', async () => {
+      current = reqDoc({});
+      model.updateOne.mockReturnValue(chain({ matchedCount: 0 }));
+      await expect(service.remove(String(current._id))).rejects.toBeInstanceOf(ConflictException);
+      expect(model.updateOne.mock.calls[0][0]).toMatchObject({ invoiceId: null, paid: { $ne: true }, deletedAt: null });
     });
 
     it('remove: заявка в счёте или оплаченная → 400 без записи (аудит 2026-11-06 №3)', async () => {

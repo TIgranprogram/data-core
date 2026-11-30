@@ -19,9 +19,10 @@ import { mountBookFocus } from './book-focus.js';
 import { imageStrip } from './book-images.js';
 import { ilogicBlock } from './book-ilogic.js';
 import { SRC_LABEL } from './card-blocks.js';
-import { bindBookInlineEvents } from './book-inline-events.js';
+import { bindBookInlineEvents, bookEscapeHandler } from './book-inline-events.js';
 import { loadBookTemplate, saveBookTemplate, templateDocument } from './book-template.js';
 import { issueBookInstance } from './book-issue.js';
+import { bookNameOpener, orderNameButton } from './book-name.js';
 import { convertBook } from './book-convert.js';
 import { paintBookHead, canEditBookInstance, bookEditMessage } from './book-head.js';
 import { editBookTemplateText, openBookCategory, openBookSetting, openDescriptionSetup, openSimpleDescription, openBookInstanceInstallation } from './book-template-edit.js';
@@ -49,7 +50,6 @@ export async function openBookEditor(passport, { template = null, position, onCl
   let actionBusy = false;
   let draftId = null;
 
-  const readOnlyStat = bookEditMessage(S.r, false);
   const stat = h('span', { class: 'bk-stat', 'aria-live': 'polite' }, bookEditMessage(S.r, can()));
   const tocPagesList = h('div', { class: 'bk-toc-pages-list', 'aria-label': 'Страницы' });
   const tocPages = h('section', { class: 'bk-panel bk-toc-pages' },
@@ -91,13 +91,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     back.remove();
     onClose?.(S.r, S.changed);
   }
-  const onKey = (e) => {
-    if (e.key !== 'Escape' || document.querySelector('.modal-back:not(.bk-back)')) return;
-    if (S.template?.variant === 'short' && slot.contains(e.target)
-      && e.target.matches?.('[role="combobox"][aria-expanded="true"]')) return;
-    e.stopImmediatePropagation(); e.preventDefault();
-    if (S.cur) S.cur.cancel();
-  };
+  const onKey = bookEscapeHandler(S, slot);
 
   let edits = []; // открывалки по порядку на странице — для Tab
   const patchPassport = (body) => { if (S.template) throw new Error('Откройте экземпляр, чтобы изменить его реквизиты.'); return api('/passports/' + pid(), { method: 'PATCH', body }); };
@@ -107,11 +101,9 @@ export async function openBookEditor(passport, { template = null, position, onCl
   };
   const ctx = { S, get can() { return can(); }, firms: null, patchPassport, patchTemplate, refreshRow,
     exclusive: lock, rerender: () => render(), editable, imageStrip: (...a) => imageStrip(ctx, ...a), compTree: null };
-  /** Ответ паспорта уже содержит проекцию PDF. Выпущенный использует только свой снимок. */
   function ensureComposition() {
     ctx.compTree = { loading: false, lines: Array.isArray(S.r.compositionSheet) ? S.r.compositionSheet : [] };
   }
-
   function editable(view, spec) {
     if (!can() || spec.readonly || (S.template && !spec.templateEdit && !spec.open)) return view;
     const idx = edits.length;
@@ -121,7 +113,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     view.title = 'Нажмите, чтобы править' + (view.title ? ' · ' + view.title : '');
     bindBookInlineEvents(view, () => {
       if (actionBusy) return;
-      if (spec.open) { openSide(spec.open); return; }
+      if (spec.open) { openSide(() => spec.open(view)); return; }
       if (S.template) { openSide(() => editBookTemplateText(slot, spec, { done: sideDone })); return; }
       openEditor(idx);
     });
@@ -202,18 +194,18 @@ export async function openBookEditor(passport, { template = null, position, onCl
   }
 
   /** initial — текст, который надо вернуть в поле после перерисовки (несохранённая правка не теряется). */
-  function openEditor(idx, initial) {
-    releaseSlot(() => openEditorNow(idx, initial));
-  }
+  const openEditor = (idx, initial, nameEdit) => releaseSlot(() => openEditorNow(idx, initial, nameEdit));
   function warnOpenEdit() {
     const text = 'Изменения в открытом поле ещё не сохранены. Нажмите кнопку сохранения под полем или «Отмена».';
     S.cur?.warn?.(text);
     toast(text, { tone: 'warn', ms: 12000 });
     S.cur?.focus();
   }
-  function openEditorNow(idx, initial) {
+  function openEditorNow(idx, initial, nameEdit) {
     if (S.cur) { if (S.cur.dirty()) { warnOpenEdit(); return; } S.cur.cancel(); }
     const { view, spec } = edits[idx];
+    // Перерисовка сохраняет ту версию паспорта, которую открыл менеджер.
+    if (spec.fieldKey === 'name') { nameEdit ??= {}; nameEdit.save ??= spec.save; }
     const isTa = !spec.options;
     const ctl = isTa
       ? buildForm([{ key: 'text', label: spec.label, type: 'textarea', rows: spec.rows || 2, wide: true, max: 50000 }], { text: initial ?? spec.text }).el.querySelector('textarea')
@@ -228,7 +220,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
       if (working) return;
       if (!dirty()) { S.cur = null; if (next && edits[idx + next]) { render(idx + next); return; } render(); return; }
       busy(true); st.textContent = 'Сохраняю…'; setStat('Сохраняю…', 'busy');
-      try { await lock(() => spec.save(ctl.value)); }
+      try { await lock(() => nameEdit ? nameEdit.save(ctl.value, nameEdit.nameSource) : spec.save(ctl.value)); }
       catch (e) { busy(false); st.textContent = 'Не сохранено: ' + (e?.message || 'Не удалось сохранить. Повторите нажатие.'); setStat('Не сохранено — причина под полем', 'err'); toastError(e); return; }
       S.cur = null;
       setStat('Сохранено в ' + hhmm(), 'ok');
@@ -253,6 +245,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
       } catch (e) { busy(false); st.textContent = ''; toastError(e); }
     };
     const local = button({ label: 'Сохранить в этом паспорте', kind: 'primary', size: 'S', title: 'Enter или Ctrl+Enter', onClick: () => saveLocal() });
+    const fromOrder = nameEdit ? orderNameButton(position, spec.text, ctl, nameEdit, (title) => { ctl.value = title; fit(); ctl.focus(); }) : null;
     const shared = spec.shared && canEdit() ? button({ label: 'В справочник', size: 'S', title: 'Для всех изделий этой категории или источника', onClick: saveShared }) : null;
     const reset = spec.original != null && spec.original !== '' ? button({ label: 'Вернуть исходный', kind: 'ghost', size: 'S', title: 'Подставить текст из справочника, как было до правки', onClick: () => { ctl.value = spec.original; fit(); ctl.focus(); } }) : null;
     const removeBtn = spec.remove ? button({ label: 'Удалить строку', kind: 'ghost', size: 'S', title: 'Убрать эту строку из таблицы обслуживания', onClick: async () => {
@@ -269,11 +262,11 @@ export async function openBookEditor(passport, { template = null, position, onCl
       render();
     } }) : null;
     const cancelBtn = button({ label: 'Отмена', kind: 'ghost', size: 'S', title: 'Esc', onClick: () => { if (!working) { S.cur = null; render(); } } });
-    const busy = (on) => { working = on; [local, shared, reset, removeBtn, cancelBtn].forEach((b) => b && (b.disabled = on)); ctl.disabled = on; };
+    const busy = (on) => { working = on; [local, fromOrder, shared, reset, removeBtn, cancelBtn].forEach((b) => b && (b.disabled = on)); ctl.disabled = on; };
     const box = h('div', { class: 'bk-ed bk-ed-inline' },
       h('div', { class: 'bk-ed-label' }, spec.label || 'Правка'),
       ctl,
-      h('div', { class: 'bk-ed-row' }, local, shared, reset, removeBtn, cancelBtn),
+      h('div', { class: 'bk-ed-row' }, local, fromOrder, shared, reset, removeBtn, cancelBtn),
       h('div', { class: 'bk-ed-row' }, st, h('span', { class: 'bk-keys' }, 'Enter — сохранить · Esc — отмена · Tab — дальше')));
     if (isTa) ctl.addEventListener('input', fit);
     ctl.addEventListener('keydown', (e) => {
@@ -286,7 +279,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     view.replaceChildren(box);
     slot.replaceChildren(sideEmpty());
     fit();
-    S.cur = { idx, dirty, busy: () => working, value: () => ctl.value, cancel: () => { if (!working) { S.cur = null; render(); } }, focus: () => ctl.focus(), warn: (text) => { st.textContent = text; } };
+    S.cur = { idx, dirty, nameEdit, busy: () => working, value: () => ctl.value, cancel: () => { if (!working) { S.cur = null; render(); } }, focus: () => ctl.focus(), warn: (text) => { st.textContent = text; } };
     ctl.focus();
     view.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -295,11 +288,11 @@ export async function openBookEditor(passport, { template = null, position, onCl
   }
   function renderNow(openNext) {
     // внешняя перерисовка (картинки) не теряет несохранённый текст: поле откроется заново с тем же текстом
-    const keepEd = typeof openNext !== 'number' && S.cur?.dirty() ? { idx: S.cur.idx, value: S.cur.value() } : null;
+    const keepEd = typeof openNext !== 'number' && S.cur?.dirty() ? { idx: S.cur.idx, value: S.cur.value(), nameEdit: S.cur.nameEdit } : null;
     S.cur = null; edits = []; slot.replaceChildren(sideEmpty());
     ensureComposition();
     tools.hidden = !can();
-    if (!can()) setStat(readOnlyStat);
+    if (!can()) setStat(bookEditMessage(S.r, false));
     if (S.template?.variant === 'short' && can()) toc.prepend(tocSetup, tocMeta, tocFocus, tocPages);
     else toc.prepend(tocPages, tocFocus);
     paintBookSetup(tocSetup, S.template, { can: can(), open: editSetting });
@@ -308,7 +301,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     paintHead();
     focusApi?.refresh();
     if (typeof openNext === 'number' && edits[openNext]) openEditor(openNext);
-    else if (keepEd && edits[keepEd.idx]) openEditor(keepEd.idx, keepEd.value);
+    else if (keepEd && edits[keepEd.idx]) openEditor(keepEd.idx, keepEd.value, keepEd.nameEdit);
   }
 
   async function runHeadAction(buttonEl, message, task) {
@@ -332,6 +325,12 @@ export async function openBookEditor(passport, { template = null, position, onCl
     S.changed = true;
     updateBook();
   }
+  const openName = bookNameOpener(S, { slot, position, instanceId: () => draftId || position?.passportId,
+    isCurrent: () => back.isConnected && isCurrent(), show: showInstance, closeForm: sideDone, edit: (initial, selection) => {
+      const i = edits.findIndex(({ spec }) => spec.fieldKey === 'name');
+      if (i >= 0) openEditor(i, initial, selection);
+    } });
+  ctx.openTemplateName = (view) => runHeadAction(view, null, openName);
   async function switchTemplate(productId, variant) {
     setTemplate(await loadBookTemplate(productId, variant));
     updateBook();
@@ -368,7 +367,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
   };
   const paintHead = () => paintBookHead(head, {
     S, position, can, zoom, run: runHeadAction, switchTemplate, changeInstanceVariant, showInstance,
-    openTemplate: editDraftTemplate, returnToInstance: draftId ? returnToDraft : null, openName: () => { const i = edits.findIndex(({ spec }) => spec.fieldKey === 'name'); if (i >= 0) openEditor(i); },
+    openTemplate: editDraftTemplate, returnToInstance: draftId ? returnToDraft : null, openName,
     issueInstance: (row) => lock(() => issueBookInstance(row)), isMounted: () => back.isConnected, requestClose,
     convertToNewFormat, canConvert: canEdit(),
   });

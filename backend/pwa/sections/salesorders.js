@@ -26,6 +26,7 @@ import { orderWork } from './order-work.js';
 import { unassignedTop, addContractsDialog, chooseTarget } from './salesorders-unassigned.js'; import { memoryFields } from './salesorders-memory.js';
 import { unmatchedTop, unmatchedFlag, unmatchedOrders } from './matching-queue.js';
 import { posPic } from '../ui/pos-pic.js';
+import { photoStrip } from '../ui/kit/blocks.js';
 import { moveContract, stageBack, canChangeLines } from './order-line-actions.js';
 import { distribBlock, lineMark, countOf, countBadge } from './order-lines.js';
 import { archivedOrder, canEditOrder as editableOrder, orderArchiveActions, orderArchiveBlock } from './order-archive.js';
@@ -373,14 +374,15 @@ const COL_HINT = { new: 'проектирование', production: 'изгот�
 function boardBody(r) {
   const s = nextStep(r);
   const n = orderCounts(r);
-  const warn = !r.lineCount && r.stage === 'new' ? 'нет позиций' : n.unassigned > 0 && ['new', 'production'].includes(r.stage) ? String(n.unassigned) : '';
+  const warn = !r.lineCount && r.stage === 'new' ? 'нет позиций' : '';
   const un = unmatchedOrders(r)[0];
   const sub = [names(r.customers), (r.orderNos || []).length ? 'договоры ' + names(r.orderNos) : '', `${r.lineCount} поз.`, r.stagesDiffer ? 'разные этапы' : '', r.amount && session.canMoney ? money(r.amount) : ''].filter(Boolean).join(' · ');
   const b = s.btn;
   const canBtn = b && (b.href || session.canEditOrders);
   const flags = [warn ? kbadge(warn, 'warn') : null, !n.unassigned && un ? unmatchedFlag(un.id) : null].filter(Boolean);
   return {
-    body: boardCard({ title: heading(r), sub, flags, meta: [due(r), prio(r)] }),
+    body: [...boardCard({ title: heading(r), sub, flags, meta: [deadline(r) ? due(r) : null, prio(r)] }),
+      photoStrip((r.positionThumbs || []).map(thumb => ({ thumb })), { preview: true })],
     foot: canBtn ? actions(button({ label: b.label, size: 'S', kind: s.tone === 'ok' ? 'primary' : 'secondary', onClick: () => { if (b.href) location.hash = b.href; else setStage(r, b.stage); } })) : null,
   };
 }
@@ -518,7 +520,7 @@ export const salesorders = {
     board: {
       default: true,
       map: (r) => ({ ...r, id: r.key }),
-      columns: ['new', 'production', 'ready', 'partly', 'shipped'].map((k) => ({ key: k, label: STAGE[k].label, hint: COL_HINT[k], tone: STAGE[k].tone, query: { stage: k, sort: k === 'shipped' ? '-deadline' : 'deadline' } })),
+      columns: ['new', 'production', 'ready', 'partly', 'shipped'].map((k) => ({ key: k, label: STAGE[k].label, hint: COL_HINT[k], tone: STAGE[k].tone, query: { stage: k, sort: k === 'shipped' ? '-deadline' : 'deadline', linePreviews: 1 } })),
       card: (r) => boardBody(r),
       canMove: () => session.canEditOrders,
       move: async (r, to) => !!(await setStage(r, to)),

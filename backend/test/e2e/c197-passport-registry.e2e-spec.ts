@@ -27,7 +27,7 @@ describe('C197 — реестр паспортов и подтверждённа
       { orderId: contract, title: 'Отменённая строка', cancelledAt: new Date() },
     ]);
     await db().collection('productpassports').insertOne({
-      _id: passport, incomeId: first, salesOrderId: contract, passportNumber: 'TEST-C197-1', revision: 1, status: 'issued',
+      _id: passport, incomeId: first, salesOrderId: contract, name: 'СКАМЬЯ С-02', passportNumber: 'TEST-C197-1', revision: 1, status: 'issued',
     });
   });
 
@@ -39,6 +39,8 @@ describe('C197 — реестр паспортов и подтверждённа
       { title: 'Скамья', state: 'issued', document: { number: 'TEST-C197-1', revision: 1 } },
       { title: 'Урна', state: 'missing' },
     ] });
+    expect(body.printNames[String(first)]).toBe('СКАМЬЯ С-02');
+    expect(body.printNames[String(second)]).toBeNull();
     const pdf = await http().get(url + '/pdf').set(auth).expect(200).expect('Content-Type', /application\/pdf/);
     expect(Buffer.isBuffer(pdf.body) && pdf.body.subarray(0, 4).toString()).toBe('%PDF');
     expect(await db().collection('passporthandovers').countDocuments({ orderId: contract })).toBe(0);
@@ -59,13 +61,15 @@ describe('C197 — реестр паспортов и подтверждённа
     expect((await list('work')).body.total).toBe(0);
     expect((await list('history')).body.total).toBe(1);
 
-    await db().collection('productpassports').updateOne({ _id: passport }, { $set: { revision: 2 } });
+    await db().collection('productpassports').updateOne({ _id: passport }, { $set: { name: 'Скамья со спинкой', revision: 2 } });
     const changed = (await read()).body;
     expect(changed.current).toBeNull();
     expect(changed.handed).toBe(1);
     expect(changed.rows[0].handedOn).toBeUndefined();
     expect(changed.rows[1].handedOn).toBe(payload.handedOn);
     expect(changed.history[0].rows[0].document.revision).toBe(1);
+    expect(changed.printNames[String(first)]).toBe('Скамья со спинкой');
+    expect(changed.history[0].rows[0].title).toBe('Скамья');
     await post({ ...payload, clientUid: randomUUID() }).expect(409);
     await post({ ...payload, clientUid: randomUUID(), fingerprint: changed.fingerprint }).expect(200);
     expect((await read()).body.history.map((receipt: { rows: Array<{ document: { revision: number } }> }) => receipt.rows[0].document.revision)).toEqual([2, 1]);

@@ -78,8 +78,9 @@ export function layoutV2(doc: PDFKit.PDFDocument, input: PdfV2Input, color: stri
     for (const f of [...[...figs.inline.values()].flat(), ...figs.appendices.flatMap((a) => a.figs)]) if (f.kind === 'dimensions') f.caption = `${dims}\n${f.caption}`;
   }
   // Глубина заложения под схемой установки — из поля изделия (iLogic «Схема установки», 2026-11-13)
-  if (has(p.foundationDepth) && Number(p.foundationDepth) > 0) {
-    const depth = `Глубина Г = ${num(p.foundationDepth)} мм`;
+  const embedmentMm = Number(p.foundationDepth);
+  if (Number.isFinite(embedmentMm) && embedmentMm > 0) {
+    const depth = `Заглубление опоры Г = ${num(Math.round(embedmentMm))} мм`;
     for (const f of [...[...figs.inline.values()].flat(), ...figs.appendices.flatMap((a) => a.figs)]) if (f.kind === 'foundation') f.caption = `${depth}\n${f.caption}`;
   }
   const R = (s: string) => substituteRefs(s, figs.fig, tab);
