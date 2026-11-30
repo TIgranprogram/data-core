@@ -112,6 +112,10 @@ export async function downloadCombined(productRow, getPassport) {
  * (значками: A5, буклет A4, стенд A3), ч/б — у паспорта нового образца. Окно не закрывается, пока PDF готовится.
  */
 export async function printDialog(r) {
+  if (r.id && r.printSource !== 'file' && !r.printFile?.hasFile && statusOf(r) !== 'draft' && !Array.isArray(r.requiredImages)) {
+    try { r = await api(`/passports/${r.id}`, { query: { readOnly: 1 } }); }
+    catch (err) { toastError(err); return; }
+  }
   if (r.printSource === 'file' || r.printFile?.hasFile) {
     const name = r.printFile?.name || r.printFile?.originalName;
     await modal({
@@ -120,10 +124,6 @@ export async function printDialog(r) {
       onOk: async () => { await download(r, {}, 'файл'); return true; },
     });
     return;
-  }
-  if (r.id && statusOf(r) !== 'draft' && !Array.isArray(r.requiredImages)) {
-    try { r = await api(`/passports/${r.id}`, { query: { readOnly: 1 } }); }
-    catch (err) { toastError(err); return; }
   }
   const hasCat = !!r.passportCategory; // текст по справочникам сервер соберёт сам, если его ещё нет
   const missingImages = statusOf(r) === 'draft' ? [] : kinds(r)

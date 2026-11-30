@@ -38,16 +38,16 @@ export class PassportQueries {
 
   /**
    * Список: поиск, фильтры (год, месяц, категория, поставщик, заказчик, без картинок, неполные), {items,total,page,limit}.
-   * Текст паспорта (`textSnapshot`, ~30 КБ на паспорт) в список не берётся — он нужен карточке и PDF; `full` — с ним (пакет PDF).
+   * Внутренний режим forPrint сохраняет снимок текста и исходный путь PDF для архиватора.
    */
-  async list(q: Record<string, unknown> = {}, { full = false } = {}): Promise<{ items: Doc[]; total: number; page: number; limit: number; incomplete: number }> {
+  async list(q: Record<string, unknown> = {}, { forPrint = false } = {}): Promise<{ items: Doc[]; total: number; page: number; limit: number; incomplete: number }> {
     const p = parseList(q, { sortable: SORT, defaultSort: '-passportNo', defaultLimit: 25 });
     const make = async () => {
       const filter = this.filterOf(q, p.deleted);
       // поиск «как на складе»: «качели двойные» = «двойные качели», ё = е
       const sf = tokensFilter(q.search, ['passportNumber', 'warrantyCode', 'productCode', 'name', 'article', 'customerName', 'objectName', 'orderNo', 'category', 'supplier']);
       if (sf) filter.$and = [...((filter.$and as unknown[]) ?? []), ...sf.$and];
-      const docs = await this.h.model.find(filter, full ? undefined : { textSnapshot: 0 }).setOptions({ includeSoftDeleted: true }).sort({ ...p.sort, _id: -1 }).lean().exec();
+      const docs = await this.h.model.find(filter, forPrint ? undefined : { textSnapshot: 0 }).setOptions({ includeSoftDeleted: true }).sort({ ...p.sort, _id: -1 }).lean().exec();
       // «неполные» считаются правилами, а не запросом — паспортов сотни
       const [cats, inst] = await Promise.all([this.h.categoryRules(), this.h.installs()]);
       // воронка: дерево — один раз на категорию черновиков, не на строку; выпущенные не считаем
@@ -62,12 +62,14 @@ export class PassportQueries {
     };
     // скорость С9: расчёт по всем паспортам — один раз, пока паспорта и справочники не менялись; строки общие — копируем
     const rest = Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'page' && k !== 'limit'));
-    const all: Array<Doc & { missing: string[] }> = this.h.versions && !full
+    const all: Array<Doc & { missing: string[] }> = this.h.versions && !forPrint
       ? await this.h.versions.cached('passports.list', ['productpassports', 'dict_values'], JSON.stringify(rest), make) : await make();
     const rows = q.incomplete === '1' || q.incomplete === 'true' ? all.filter((d) => d.missing.length) : all;
     const items = rows.slice(p.skip, p.skip + p.limit).map((d) => ({ ...d }));
-    await this.attachThumbs(items);
-    await this.attachBind(items);
+    if (!forPrint) {
+      await this.attachThumbs(items);
+      await this.attachBind(items);
+    }
     return { items, total: rows.length, page: p.page, limit: p.limit, incomplete: all.filter((d) => d.missing.length).length };
   }
 

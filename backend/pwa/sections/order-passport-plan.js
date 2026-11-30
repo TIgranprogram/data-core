@@ -56,7 +56,8 @@ export async function printOrderDialog(row, { only = null } = {}) { // only — 
       kit.scroll(kit.stack(...boxes.map((b) => b.el))), // 15+ позиций — прокрутка, окно не растягивается
       kit.actions(
         kit.button({ label: 'Отметить все', size: 'S', kind: 'ghost', onClick: () => setAll(true) }),
-        kit.button({ label: 'Снять все', size: 'S', kind: 'ghost', onClick: () => setAll(false) }))),
+        kit.button({ label: 'Снять все', size: 'S', kind: 'ghost', onClick: () => setAll(false) })),
+      issued.some((l) => l.printFileName) ? kit.hint('Готовые PDF войдут в общий файл в исходном оформлении. Настройки ниже применяются к паспортам, которые формирует сайт.') : null),
   });
   const body = po.el;
   await kit.modal({
@@ -340,7 +341,7 @@ function body(row, ctx) {
     api('/passports', { query: { salesOrderId: row.orderId, status: 'issued', limit: 200 } }).then((d) => {
       const files = (d.items || []).filter((x) => x.printSource === 'file' || x.printFile?.hasFile);
       if (!files.length) return;
-      filesBox.replaceChildren(h('p', { class: 'muted small' }, 'В общий PDF не входят, скачиваются отдельным файлом: ',
+      filesBox.replaceChildren(h('p', { class: 'muted small' }, 'Скачать готовые PDF по одному: ',
         ...files.flatMap((x, i) => [i ? ', ' : null, kit.link({ label: '№ ' + x.passportNumber, title: x.name || 'Скачать файл', onClick: async () => {
           try { const { download } = await import('./passports/dialogs.js'); await download(x, {}, 'файл'); }
           catch (e) { kit.toastError(e, 'скачать файл'); }

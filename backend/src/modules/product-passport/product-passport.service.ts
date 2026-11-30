@@ -99,14 +99,18 @@ export class ProductPassportService {
 
   // ─── список, подсказки, выпуск, массовые действия — passport-queries.ts / passport-issue.ts / passport-bulk.ts ───
   /** Список; у паспортов с изделием добавлено `productCategory` и `categoryDiffers` (тип паспорта ≠ категории изделия — знак в списке). */
-  async list(q: Record<string, unknown> = {}, opts: { full?: boolean } = {}) {
-    const r = await this.queries.list(q, opts);
+  async list(q: Record<string, unknown> = {}) {
+    const r = await this.queries.list(q);
     const cats = await productCategories(this.connection.db!, r.items.filter((x) => x.productId).map((x) => x.productId as Types.ObjectId));
     r.items = r.items.map((x) => {
       const pc = x.productId ? cats.get(String(x.productId)) ?? null : null;
       return x.productId ? { ...x, productCategory: pc, categoryDiffers: !!pc && !!x.passportCategory && pc !== x.passportCategory } : x;
     });
     return r;
+  }
+  async rowsForZip(q: Record<string, unknown>) {
+    const { items } = await this.queries.list({ ...q, page: 1, limit: 200 }, { forPrint: true });
+    return items;
   }
   phrases() { return this.queries.phrases(); }
   models() { return this.queries.models(); }

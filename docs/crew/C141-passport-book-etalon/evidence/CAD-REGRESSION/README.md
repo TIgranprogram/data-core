@@ -1,6 +1,6 @@
 # Нативная проверка опор в Autodesk Inventor
 
-Сценарий строит восемь синтетических сборочных случаев из прямоугольных тел и запускает рабочую функцию `MakeDrawing` из `backend/pwa/ilogic/passport-images.iLogicVb`. На выходе каждого случая сохраняет IDW и PNG. Модели заказов и учётные данные для запуска не нужны.
+Сценарий строит девять сборочных примеров, включая круглый полый профиль, и запускает рабочую функцию `MakeDrawing` из `backend/pwa/ilogic/passport-images.iLogicVb`. На выходе каждого случая сохраняет IDW и PNG. Модели заказов и учётные данные для запуска не нужны.
 
 На Windows требуются Autodesk Inventor с Interop и .NET 8 SDK с Windows Desktop targeting pack. Запуск из корня репозитория:
 
