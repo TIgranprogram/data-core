@@ -143,7 +143,7 @@ describe('C171 — версии и подтверждённая отправка
   });
 
   it('Пульт → Nest → Mongo → ссылка PDF, правка версии и восстановление после потери ответа', async () => {
-    await ctx.app.listen(0,'127.0.0.1');
+    // Общий listener уже открыт createTestApp и будет закрыт его cleanup.
     const api = await ctx.app.getUrl() + '/api';
     const { stdout } = await promisify(execFile)(process.execPath, [join(__dirname,'../../../tools/document-intake/review-roundtrip.fixture.mjs'), api, folder], { timeout: 45_000 });
     expect(stdout).toContain('PASS');
