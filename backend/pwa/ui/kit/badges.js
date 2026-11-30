@@ -1,4 +1,5 @@
 import { h } from '../../core/dom.js';
+import { maxStage, storedSupplyKey } from '../../core/max-confirmation.js';
 
 /** Единый набор бейджей статусов (CANON §2). Разделы используют только его. */
 export const SUPPLY_STATUS = {
@@ -17,7 +18,10 @@ export const INVOICE_STATUS = {
   cancelled: { label: 'Отменён', tone: 'danger' },
 };
 /** Ключ статуса заявки с учётом «оплачено» (status=ordered + paid). */
-export const supplyKey = (r) => (r.status === 'ordered' && r.paid ? 'paid' : r.status || 'requested');
+export function supplyKey(r) {
+  const projection = maxStage(r);
+  return projection === 'received_direct' ? 'received' : projection === 'awaiting_receipt' ? 'paid' : storedSupplyKey(r);
+}
 
 export const STOCK_STATUS = {
   ok: { label: 'В норме', tone: 'ok' },
