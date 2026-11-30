@@ -28,6 +28,42 @@ describe('Supply invoices', () => {
 
   let a = '', b = '', c = '', invId = '';
 
+  it('строки первички: одновременный повтор, обычный счёт и отсутствие складских и платёжных записей', async () => {
+    const supplierId = new Types.ObjectId();
+    await db().collection('organizations').insertOne({ _id: supplierId, name: 'Сервис', inn: '9900008284', type: ['supplier'] });
+    const body = {
+      documentLine: true, clientUid: 'c284-1', title: 'Настройка оборудования', unit: 'усл', qty: 2,
+      priceHint: 350, invoiceNo: '77', invoiceDate: '2026-03-14', supplierId: String(supplierId), payerCompanyId: String(payerId),
+    };
+    const post = (input: object) => http().post('/api/supply/requests').set(auth()).send(input);
+    const counts = () => Promise.all(['materials', 'storageitems', 'stockmovements', 'supplyinvoicepayments', 'photos']
+      .map(name => db().collection(name).countDocuments()));
+    const before = await counts();
+    for (const key of ['clientUid', 'title', 'unit', 'qty', 'priceHint', 'invoiceNo', 'invoiceDate', 'supplierId', 'payerCompanyId']) {
+      await post({ ...body, [key]: undefined }).expect(400);
+    }
+    for (const extra of [{ invoiceDate: '2026-02-31' }, { statusLabel: '💰 Оплачено' }, { photoIds: [] },
+      { supplierId: String(payerId) }, { payerCompanyId: String(supplierId) }, { salesOrderId: 'неверный' }]) {
+      await post({ ...body, ...extra }).expect(400);
+    }
+    const [first, repeat] = await Promise.all([post(body).expect(201), post(body).expect(201)]);
+    expect(first.body.id).toBe(repeat.body.id);
+    await post({ ...body, priceHint: 351 }).expect(409);
+    const second = await post({ ...body, clientUid: 'c284-2', title: 'Доставка', priceHint: 50 }).expect(201);
+    expect(await row(first.body.id)).toMatchObject({ companyId: payerId, supplierId, qty: 2, unit: 'усл', priceHint: 350, paid: false });
+    expect(await row(first.body.id)).not.toHaveProperty('materialId');
+    const invoice = await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [first.body.id, second.body.id] }).expect(201);
+    expect(invoice.body.items).toHaveLength(1);
+    expect(invoice.body.items[0]).toMatchObject({ status: 'draft', amount: 400 });
+    expect(invoice.body.items[0].requests).toHaveLength(2);
+    expect((await post(body).expect(201)).body.id).toBe(first.body.id);
+    await db().collection('supplyrequests').updateOne({ _id: new Types.ObjectId(first.body.id) }, { $set: { unit: 'ч' } });
+    await post(body).expect(409);
+    expect(await counts()).toEqual(before);
+    const ordinary = await mk({ title: 'Обычная позиция C284' });
+    expect((await row(ordinary))?.materialId).toBeDefined();
+  });
+
   it('группой: делится по поставщику, заявки → заказано; без поставщика — 400', async () => {
     a = await mk({ title: 'Болт', qty: 1, supplierName: 'Крепёж', priceHint: 100 });
     b = await mk({ title: 'Гайка', qty: 1, supplierName: 'Крепёж', priceHint: 300 });

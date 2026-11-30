@@ -5646,7 +5646,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SupplyRequestDto"
+                "$ref": "#/components/schemas/CreateSupplyRequestDto"
               }
             }
           }
@@ -23759,6 +23759,150 @@
             "items": {
               "$ref": "#/components/schemas/SupplyBulkLineDto"
             }
+          }
+        }
+      },
+      "CreateSupplyRequestDto": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "Наименование"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "num": {
+            "type": "number",
+            "description": "№ заявки (пусто — следующий)"
+          },
+          "requestDate": {
+            "type": "string",
+            "description": "Дата заявки, ISO"
+          },
+          "neededBy": {
+            "type": "string",
+            "description": "Плановая дата поставки, ISO. null очищает дату",
+            "nullable": true
+          },
+          "categoryId": {
+            "type": "string"
+          },
+          "articleId": {
+            "type": "object",
+            "description": "Статья расхода (id подстатьи из /expense-articles); null или \"\" — снять",
+            "nullable": true
+          },
+          "categoryName": {
+            "type": "string",
+            "description": "Категория по названию (создаётся, если нет)"
+          },
+          "materialId": {
+            "type": "string",
+            "description": "Позиция склада (материал)"
+          },
+          "supplierName": {
+            "type": "string",
+            "description": "Поставщик по названию (организация создаётся, если нет)"
+          },
+          "supplierId": {
+            "type": "string",
+            "description": "Поставщик (organizations.id); важнее supplierName"
+          },
+          "companyName": {
+            "type": "string",
+            "description": "Наша компания по названию"
+          },
+          "orderLabel": {
+            "type": "string",
+            "description": "Заказчик / участок"
+          },
+          "salesOrderId": {
+            "type": "string",
+            "description": "Заказ заказчика (salesorders.id); \"\" — отвязать"
+          },
+          "salesOrderLineId": {
+            "type": "string",
+            "description": "Позиция заказа (incomes.id); \"\" — без позиции"
+          },
+          "costCenter": {
+            "type": "string",
+            "description": "Направление затрат: workshop (цех) | office (офис) | smr (СМР) | order (под заказ); \"\" — не указано"
+          },
+          "costObject": {
+            "type": "string",
+            "description": "Объект СМР / уточнение"
+          },
+          "requestedBy": {
+            "type": "string"
+          },
+          "responsibleId": {
+            "type": "string",
+            "description": "Ответственный — сотрудник (persons.id); \"\" — снять. Текст responsible заполняется ФИО автоматически"
+          },
+          "article": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "productUrl": {
+            "type": "string"
+          },
+          "priceHint": {
+            "type": "number",
+            "description": "Цена с НДС"
+          },
+          "invoiceNo": {
+            "type": "string"
+          },
+          "invoiceType": {
+            "type": "string",
+            "description": "Тип счёта: Счет на оплату, Счет-договор, УПД… (хранится в sheetExtra.invoiceType)"
+          },
+          "invoiceDate": {
+            "type": "string",
+            "description": "Дата счёта ГГГГ-ММ-ДД; пустая строка — очистить"
+          },
+          "deliveryNote": {
+            "type": "string"
+          },
+          "notes": {
+            "type": "string"
+          },
+          "statusLabel": {
+            "type": "string",
+            "description": "⏳ Ожидает / ✅ Заказать / ⚙️ В работе / 💰 Оплачено / ☑️ Получено / ❌ Отменено"
+          },
+          "priorityLabel": {
+            "type": "string",
+            "description": "Срочно / Обычный / Низко"
+          },
+          "photoIds": {
+            "description": "Фото заявки (id из POST /api/photos/upload) — весь список, по порядку; [] — убрать все",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "clientUid": {
+            "type": "string",
+            "description": "Ключ клиента — повтор не создаёт дубль"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Причина (от 3 символов) — нужна администратору, когда он правит то, что заблокировано остальным; уходит в журнал"
+          },
+          "documentLine": {
+            "type": "boolean",
+            "description": "Проверенная строка документа без создания номенклатуры. Обязательны clientUid, title, unit, qty, priceHint (сумма строки), supplierId, payerCompanyId, invoiceNo, invoiceDate (ГГГГ-ММ-ДД). Допускается salesOrderId."
+          },
+          "payerCompanyId": {
+            "type": "string",
+            "description": "Действующая наша компания для строки документа (organizations.id)"
           }
         }
       },
