@@ -768,7 +768,10 @@ table.list .k-nowrap { white-space: nowrap; }
 @media (pointer: coarse) { .k-nav-item { min-height: 44px; } }
 /* photoStrip */
 .k-photostrip { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.k-photostrip-preview { gap: var(--s1); }
+.k-photostrip-preview {
+  gap: var(--s1); justify-content: center; margin-inline: auto;
+  width: min(100%, calc(4 * var(--tap) + 3 * var(--s1)));
+}
 .k-photostrip-preview:empty { display: none; }
 .k-photostrip-preview img { width: var(--tap); height: var(--tap); object-fit: contain; border-radius: var(--radius-sm); background: var(--photo-bg); }
 .k-photostrip-item { width: 56px; height: 56px; padding: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--surface-3); overflow: hidden; cursor: pointer; }
