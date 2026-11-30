@@ -390,6 +390,7 @@ export const NOT_ON_BUTTONS = {
   'tools/night-stand.mjs': 'часть night runner',
   'tools/setup-task.ps1': 'из tools/setup.cmd task',
   'tools/release-qa.mjs': 'пакет показателей для ИИ, не для администратора',
+  'tools/e2e-proof.mjs': 'служебное подтверждение выпуска на выделенной тестовой реплике MongoDB',
   'tools/run-all.mjs': 'локальный прогон для ИИ',
   'tools/screen-walk.mjs': 'часть полной проверки / ИИ',
   'tools/scenarios.mjs': 'часть полной проверки / ИИ',

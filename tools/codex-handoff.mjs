@@ -19,7 +19,7 @@ const OWNERS = {
   tsc: 'backend', unit: 'backend / QA', imports: 'frontend', eslint: 'backend / архитектор',
   'design-lint': 'frontend / дизайнер', 'tools-unit': 'координатор инструментов', e2e: 'backend / QA',
   smoke: 'QA', 'screen-walk': 'frontend / QA', scenarios: 'frontend / QA', 'stock-filters': 'склад / QA',
-  tool: 'координатор инструментов', cleanup: 'координатор инструментов',
+  tool: 'координатор инструментов', cleanup: 'координатор инструментов', 'gate-next': 'координатор инструментов',
 };
 const int = (value, max) => Number.isSafeInteger(value) && value >= 0 && value <= max;
 const hash = s => createHash('sha256').update(s).digest('hex');

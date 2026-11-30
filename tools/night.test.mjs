@@ -7,7 +7,37 @@ import vm from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isNightDb, assertStandSafe, checkNightEnvFiles, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl, runAsync } from './night.mjs';
+import { isNightDb, assertStandSafe, checkNightEnvFiles, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl, runAsync, readNightGateQueue } from './night.mjs';
+
+test('C128: ночная сводка считает участки из stdout и сохраняет сбой ворот красным шагом', async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-night-queue-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(cwd, 'tools'));
+  fs.writeFileSync(path.join(cwd, 'tools/dc.mjs'), `
+    import assert from 'node:assert/strict';
+    assert.deepEqual(process.argv.slice(2), ['gate', 'next', '--json']);
+    console.error('постороннее сообщение в stderr');
+    console.log(process.env.QUEUE_OUTPUT);
+    process.exitCode = Number(process.env.QUEUE_CODE);
+  `);
+  const read = (output, code = 0) => readNightGateQueue({
+    cwd, env: { ...process.env, QUEUE_OUTPUT: output, QUEUE_CODE: String(code) },
+  });
+  const row = 'requests · файлов 67 · сверка карты';
+  const one = await read(JSON.stringify([row]));
+  assert.equal(one.code, 0);
+  assert.deepEqual(one.queue, [row]);
+  assert.match(one.out, /постороннее сообщение/u);
+  const empty = await read('[]');
+  assert.equal(empty.code, 0);
+  assert.deepEqual(empty.queue, []);
+  for (const [output, code, expected] of [['[]', 7, 7], ['текст вместо JSON', 0, 2], ['{}', 0, 2]]) {
+    const result = await read(output, code);
+    assert.equal(result.queue, null);
+    assert.equal(result.code, expected);
+    assert.deepEqual(summarize([makeStep('gate-next', result, 'fixture')]).failed, ['gate-next']);
+  }
+});
 
 test('прерванный процесс завершён и сохраняет красный шаг в телеметрии', async () => {
   const controller = new AbortController();

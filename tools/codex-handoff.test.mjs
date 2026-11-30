@@ -71,6 +71,12 @@ test('при старом SHA, грязной копии, возрасте и п
   assert.match(result.report, /Отсутствующие этапы: tools-unit, e2e/);
 });
 
+test('сбой чтения ночной очереди виден в итоговом отчёте', t => {
+  const { root, save, summary } = fixture(t);
+  save({ ...summary, steps: [...summary.steps, { step: 'gate-next', code: 2, ms: 10, ok: false, commit: summary.commit }] });
+  assert.match(runHandoff(root, NOW).report, /gate-next, код 2.+координатор инструментов/u);
+});
+
 test('новый незавершённый прогон не подменяется прошлым, а повредившиеся файлы и внешние ссылки отклоняются', t => {
   const { root, save, summary } = fixture(t);
   const newer = '2026-11-26_210000';

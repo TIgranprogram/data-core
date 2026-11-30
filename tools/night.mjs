@@ -223,7 +223,7 @@ export async function withManualStandLock(action, lock = MANUAL_LOCK) {
 }
 
 /** Шаг с таймаутом: по истечении убивает всё дерево процессов. Не бросает исключений. */
-export function runAsync(cmd, args, { cwd = ROOT, env = process.env, timeoutMs = 600000, shell = false, signal } = {}) {
+export function runAsync(cmd, args, { cwd = ROOT, env = process.env, timeoutMs = 600000, shell = false, signal, onStdout } = {}) {
   return new Promise((resolve) => {
     if (signal?.aborted) return resolve({ code: 130, ms: 0, out: 'Прогон остановлен', timedOut: false });
     const t0 = Date.now();
@@ -234,6 +234,7 @@ export function runAsync(cmd, args, { cwd = ROOT, env = process.env, timeoutMs =
     try { p = spawn(cmd, args, { cwd, env, shell, windowsHide: true }); } catch (e) { return resolve({ code: -1, out: String(e), ms: 0, timedOut: false }); }
     const cancel = () => { void terminateProcess(p.pid); };
     signal?.addEventListener('abort', cancel, { once: true });
+    if (onStdout) p.stdout.setEncoding('utf8').on('data', onStdout);
     p.stdout.on('data', add); p.stderr.on('data', add);
     const timer = setTimeout(() => {
       timedOut = true;
@@ -246,6 +247,19 @@ export function runAsync(cmd, args, { cwd = ROOT, env = process.env, timeoutMs =
       resolve({ code: signal?.aborted ? 130 : timedOut ? 124 : (code ?? -1), out, ms: Date.now() - t0, timedOut });
     });
   });
+}
+
+export async function readNightGateQueue({ cwd, env, signal }) {
+  let stdout = '';
+  const result = await runAsync(process.execPath, ['tools/dc.mjs', 'gate', 'next', '--json'], {
+    cwd, env, signal, timeoutMs: 120000, onStdout: chunk => { stdout += chunk; },
+  });
+  if (result.code !== 0) return { ...result, queue: null };
+  try {
+    const queue = JSON.parse(stdout);
+    if (Array.isArray(queue) && queue.every(row => typeof row === 'string')) return { ...result, queue };
+  } catch { /* При повреждённом ответе сохраняем диагностику команды в журнале. */ }
+  return { ...result, code: 2, out: result.out + '\nНеверный формат очереди dc gate next --json.', queue: null };
 }
 
 const docker = (args, o) => sh('docker', args, o);
@@ -429,9 +443,11 @@ async function runNight(quick, ctx, t0, signal) {
       }
     }
     // C128 A2: ночная очередь читает «next» тем же инструментом, что ворота, и кладёт итог в summary.
-    const gateRun = await runAsync(process.execPath, ['tools/dc.mjs', 'gate', 'next'], { cwd: WORKTREE, env: baseEnv, signal, timeoutMs: 2 * MIN });
-    gateNext = gateRun.out.trim().split('\n').filter(line => line && !/^(Журнал|Сохранённые)/u.test(line));
-    if (gateNext.length) ctx.say(`Очередь ворот: ${gateNext.length} участков ждут проверки (summary.json).`);
+    const gateRun = await readNightGateQueue({ cwd: WORKTREE, env: baseEnv, signal });
+    gateNext = gateRun.queue;
+    steps.push(makeStep('gate-next', gateRun, commit));
+    slog(gateRun.out);
+    if (gateNext?.length) ctx.say(`Очередь ворот: ${gateNext.length} участков ждут проверки (summary.json).`);
   } catch (e) {
     ctx.say('Сбой инструмента: ' + e.message);
     slog(e.stack || '');

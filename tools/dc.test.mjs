@@ -157,6 +157,8 @@ test('C128: журнал берёт последний коммит участк
   const todo = formatAreaGate(areas, 'next');
   assert.equal(todo.code, 0);
   assert.match(todo.lines.slice(2).join('\n'), /^requests .+\nstock .+\norders .+$/);
+  assert.deepEqual(JSON.parse(formatAreaGate(areas, 'next', { json: true }).lines[0]), todo.lines.slice(2));
+  assert.deepEqual(JSON.parse(formatAreaGate([], 'next', { json: true }).lines[0]), []);
   assert.match(summarizeAreaGate(areas), /сверено 1, ждут сверки 3.*актуальными тестами 0/);
   assert.match(formatAreaGate(areas, 'requests').lines.join('\n'), /строка заказа\.ts/);
   assert.equal(formatAreaGate(areas, 'no-such-area').code, 1);
