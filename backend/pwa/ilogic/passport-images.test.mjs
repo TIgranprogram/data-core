@@ -16,6 +16,18 @@ test('после подтверждённого импорта открывае�
   assert.match(rule, /Номера сохранены\. Прежние данные — в истории редакций/);
 });
 
+test('при неизменной отправке учитываются пропуски и прежний контекст перед выбором карточки', () => {
+  const target = rule.match(/Function PassportTarget[\s\S]*?End Function/)[0];
+  const repeat = target.indexOf('If JsonString(saved,"status")="unchanged"');
+  const registry = target.indexOf('"passports/by-order?productId="');
+  const context = target.indexOf('JsonString(context,"contextToken")<>contextToken');
+  const choice = target.indexOf('If routes.Count=1');
+  assert.ok(repeat >= 0 && repeat < registry && registry < context && context < choice);
+  assert.match(target, /excluded\.Add\(ApiId\(item\)\)/);
+  assert.match(target, /If excluded\.Contains\(id\) Then Continue For/);
+  assert.match(target, /routes\(pick\.SelectedIndex\)/);
+});
+
 test('из контекста формируется один комплект PNG с разметкой для бетонирования', () => {
   assert.ok(pick.includes('importPath & "-context"'));
   const uploadAt = upload.indexOf('Dim overviewId As String = UploadPng');
@@ -88,7 +100,7 @@ test('повтор использует те же файлы; успех тол�
   assert.match(retry, /New Global.System.Net.Http.StringContent\(json,/);
   assert.match(retry, /Catch ex As Global.System.Net.Http.HttpRequestException When attempt < 3/);
   assert.match(retry, /Catch ex As Global.System.Threading.Tasks.TaskCanceledException When attempt < 3/);
-  assert.match(retry, /importSummary = PassportImportSummary\(saved\)\s+Return PassportTarget\(saved,productId,importSummary\)/);
+  assert.match(retry, /Return PassportTarget\(saved,productId,importSummary,client,contextToken\)/);
   const summary = rule.match(/Function PassportImportSummary[\s\S]*?End Function/)?.[0];
   assert.match(summary, /If status <> "applied" AndAlso status <> "unchanged" Then\s+Throw/);
   for (const key of ['issued', 'drafts', 'skipped', 'warnings']) assert.ok(summary.includes(`ImportArray(result, "${key}")`));

@@ -769,11 +769,13 @@ Function UploadPassportImages(model As Inventor.Document, folder As String,
             Next
             ' Ни привязок, ни чисел отдельно не пишем: весь результат подтверждает одна серверная транзакция.
             importSummary = PassportImportSummary(saved)
-            Return PassportTarget(saved,productId,importSummary)
+            stage = "Выбор карточки после успешной отправки"
+            Return PassportTarget(saved,productId,importSummary,client,contextToken)
     End Using
 End Function
 
-Function PassportTarget(saved As Global.System.Text.Json.JsonElement, productId As String, summary As String) As String
+Function PassportTarget(saved As Global.System.Text.Json.JsonElement, productId As String, summary As String,
+                        client As Global.System.Net.Http.HttpClient, contextToken As String) As String
     Dim routes As New Global.System.Collections.Generic.List(Of String)
     Dim labels As New Global.System.Collections.Generic.List(Of String)
     For Each item In ImportArray(saved,"issued").EnumerateArray()
@@ -784,9 +786,34 @@ Function PassportTarget(saved As Global.System.Text.Json.JsonElement, productId 
         routes.Add("#passports?open=" & item.GetString())
         labels.Add("Черновик " & item.GetString())
     Next
+    If JsonString(saved,"status")="unchanged" Then
+        ' Сервер уже исключил закрытые заказы, вложенные PDF и неподходящий монтаж.
+        ' Реестр по заказам читает текущие записи, включая группу «Без заказа».
+        Dim excluded As New Global.System.Collections.Generic.HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each item In ImportArray(saved,"skipped").EnumerateArray()
+            excluded.Add(ApiId(item))
+        Next
+        Dim groups=RequestJson(client,Global.System.Net.Http.HttpMethod.Get,"passports/by-order?productId=" & productId & "&limit=500")
+        Dim rows=ImportArray(groups,"items")
+        Dim context=RequestJson(client,Global.System.Net.Http.HttpMethod.Get,"products/" & productId & "/passport-import-context")
+        If rows.GetArrayLength()<>groups.GetProperty("total").GetInt32() OrElse JsonString(context,"contextToken")<>contextToken Then
+            MessageBox.Show(summary & vbCrLf & "Список паспортов изменился или получен не полностью. Откроется шаблон изделия.", "Результат отправки")
+            Return "#products?templateFor=" & productId
+        End If
+        For Each group In rows.EnumerateArray()
+            For Each item In ImportArray(group,"items").EnumerateArray()
+                Dim id=ApiId(item)
+                If excluded.Contains(id) Then Continue For
+                Dim number=JsonString(item,"passportNumber")
+                Dim draft=JsonString(item,"status")="draft" OrElse number="" OrElse number.StartsWith("draft-",StringComparison.OrdinalIgnoreCase)
+                routes.Add("#passports?open=" & id)
+                labels.Add(If(draft,"Черновик " & id,"Паспорт № " & number))
+            Next
+        Next
+    End If
     If routes.Count=1 Then Return routes(0)
     If routes.Count=0 Then
-        MessageBox.Show(summary & vbCrLf & "Обновлённых экземпляров нет. Откроется шаблон этого изделия.", "Результат отправки")
+        MessageBox.Show(summary & vbCrLf & "Подходящих экземпляров нет. Откроется шаблон этого изделия.", "Результат отправки")
         Return "#products?templateFor=" & productId
     End If
     Using form As New WF.Form With {.Text="Какой паспорт открыть?",.Width=490,.Height=145,.StartPosition=WF.FormStartPosition.CenterScreen}

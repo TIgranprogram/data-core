@@ -1,0 +1,18 @@
+{
+  "native": "PASS две опоры, четыре PNG, Inventor 2027.2",
+  "target": "#passports?open=6b0d53a8776539c795262548",
+  "number": "173",
+  "revision": 2,
+  "oldVersions": 1,
+  "unchanged": true,
+  "repeatRoute": "#passports?open=6b0d53a8776539c795262548",
+  "multiple": "OPTIONS Паспорт № 174 | Паспорт № 173\r\nTARGET #passports?open=6b0d5459776539c7952625f6",
+  "none": "TARGET #products?templateFor=6b0d53a8776539c795262546",
+  "pngSha256": {
+    "overview": "a04f5960710ae55a497c88818786a01c0afce37ba74c60b77f3e0125670077aa",
+    "dimensions": "f75441d7480bc472340ce5dec93fef676cdd0ce66febe4b30a47848d3a03310d",
+    "foundation": "75fd0ea29dcb10c32b08b4e7550a9b6916c7a763be3eb0108f3f38a5b80d55d8",
+    "holes": "2b6eadffeb2be464d4e2dd9e4fcf56cc7ac706a9e1a8e90bc30e43441436ed11"
+  },
+  "browserNameVisible": "Учебные опоры C173"
+}
