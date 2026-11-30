@@ -5,7 +5,7 @@ import { h } from '../core/dom.js';
 import { session } from '../core/api.js';
 import { srcBox, srcLegend, srcPaint } from '../ui/kit/src.js';
 const SRC_DEMO = { all: 'Общий — для всех изделий', type: 'Для этого типа паспорта', product: 'По этому изделию', manual: 'Вписан вручную' };
-import { pad, hint, catalogShelves, tileGrid, typeArt, typeIconList, landing, miniChart, navList, photoStrip, catArt, stat, searchBox, readonlyGroup, similarBox, posPic, posPicOf, sku, section, stack, button, iconButton, segmented, headbar, link, badge, card, empty, tabs, stats, toolbar, row, actions, boardStatic, board, layout, mobile, failBlock, autoMore, openPdfPreview, stageBar, headStats, clamp, funnel, planner, qtyInput, folderTile, targetPicker, toast, pick, filter, table, treeTable, textInput, fieldRow, panel, entityPanel, select, fileButton, links, guide, SUPPLY_STATUS } from '../ui/kit/index.js';
+import { pad, hint, catalogShelves, tileGrid, typeArt, typeIconList, landing, miniChart, navList, photoStrip, catArt, stat, searchBox, readonlyGroup, similarBox, posPic, posPicOf, sku, section, stack, button, iconButton, segmented, headbar, link, badge, card, empty, tabs, stats, toolbar, row, actions, boardStatic, layout, mobile, failBlock, autoMore, openPdfPreview, stageBar, headStats, clamp, funnel, planner, qtyInput, folderTile, targetPicker, toast, pick, filter, table, treeTable, textInput, fieldRow, panel, entityPanel, select, fileButton, links, guide, SUPPLY_STATUS } from '../ui/kit/index.js';
 import { buildCardTabs } from '../ui/kit/card-tabs.js';
 import { gallery } from '../ui/kit/card-gallery.js';
 import { taskDiscussion } from '../ui/kit/task-discussion.js';
@@ -13,6 +13,7 @@ import { taskPhotos } from '../ui/kit/task-photos.js';
 import { atlasMap } from '../ui/kit/atlas-map.js';
 import { buildAtlasModel, traceAtlas } from './atlas-model.js';
 import { infoCard, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
+import { liveBoard } from './kit-board.js'; // Доска с selectionActions и подтверждением withConfirm
 const categoryPreview = name => { const el = h('span'); el.innerHTML = catArt(name); return el; };
 /** Витрина эталонов (#kit, только admin): семейство × варианты × пусто / длинный текст / ошибка. */
 const LONG = 'Очень длинное название позиции для проверки переноса и обрезки текста в карточке эталона';
@@ -51,21 +52,6 @@ function treeDemo() {
     open: new Set(['a']), moreLabel: (rest) => 'Ещё ' + rest.length + ' · ' + money(rest.reduce((a, r) => a + r.total.v.replace(/\s/g, '') * 1, 0)) + ' ₽',
     rows: [mk('a', 'Материалы', 100, subs), mk('b', 'Аренда', 30), mk('d', 'Без подстатей', 10)] });
   return t.el;
-}
-
-function liveBoard() {
-  const box = h('div', { class: 'k-board-demo' });
-  box.append(button({ label: 'Показать живой пример', onClick: (e) => {
-    e.currentTarget.remove();
-    const b = board({ density: 'normal', groupOpen: true,
-      columns: [{ key: 'queue', label: 'Распределение', tone: 'dim', query: { status: 'queue', sort: 'seq' }, per: 6 }, { key: 'work', label: 'В работе', tone: 'info', query: { status: 'work', sort: 'seq' }, per: 6 }],
-      card: (r) => ({ title: r.productName || r.title || 'Без названия', meta: r.code, orderKey: r.orderId || '' }),
-      group: (r) => (r.orderId ? { key: String(r.orderId), label: r.productionNo ? '№ ' + r.productionNo : 'Заказ, нет №' } : null),
-      cardMenu: (r) => [{ label: 'Копировать код', run: () => { toast(String(r.code || '')); return false; } }, { sep: true }, { label: 'Опасное действие (пример)', danger: true, run: () => false }] },
-    '/design-tasks', {}, { onOpen: (r) => toast('Открыть ' + (r.code || '')), onChanged: () => {}, onTotal: () => {} });
-    box.append(b.el);
-  } }));
-  return box;
 }
 
 function pickDemo() {
@@ -253,7 +239,7 @@ export const kit = {
         layout.split({ sideLabel: 'Список заказов', side: h('div', { class: 'k-side-item' }, card({ size: 'L', tone: 'info', title: '№ 20-26', meta: 'Заказчик', badges: badge('в работе 2', 'info') }), card({ size: 'S', title: 'поз. 1 · Изделие', meta: '2 шт' }), card({ size: 'S', title: 'поз. 2 · Длинное изделие', meta: '1 шт' })),
           main: boardStatic({ density: 'pics', columns: [{ key: 'a', label: 'Распределение', tone: 'dim', cards: [card({ size: 'M', title: 'Задача', meta: 'сюда перетаскивают изделие слева', photo: PIC })] }, { key: 'b', label: 'В работе', tone: 'info', cards: [] }] }) })),
       block('Доска: меню «⋯», группы по заказу, цветная полоса (cardMenu, group, orderKey)', 'Живой пример на данных проектирования (нажмите — загрузятся задачи). Группа по заказу (клик по карточке; в шапке колонки — «раскрыть все»), «⋯» — общее меню, полоса — цвет заказа.',
-        liveBoard()),
+        liveBoard(h('div', { class: 'k-board-demo' }))),
       block('Таблица (table)', 'Контекст списка: columnsFor и sortFor применяются после загрузки зоны; listQuery собирает один снимок фильтров для таблицы и экспорта. list — таблица списка: числа вправо, итог в подвале; money: true у колонки (и у поля panel) — скрыто без галочки «Деньги»; пустая — kit.empty. input — табличный ввод для форм (строки в ячейках, + Строка, Excel). На телефоне компактная строка — table({ cls: \'k-table-stack\' }): шапка скрыта, первая ячейка — название, управление переносится (панель «Состав и работы»).',
         table({ clickable: true, columns: [{ label: 'Название' }, { label: 'Кол-во', num: true }, { label: 'Цена', num: true, money: true }], rows: [{ cells: ['Болт М10', '120', '12,50'], onClick: () => toast('Строка') }, { cells: [LONG, '3', '1 200,00'], selected: true }],
           foot: [h('tr', null, h('td', null, 'Итого'), h('td', { class: 'num' }, '123'), h('td', { class: 'num' }, '1 212,50'))] }),

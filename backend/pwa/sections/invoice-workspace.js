@@ -1,3 +1,4 @@
+import { removeWholeInvoice } from './invoice-workspace-delete.js';
 import { deliveryBlock, invoiceFilesBlock, metaBlock } from './invoice-workspace-meta.js';
 import { h } from '../core/dom.js';
 import { api, PREFIX, session } from '../core/api.js';
@@ -368,6 +369,7 @@ export const invoiceCard = {
           p.confirmUndated ? { label: 'Подтвердить оплату без даты', run: () => ctx.edit({ _operation: 'undated' }) } : null,
           p.revokeUndated ? { label: 'Отозвать подтверждение без даты', danger: true, run: () => ctx.edit({ _operation: 'revokeUndated' }) } : null,
           p.unpay && invoice.paymentAccountingVersion !== 1 ? { label: 'Снять оплату', danger: true, run: () => override(invoice, ctx, 'unpay') } : null,
+          p.deleteInvoice ? { label: 'Удалить счёт', danger: true, run: () => removeWholeInvoice(invoice, ctx) } : null,
         ];
       },
     }),

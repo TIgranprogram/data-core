@@ -458,10 +458,11 @@ export class SupplyService {
     await this.assertRequestApi();
     // строка счёта: удаление сломало бы сумму счёта и оплату — сначала убрать из счёта (пересчёт и журнал там)
     const cur = await this.model.findOne({ _id: oid(id, 'заявки'), deletedAt: null }, { invoiceId: 1, paid: 1 }).lean().exec() as { invoiceId?: unknown; paid?: boolean } | null;
+    if (!cur) throw new NotFoundException('Заявка не найдена');
     if (cur?.invoiceId) throw new BadRequestException('Заявка входит в счёт — сначала уберите её из счёта (кнопка «Убрать» в счёте)');
     if (cur?.paid) throw new BadRequestException('Заявка оплачена — сначала снимите оплату (статус «В работе»), потом удаляйте');
-    const res = await this.writeRequest(id, session => this.model.updateOne({ _id: oid(id, 'заявки'), deletedAt: null }, { $set: { deletedAt: new Date(), editedInApp: true } }, { session }).exec());
-    if (!res.matchedCount) throw new NotFoundException('Заявка не найдена');
+    const res = await this.writeRequest(id, session => this.model.updateOne({ _id: oid(id, 'заявки'), deletedAt: null, invoiceId: null, paid: { $ne: true } }, { $set: { deletedAt: new Date(), editedInApp: true } }, { session }).exec());
+    if (!res.matchedCount) throw new ConflictException('Заявка изменилась — обновите список перед удалением');
     return { id, deleted: true };
   }
 

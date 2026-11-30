@@ -4,6 +4,7 @@ import { parseNum, plural } from '../core/format.js';
 import { modal } from '../ui/kit/dialog.js';
 import { toast } from '../ui/kit/toast.js';
 import { row, failBlock, button } from '../ui/kit/index.js';
+import { applyRequestRows } from './request-bulk-result.js';
 import { receiptReviewLink } from './request-receipt-stock.js';
 
 /* Приёмка машины по счёту — блок «Ждём поставку» в правой панели «Принять» (sections/stock-ops.js). Раздел «Операции» упразднён (SK-4b). */
@@ -34,14 +35,14 @@ export function arrivalsBlock(onDone) {
         action: button({ label: 'Принять…', size: 'S', onClick: () => acceptGroup(key, rs) }) }))));
   }
   async function acceptGroup(key, rs) {
-    if (await acceptRequests('Приёмка: ' + key, rs)) { await load(); onDone(); }
+    if ((await acceptRequestSelection('Приёмка: ' + key, rs))?.succeededIds.length) { await load(); onDone(); }
   }
   box.hidden = true;
   return { el: box, load };
 }
 
-/** Принять несколько заявок разом: галочка — приехало, количество правится. Возвращает, сколько принято. */
-export async function acceptRequests(title, rs) {
+/** Принять несколько заявок разом: галочка — приехало, количество правится. Возвращает ID принятых заявок. */
+export async function acceptRequestSelection(title, rs) {
     const rows = rs.map((r) => ({ r, on: h('input', { type: 'checkbox', checked: !!r.materialId, disabled: !r.materialId }), q: h('input', { inputmode: 'decimal', value: String(r.qty ?? ''), disabled: !r.materialId }) }));
     const done = await modal({
       title,
@@ -55,14 +56,20 @@ export async function acceptRequests(title, rs) {
         if (!pickd.length) throw new Error('Ничего не отмечено');
         const bad = pickd.find((x) => !(x.n > 0));
         if (bad) throw new Error(`Укажите количество для «${bad.r.title}»`);
-        let ok = 0;
-        for (const x of pickd) {
-          await api(`/supply/requests/${x.r.id}/receive`, { method: 'POST', body: { qty: x.n, clientUid: 'arr-' + x.r.id + '-' + x.n } });
-          ok++;
-        }
-        return ok;
+        return pickd;
       },
     });
-    if (done) toast(`Принято на склад: ${done} ${plural(done, 'позиция', 'позиции', 'позиций')}`);
-    return done || 0;
+    if (!done) return;
+    const result = await applyRequestRows(done.map(({ r, n }) => ({ ...r, receivedQty: n })), (r) =>
+      api(`/supply/requests/${r.id}/receive`, { method: 'POST', body: { qty: r.receivedQty, clientUid: 'arr-' + r.id + '-' + r.receivedQty } }));
+    const count = result.succeededIds.length;
+    toast(`Принято на склад: ${count} ${plural(count, 'позиция', 'позиции', 'позиций')}`, {
+      error: !!result.failures.length, sub: result.failures[0],
+    });
+    return result;
+}
+/** Для внешних вызовов, которым нужно только количество принятых позиций. */
+export async function acceptRequests(title, rows) {
+  const result = await acceptRequestSelection(title, rows);
+  return result?.succeededIds.length || 0;
 }

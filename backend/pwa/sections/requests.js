@@ -26,7 +26,8 @@ import { requestBody, requestPatch, toInitial } from './request-form-payload.js'
 import { wireFill } from './request-fill.js';
 import { adminAction, isAdmin, withReason } from './admin-override.js';
 import { ordersLookup } from '../core/orders-lookup.js';
-import { advance, bulkOrder, invoiceBlock, missingFor, nextStep, stageStrip } from './request-step.js';
+import { advance, invoiceBlock, missingFor, nextStep, stageStrip } from './request-step.js';
+import { requestBulk } from './request-bulk.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
 /** «+ Новый заказчик «…»» и «Заказчик: X · Объект: Y» под списком поля «Заказчик» (TASKS ЗЧ.2). */
@@ -362,14 +363,7 @@ export const requests = {
       received: 'Получено и принято на склад. Делать ничего не нужно.',
       cancelled: 'Отменённые заявки — в расчёты не идут.',
     },
-    // флажки в таблице, как на доске: отмечаем «Заказать» или оплаченное; смешанный выбор не разрешён — действие у строк одно
-    bulk: { always: true, can: (r) => ['requested', 'paid'].includes(supplyKey(r)) && session.canEdit,
-      disabled: (rows) => new Set(rows.map(supplyKey)).size > 1,
-      label: (rows) => (new Set(rows.map(supplyKey)).size > 1 ? 'Отметьте один статус: «Заказать» или «Оплачено»' : rows.every((r) => supplyKey(r) === 'paid') ? 'Принять на склад' : 'Заказал у поставщика'),
-      open: (ids, { done, rows }) => {
-        const paid = rows.filter((r) => supplyKey(r) === 'paid');
-        (paid.length ? import('./ops.js').then(({ acceptRequests }) => acceptRequests(`Принять на склад: ${paid.length}`, paid)) : bulkOrder(rows)).then((n) => { if (n) done(); });
-      } },
+    bulk: requestBulk,
     rowAction: (r) => {
       const k = supplyKey(r);
       const st = nextStep(r);
@@ -391,7 +385,7 @@ export const requests = {
       columns: STATUS_ORDER.map((k) => ({
         key: k, label: SUPPLY_STATUS[k].label, tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate' },
         hint: COLUMN_HINT[k], emptyText: COLUMN_EMPTY[k], money: true,
-        get multi() { return k === 'requested' && session.canEdit ? { label: 'Заказал у поставщика', run: bulkOrder } : undefined; }, // роль известна после входа
+        get multi() { return k === 'requested' && session.canEdit ? requestBulk : undefined; }, // роль известна после входа
       })),
       card: (r, c, ctx) => ({
         body: boardCard({

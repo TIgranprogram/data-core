@@ -29,6 +29,7 @@ export function permissions(invoice, rights) {
         : paid ? 'До первой приёмки позиции можно править; убрать позицию из оплаченного счёта может администратор. Исходный платёж не меняется.' : '';
   // Цену позиции администратор исправляет на любой стадии (решение 2026-11-06); добавить и убрать — только до приёмки.
   return { whole, live, boundary, ledgerLocked, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
+    deleteInvoice: linesAdmin && !paid && !reconciliation && ['draft', 'issued'].includes(invoice.status),
     confirmUndated: meta && !!rights.canMoney && !dateRequired && !reconciliation && !foreignInvoice(invoice) && !!invoice.payerCompanyId && Number(invoice.amount) > 0 && !invoice.financialLocked && !invoice.paymentSnapshot && !invoice.paymentsTotal && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0) && !invoice.paidAt && !(invoice.requests || []).some(r => r.paid || r.paidAt) && ['draft', 'issued'].includes(invoice.status),
     revokeUndated: meta && !!rights.canMoney && dateRequired,
     add: linesAdmin && !!rights.canMoney, editLine: meta && !!rights.canMoney && !ledgerLocked && (isAdmin || !boundary), removeLine: linesAdmin && (isAdmin || !paid),
