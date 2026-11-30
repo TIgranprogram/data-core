@@ -16,7 +16,7 @@ export const requestPairs = (r) => [
   ['Категория', r.categoryName],
   ['Ответственный', r.responsible],
   ['Заказ / заказчик', r.salesOrderId ? h('a', { href: '#salesorders?open=' + r.salesOrderId }, r.orderLabel || orderTag(r)) : r.orderLabel],
-  ['Получено', r.status === 'received' ? (r.receivedTo === 'direct' ? 'без склада — сразу в работу / по назначению' : 'на склад') : ''],
+  ['Получено', r.status === 'received' ? (r.receivedTo === 'direct' ? 'без склада — сразу в работу / по назначению' : r.receivedTo === 'stock' ? 'на склад' : 'место не указано') : supplyKey(r) === 'received' ? 'без склада · MAX' : ''],
   ['Принято', r.status === 'received' && r.receivedQty ? qty(r.receivedQty) : ''],
   grp('Деньги'),
   ['Сумма с НДС', session.canMoney && r.priceHint ? money(r.priceHint) : ''], ['Статья расхода', session.canMoney ? r.articleName : ''],

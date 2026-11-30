@@ -7,6 +7,12 @@ import { normInvoiceNo } from './supply-invoice-rules';
 
 /** Один снимок для проверки запроса, записи и независимого восстановления из текущих строк. */
 export function prepareInvoiceIntake(dto: SupplyInvoiceIntakeDto) {
+  const fileId = dto.fileId.toLowerCase();
+  const prepared = prepareInvoiceMetadata(dto, fileId);
+  return { ...prepared, payload: { ...prepared.payload, fileId } };
+}
+
+export function prepareInvoiceMetadata(dto: Omit<SupplyInvoiceIntakeDto, 'fileId'>, fileId?: string) {
   const date = parseSheetDate(dto.date);
   if (!date || date.toISOString().slice(0, 10) !== dto.date) throw new BadRequestException('Укажите существующую дату счёта в формате ГГГГ-ММ-ДД');
   const no = dto.no.trim();
@@ -33,7 +39,6 @@ export function prepareInvoiceIntake(dto: SupplyInvoiceIntakeDto) {
   const { uid, sourceSha256, vatMode, vatRate, currency } = dto;
   const payerCompanyId = dto.payerCompanyId.toLowerCase();
   const supplierId = dto.supplierId.toLowerCase();
-  const fileId = dto.fileId.toLowerCase();
   if (payerCompanyId === supplierId) throw new BadRequestException('Поставщик и наша компания должны быть разными организациями');
   const payload = {
     uid, sourceSha256, supplierId, payerCompanyId, fileId, no, date: dto.date, currency, gross, vatMode,
@@ -57,6 +62,8 @@ export function prepareInvoiceIntake(dto: SupplyInvoiceIntakeDto) {
     payloadHash: legalHash(payload),
     businessKey: legalHash([supplierId, payerCompanyId, noKey, dto.date]),
     pricesRub: valuation.requests.map(line => line.accountingLineAmountRub!),
+    lineVat: valuation.requests.map(line => line.sourceVatAmount!),
+    calculatedVat: valuation.calculatedVatAmount,
   };
 }
 

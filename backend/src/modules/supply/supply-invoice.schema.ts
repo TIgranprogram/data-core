@@ -51,6 +51,7 @@ export type SupplyInvoicePaymentAdjustment = {
  */
 @Schema({ collection: 'supplyinvoices', timestamps: true })
 export class SupplyInvoice {
+  @Prop({ type: Object }) maxConfirmation?: import('./max-invoice.dto').MaxInvoiceStage;
   @Prop({ type: String, select: false }) intakeUid?: string;
   @Prop({ type: String, select: false }) intakeBusinessKey?: string;
   @Prop({ type: String, select: false }) intakeSourceSha256?: string;

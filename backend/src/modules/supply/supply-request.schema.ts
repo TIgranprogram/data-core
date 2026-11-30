@@ -29,6 +29,7 @@ export type SupplyRequestDocument = HydratedDocument<SupplyRequest>;
  */
 @Schema({ collection: 'supplyrequests', timestamps: true })
 export class SupplyRequest {
+  @Prop({ type: Object }) maxConfirmation?: import('./max-invoice.dto').MaxInvoiceStage;
   /** Свободное наименование — обязательно, когда нет materialId. */
   @Prop({ trim: true })
   title?: string;

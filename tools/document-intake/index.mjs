@@ -4,6 +4,9 @@ import {
   jsonAtomic, lock, openRoot, originalPath, readJson, readOriginal, reconcileArrival, reconcileRetry, saveArrival, sha256, startRetry,
 } from './store.mjs';
 import { apiAddress, authorize, connectApi, decideInvoice, executeIntake } from './api.mjs';
+import { maxOrigin } from './review-handoff.mjs';
+export { sendReviewCases } from './review-handoff.mjs';
+export { processMaxInvoices } from './max-confirmation.mjs';
 import { checkPages, EXTRACTOR_VERSION, extractDocument, propose, question, RULES_VERSION, validateProposal } from './proposal.mjs';
 
 export { analyze, workbookBatch, getDraft, getReviewOriginal, reviewDecision, reviseDraft, reviewStatus } from './analysis.mjs';
@@ -89,6 +92,9 @@ async function processEntry({ store, entry, options, runtime, getApi }) {
   }
   entry.hash = hash;
   await saveArrival(store, entry);
+  if (await maxOrigin(store, entry, bytes.length)) {
+    throw new IntakeError('QUESTION', 'Исторический документ MAX требует разбора.', 'Откройте штатный разбор документов Пульта.');
+  }
   const file = documentFile(store, hash);
   let doc = await readJson(file);
   const save = () => jsonAtomic(file, doc);
@@ -210,6 +216,9 @@ async function runQueue(options, dependencies, mode) {
   }
 
   try {
+    if (await exists(path.join(store.root, '.max-invoices'))) {
+      throw new IntakeError('REVIEW_REQUIRED', 'Папка принимает документы MAX.', 'Используйте «Разобрать входящие» для передачи в раздел разбора.');
+    }
     if (await exists(path.join(store.root, '.intake', 'c171-review.json'))) {
       throw new IntakeError('REVIEW_REQUIRED', 'Эта папка используется для проверки черновиков C171.', 'Продолжите в экране проверки. Автоматическая отправка C169 для этой папки запрещена.');
     }
@@ -241,6 +250,7 @@ async function runQueue(options, dependencies, mode) {
           throw new IntakeError('JOURNAL', 'Не найдено подтверждение незавершённого переноса.', 'Сохраните папку разбора для сверки.');
         }
         assertTarget(doc.target, apiAddress(options.apiBase));
+        if (await maxOrigin(store, entry, bytes.length)) throw new IntakeError('REVIEW_REQUIRED', 'Завершение прежней операции MAX требует сверки квитанции.');
         const { api, actor } = await getApi();
         assertOwner(doc, actor);
         // У незавершённого переноса повторно получаем доказательство, прежде чем отметить «Готово».

@@ -1,0 +1,4 @@
+export const DOCUMENT_REVIEW = { id: 'documentreview', tpl: 'board', tplStatus: 'ok', band: 'quality', col: 3, sec: 'documentreview', t: 'Разбор документов', l: ['проверить сведения', 'передать выбранные документы на уточнение'],
+    inside: [{ id: 'proverka', t: 'Проверка сведений', l: 'Отберите поступления по источнику, группе MAX, поставщику и заказу. Отметьте документы, выберите следующую колонку и поясните причину.' }],
+    rules: ['Колонки отражают задачи проверки. Оплата, приёмка и отнесение расходов на объект оформляются отдельно.', 'Откройте документ и нажмите «История решений», чтобы узнать, кто, когда и почему перенёс документ.'],
+    docs: ['docs/MAP.md — supply'], code: ['backend/pwa/sections/document-review.js', 'backend/src/modules/supply/document-review.controller.ts', 'backend/src/modules/supply/document-review.service.ts'] };

@@ -1,3 +1,4 @@
+import { maxStage, requestBoardKey } from './max-invoice-stage';
 import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
 import type { CreateSupplyRequestDto } from './dto';
 import { claimStockLinks, withOrderWrite } from '../../common/order-archive/write';
@@ -237,7 +238,7 @@ export class SupplyService {
       articleId: d.articleId ? String(d.articleId) : null,
       articleName: d.articleId ? art.get(String(d.articleId)) ?? null : null,
       materialName: d.materialId ? mat.get(String(d.materialId)) ?? null : null,
-      statusLabel: labelFromStatus(d.status as string, d.paid as boolean),
+      statusLabel: labelFromStatus(maxStage(d) === 'received_direct' ? 'received' : d.status as string, maxStage(d) === 'awaiting_receipt' || d.paid as boolean),
       priorityLabel: labelFromPriority(d.priority as string),
       invoiceAmount: inv.get(String(d.invoiceId))?.amount ?? null,
       invoiceRequiresPaymentDate: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending',
@@ -299,9 +300,8 @@ export class SupplyService {
     const and: Record<string, unknown>[] = [];
     let statusCond: Record<string, unknown> | undefined;
     if (q.status) {
-      const or = String(q.status).split(',').map((s) => s.trim()).filter(Boolean).map((s) =>
-        s === 'paid' ? { status: 'ordered', paid: true } : s === 'ordered' ? { status: 'ordered', paid: { $ne: true } } : { status: s });
-      if (or.length) { statusCond = { $or: or }; and.push(statusCond); }
+      const keys = String(q.status).split(',').map(s => s.trim()).filter(Boolean);
+      if (keys.length) { statusCond = { $expr: { $in: [requestBoardKey, { $literal: keys }] } }; and.push(statusCond); }
     }
     if (q.supplierId) filter.supplierId = { $in: oids(q.supplierId) };
     // needsFill=1 — «не попадают в выплаты» (те же условия, что «Деньги → Требуют заполнения»): нет суммы при дате счёта,
@@ -354,7 +354,7 @@ export class SupplyService {
     const totals = async () => Promise.all([
       // «Итого» без отменённых, если их не выбрали явно (как в подсказке: отменённые в расчёты не идут)
       this.model.aggregate([{ $match: statusCond ? filter : { $and: [filter, { status: { $ne: 'cancelled' } }] } }, { $group: { _id: null, sum: { $sum: { $ifNull: ['$priceHint', 0] } } } }]).exec(),
-      this.model.aggregate([{ $match: noStatus }, { $group: { _id: { s: '$status', p: { $eq: ['$paid', true] } }, n: { $sum: 1 } } }]).exec(),
+      this.model.aggregate([{ $match: noStatus }, { $group: { _id: requestBoardKey, n: { $sum: 1 } } }]).exec(),
     ]);
     const pure = { ...Object.fromEntries(Object.entries(q).filter(([k]) => !['page', 'limit', 'sort', 'facets'].includes(k))), ...(scope ? { _scope: createHash('sha1').update(JSON.stringify(sc)).digest('hex') } : {}) };
     const [docs, total, [agg, byStatus]] = await Promise.all([
@@ -363,8 +363,8 @@ export class SupplyService {
       this.versions ? this.versions.cached('supply.totals', ['supplyrequests', 'organizations'], JSON.stringify(pure), totals) : totals(),
     ]);
     const counts: Record<string, number> = { all: 0 };
-    for (const g of byStatus as Array<{ _id: { s: string; p: boolean }; n: number }>) {
-      const k = g._id.s === 'ordered' && g._id.p ? 'paid' : g._id.s || 'requested';
+    for (const g of byStatus as Array<{ _id: string; n: number }>) {
+      const k = g._id;
       counts[k] = (counts[k] ?? 0) + g.n;
       counts.all += g.n;
     }
@@ -848,13 +848,17 @@ export class SupplyService {
     if (fields.paid === false) unset.paidAt = '';
     const analyticsWrite = analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined;
     const guardedSourceWrite = analyticsWrite || financial || dto.statusLabel !== undefined;
+    const editsPrimaryText = fields.title !== undefined || fields.unit !== undefined;
     const auditFields = isAdminActor(actor) ? (['qty', 'priceHint'] as const).filter(field => field in fields) : [];
     const res = await this.withArticleReference(set.articleId, async (session) => {
       await this.claimRequest(id, session!, fields);
-      const row = session && guardedSourceWrite
-        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1 }).session(session).lean().exec()
+      const row = session && (guardedSourceWrite || editsPrimaryText)
+        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1, title: 1, unit: 1, maxConfirmation: 1 }).session(session).lean().exec()
         : null;
-      if (row?.invoiceId) {
+      if (row?.maxConfirmation && (['title','unit'] as const).some(key => key in fields && fields[key] !== row[key])) {
+        throw new ConflictException('Наименование и единица подтверждены по MAX, нужна сверка');
+      }
+      if (row?.invoiceId && guardedSourceWrite) {
         if (financial) throw new BadRequestException('Финансовые поля позиции уже относятся к счёту — откройте счёт');
         const rollback = row.status === 'received' && fields.status === 'ordered' && !!fields.paid === !!row.paid;
         if (dto.statusLabel !== undefined && !rollback && ((fields.status !== undefined && fields.status !== row.status) || (fields.paid !== undefined && !!fields.paid !== !!row.paid))) throw new ConflictException('Статус позиции уже ведёт счёт — обновите карточку');
@@ -925,6 +929,7 @@ export class SupplyService {
       }
 
       const pending = rows.filter(row => {
+        if (maxStage(row) === 'received_direct') throw new ConflictException('Уже подтверждено получение вне склада по MAX');
         const label = row.num == null ? row.title : `Заявка №${row.num}`;
         const sameOrder = orderKey ? String(row.salesOrderId) === String(orderKey) : !row.salesOrderId && !row.salesOrderLineId;
         const sameDestination = sameOrder && row.costCenter === costCenter && (costObject === undefined || costObject === (row.costObject || ''));
@@ -1028,6 +1033,7 @@ export class SupplyService {
     if (!doc) throw new NotFoundException('Заявка не найдена');
     await assertDocInScope(this.connection, scope, doc);
     const prevUid = doc.receiveUid;
+    if (maxStage(doc) === 'received_direct') throw new ConflictException('Уже подтверждено получение вне склада по MAX');
     if (doc.status === 'received') {
       if (dto.clientUid && prevUid === dto.clientUid) return this.get(id, scope);
       throw new ConflictException('Заявка уже отмечена как полученная');
@@ -1051,6 +1057,7 @@ export class SupplyService {
     const writeReceipt = async (session: ClientSession, materialId?: Types.ObjectId) => {
       const fresh = await this.model.findOne({ _id: doc._id, deletedAt: null }).select('+receiveUid').session(session).lean().exec();
       if (!fresh) throw new NotFoundException('Заявка не найдена');
+      if (maxStage(fresh) === 'received_direct') throw new ConflictException('Уже подтверждено получение вне склада по MAX');
       await assertDocInScope(this.connection, scope, fresh, undefined, session);
       if (linkedMaterialId && materialId && String(fresh.materialId ?? '') !== String(materialId)) {
         await assertDocInScope(this.connection, scope, { materialId }, 'Эта позиция не из вашего склада', session);

@@ -1,0 +1,143 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { Types } from 'mongoose';
+import request from 'supertest';
+import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
+import { createTestApp, type TestContext } from '../setup/test-db';
+
+const sha = () => createHash('sha256').update(randomUUID()).digest('hex');
+describe('Операционная отметка MAX', () => {
+  let ctx: TestContext;
+  let admin: string;
+  let manager: string;
+  const supplier = new Types.ObjectId();
+  const payer = new Types.ObjectId();
+  const http = () => request(ctx.app.getHttpServer());
+  const db = (name: string) => ctx.connection.collection(name);
+  const input = (appearedAt: string) => ({sourceSha256:sha(),sourceKey:sha(),appearedAt,no:randomUUID(),date:'2026-10-20',
+    gross:100,supplierId:String(supplier),payerCompanyId:String(payer)});
+  const exact = (id: string, body: object, token = admin) => http().post('/api/supply/invoices/'+id+'/max-confirmation').set(authHeader(token)).send(body);
+  const create = (body:object) => http().post('/api/supply/invoices/max-intake').set(authHeader(admin)).send(body);
+  const details = {currency:'RUB',vatMode:'none',lines:[{rowKey:'1',title:'Тестовая строка',unit:'шт',qty:1,unitPrice:100,amount:100}]};
+  const ledger = () => Promise.all(['stockmovements','supplyinvoicepayments','storageitems','expenses'].map(n=>db(n).countDocuments({})));
+  beforeAll(async () => {
+    ctx = await createTestApp({strictValidation:true});
+    admin = (await loginAsAdmin(ctx.app)).access;
+    const login = {username:'max-'+randomUUID(),password:'Synthetic-max-user-123'};
+    await http().post('/api/admin/users').set(authHeader(admin)).send({...login,role:'manager'}).expect(201);
+    manager = (await http().post('/api/auth/login').send(login).expect(200)).body.access;
+    await db('organizations').insertMany([{_id:supplier,name:'Синтетический поставщик',inn:'7707083893',type:'supplier'},
+      {_id:payer,name:'Синтетическая компания',inn:'7736050003',isOurCompany:true}]);
+  });
+  afterAll(async () => { await ctx?.cleanup(); });
+  it('проводит полностью проверенные реквизиты одной транзакцией, классифицирует даты по Москве, сохраняет обычную приёмку', async () => {
+    const before = await ledger();
+    const old = input('2026-11-30T23:59:59+03:00');
+    const fresh = input('2026-11-30T21:00:00Z');
+    const [a,b] = await Promise.all([create({...old,...details}).expect(200),create({...old,...details}).expect(200)]);
+    expect(a.body).toEqual(b.body);
+    expect(a.body).toMatchObject({stage:'received_direct',receivedDate:'2026-11-30'});
+    const created = (await create({...fresh,...details}).expect(200)).body;
+    expect(created.stage).toBe('awaiting_receipt');
+    expect(await ledger()).toEqual(before);
+    const board = async (status:string) => (await http().get('/api/supply/requests').set(authHeader(admin)).query({status,supplierId:String(supplier)}).expect(200)).body;
+    const received = await board('received');
+    expect(received).toMatchObject({total:1,counts:{paid:1,received:1,all:2},sum:100});
+    expect(received.items[0]).toMatchObject({paid:false,status:'ordered',maxConfirmation:{stage:'received_direct'}});
+    expect((await board('ordered')).total).toBe(0);
+    const [line] = (await board('paid')).items;
+    await http().post('/api/supply/invoices/'+a.body.invoiceId+'/receive').set(authHeader(admin)).send({requestIds:[received.items[0].id],directCostCenter:'office'}).expect(409);
+    await http().post('/api/supply/invoices/'+created.invoiceId+'/receive').set(authHeader(admin)).send({requestIds:[line.id],directCostCenter:'office'}).expect(200);
+    await create({...fresh,...details}).expect(200);
+    expect((await board('received')).total).toBe(2);
+    expect((await board('paid')).total).toBe(0);
+    expect(await ledger()).toEqual(before);
+    expect(await db('supplyrequests').findOne({_id:new Types.ObjectId(line.id)})).toMatchObject({status:'received',receivedTo:'direct',paid:false});
+    await create({...old,...details,lines:[{...details.lines[0],title:'Другая строка'}]}).expect(409);
+    await create({...old,...details,sourceKey:sha()}).expect(409);
+    const collision = {...fresh,no:randomUUID(),sourceKey:old.sourceKey,sourceSha256:sha(),...details};
+    await create(collision).expect(409);
+    expect(await db('supplyinvoices').countDocuments({no:collision.no})).toBe(0);
+  });
+  it('считает сумму с НДС по строкам; ошибочный НДС и вложенные массивы не принимаются', async () => {
+    const dto={...input('2026-12-02T09:00:00+03:00'),...details,gross:120,vatMode:'excluded',vatRate:20,vatAmount:20};
+    await create({...dto,vatAmount:19}).expect(400);
+    await create({...dto,lines:[[]]}).expect(400);
+    const {body} = await create(dto).expect(200);
+    expect(await db('supplyinvoices').findOne({_id:new Types.ObjectId(body.invoiceId)})).toMatchObject({amount:120,declaredVatAmount:20});
+    expect(await db('supplyrequests').findOne({invoiceId:new Types.ObjectId(body.invoiceId)})).toMatchObject({priceHint:120,paid:false});
+  });
+  it('проверяет ранее существующий счёт без файла, отказ при расхождении, частичной оплате, отмене или неоднозначности', async () => {
+    const id=new Types.ObjectId();
+    const lineId=new Types.ObjectId();
+    const expected={id:String(lineId),title:'Сверенная позиция',qty:1,unit:'шт',priceHint:100,sourceUnitPrice:100,sourceLineAmount:100};
+    const dto={...input('2026-11-20T05:00:00Z'),expectedVersion:5,currency:'RUB',vatMode:'none',expectedLines:[expected]};
+    const header={_id:id,no:dto.no,date:new Date(dto.date),amount:100,status:'issued',supplierId:supplier,payerCompanyId:payer,fileIds:[],
+      version:5,currency:'RUB',vatMode:'none',financialLines:{[String(lineId)]:{sourceUnitPrice:100,sourceLineAmount:100}}};
+    await db('supplyinvoices').insertOne(header);
+    const line={_id:lineId,invoiceId:id,status:'ordered',title:expected.title,unit:expected.unit,qty:1,priceHint:100,invoiceNo:dto.no,invoiceDate:header.date,companyId:payer,supplierId:supplier};
+    await db('supplyrequests').insertOne(line);
+    await exact(String(id),{...dto,expectedLines:undefined}).expect(400);
+    await exact(String(id),{...dto,expectedVersion:undefined}).expect(400);
+    await exact(String(id),dto,manager).expect(403);
+    await exact(String(id),{...dto,expectedVersion:4}).expect(409);
+    await exact(String(id),{...dto,vatMode:'included',vatRate:20}).expect(409);
+    await db('supplyrequests').updateOne({_id:lineId},{$set:{title:'Заменена при той же сумме'}});
+    await exact(String(id),dto).expect(409);
+    await db('supplyrequests').updateOne({_id:lineId},{$set:{title:expected.title}});
+    await exact(String(id),{...dto,no:'другой'}).expect(409);
+    await exact(String(id),{...dto,fileId:String(new Types.ObjectId())}).expect(409);
+    await exact(String(id),{...dto,appearedAt:'2026-11-30'}).expect(400);
+    await db('supplyinvoices').updateOne({_id:id},{$set:{paidAmount:30}});
+    await exact(String(id),dto).expect(409);
+    await db('supplyinvoices').updateOne({_id:id},{$set:{status:'cancelled'},$unset:{paidAmount:1}});
+    await exact(String(id),dto).expect(409);
+    await db('supplyinvoices').updateOne({_id:id},{$set:{status:'issued'}});
+    await db('supplyrequests').updateOne({_id:line._id},{$set:{receivedQty:0.25}});
+    await exact(String(id),dto).expect(409);
+    await db('supplyrequests').updateOne({_id:line._id},{$unset:{receivedQty:1}});
+    const peer=new Types.ObjectId();
+    await db('supplyinvoices').insertOne({...header,_id:peer});
+    await exact(String(id),dto).expect(409);
+    expect(await db('supplymaxconfirmations').countDocuments({_id:id})).toBe(0);
+    await db('supplyinvoices').updateOne({_id:peer},{$set:{status:'cancelled'}});
+    const stray = new Types.ObjectId();
+    await db('supplyrequests').insertOne({...line,_id:stray,invoiceId:null});
+    await exact(String(id),dto).expect(409);
+    await db('supplyrequests').updateOne({_id:stray},{$set:{status:'cancelled'}});
+    const before=await ledger();
+    await exact(String(id),dto).expect(200);
+    expect(await ledger()).toEqual(before);
+    expect(await db('supplyinvoices').findOne({_id:id})).toMatchObject({status:'issued'});
+    await http().patch('/api/supply/invoices/'+id).set(authHeader(admin)).send({no:'Другая первичка'}).expect(409);
+    await http().patch('/api/supply/requests/'+lineId).set(authHeader(admin)).send({title:'Другая строка'}).expect(409);
+    await http().post('/api/supply/invoices/'+id+'/payments').set(authHeader(admin))
+      .send({clientUid:randomUUID(),date:'2026-11-19',amount:100,payerCompanyId:String(payer)}).expect(200);
+    const manual = await db('supplyinvoicepayments').findOne({invoiceId:id});
+    expect(manual).toMatchObject({amount:100,date:'2026-11-19',state:'active'});
+    await exact(String(id),dto).expect(200);
+    expect(await db('supplyinvoicepayments').find({invoiceId:id}).toArray()).toEqual([manual]);
+    await exact(String(id),{...dto,expectedVersion:6}).expect(409);
+    await exact(String(id),{...dto,vatMode:'included',vatRate:20}).expect(409);
+  });
+
+  it('пропуски реквизитов старого счёта допустимы только при подтверждённом SHA; повтор выдерживает штатную приёмку', async () => {
+    const id=new Types.ObjectId(), rowId=new Types.ObjectId();
+    const line={id:String(rowId),title:'С НДС',unit:'шт',qty:1,priceHint:120,sourceUnitPrice:100,sourceLineAmount:100};
+    const dto={...input('2026-12-04T12:00:00+03:00'),gross:120,currency:'RUB',vatMode:'excluded',vatRate:20,vatAmount:20,expectedVersion:0,expectedLines:[line]};
+    await db('supplyinvoices').insertOne({_id:id,no:dto.no,date:new Date(dto.date),amount:120,status:'issued',supplierId:supplier,payerCompanyId:payer});
+    await db('supplyrequests').insertOne({_id:rowId,invoiceId:id,title:line.title,unit:line.unit,qty:1,priceHint:120,status:'ordered',
+      supplierId:supplier,companyId:payer,invoiceNo:dto.no,invoiceDate:new Date(dto.date)});
+    await exact(String(id),dto).expect(409);
+    await db('supplyinvoices').updateOne({_id:id},{$set:{intakeSourceSha256:dto.sourceSha256,vatMode:'none'}});
+    await exact(String(id),dto).expect(409);
+    const financialLines = {[String(rowId)]:{sourceLineAmount:120,sourceUnitPrice:120}};
+    await db('supplyinvoices').updateOne({_id:id},{$set:{financialLines},$unset:{vatMode:1}});
+    await exact(String(id),dto).expect(409);
+    expect(await db('supplymaxconfirmations').countDocuments({_id:id})).toBe(0);
+    await db('supplyinvoices').updateOne({_id:id},{$unset:{financialLines:1}});
+    const receipt=(await exact(String(id),dto).expect(200)).body;
+    await http().post('/api/supply/invoices/'+id+'/receive').set(authHeader(admin)).send({requestIds:[String(rowId)],directCostCenter:'office'}).expect(200);
+    expect((await exact(String(id),dto).expect(200)).body).toEqual(receipt);
+    expect(await db('supplyrequests').findOne({_id:rowId})).toMatchObject({status:'received',receivedTo:'direct'});
+  });
+});

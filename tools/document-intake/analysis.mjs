@@ -2,6 +2,8 @@
 import path from 'node:path';
 import { classifyRows, invoiceRoute, pageRows, sheetRows } from './routing.mjs';
 import { diagnosticCounts, recordDiagnostic } from './diagnostics.mjs';
+import { handoffReceipt } from './review-handoff.mjs';
+import { accountingStatus } from './max-origin-date.mjs';
 import {
   IntakeError, MAX_BYTES, arrivalsOf, claim, describeSource, exists, finishArrival, inboxFiles, jsonAtomic, lock,
   openRoot, readJson, readOriginal, reconcileArrival, reconcileRetry, saveArrival, sha256, startRetry, uid,
@@ -50,6 +52,10 @@ export async function saveDraft(store, draft) {
   await jsonAtomic(file, draft);
 }
 
+export async function readArrivalDraft(store, entry) {
+  return (await readBoundDraft(store, entry.hash, entry.reviewOwner, entry.reviewTarget, entry.reviewFormat)).draft;
+}
+
 export function checkBinding(draft, target, actor) {
   if (draft.target !== target) throw new IntakeError('CONTOUR', 'Черновик относится к другому контуру.', 'Верните прежний адрес DataCore.');
   if (draft.owner !== actor.id) throw new IntakeError('ACTOR', 'Черновик создан другой учётной записью.', 'Войдите под прежней учётной записью.');
@@ -63,7 +69,7 @@ export async function findReview(store, arrivalId) {
   const location = moved ? destination : entry.state;
   const bytes = await readOriginal(store, entry, MAX_BYTES, location);
   if (sha256(bytes) !== entry.hash) throw new IntakeError('ORIGINAL', 'Оригинал изменён.', 'Восстановите неизменённый исходный файл.');
-  const { draft } = await readBoundDraft(store, entry.hash, entry.reviewOwner, entry.reviewTarget, entry.reviewFormat);
+  const draft = await readArrivalDraft(store, entry);
   if (!draft || draft.hash !== entry.hash || draft.workflow !== 'c171') throw new IntakeError('JOURNAL', 'Черновик не соответствует оригиналу.');
   return { entry, draft, bytes, original: path.join(store.folders[location], entry.arrivalId, entry.name) };
 }
@@ -247,7 +253,10 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
     }
     if (owner && (draft?.owner ?? entry.reviewOwner) !== owner) continue;
     if (target && (draft?.target ?? entry.reviewTarget) !== target) continue;
-    if (draft?.autoDispatch && !entry.reviewIssue && !journalIssue && ['checked', 'sending'].includes(draft.state)) automatic++;
+    let handoff, maxAccounting;
+    try { [handoff,maxAccounting] = await Promise.all([handoffReceipt(store, entry.hash, owner, target), accountingStatus(store,owner,target,entry.hash)]); }
+    catch { journalIssue = problem('JOURNAL', 'Квитанция передачи на разбор не читается.', 'Сверьте локальный журнал с карточкой на сайте.'); }
+    if (!handoff && !maxAccounting && draft?.autoDispatch && !entry.reviewIssue && !journalIssue && ['checked', 'sending'].includes(draft.state)) automatic++;
     const issues = [entry.reviewIssue, journalIssue, ...(draft?.issues || [])].filter(Boolean);
     const evidence = draft?.evidence || draft?.raw;
     const fields = new Set(issues.map(reviewField).filter(field => ['seller', 'buyer'].includes(field)));
@@ -258,7 +267,10 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
       return { field, name: party.name, inn: party.inn, ...(page ? { page } : {}) };
     }).filter(Boolean) : [];
     items.push({ arrivalId: entry.arrivalId, batchId: entry.batchId, name: entry.name, hash: entry.hash,
-      receivedAt: entry.createdAt, ...(entry.sourceMismatch ? { sourceMismatch: entry.sourceMismatch } : {}),
+      receivedAt: entry.createdAt, ...(handoff ? { caseHandoff: handoff.state } : {}),
+      ...(maxAccounting ? { maxAccounting } : {}),
+      ...(handoff?.state === 'sent' && /^[a-f0-9]{24}$/i.test(handoff.id) ? { reviewCaseId: handoff.id } : {}),
+      ...(entry.sourceMismatch ? { sourceMismatch: entry.sourceMismatch } : {}),
       ...(entry.reviewFormat === 'xlsx' ? { reviewFormat: 'xlsx' } : {}), ...(entry.source ? { source: entry.source } : {}),
       kind: draft?.kind || draft?.proposal?.kind || null,
       state: entry.reviewIssue || journalIssue ? 'question' : draft?.state || 'pending', version: draft?.version || 0,

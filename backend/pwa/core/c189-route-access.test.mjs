@@ -9,6 +9,18 @@ const account = (role, extra = {}) => Object.create(session, { user: { value: { 
 const menu = ['stock', 'docs', 'money', 'payroll', 'staff', 'history', 'kit'];
 const atlasFor = (who) => visibleAtlas(buildAtlasModel(), href => canFollow(who, href), false);
 
+test('Разбор документов использует доступ к заявкам, деньгам и рабочую роль', () => {
+  for (const [role, sections, canMoney, visible] of [
+    ['manager', ['requests'], true, true], ['accountant', ['requests'], true, true],
+    ['manager', ['requests'], false, false], ['manager', ['salesorders'], true, false],
+    ['user', ['requests'], true, false],
+  ]) {
+    const who = account(role, { sections, canMoney });
+    assert.equal(canFollow(who, '#documentreview'), visible);
+    assert.equal(who.sees('documentreview'), visible);
+  }
+});
+
 for (const [role, granted] of [
   ['user', ['stock']],
   ['manager', ['stock', 'docs', 'money']],

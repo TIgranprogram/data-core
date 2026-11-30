@@ -7,7 +7,8 @@ import { chromium } from '../../tools/design-checks/node_modules/playwright-core
 import { createPult } from '../server.mjs';
 
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'pult-c171-ui-'));
-const output = path.resolve(process.env.DC_INTAKE_UI_PROOF || 'docs/crew/C171-document-intake-review');
+const reviewQueueOnly = process.argv.includes('--review-queue');
+const output = path.resolve(process.env.DC_INTAKE_UI_PROOF || (reviewQueueOnly ? 'docs/crew/C287-document-review/evidence' : 'docs/crew/C171-document-intake-review'));
 const documents = process.platform === 'win32' ? 'C:\\DataCore\\Проверка счетов' : '/DataCore/Проверка счетов';
 const owner = 'synthetic-manager'; const target = 'http://127.0.0.1:3102/api';
 const arrivalId = '00000000-0000-4000-8000-000000000001';
@@ -72,6 +73,21 @@ const engine = {
   async status({ root }) { return { counts: { inbox: inboxCount, processing: 0, ready: 0, question: 0 }, folders: { inbox: inboxFor(root) }, running: false }; },
   async report() { return { counts: {}, items: [] }; },
   async reviewStatus(binding) { assert.equal(binding.owner, owner); assert.equal(binding.target, target); return review; },
+  async sendReviewCases({ owner: actor, apiBase, token, maxOnly }) {
+    assert.equal(actor, owner); assert.equal(apiBase, target); assert.equal(await token(), access);
+    if (maxOnly) return { sent: 0, problems: [] };
+    review.items[0].caseHandoff = 'sent';
+    review.items[0].reviewCaseId = '111111111111111111111111';
+    return { sent: 1, problems: [] };
+  },
+  async processMaxInvoices({ owner:actor, apiBase, token, mode, confirmationId }) {
+    assert.equal(actor,owner); assert.equal(apiBase,target); assert.equal(await token(),access);
+    if (mode === 'preview') return { id:arrivalId,target,items:[
+      {name:'Архивный учебный счёт.pdf',invoiceId:null,number:'М-17',gross:25000,appearedAt:'2026-11-30T20:59:59Z',stage:'received_direct'},
+    ], problems:[],exempt:[],confirmed:0 };
+    if (mode === 'apply') assert.equal(confirmationId,arrivalId);
+    return { target,items:[],problems:[],exempt:[],confirmed: mode === 'apply' ? 1 : 0 };
+  },
   async getDraft({ arrivalId: selected }) {
     drafts++;
     return draftFor(selected);
@@ -162,7 +178,7 @@ const pult = createPult({
 });
 
 let browser;
-try {
+scenario: try {
   await fs.mkdir(output, { recursive: true });
   const port = await pult.listen(0); const origin = `http://127.0.0.1:${port}`;
   browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -209,7 +225,7 @@ try {
   const modelReady = aside.getByText('LM Studio ответила. Модель готова.', { exact: true });
   await modelReady.waitFor();
   assert.match(await modelReady.getAttribute('class'), /intake-model-ready/);
-  await page.screenshot({ path: path.join(output, 'ui-settings-ready-1440.png') });
+  if (!reviewQueueOnly) await page.screenshot({ path: path.join(output, 'ui-settings-ready-1440.png') });
   await aside.getByLabel('Логин', { exact: true }).fill('учебный-менеджер');
   await aside.getByLabel('Пароль', { exact: true }).fill('fixture-c171-password');
   await sideButton('Войти').click(); await aside.getByText('Вход выполнен.', { exact: false }).waitFor();
@@ -218,6 +234,26 @@ try {
   assert.equal(await aside.getByLabel('Пароль', { exact: true }).inputValue(), '');
   assert.doesNotMatch(await page.content(), /fixture-c171-password/);
   assert.doesNotMatch(await fs.readFile(path.join(temporary, 'document-intake.json'), 'utf8'), /fixture-c171-password/);
+  if (reviewQueueOnly) {
+    const response = page.waitForResponse('**/api/document-intake/reviewqueue');
+    await control('Передать спорные на разбор').click();
+    assert.equal((await response).status(), 200);
+    await page.getByText('Передано в «Разбор документов»: 1.', { exact: true }).waitFor();
+    await control('Отчёт').click();
+    await aside.getByText('Передано в «Разбор документов».', { exact: true }).waitFor();
+    await page.screenshot({ path: path.join(output, 'pult-review-queue.png') });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    await control('Сверить счета MAX…').click();
+    await aside.getByText(/Архивный учебный счёт.*Получено 30.11.2026 без склада/).waitFor();
+    await page.screenshot({ path: path.join(output, 'pult-max-preview.png') });
+    const applied = page.waitForResponse('**/api/document-intake/maxapply');
+    await sideButton('Применить к показанным счетам').click();
+    assert.equal((await applied).status(),200);
+    await page.getByText('Подтверждено счетов MAX: 1',{exact:true}).waitFor();
+    assert.deepEqual(errors, []);
+    console.log('PASS C287: разбор, предпросмотр архивного MAX, состав пачки, кнопка применения, ответы HTTP и отчёт в Edge. Учебный обработчик.');
+    break scenario;
+  }
   await control('Разобрать входящие').click();
   await page.getByRole('main').getByText('Проверяется', { exact: true }).waitFor();
   await screenshot('ui-preparation-progress-1440-light.png', true);

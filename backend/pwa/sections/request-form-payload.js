@@ -1,5 +1,6 @@
 import { isoDay, parseNum } from '../core/format.js';
-import { PRIORITY, SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
+import { PRIORITY, SUPPLY_STATUS } from '../ui/kit/badges.js';
+import { storedSupplyKey } from '../core/max-confirmation.js';
 import { joinRef, splitRef } from './order-options.js';
 
 export function toInitial(row) {
@@ -8,7 +9,7 @@ export function toInitial(row) {
     articleId: row.articleId ? String(row.articleId) : '',
     photos: row.photos || [],
     salesOrderRef: joinRef(row),
-    status: supplyKey(row),
+    status: storedSupplyKey(row),
     priority: row.priority || 'normal',
     requestDate: row.requestDate ? isoDay(row.requestDate) : '',
     invoiceDate: row.invoiceDate ? String(row.invoiceDate).slice(0, 10) : '',

@@ -392,6 +392,9 @@ export class SupplyInvoiceService {
   /** Правка счёта. Финансовые поля разрешены до первой приёмки, даже после оплаты. */
   async update(id: string, dto: PatchInvoiceDto, actorId?: string, scope: StockScope | null = null) {
     const inv = await this.load(id);
+    if (inv.maxConfirmation && [...FINANCIAL_META, 'amount', ...INVOICE_IDENTITY_FIELDS].some(field => field in dto)) {
+      throw new ConflictException('Реквизиты подтверждены по MAX. Изменение первички требует сверки');
+    }
     if (hasUndatedPayment(inv) && [...FINANCIAL_META, 'amount', 'payerCompanyId', 'supplierId', 'issue'].some(k => k in dto)) throw undatedLocked();
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     if (inv.status === 'paid' && dto.issue) throw new BadRequestException('Оплаченный счёт нельзя повторно выставить');
@@ -536,6 +539,7 @@ export class SupplyInvoiceService {
   /** Добавить заявки до первой приёмки (в том числе в paid); сумма и история цен пересчитываются в транзакции. */
   async addRequests(id: string, requestIds: string[], reason?: string, actorId?: string) {
     const inv = await this.load(id);
+    if (inv.maxConfirmation) throw new ConflictException('Состав подтверждённого по MAX счёта требует сверки');
     if (hasUndatedPayment(inv)) throw undatedLocked();
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     if (inv.paymentAccountingVersion === 1 && Number(inv.paidAmount) > 0) throw new ConflictException('Фактические платежи зафиксировали финансовую базу: добавление строк требует сверки');
@@ -648,6 +652,7 @@ export class SupplyInvoiceService {
   }
 
   private async assertMergeable(src: Lean, dst: Lean, actor?: OverrideActor) {
+    if (src.maxConfirmation || dst.maxConfirmation) throw new ConflictException('Объединение подтверждённого по MAX счёта требует сверки');
     const showMoney = canSeeMoney(actor);
     const unavailable = 'Эти счета нельзя объединить. Откройте существующий счёт или обратитесь к администратору.';
     if (hasUndatedPayment(src) || hasUndatedPayment(dst)) throw showMoney ? undatedLocked() : new ConflictException(unavailable);
@@ -749,6 +754,7 @@ export class SupplyInvoiceService {
    */
   async updateLine(invoiceId: string, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor, auditFromRequest = false) {
     const document = await this.load(invoiceId);
+    if (document.maxConfirmation) throw new ConflictException('Цена и количество подтверждены по MAX, нужна сверка');
     if (hasUndatedPayment(document)) throw undatedLocked();
     if (document.paymentAccountingVersion === 1 && Number(document.paidAmount) > 0) {
       if (isAdminActor(actor) && dto.reason?.trim()) return this.updatePaidRubLine(document, lineId, dto, actorId, actor);
@@ -838,6 +844,7 @@ export class SupplyInvoiceService {
   /** Убрать строку из счёта, не удаляя заявку: до первой приёмки (в т. ч. оплаченный); вернуть в «Заказать», пересчитать сумму. */
   async removeLine(invoiceId: string, lineId: string, actorId?: string, actor?: OverrideActor) {
     const inv = await this.load(invoiceId);
+    if (inv.maxConfirmation) throw new ConflictException('Состав подтверждённого по MAX счёта требует сверки');
     if (hasUndatedPayment(inv)) throw undatedLocked();
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     // менеджер убирает позицию из неоплаченного счёта (иначе не отменить заявку); оплаченный — только администратор
@@ -1036,6 +1043,7 @@ export class SupplyInvoiceService {
   /** Удалить счёт (мягко): оплаченный/принятый нельзя; заявки отвязываются и возвращаются в «Заказать». */
   async remove(id: string) {
     const inv = await this.load(id);
+    if (inv.maxConfirmation) throw new ConflictException('Удаление подтверждённого по MAX счёта требует сверки');
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     if (inv.status === 'paid' || (inv.paymentAccountingVersion === 1 && Number(inv.paidAmount) > 0)) throw new BadRequestException('Оплаченный счёт или счёт с авансом нельзя удалить');
     const lock = await this.lockReason(inv);

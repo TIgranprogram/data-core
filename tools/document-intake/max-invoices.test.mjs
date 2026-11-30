@@ -4,8 +4,23 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '../design-checks/node_modules/playwright-core/index.mjs';
-import { openRoot } from './store.mjs';
+import { openRoot, sha256 } from './store.mjs';
 import { keepDownload, scanGroup } from './max-invoices.mjs';
+
+test('Edge связывает SHA скачанного вложения с датой его сообщения, пропуская дату цитаты', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dc-max-message-'));
+  t.after(() => fs.rm(root, { recursive:true,force:true }));
+  const store=await openRoot(root), group='СПОРТСТРОЙЮГ счета 2026';
+  const browser = await chromium.launch({ channel:'msedge',headless:true });
+  t.after(() => browser.close());
+  const page=await browser.newPage(), options={dated:new Set()};
+  await page.setContent('<main><header>'+group+'</header><div class="history"><div class="scrollable" style="height:160px;overflow:auto"><div class="message" data-message-id="42" data-index="13"><div class="bubbleContent"><div class="link"><time datetime="2020-01-01T10:00:00Z">цитата</time></div><div class="attaches"><button><span class="title">Учебный.pdf</span></button></div><time datetime="2026-12-01T00:00:00+03:00">00:00</time></div></div></div></div></main>');
+  await page.locator('button').evaluate(el => el.onclick=() => { const a=document.createElement('a');a.download='Учебный.pdf';a.href='data:application/pdf,%25PDF-1.7';a.click(); });
+  await scanGroup(page,group,(download,name,observation) => keepDownload(store,download,undefined,observation),undefined,undefined,options);
+  const receipt=JSON.parse(await fs.readFile(path.join(root,'.max-invoices',sha256('%PDF-1.7')+'.json'),'utf8'));
+  assert.deepEqual(receipt.firstMaxMessage.sportstroyug,{at:'2026-11-30T21:00:00.000Z',messageId:'42'});
+  assert.equal(options.dated.size,1);
+});
 
 test('Загрузка через карточку, повтор после разбора и отказ при прерванной загрузке', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dc-max-'));

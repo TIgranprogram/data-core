@@ -15,7 +15,7 @@ import { PhotoIntakeService } from '../photos/photo-intake.service';
 import type { SupplyInvoiceIntakeDto, SupplyInvoiceIntakeReceiptDto, SupplyIntakeVatMode } from './dto-invoice-intake';
 import { cents } from './invoice-financials';
 import { legacyInvoiceKeyMatches, lockInvoiceIdentity } from './supply-invoice-identity';
-import { intakeLineUid, prepareInvoiceIntake, type PreparedInvoiceIntake } from './supply-invoice-intake-values';
+import { intakeLineUid, prepareInvoiceIntake, prepareInvoiceMetadata, type PreparedInvoiceIntake } from './supply-invoice-intake-values';
 import { SUPPLY_INTAKE_INDEXES, SupplyInvoice, type SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { SupplyRequest, type SupplyRequestDocument } from './supply-request.schema';
@@ -98,7 +98,7 @@ export class SupplyInvoiceIntakeService {
       .select(RECEIPT_FIELDS).readConcern('linearizable').maxTimeMS(5_000).lean().exec();
   }
 
-  private async assertParties(data: PreparedInvoiceIntake, session: ClientSession): Promise<string> {
+  private async assertParties(data: ReturnType<typeof prepareInvoiceMetadata>, session: ClientSession): Promise<string> {
     const supplierId = new Types.ObjectId(data.payload.supplierId);
     const payerId = new Types.ObjectId(data.payload.payerCompanyId);
     const parties = await this.connection.collection('organizations').find(
@@ -152,7 +152,7 @@ export class SupplyInvoiceIntakeService {
   }
 
   private async assertNoLegacyOrOtherIntake(
-    data: PreparedInvoiceIntake, supplierName: string, sourceFiles: Types.ObjectId[], session: ClientSession,
+    data: ReturnType<typeof prepareInvoiceMetadata>, supplierName: string, sourceFiles: Types.ObjectId[], session: ClientSession,
   ): Promise<void> {
     const { payerCompanyId, supplierId, sourceSha256, date } = data.payload;
     const duplicated = await this.invoices.collection.findOne({ $or: [
@@ -214,8 +214,16 @@ export class SupplyInvoiceIntakeService {
     await this.writeInvoice(data, new Types.ObjectId(), data.payload.lines.map(() => new Types.ObjectId()), supplierName, actor, session);
   }
 
+  async writeMaxMetadata(data: ReturnType<typeof prepareInvoiceMetadata>, invoiceId: Types.ObjectId, actor: string, scope: StockScope | null, session: ClientSession) {
+    await assertNewDocInScope(this.connection, scope, {});
+    const name = await this.assertParties(data, session);
+    const files = await this.connection.collection('photos').find({sha256:data.payload.sourceSha256}, {projection:{_id:1},session}).toArray();
+    await this.assertNoLegacyOrOtherIntake(data, name, files.map(f => f._id), session);
+    await this.writeInvoice(data, invoiceId, data.payload.lines.map(() => new Types.ObjectId()), name, actor, session);
+  }
+
   private async writeInvoice(
-    data: PreparedInvoiceIntake, invoiceId: Types.ObjectId, requestIds: Types.ObjectId[],
+    data: ReturnType<typeof prepareInvoiceMetadata>, invoiceId: Types.ObjectId, requestIds: Types.ObjectId[],
     supplierName: string, actor: string, session: ClientSession,
   ): Promise<void> {
     const { uid, sourceSha256, no, gross, lines } = data.payload;
@@ -230,7 +238,7 @@ export class SupplyInvoiceIntakeService {
     const firstNum = await this.allocateRequestNumbers(lines.length, session);
     await this.invoices.create([{
       _id: invoiceId, no, date: data.date, supplierId, supplierName, payerCompanyId,
-      ...data.headerTax, amount: gross, status: 'draft', fileIds: [new Types.ObjectId(data.payload.fileId)],
+      ...data.headerTax, amount: gross, status: 'draft', fileIds: data.payload.fileId ? [new Types.ObjectId(data.payload.fileId)] : [],
       financialLines: Object.fromEntries(lines.map((line, index) => [
         String(requestIds[index]), { sourceUnitPrice: line.unitPrice, sourceLineAmount: line.amount },
       ])),

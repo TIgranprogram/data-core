@@ -641,9 +641,9 @@ describe('SupplyService', () => {
       model.aggregate
         .mockReturnValueOnce(chain([{ _id: null, sum: 1234 }]))
         .mockReturnValueOnce(chain([
-          { _id: { s: 'requested', p: false }, n: 3 },
-          { _id: { s: 'ordered', p: true }, n: 2 },
-          { _id: { s: 'ordered', p: false }, n: 1 },
+          { _id: 'requested', n: 3 },
+          { _id: 'paid', n: 2 },
+          { _id: 'ordered', n: 1 },
         ]));
       const r = await service.list({ page: 2, limit: 5 });
       expect(r).toMatchObject({ total: 7, page: 2, limit: 5, sum: 1234 });
@@ -666,11 +666,7 @@ describe('SupplyService', () => {
     it('list: статусы через запятую; «paid» и «ordered» различаются', async () => {
       await service.list({ status: 'paid,ordered,cancelled' });
       const f = model.find.mock.calls[0][0];
-      expect(f.$and[0].$or).toEqual([
-        { status: 'ordered', paid: true },
-        { status: 'ordered', paid: { $ne: true } },
-        { status: 'cancelled' },
-      ]);
+      expect(f.$and[0].$expr.$in[1]).toEqual({ $literal: ['paid', 'ordered', 'cancelled'] });
     });
 
     it('list: счётчики считаются без фильтра по статусу', async () => {

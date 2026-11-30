@@ -4,10 +4,26 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 const root = new URL('../', import.meta.url);
 const source = (file) => fs.readFileSync(new URL(file, root), 'utf8');
-const pure = await import('data:text/javascript;base64,' + Buffer.from(source('sections/invoice-workspace-state.js')).toString('base64'));
+import * as pure from './invoice-workspace-state.js';
 const clean = (value) => JSON.parse(JSON.stringify(value));
 const base = (extra = {}) => ({ id: 'invoice', status: 'issued', version: 8, amount: 100, requests: [{ id: 'line', title: 'Болт', qty: 3, priceHint: 100, lineAmount: 100, status: 'ordered' }], ...extra });
 const rights = { canEdit: true, canMoney: true, role: 'admin', isAdmin: true };
+
+test('MAX учитывает исходный счёт и сохраняет возможность приёмки только открытых позиций', () => {
+  const mark = { invoiceId: 'invoice', stage: 'received_direct' };
+  const line = { id: 'line', invoiceId: 'invoice', status: 'ordered', maxConfirmation: mark };
+  const invoice = base({ maxConfirmation: mark, requests: [line] });
+  assert.equal(pure.permissions(invoice, rights).pay, false);
+  assert.equal(pure.permissions(invoice, rights).receive, false);
+  for (const operation of ['add', 'editLine', 'removeLine', 'finance', 'payer']) assert.equal(pure.permissions(invoice, rights)[operation], false);
+  assert.deepEqual(pure.metaBody(invoice, { no: 'новый', fileIds: ['x'], amount: 700, contractId: 'c' }, rights), { contractId: 'c' });
+  assert.equal(pure.permissions({ ...invoice, id: 'другой' }, rights).pay, true);
+  assert.equal(pure.pendingLines({ requests: [{ ...line, invoiceId: 'другой' }] }).length, 1);
+  assert.equal(pure.pendingLines({ requests: [{ ...line, status: 'requested' }] }).length, 1);
+  const next = { invoiceId: 'invoice', stage: 'awaiting_receipt' };
+  assert.equal(pure.permissions({ ...invoice, maxConfirmation: next, requests: [{ ...line, maxConfirmation: next }] }, rights).receive, true);
+  assert.equal(pure.permissions({ ...invoice, requests: [{ ...line, status: 'received', receivedTo: 'stock' }] }, rights).receive, false);
+});
 
 test('удаление всего счёта учитывает оплату, приёмку, область склада и права', () => {
   assert.equal(pure.permissions(base(), rights).deleteInvoice, true);
@@ -78,7 +94,7 @@ async function modules({ invoice = base(), money = true, call, confirm = true } 
     const mod = new vm.SourceTextModule(text, { context, identifier: file }); cache.set(file, mod);
     await mod.link(async (specifier) => {
       const url = new URL(specifier, new URL(file, root)); const rel = url.pathname.slice(root.pathname.length);
-      if ((rel.includes('invoice-workspace') || rel.includes('financial-articles') || rel === 'sections/expense-article-options.js') || rel === 'ui/kit/card-parent.js' || rel === 'ui/kit/readonly.js' || rel === 'ui/kit/auto-more.js' || rel === 'ui/op-row.js' || rel === 'ui/kit/screens/card.js' || rel.endsWith('money-operations-state.js')) return load(rel);
+      if (rel === 'core/max-confirmation.js' || (rel.includes('invoice-workspace') || rel.includes('financial-articles') || rel === 'sections/expense-article-options.js') || rel === 'ui/kit/card-parent.js' || rel === 'ui/kit/readonly.js' || rel === 'ui/kit/auto-more.js' || rel === 'ui/op-row.js' || rel === 'ui/kit/screens/card.js' || rel.endsWith('money-operations-state.js')) return load(rel);
       const match = [...text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)].find((m) => m[2] === specifier);
       const names = match[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0]);
       return new vm.SyntheticModule(names, function () { for (const name of names) this.setExport(name, common[name] ?? (() => {})); }, { context });

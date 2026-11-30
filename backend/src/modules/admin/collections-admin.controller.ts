@@ -87,6 +87,8 @@ export type CollectionKind = 'core' | 'link' | 'crm' | 'shared' | 'app';
 export const ORDER_ARCHIVE_COLLECTIONS: ReadonlySet<string> = new Set(['salesorderarchives', 'salesorderarchivereopens', 'salesorderarchivechunks', 'passporthandovers']);
 
 export function restrictedCollectionReadReason(name: string) {
+  if (name === 'supplymaxconfirmations') return 'Подтверждения MAX доступны через сверку счёта';
+  if (name === 'supplydocumentreviewcases' || name === 'supplydocumentreviewdecisions') return 'Документы доступны в разделе «Разбор документов» снабжения';
   if (ORDER_ARCHIVE_COLLECTIONS.has(name)) return 'Комплект архива доступен из истории договора';
   if (name === 'clientexceptions') return 'Случаи доступны в журнале разбора';
 }
@@ -109,6 +111,9 @@ export const COLLECTIONS: Record<string, CollectionMeta> = {
   expensearticles: { category: 'operations', doc: 'Единый справочник статей доходов и расходов; изменения только через Справочники', kind: 'core' },
   supplyinvoicepayments: { category: 'operations', doc: 'Фактические оплаты счетов поставщиков и их сторно', kind: 'core' },
   supplyintakereviews: { category: 'system', doc: 'Версии проверок счетов, подтверждения и результаты передачи из Пульта.', kind: 'core' },
+  supplydocumentreviewcases: { category: 'system', kind: 'core', doc: 'Очередь уточнений документов до принятия в учёт.' },
+  supplymaxconfirmations: { category: 'system', kind: 'core', doc: 'Квитанции операционных отметок MAX по счетам.' },
+  supplydocumentreviewdecisions: { category: 'system', kind: 'core', doc: 'Журнал и квитанции решений по карточкам разбора.' },
   // ================= Доступ и безопасность =================
   users: { category: 'access', kind: 'core', doc: 'Пользователи: логин, хеш пароля, роль, isActive. Хеш пароля не покидает API.' },
   roles: { category: 'access', kind: 'core', doc: 'Роли доступа (admin / manager / user) и назначенные им права.' },

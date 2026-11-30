@@ -5,7 +5,7 @@ import fs from 'node:fs';
 const context = vm.createContext({ Intl, Date, Object });
 const read = file => fs.readFileSync(new URL(file, import.meta.url), 'utf8');
 const state = new vm.SourceTextModule(read('./money-operations-state.js'), { context });
-await state.link(async () => new vm.SourceTextModule(read('./invoice-workspace-state.js'), { context }));
+await state.link(async specifier => new vm.SourceTextModule(read(specifier), { context }));
 await state.evaluate(); const { operationsQuery, financialQuery, financialFilterChanges, classificationBody } = state.namespace;
 const clean = value => JSON.parse(JSON.stringify(value));
 test('C159: одинаковые канонические фильтры, legacy org и собственный sort/page без totals по странице', () => {

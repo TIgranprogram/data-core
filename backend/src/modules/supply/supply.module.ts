@@ -1,4 +1,9 @@
+import { MaxInvoiceController } from './max-invoice.controller';
+import { MaxInvoiceService } from './max-invoice.service';
 import { SupplyUndatedPaymentsService } from './supply-undated-payments.service';
+import { DocumentReviewAccessGuard, DocumentReviewController } from './document-review.controller';
+import { DocumentReviewCase, DocumentReviewCaseSchema, DocumentReviewDecision, DocumentReviewDecisionSchema } from './document-review.schema';
+import { DocumentReviewService } from './document-review.service';
 import { ExpenseArticlesModule } from '../expense-articles/expense-articles.module';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
 import { SupplyInvoicePayment, SupplyInvoicePaymentSchema } from './supply-invoice-payment.schema';
@@ -45,6 +50,8 @@ import { SupplierCatalogService } from './supplier-catalog.service';
     SalesOrdersModule,
     MaterialModule,
     MongooseModule.forFeature([
+      { name: DocumentReviewCase.name, schema: DocumentReviewCaseSchema },
+      { name: DocumentReviewDecision.name, schema: DocumentReviewDecisionSchema },
       { name: SupplyRequest.name, schema: SupplyRequestSchema },
       { name: SupplyIntakeReview.name, schema: SupplyIntakeReviewSchema },
       { name: SupplierItem.name, schema: SupplierItemSchema },
@@ -53,8 +60,8 @@ import { SupplierCatalogService } from './supplier-catalog.service';
       { name: SupplierContract.name, schema: SupplierContractSchema },
     ]),
   ],
-  controllers: [SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
-  providers: [SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
+  controllers: [MaxInvoiceController, DocumentReviewController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
+  providers: [MaxInvoiceService, DocumentReviewService, DocumentReviewAccessGuard, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
   exports: [SupplyService],
 })
 export class SupplyModule {}

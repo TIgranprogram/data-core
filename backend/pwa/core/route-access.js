@@ -56,6 +56,7 @@ export function canOpen(session, route, screen, params = {}) {
   if (owner === 'kit') return session.role === 'admin';
   if (owner === 'stockzone') return session.isAdmin;
   if (['staff', 'history'].includes(owner)) return session.isAdmin || session.role === 'director';
+  if (route === 'documentreview') return session.canMoney && session.canEdit && permitted('requests');
   if (route === 'contract') return permitted('requests') || permitted('partners');
   if (route === 'specimport' && !permitted('stock')) return false;
   if (route === 'bulkedit') return ['stock', 'products', 'docs', 'passports'].includes(screen) && canOpen(session, screen);

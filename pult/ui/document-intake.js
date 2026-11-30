@@ -115,9 +115,11 @@ export function createIntakeView({ api, el }) {
   const run = button('Разобрать входящие', () => perform('analyze', { scope: 'incoming' }, mainFeedback), 'primary act-go');
   const stop = button('Остановить', () => perform('stop', {}, mainFeedback), 'ghost danger');
   const prepare = button('Отправить на сайт…', () => delivery('prepare'));
+  const reviewQueue = button('Передать спорные на разбор', () => perform('reviewqueue', {}, mainFeedback));
+  const maxPreview = button('Сверить счета MAX…', () => delivery('maxpreview'));
   const autoSend = button('Разобрать и отправить проверенное', () => perform('analyze', { scope: 'incoming', automatic: true }, mainFeedback));
   const deliveryHint = el('p', 'intake-updated');
-  main.append(card('Разбор и отправка', statusText, progress, current, stages, activity, preparation, statList, actionRow(run, autoSend, stop, reportButton, prepare), deliveryHint, mainFeedback));
+  main.append(card('Разбор и отправка', statusText, progress, current, stages, activity, preparation, statList, actionRow(run, autoSend, stop, reportButton, prepare, maxPreview, reviewQueue), deliveryHint, mainFeedback));
 
   const apiBase = field('Адрес сайта', { type: 'url', required: true, maxLength: 1200, spellcheck: false, placeholder: production });
   const modelBase = field('Адрес LM Studio', { type: 'url', required: true, maxLength: 1200, spellcheck: false });
@@ -232,12 +234,14 @@ export function createIntakeView({ api, el }) {
     if (inboxPath.input.value !== nextPath) inboxPath.input.value = nextPath;
     inboxPath.input.title = nextPath;
     prepare.disabled = !canStart || !(view?.reviewCounts?.checked || view?.reviewCounts?.sending);
+    reviewQueue.disabled = !canStart || !(view?.reviewCounts?.checked || view?.reviewCounts?.sending || hasQuestions);
+    maxPreview.disabled = !canStart;
     run.disabled = !canStart || (!incoming && !canResume);
     run.hidden = running;
     autoSend.hidden = running || !settings?.apiBase || settings.apiBase === production;
     autoSend.disabled = !canStart || (!incoming && !canResume && !view?.reviewCounts?.automatic);
-    deliveryHint.textContent = autoSend.hidden ? 'Отправка начинается после подтверждения.'
-      : 'Автоотправка проверяет реквизиты и дубли в тестовой копии.';
+    deliveryHint.textContent = (autoSend.hidden ? 'Учётные документы отправляются после подтверждения.'
+      : 'Автоотправка проверяет реквизиты и дубли в тестовой копии.') + ' Архивные счета MAX доступны для групповой сверки. Новые подтверждённые ожидают приёмку. Спорные поступают в «Разбор документов».';
     run.textContent = canResume ? 'Продолжить разбор' : 'Разобрать входящие';
     retryReview.hidden = !hasQuestions;
     retryReview.disabled = !canStart;
@@ -426,6 +430,8 @@ export function createIntakeView({ api, el }) {
           const row = el('tr', 'intake-report-row');
           const document = el('th', 'intake-report-doc', item.name);
           document.scope = 'row';
+          if (item.maxAccounting) document.append(el('p','intake-updated',{pending:'Ожидается квитанция сайта по счёту MAX.',received_direct:'Получено 30.11.2026 без склада.',awaiting_receipt:'Оплачено, ожидает приёмку сотрудником.'}[item.maxAccounting]));
+          if (item.caseHandoff) document.append(el('p', 'intake-updated', item.caseHandoff === 'sent' ? 'Передано в «Разбор документов».' : 'Передача на разбор ожидает подтверждения сайта.'));
           if (item.maxNotes?.length) {
             const detail = el('details', 'intake-copies');
             detail.append(el('summary', '', 'Сообщения MAX · ' + item.maxNotes.length));
@@ -541,6 +547,10 @@ export function createIntakeView({ api, el }) {
         let selected;
         if (view.settings.apiBase?.replace(/\/$/, '') === material.target) {
           for (const item of report.items) {
+            if (material.reviewCase) {
+              if (item.reviewCaseId === material.reviewCase) { selected = item; break; }
+              continue;
+            }
             const arrival = [item, ...(item.copies || [])].find(row => row.arrivalId === material.arrival && row.batchId === material.batch);
             if (arrival) { selected = { ...item, ...arrival }; break; }
           }
@@ -916,22 +926,29 @@ export function createIntakeView({ api, el }) {
     resetConfirmation();
     pending = action; update();
     showPane('report');
-    mainFeedback.textContent = action === 'prepare' ? 'Проверяем версии и справочники…' : 'Отправляем и сверяем квитанции…';
+    mainFeedback.textContent = ['prepare','maxpreview'].includes(action) ? 'Проверяем версии и справочники…' : 'Отправляем и сверяем квитанции…';
     try {
       const result = await call(action, { revision: view.revision, confirmationId: id });
       const problems = (result.problems || []).map(item => item.name + ' — ' + item.message);
-      if (action === 'prepare' && result.items.length) {
+      if (['prepare','maxpreview'].includes(action) && result.items.length) {
         confirmationId = result.id;
         const heading = el('h3', '', 'Готово к отправке · ' + result.items.length);
         heading.tabIndex = -1;
         const list = el('ul', 'intake-report-list');
-        for (const item of result.items) list.append(el('li', '', [item.name, destination[item.kind], item.reference && 'договор № ' + item.reference.number, 'версия ' + item.version].filter(Boolean).join(' · ')));
-        const accept = button('Подтвердить отправку', () => delivery('send'), 'primary act-go');
+        for (const item of result.items) {
+          const fields = action === 'maxpreview' ? [item.name, '№ ' + item.number, item.gross.toLocaleString('ru-RU') + ' ₽',
+            'в MAX ' + new Date(item.appearedAt).toLocaleDateString('ru-RU', { timeZone:'Europe/Moscow' }),
+            item.invoiceId ? 'существующий счёт' : 'создать счёт', item.stage === 'received_direct' ? 'Получено 30.11.2026 без склада' : 'Оплачено, ожидает приёмку'] :
+            [item.name, destination[item.kind], item.reference && 'договор № ' + item.reference.number, 'версия ' + item.version];
+          list.append(el('li', '', fields.filter(Boolean).join(' · ')));
+        }
+        const accept = action === 'maxpreview' ? button('Применить к показанным счетам', () => delivery('maxapply'), 'primary act-go') :
+          button('Подтвердить отправку', () => delivery('send'), 'primary act-go');
         const cancel = button('Отмена', () => { resetConfirmation(); prepare.focus(); });
         confirmation.append(heading, el('p', '', 'Контур ' + result.target), list, actionRow(accept, cancel));
         confirmation.hidden = false; heading.focus();
       }
-      const summary = action === 'send' ? 'Отправлено на сайт: ' + result.uploaded : result.items.length ? 'Проверьте список перед отправкой.' : 'Готовых документов нет.';
+      const summary = action === 'maxapply' ? 'Подтверждено счетов MAX: ' + result.confirmed : action === 'send' ? 'Отправлено на сайт: ' + result.uploaded : result.items.length ? 'Проверьте список перед отправкой.' : 'Готовых документов нет.';
       mainFeedback.textContent = [summary, ...problems].join(' ');
     } catch (error) { mainFeedback.textContent = error.message; }
     finally { pending = ''; await refresh(true); update(); }
@@ -951,6 +968,12 @@ export function createIntakeView({ api, el }) {
       if (result.cancelled) message.textContent = 'Папка осталась прежней.';
       if (action === 'analyze' || (action === 'login' && material)) showPane('report');
       if (action === 'diagnostics') await loadReport(true);
+      if (action === 'reviewqueue') {
+        const problems = result.problems || [];
+        message.textContent = 'Передано в «Разбор документов»: ' + result.sent + '.' +
+          (problems.length ? ' Требуют проверки: ' + problems.map(item => item.name + ' — ' + item.message).join(', ') : '');
+        await loadReport(true);
+      }
     } catch (error) {
       message.textContent = error.message;
     } finally {
@@ -965,7 +988,10 @@ export function createIntakeView({ api, el }) {
     selectMaterial(query) {
       const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
       const arrival = query.get('arrival'), batch = query.get('batch'), target = query.get('target');
-      if (uuid.test(arrival) && uuid.test(batch) && target && target.length <= 400) {
+      const reviewCase = query.get('reviewCase');
+      if (reviewCase && /^[a-f0-9]{24}$/.test(reviewCase) && target && target.length <= 400) {
+        material = { reviewCase, target: target.replace(/\/$/, '') };
+      } else if (uuid.test(arrival) && uuid.test(batch) && target && target.length <= 400) {
         material = { arrival, batch, target: target.replace(/\/$/, '') };
       }
     },

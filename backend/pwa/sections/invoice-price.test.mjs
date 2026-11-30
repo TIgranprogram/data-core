@@ -1,8 +1,7 @@
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const source = readFileSync(new URL('./invoice-workspace-state.js', import.meta.url), 'utf8');
-const state = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+import * as state from './invoice-workspace-state.js';
 const invoice = { status: 'paid', version: 4 };
 
 test('100 / 3 сохраняет точные 100, paid reason по желанию, version включена', () => {

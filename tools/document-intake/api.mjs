@@ -517,18 +517,22 @@ const printableNumber = number => nameKey(number).replace(/^№\s*/u, '').replac
 const similarNumber = number => printableNumber(number).replace(/[^\p{L}\p{N}]/gu, '');
 
 export async function checkAutomaticDuplicate(api, doc) {
+  return Boolean(await findAutomaticDuplicate(api, doc));
+}
+
+export async function findAutomaticDuplicate(api, doc, matchHistoricalLines) {
   const p = doc.proposal;
   const invoice = p.kind === 'supplier_invoice';
-  if (!invoice && p.kind !== 'contract') return false;
+  if (!invoice && p.kind !== 'contract') return null;
   const endpoint = invoice ? invoiceEndpoint : '/salesorders';
   const number = (row) => invoice ? row.no : row.orderNo;
   const query = invoice ? { supplierId: doc.parties.supplierId } : { filter: 'all' };
   const key = similarNumber(p.number);
-  if (!key) return false;
+  if (!key) return null;
   const matches = (await all(api, endpoint, query)).filter(row => similarNumber(number(row)) === key
     && (invoice ? row.supplierId === doc.parties.supplierId
       : row.companyId === doc.parties.companyId || row.counterpartyId === doc.parties.counterpartyId));
-  if (!matches.length) return false;
+  if (!matches.length) return null;
   const resolve = invoice ? INVOICE_RESOLVE : RESOLVE;
   if (matches.length !== 1 || printableNumber(number(matches[0])) !== printableNumber(p.number)) {
     throw question('На сайте есть похожий номер. Сравните написание номера и исходный документ.', resolve);
@@ -540,18 +544,19 @@ export async function checkAutomaticDuplicate(api, doc) {
     && printableNumber(number(row)) === printableNumber(p.number)) {
     if (invoice && row.supplierId === doc.parties.supplierId && row.payerCompanyId === doc.parties.payerCompanyId
       && dayOf(row.date) === p.date && equalMoney(row.amount, p.gross)) {
-      if (row.intakeSourceSha256 === doc.hash) return true;
+      if (row.intakeSourceSha256 === doc.hash) return row;
       for (const file of (row.files || []).filter(file => file?.mime === 'application/pdf' || /\.pdf$/iu.test(file?.name || '')).slice(0, 5)) {
         try {
-          if (sha256(await api.original(file.url, doc.bytes.length)) === doc.hash) return true;
+          if (sha256(await api.original(file.url, doc.bytes.length)) === doc.hash) return row;
         } catch (error) {
           if (!(error instanceof IntakeError) || error.code !== 'QUESTION') throw error;
         }
       }
+      if (matchHistoricalLines && !row.intakeSourceSha256 && matchHistoricalLines(row, doc)) return row;
     }
     if (!invoice && row.companyId === doc.parties.companyId && row.counterpartyId === doc.parties.counterpartyId
       && dayOf(row.contractDate) === p.date && refFor(row, p.kind)?.sourceSha256 === doc.hash
-      && equalMoney(row.legal?.gross, p.gross)) return true;
+      && equalMoney(row.legal?.gross, p.gross)) return row;
   }
   throw question('Документ с этим номером уже есть. Проверьте оригинал, стороны и суммы.', resolve);
 }

@@ -1,5 +1,6 @@
+import { maxStage, maxReceiptLabel } from '../core/max-confirmation.js';
 import { removeWholeInvoice } from './invoice-workspace-delete.js';
-import { deliveryBlock, invoiceFilesBlock, metaBlock } from './invoice-workspace-meta.js';
+import { deliveryBlock, invoiceFilesBlock, invoiceFacts, metaBlock } from './invoice-workspace-meta.js';
 import { h } from '../core/dom.js';
 import { api, PREFIX, session } from '../core/api.js';
 import { current } from '../core/router.js';
@@ -8,7 +9,7 @@ import { receiptReviewLink } from './request-receipt-stock.js';
 import { modal } from '../ui/kit/dialog.js';
 import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
-import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
+import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { adminAction, askReason } from './admin-override.js';
 import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, writeInvoice, deleteInvoice } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
@@ -37,7 +38,7 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
   ];
   if (receiveChecks) columns.unshift({ label: 'Принять' });
   const rows = (invoice.requests || []).map((line) => {
-    const mutable = !line.deletedAt && !['received', 'cancelled'].includes(line.status);
+    const mutable = !line.deletedAt && !['received', 'cancelled'].includes(line.status) && maxStage(line) !== 'received_direct';
     // принятую позицию администратор переоценивает (цена, сумма), количество — уже на складе
     const sum = lineAmount(line);
     const qtyCell = `${qty(line.qty)} ${line.unit || ''}`.trim();
@@ -54,7 +55,7 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
     // Название позиции — текст, без перехода в раздел заявок (один экран счёта).
     const direct = line.status === 'received' && line.receivedTo === 'direct';
     const receipt = direct ? badge(line.salesOrderId ? 'На объекте' : directReceiptLabel(line), 'ok')
-      : badge(SUPPLY_STATUS, line.status === 'ordered' && line.paid ? 'paid' : line.status);
+      : maxReceiptLabel(line) ? badge(maxReceiptLabel(line), maxStage(line) === 'awaiting_receipt' ? 'warn' : 'ok') : badge(SUPPLY_STATUS, line.status === 'ordered' && line.paid ? 'paid' : line.status);
     const cells = [stack(h('span', { title: lineTitle(line) }, lineTitle(line)), receipt,
       line.salesOrderId ? link({ label: lineOrder(line), href: '#salesorders?open=' + line.salesOrderId }) : null),
       qtyCell, ...(session.canMoney ? [stack(sumCell, h('span', { class: 'muted small' }, priceCell === '—' ? priceCell : `${priceCell} / ед.`))] : [])];
@@ -261,7 +262,7 @@ function paymentHistory(invoice, ctx) {
       expand: () => stack(h('p', null, payment.note || 'Без примечания'), h('p', { class: 'hint' }, `Зарегистрировано: ${dateTime(payment.createdAt)}. Подтверждений: ${(payment.fileIds || []).length}.`, payment.voidReason ? ' Причина сторно: ' + payment.voidReason : ''),
         payment.files?.length ? actions(...payment.files.map(file => link({ label: file.name || 'Подтверждение оплаты', href: /^https?:\/\//.test(file.url || '') ? file.url : PREFIX + (file.url || '') }))) : null,
         p.unpay && payment.state !== 'voided' ? actions(button({ label: 'Сторнировать ошибочную оплату', kind: 'danger', onClick: () => voidPayment(invoice, payment, ctx) })) : null),
-    })) }], empty: { title: invoice.reconciliationRequired ? 'Требуется сверка старой оплаты' : invoice.paymentSource === 'legacy' ? 'Оплата сохранена в прежнем учёте' : 'Оплат пока нет', hint: invoice.reconciliationRequired ? invoice.reconciliationReason || 'Проверьте документы оплаты; сведения источников расходятся.' : invoice.paymentSource === 'legacy' ? 'Старые факты не переносятся автоматически при открытии карточки.' : 'Добавьте оплату после подтверждения перечисления денег.' } })); loadMore.hidden = Number(invoice.paymentsTotal || 0) <= records.length; };
+    })) }], empty: { title: maxStage(invoice) ? 'Оплата подтверждена в MAX' : invoice.reconciliationRequired ? 'Требуется сверка старой оплаты' : invoice.paymentSource === 'legacy' ? 'Оплата сохранена в прежнем учёте' : 'Оплат пока нет', hint: maxStage(invoice) ? 'Отдельной записи о перечислении в финансовом учёте пока нет.' : invoice.reconciliationRequired ? invoice.reconciliationReason || 'Проверьте документы оплаты; сведения источников расходятся.' : invoice.paymentSource === 'legacy' ? 'Старые факты не переносятся автоматически при открытии карточки.' : 'Добавьте оплату после подтверждения перечисления денег.' } })); loadMore.hidden = Number(invoice.paymentsTotal || 0) <= records.length; };
   render();
   return section({ title: 'Фактические оплаты', count: invoice.paymentsTotal ?? records.length, body: [h('p', { class: 'hint' }, 'Каждая оплата учитывается в свой фактический день. Время регистрации и сторно сохраняются в истории.'), historyBox, actions(loadMore)] });
 }
@@ -293,6 +294,7 @@ function body(invoice, ctx, notes = []) {
   const adjustments = session.canMoney ? invoice.paymentAdjustments || [] : [];
   const orders = (invoice.orders || []).map((order) => typeof order === 'object' ? order : { productionNo: order });
   return h('div', { 'data-invoice-workspace': invoice.id, class: 'iw-screen' },
+    maxStage(invoice) === 'received_direct' && (invoice.requests || []).some(line => maxStage(line) === 'received_direct') ? h('p', { class: 'hint' }, 'Историческое получение без склада', invoice.maxConfirmation.receivedDate ? ' · ' + date(invoice.maxConfirmation.receivedDate) : '') : null,
     deliveryBlock(invoice, () => refreshInvoice(invoice, ctx)),
     section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
       positions(invoice, ctx, { receiveChecks: checks }),
@@ -327,15 +329,7 @@ function steps(invoice, ctx) {
   return { main: all[0] || null, rest: all.slice(1) };
 }
 
-const invoiceFacts = (invoice) => [
-  [invoice.partial ? 'Видимых позиций' : 'Позиций', (invoice.requests || []).length],
-  invoice.payerName ? ['Наша компания', invoice.payerName] : null,
-  session.canMoney && (invoice.paidAmount != null || invoice.reconciliationRequired) ? ['Фактически оплачено', invoice.paidAmount == null ? 'Требует сверки' : money(invoice.paidAmount)] : null,
-  session.canMoney && invoice.paymentState ? ['Оплата', paymentStateLabel(invoice)] : null,
-  session.canMoney && needsPaymentDate(invoice) ? ['Подтверждено без даты', money(invoice.undatedConfirmedAmountRub)] : session.canMoney && invoice.reconciliationRequired ? ['Остаток', 'Требует сверки'] : session.canMoney && foreignInvoice(invoice) ? ['Остаток по документу', sourceMoney(invoice.sourceBalance, invoice)] : session.canMoney && invoice.balanceDue !== undefined ? ['Остаток, ₽', invoice.balanceDue == null ? 'Нужен пересчёт' : money(invoice.balanceDue)] : null,
-].filter(Boolean);
-
-const invoiceStage = (invoice) => invoice._refreshError ? null : needsPaymentDate(invoice) ? badge('Требует даты оплаты', 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? badge('Требует сверки', 'warn') : badge(INVOICE_STATUS, invoice.status);
+const invoiceStage = (invoice) => invoice._refreshError ? null : maxStage(invoice) ? badge('Оплачено в MAX', 'ok') : needsPaymentDate(invoice) ? badge('Требует даты оплаты', 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? badge('Требует сверки', 'warn') : badge(INVOICE_STATUS, invoice.status);
 const invoiceAmount = (invoice) => session.canMoney && !invoice._refreshError ? h('b', null, invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount)) : null;
 
 export const invoiceCard = {

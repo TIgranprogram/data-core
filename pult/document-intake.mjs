@@ -289,6 +289,9 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         arrivalId: asText(row.arrivalId, 36), batchId: asText(row.batchId, 36), name: asText(row.name, 400), receivedAt: asText(row.receivedAt, 40),
       })) } : {}),
       ...(item.returnToManager ? { returnToManager: true } : {}),
+      ...(['pending', 'sent'].includes(item.caseHandoff) ? { caseHandoff: item.caseHandoff } : {}),
+      ...(['pending','received_direct','awaiting_receipt'].includes(item.maxAccounting) ? { maxAccounting:item.maxAccounting } : {}),
+      ...(item.caseHandoff === 'sent' && /^[a-f0-9]{24}$/i.test(item.reviewCaseId) ? { reviewCaseId: item.reviewCaseId } : {}),
       ...(item.maxNotes?.length ? { maxNotes: item.maxNotes.map(note => ({
         kind: asText(note.kind, 12), group: asText(note.group, 400), text: asText(note.text, 8000),
         ...(note.suggestion ? { suggestion: asText(note.suggestion, 400) } : {}),
@@ -423,7 +426,13 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
       }
       const options = { root, apiBase, token, modelBase, model, onProgress, ...(workbookOnly ? { workbookOnly: true } : {}), signal: controller.signal,
         ...(arrivalIds ? { arrivalIds } : {}), ...(scope ? { scope } : {}) };
-      const result = await intake[mode](mode === 'analyze' ? { ...options, automatic } : options);
+      let result = await intake[mode](mode === 'analyze' ? { ...options, automatic } : options);
+      if (mode === 'analyze' && !result?.stopped && session.claims && intake.sendReviewCases) {
+        const binding = { ...options, owner: session.claims.sub };
+        const routed = await intake.processMaxInvoices?.({ ...binding, mode: 'automatic' });
+        const review = await intake.sendReviewCases({ ...binding, maxOnly: true, exempt: routed?.exempt, conflictingHashes:routed?.problems?.map(item => item.hash) });
+        result = { ...result, reviewSent: review.sent, reviewProblems: review.problems.length, maxConfirmed: routed?.confirmed };
+      }
       if (workbookOnly || !automatic || result?.stopped) return result;
       controller.signal.throwIfAborted();
       onProgress({ ...progress, state: 'processing', stage: 'sending', current: '', message: 'Проверяем дубли и отправляем подтверждённые документы.' });
@@ -445,7 +454,12 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         progress = publicProgress({ ...progress,
           ...(Number.isSafeInteger(result?.processed) ? { processed: result.processed } : {}),
           ...(Number.isSafeInteger(result?.total) ? { total: result.total } : {}),
-          state: message || controller.signal.aborted ? 'stopped' : 'finished', current: '', message: message || (controller.signal.aborted ? errors.ABORTED : result?.autoUploaded ? 'Автоматически отправлено: ' + result.autoUploaded : '') });
+          state: message || controller.signal.aborted ? 'stopped' : 'finished', current: '', message: message || (controller.signal.aborted ? errors.ABORTED : [
+            result?.reviewSent && 'Передано в «Разбор документов»: ' + result.reviewSent,
+            result?.maxConfirmed && 'Подтверждено счетов MAX: ' + result.maxConfirmed,
+            result?.reviewProblems && 'Требуют местной проверки: ' + result.reviewProblems,
+            result?.autoUploaded && 'Автоматически отправлено: ' + result.autoUploaded,
+          ].filter(Boolean).join('. ')) });
       }).catch(async (err) => {
         if (err.code === 'AUTH' && !controller.signal.aborted) await forgetAuth(session);
         const message = controller.signal.aborted ? errors.ABORTED : errors[err.code] || 'Не удалось продолжить разбор. Проверьте доступ к папке, сайту и локальной модели.';
@@ -512,7 +526,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (!await forgetAuth()) return fail(409, 'Вход закрыт в этом окне. Пульт не смог удалить сохранённый вход с диска. Повторите выход.');
         return ok({ signedIn: false });
       }
-      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe', 'diagnostics'].includes(action)) return fail(404, 'Нет такого действия.');
+      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe', 'diagnostics', 'reviewqueue', 'maxpreview', 'maxapply'].includes(action)) return fail(404, 'Нет такого действия.');
       const body = await readBody();
       if (body?.revision !== revision) return fail(409, 'Настройки изменились в другом окне. Проверьте показанный адрес и повторите действие.');
       if (action === 'modelprobe') {
@@ -545,16 +559,36 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
           return fail(error.code === 'AUTH' ? 401 : 409, safeStopped(error));
         } finally { active = null; task = null; }
       }
-      if (action === 'prepare' || action === 'send' || action === 'diagnostics') {
+      if (['prepare', 'send', 'diagnostics', 'reviewqueue', 'maxpreview', 'maxapply'].includes(action)) {
         if (!settings.root || !loggedIn() || !auth.claims) return fail(401, 'Выберите папку и войдите под учётной записью менеджера.');
-        if (action === 'send' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(body.confirmationId || '')) return fail(400, 'Подтвердите показанный список документов.');
+        if (['send','maxapply'].includes(action) && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(body.confirmationId || '')) return fail(400, 'Подтвердите показанный список документов.');
         const controller = new AbortController();
         const token = tokenProvider(auth, settings, controller);
         active = controller;
         try {
           const intake = await engine();
-          task = action === 'diagnostics'
-            ? intake.sendDiagnostics({ root: settings.root, apiBase: settings.apiBase, owner: auth.claims.sub, token, signal: controller.signal })
+          if (action === 'maxpreview' || action === 'maxapply') {
+            const binding = { root:settings.root,apiBase:settings.apiBase,owner:auth.claims.sub,token,signal:controller.signal };
+            task = (async () => {
+              const { exempt, ...batch } = await intake.processMaxInvoices({ ...binding,confirmationId:body.confirmationId,mode:action === 'maxpreview' ? 'preview' : 'apply' });
+              if (action === 'maxapply' && batch.problems.length) {
+                const hashes = batch.problems.map(item => item.hash);
+                await intake.sendReviewCases({ ...binding,maxOnly:true,exempt,includeHashes:hashes,conflictingHashes:hashes });
+              }
+              return batch;
+            })();
+            return ok(await task);
+          }
+          if (action === 'reviewqueue' && intake.processMaxInvoices) {
+            const binding = { root:settings.root,apiBase:settings.apiBase,owner:auth.claims.sub,token,signal:controller.signal };
+            task = (async () => {
+              const { exempt,problems } = await intake.processMaxInvoices({ ...binding,mode:'inspect' });
+              return intake.sendReviewCases({ ...binding,exempt,conflictingHashes:problems.map(item => item.hash) });
+            })();
+            return ok(await task);
+          }
+          task = ['diagnostics', 'reviewqueue'].includes(action)
+            ? intake[action === 'diagnostics' ? 'sendDiagnostics' : 'sendReviewCases']({ root: settings.root, apiBase: settings.apiBase, owner: auth.claims.sub, token, signal: controller.signal })
             : intake[action === 'prepare' ? 'prepareBatch' : 'sendBatch']({ ...settings, confirmationId: body.confirmationId, token, signal: controller.signal });
           return ok(await task);
         } catch (error) {

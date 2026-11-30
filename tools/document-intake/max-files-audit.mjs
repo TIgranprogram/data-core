@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { preserveOldSnapshot } from './max-origin-date.mjs';
 import { arrivalsOf, exists, inboxFiles, jsonAtomic, lock, MAX_BYTES, readJson, readOriginal, sha256, uid } from './store.mjs';
 
 const supported = /\.(?:pdf|xlsx?)$/iu;
@@ -154,6 +155,7 @@ export async function refreshMaxFiles({store,group}) {
 }
 
 async function writeReport(store,group,inventory,listedAt) {
+  await preserveOldSnapshot(store, group);
   if (!allowed.includes(group)) throw Error('Проверка доступна только для выбранных групп счетов.');
   const limitations = ['Сверка охватывает PDF, XLS и XLSX, видимые во вкладке «Файлы». Совпадение имени проверяется в пределах группы; целостность локального файла — по SHA-256.'];
   if (!inventory.readable) limitations.push('Полнота просмотра списка не подтверждена.');
@@ -268,6 +270,7 @@ export async function auditMaxInstances({page,group,store}) {
 }
 
 async function saveInstancesReport(store,result) {
+  await preserveOldSnapshot(store,result.group);
   const {group,expected,records}=result;
   const id=sha256(group).slice(0,12);
   await jsonAtomic(path.join(store.root,'.intake','max-instances-'+id+'.json'),result);

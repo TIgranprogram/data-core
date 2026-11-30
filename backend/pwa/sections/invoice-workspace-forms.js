@@ -128,16 +128,16 @@ async function buildMetaForm(invoice, services) {
   const contractOptions = [{ value: '', label: 'Без договора' }, ...contracts.map((c) => ({ value: c.id, label: `№ ${c.no} от ${date(c.date)}` }))];
   if (invoice.contractId && !contracts.some((c) => String(c.id) === String(invoice.contractId))) contractOptions.push({ value: invoice.contractId, label: `№ ${invoice.contractNo || '—'} (текущий)` });
   const form = buildForm([
-    { section: 'Реквизиты счёта', fixed: true },
-    !p.boundary ? { key: 'duplicateReason', label: 'Причина отдельного счёта с тем же номером', max: 200, wide: true, hint: 'Только если отдельный счёт с тем же номером действительно нужен.' } : null,
-    { key: 'no', label: '№ счёта', max: 100 }, { key: 'date', label: 'Дата счёта', type: 'date' },
+    !p.external ? { section: 'Реквизиты счёта', fixed: true } : null,
+    !p.external && !p.boundary ? { key: 'duplicateReason', label: 'Причина отдельного счёта с тем же номером', max: 200, wide: true, hint: 'Только если отдельный счёт с тем же номером действительно нужен.' } : null,
+    ...(!p.external ? [{ key: 'no', label: '№ счёта', max: 100 }, { key: 'date', label: 'Дата счёта', type: 'date' }] : []),
     p.payer ? { key: 'payerCompanyId', label: 'Наша компания', type: 'select', required: true, options: [{ value: '', label: 'Выберите компанию' }, ...payers], hint: 'Кто платит: без компании расход не попадёт в «Деньги»' } : null,
     ...(p.finance ? financialFields(invoice) : []),
     { section: 'Договор поставщика', tone: 'info' },
     { key: 'contractId', label: 'Договор', type: 'select', options: contractOptions, wide: true },
     { note: link({ label: 'Создать договор отдельно →', href: services.href({ of: 'contract', new: '1', open: undefined, supplierId: invoice.supplierId }) }) },
-    { section: 'Файлы', tone: 'info' }, widget,
-    { note: '«Выбрать файл» — отдельная загрузка файла на сервер. К счёту он привяжется только после «Сохранить». Отмена не меняет реквизиты счёта.' },
+    ...(!p.external ? [{ section: 'Файлы', tone: 'info' }, widget,
+      { note: '«Выбрать файл» — отдельная загрузка файла на сервер. К счёту он привяжется только после «Сохранить». Отмена не меняет реквизиты счёта.' }] : []),
   ].filter(Boolean), { no: invoice.no || '', date: String(invoice.date || '').slice(0, 10), payerCompanyId: String(invoice.payerCompanyId || ''), contractId: String(invoice.contractId || ''), fileIds: fileIds(), currency: invoice.currency || 'RUB', currencyName: invoice.currencyName || '', exchangeRate: invoice.exchangeRate ?? '', exchangeRateDate: String(invoice.exchangeRateDate || '').slice(0, 10), exchangeRateSource: invoice.exchangeRateSource || '', confirmedAmountRub: invoice.confirmedAmountRub ?? '', conversionNote: invoice.conversionNote || '', vatMode: invoice.vatMode || '', vatRate: invoice.vatRate ?? '', declaredVatAmount: invoice.declaredVatAmount ?? '' });
   const read = () => {
     const result = form.read(); if (result.errors || !p.finance) return result;

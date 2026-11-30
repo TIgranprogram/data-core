@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsMongoId, IsNumber,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsMongoId, IsNumber, IsObject,
   IsString, Length, Matches, Min, ValidateIf, ValidateNested,
 } from 'class-validator';
 
@@ -38,7 +38,7 @@ export class SupplyInvoiceIntakeDto extends SupplyInvoiceIntakeParamDto {
   @ApiPropertyOptional() @ValidateIf((_dto, value) => value !== undefined) @IsNumber() @Min(0) vatAmount?: number;
 
   @ApiProperty({ type: [SupplyInvoiceIntakeLineDto], minItems: 1, maxItems: 500 })
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true })
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsObject({ each: true }) @ValidateNested({ each: true })
   @Type(() => SupplyInvoiceIntakeLineDto)
   lines!: SupplyInvoiceIntakeLineDto[];
 }

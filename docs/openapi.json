@@ -21428,6 +21428,294 @@
           "Ошибки клиента"
         ]
       }
+    },
+    "/api/supply/invoices/max-intake": {
+      "post": {
+        "operationId": "MaxInvoiceController_create",
+        "summary": "Создать по проверенным реквизитам MAX счёт, строки и операционную отметку",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaxInvoiceIntake"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaxInvoiceReceipt"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/invoices/{id}/max-confirmation": {
+      "post": {
+        "operationId": "MaxInvoiceController_confirm",
+        "summary": "Зафиксировать операционный этап по сверенной квитанции MAX",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaxInvoiceInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaxInvoiceReceipt"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/document-review/cases": {
+      "post": {
+        "operationId": "DocumentReviewController_receive",
+        "summary": "Зарегистрировать документ на разборе без создания заявки и операций учёта",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReviewCase"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewCaseView"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "get": {
+        "operationId": "DocumentReviewController_list",
+        "summary": "Карточки разбора, по источнику, причине, поставщику и заказу",
+        "parameters": [
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "type": "number"
+            }
+          },
+          {
+            "name": "sourceGroup",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "sportstroyug",
+                "sportin-yug"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "reason",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "identify",
+                "duplicate",
+                "payment",
+                "receipt",
+                "allocation",
+                "conflict",
+                "reviewed"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "max",
+                "pult"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "supplier",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "order",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewCaseList"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/document-review/cases/{id}/history": {
+      "get": {
+        "operationId": "DocumentReviewController_history",
+        "summary": "История решений по одной доступной карточке разбора",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewHistoryList"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/document-review/route": {
+      "post": {
+        "operationId": "DocumentReviewController_route",
+        "summary": "Перенести выбранные карточки между очередями разбора одним решением",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteReviewCases"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewRouteReceipt"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
     }
   },
   "info": {
@@ -30042,6 +30330,574 @@
           "expectedRevision",
           "reasonCode",
           "expectedResult"
+        ]
+      },
+      "MaxInvoiceIntake": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          },
+          "vatMode": {
+            "type": "string",
+            "enum": [
+              "included",
+              "excluded",
+              "none"
+            ]
+          },
+          "vatRate": {
+            "type": "number"
+          },
+          "vatAmount": {
+            "type": "number"
+          },
+          "sourceKey": {
+            "type": "string"
+          },
+          "sourceSha256": {
+            "type": "string"
+          },
+          "appearedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "no": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "gross": {
+            "type": "number"
+          },
+          "supplierId": {
+            "type": "string"
+          },
+          "payerCompanyId": {
+            "type": "string"
+          },
+          "lines": {
+            "minItems": 1,
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyInvoiceIntakeLineDto"
+            }
+          }
+        },
+        "required": [
+          "currency",
+          "vatMode",
+          "sourceKey",
+          "sourceSha256",
+          "appearedAt",
+          "no",
+          "date",
+          "gross",
+          "supplierId",
+          "payerCompanyId",
+          "lines"
+        ]
+      },
+      "MaxInvoiceReceipt": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string"
+          },
+          "sourceKey": {
+            "type": "string"
+          },
+          "sourceSha256": {
+            "type": "string"
+          },
+          "appearedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "received_direct",
+              "awaiting_receipt"
+            ]
+          },
+          "receivedDate": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "invoiceId",
+          "sourceKey",
+          "sourceSha256",
+          "appearedAt",
+          "stage"
+        ]
+      },
+      "MaxInvoiceExpectedLine": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "priceHint": {
+            "type": "number"
+          },
+          "sourceUnitPrice": {
+            "type": "number"
+          },
+          "sourceLineAmount": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "qty",
+          "unit",
+          "priceHint",
+          "sourceUnitPrice",
+          "sourceLineAmount"
+        ]
+      },
+      "MaxInvoiceInput": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          },
+          "vatMode": {
+            "type": "string",
+            "enum": [
+              "included",
+              "excluded",
+              "none"
+            ]
+          },
+          "vatRate": {
+            "type": "number"
+          },
+          "vatAmount": {
+            "type": "number"
+          },
+          "sourceKey": {
+            "type": "string"
+          },
+          "sourceSha256": {
+            "type": "string"
+          },
+          "appearedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "gross": {
+            "type": "number"
+          },
+          "supplierId": {
+            "type": "string"
+          },
+          "payerCompanyId": {
+            "type": "string"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "minimum": 0
+          },
+          "expectedLines": {
+            "description": "Состав и цены первички, сверенные с позициями выбранного счёта",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MaxInvoiceExpectedLine"
+            }
+          }
+        },
+        "required": [
+          "currency",
+          "vatMode",
+          "sourceKey",
+          "sourceSha256",
+          "appearedAt",
+          "no",
+          "date",
+          "gross",
+          "supplierId",
+          "payerCompanyId",
+          "expectedVersion",
+          "expectedLines"
+        ]
+      },
+      "CreateReviewCase": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "max",
+              "pult"
+            ]
+          },
+          "sourceGroups": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "sportstroyug",
+                "sportin-yug"
+              ]
+            }
+          },
+          "sourceKey": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invoice",
+              "contract",
+              "other",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "duplicate",
+              "payment",
+              "receipt",
+              "allocation",
+              "conflict"
+            ]
+          },
+          "supplier": {
+            "type": "string"
+          },
+          "order": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "source",
+          "sourceKey",
+          "kind",
+          "reason"
+        ]
+      },
+      "ReviewCaseView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "duplicate",
+              "payment",
+              "receipt",
+              "allocation",
+              "conflict",
+              "reviewed"
+            ]
+          },
+          "sourceGroups": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "sportstroyug",
+                "sportin-yug"
+              ]
+            }
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "max",
+              "pult"
+            ]
+          },
+          "sourceKey": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "invoice",
+              "contract",
+              "other",
+              "unknown"
+            ]
+          },
+          "supplier": {
+            "type": "string"
+          },
+          "order": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "reason",
+          "source",
+          "sourceKey",
+          "kind"
+        ]
+      },
+      "ReviewCaseList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewCaseView"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "page": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
+      "ReviewHistoryEntry": {
+        "type": "object",
+        "properties": {
+          "changedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "by": {
+            "type": "string"
+          },
+          "previousReason": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "duplicate",
+              "payment",
+              "receipt",
+              "allocation",
+              "conflict",
+              "reviewed"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "duplicate",
+              "payment",
+              "receipt",
+              "allocation",
+              "conflict",
+              "reviewed"
+            ]
+          },
+          "revision": {
+            "type": "number"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "changedAt",
+          "by",
+          "previousReason",
+          "reason",
+          "revision",
+          "note"
+        ]
+      },
+      "ReviewHistoryList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewHistoryEntry"
+            }
+          },
+          "total": {
+            "type": "number"
+          },
+          "page": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
+      "ReviewCaseVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ]
+      },
+      "RouteReviewCases": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 100,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReviewCaseVersion"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "duplicate",
+              "payment",
+              "receipt",
+              "allocation",
+              "conflict",
+              "reviewed"
+            ]
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "requestId",
+          "items",
+          "reason",
+          "note"
+        ]
+      },
+      "RoutedReviewCase": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "duplicate",
+              "payment",
+              "receipt",
+              "allocation",
+              "conflict",
+              "reviewed"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "reason"
+        ]
+      },
+      "ReviewRouteReceipt": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutedReviewCase"
+            }
+          }
+        },
+        "required": [
+          "requestId",
+          "items"
         ]
       }
     }

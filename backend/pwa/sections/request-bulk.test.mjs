@@ -4,7 +4,9 @@ import test from 'node:test';
 import { SourceTextModule, SyntheticModule } from 'node:vm';
 import { applyRequestRows } from './request-bulk-result.js';
 const badges = new SourceTextModule(await readFile(new URL('../ui/kit/badges.js', import.meta.url), 'utf8'));
-await badges.link(() => new SyntheticModule(['h'], function () { this.setExport('h', () => {}); }));
+await badges.link(async path => path.endsWith('max-confirmation.js')
+  ? new SourceTextModule(await readFile(new URL('../core/max-confirmation.js', import.meta.url), 'utf8'))
+  : new SyntheticModule(['h'], function () { this.setExport('h', () => {}); }));
 await badges.evaluate();
 const { PRIORITY, supplyKey } = badges.namespace;
 

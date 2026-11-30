@@ -18,6 +18,7 @@ test('C171: подготовка блокирует анализ, просмот
   const actor = '111111111111111111111111';
   const jwt = `${Buffer.from('{}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub: actor, exp: Math.floor(Date.now() / 1000) + 600 })).toString('base64url')}.signature`;
   const diagnostics = [];
+  const handoffs = [];
   let prepared = false, analyzed = 0, inbox = 0, draftOwner = actor, draftTarget = `${services.apiBase}/`;
   const intake = createDocumentIntake({ secureSession: null, stateDir: path.join(root, 'settings'), pickFolder: async () => root,
     prepare: async ({ onStep }) => { onStep({ title: 'Проверяем модель' }); return { ready: prepared, steps: [{ status: prepared ? 'ready' : 'blocked', recovery: 'Запустите модель.' }] }; },
@@ -31,6 +32,12 @@ test('C171: подготовка блокирует анализ, просмот
         diagnostics.push(owner);
         return { sent: 0 };
       },
+      sendReviewCases: async ({ root: boundRoot, apiBase, owner, token, maxOnly }) => {
+        assert.equal(boundRoot, root); assert.equal(owner, actor); assert.equal(apiBase, services.apiBase);
+        assert.equal(await token(), jwt);
+        handoffs.push(maxOnly === true ? 'max' : 'all');
+        return { sent: 1, problems: [] };
+      },
       analyze: async ({ token, onProgress }) => { assert.equal(await token(), jwt); analyzed++; onProgress({ total: 1, processed: 1, state: 'processing', stage: 'checked' }); return {}; },
       getDraft: async () => ({ owner: draftOwner, target: draftTarget, name: 'Счёт.pdf', version: 1, pages: ['Счёт'], raw: { number: { value: '17' } }, issues: [], history: [{ private: true }] }),
     }),
@@ -43,6 +50,7 @@ test('C171: подготовка блокирует анализ, просмот
   await call('settings', services); await call('folder');
   assert.equal((await call('draft', { arrivalId: id })).status, 401);
   assert.equal((await call('diagnostics')).status, 401);
+  assert.equal((await call('reviewqueue')).status, 401);
   await call('login', { username: 'manager', password });
   assert.equal((await call('analyze', { scope: 'incoming' })).status, 409);
   assert.equal((await call('analyze', { scope: 'review' })).status, 409);
@@ -52,11 +60,16 @@ test('C171: подготовка блокирует анализ, просмот
   for (let n = 0; n < 50 && intake.busy(); n++) await wait(5);
   assert.equal(analyzed, 0);
   assert.deepEqual(diagnostics, []);
+  assert.deepEqual(handoffs, []);
   assert.match((await call('status', {}, 'GET')).body.progress.message, /Запустите модель/);
   prepared = true;
   assert.equal((await call('analyze')).status, 202);
   for (let n = 0; n < 50 && intake.busy(); n++) await wait(5);
   assert.equal(analyzed, 1);
+  assert.deepEqual(handoffs, ['max']);
+  assert.equal((await call('reviewqueue', { revision: -1 })).status, 409);
+  assert.deepEqual((await call('reviewqueue')).body, { sent: 1, problems: [] });
+  assert.deepEqual(handoffs, ['max', 'all']);
   const attempts = diagnostics.length;
   assert.ok(attempts >= 1, 'после анализа Пульт передал активную сессию доставке');
   assert.equal((await call('diagnostics', { revision: -1 })).status, 409);

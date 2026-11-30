@@ -10,7 +10,8 @@ import { auditMaxMessages } from './max-semantic.mjs';
 
 import { collectNotes } from './max-context.mjs';
 
-const groups = ['СПОРТСТРОЙЮГ счета 2026', 'СПОРТИН-ЮГ счета 2026'];
+import { cutoff, maxGroups, sourceTime, withOccurrence } from './max-origin-date.mjs';
+const groups = [...maxGroups.keys()];
 const formats = /\.(pdf|xlsx?)$/iu;
 const normalize = text => text.trim().replace(/\s+/gu, ' ').toLowerCase();
 function queueMissing(audit, retry) {
@@ -18,7 +19,7 @@ function queueMissing(audit, retry) {
   for (const row of audit.rows) if (recoverable.has(row.state)) retry.set(row.name,row.state);
 }
 
-export async function keepDownload(store, download, record) {
+export async function keepDownload(store, download, record, observation) {
   const name = path.win32.basename(download.suggestedFilename());
   if (!formats.test(name)) throw Error('Получен файл с неожиданным расширением.');
   const source = await download.path();
@@ -38,21 +39,29 @@ export async function keepDownload(store, download, record) {
   const release = await lock(store.root);
   try {
     const prior = await readJson(receipt);
+    const base = prior || { name, size };
+    let next = withOccurrence(base, observation);
+    if (maxGroups.has(observation?.group) && !(next.groups || []).includes(observation.group)) {
+      next = { ...next, groups: [...(next.groups || []), observation.group] };
+    }
+    async function finish(added) {
+      if (next !== prior) await jsonAtomic(receipt, next);
+      return added;
+    }
     const safe = name.replace(/[<>:"/\\|?*\x00-\x1f]/gu, '_');
     const ext = path.extname(safe);
     const target = path.join(store.folders.inbox, 'MAX-' + hash.slice(0, 16) + '-' + safe.slice(0, -ext.length).slice(0, 120) + ext);
     if (await exists(target)) {
       if (sha256(await fs.readFile(target)) !== hash) throw Error('Сохранённый оригинал изменён. Требуется сверка.');
-      if (!prior) await jsonAtomic(receipt, {name,size});
-      return false;
+      return await finish(false);
     }
     if (prior) {
       const prefix = 'MAX-' + hash.slice(0,16) + '-';
       const alternate = (await fs.readdir(store.folders.inbox)).find(file => file.startsWith(prefix));
-      if (alternate && sha256(await fs.readFile(path.join(store.folders.inbox,alternate))) === hash) return false;
+      if (alternate && sha256(await fs.readFile(path.join(store.folders.inbox,alternate))) === hash) return await finish(false);
       for (const arrival of await arrivalsOf(store)) {
         if (arrival.hash !== hash && !arrival.name.startsWith(prefix)) continue;
-        if (sha256(await readOriginal(store,arrival)) === hash) return false;
+        if (sha256(await readOriginal(store,arrival)) === hash) return await finish(false);
       }
     }
     {
@@ -60,8 +69,7 @@ export async function keepDownload(store, download, record) {
       await fs.writeFile(temp, bytes);
       await fs.rename(temp, target);
     }
-    await jsonAtomic(receipt, prior || { name, size });
-    return true;
+    return await finish(true);
   } finally { await release(); }
 }
 
@@ -148,6 +156,14 @@ export function matchingDownload(expected, actual) {
   const clean = value => value.normalize('NFC')
     .replace(/[<>:"/\\|?*\x00-\x1f]/gu,'_').replace(/[. ]+$/u,'').trim().toLocaleLowerCase('ru-RU');
   return clean(expected) === clean(actual);
+}
+
+function attachmentStamp(el) {
+  const bubble = el.closest('.bubbleContent'), messageId = bubble?.closest('[data-message-id]')?.getAttribute('data-message-id');
+  const times = [...(bubble?.querySelectorAll('time[datetime]') || [])].filter(node =>
+    node.closest('.bubbleContent') === bubble && !node.closest('.link,.attaches,.quote,blockquote'));
+  const key = el.closest('.attaches button')?.querySelector('.title')?.textContent.trim();
+  return messageId && key && times.length === 1 ? { messageId, key, at:times[0].getAttribute('datetime') } : null;
 }
 
 async function takeDownload(page, element, name) {
@@ -237,6 +253,7 @@ export async function scanGroup(page, group, save, collect = () => {}, failure =
         return { key, id: id && id + '/' + filename };
       });
       if (!info || (options.only && !options.only.has(info.key)) || (info.id && stable.has(info.id))) continue;
+      const stamp = await button.evaluate(attachmentStamp).catch(() => null);
       let download;
       try {
         download = await takeDownload(page, button, info.key);
@@ -257,7 +274,13 @@ export async function scanGroup(page, group, save, collect = () => {}, failure =
           continue;
         }
       }
-      try { if (await save(download, info.key)) saved++; }
+      try {
+        const current = stamp && await button.evaluate(attachmentStamp).catch(() => null);
+        const at = current && current.key === info.key && current.key === stamp.key && current.messageId === stamp.messageId &&
+          current.at === stamp.at && sourceTime(stamp.at);
+        if (await save(download, info.key, at ? { group, messageId:stamp.messageId, at } : { group })) saved++;
+        if (at && options.dated) options.dated.add(JSON.stringify([stamp.messageId,info.key]));
+      }
       catch (error) {
         await failure(info.key, error.message);
         console.log('Проверьте файл «' + info.key + '»: ' + error.message);
@@ -328,8 +351,11 @@ async function main() {
         await page.getByText(group,{exact:true}).last().waitFor();
       }
       const options = {
+        dated: new Set(),
         messages: await messageLog(path.join(store.root,'.intake','max-messages-' + sha256(group).slice(0,12) + '.jsonl'),group),
-        previous: retryOnly || full || retry.size || journalState.chatUrl !== page.url() ? null : journalState.head,
+        previous: retryOnly || full || retry.size || !journalState.lastDatedFullAttempt ||
+          (Date.parse(startedAt) >= cutoff && Date.parse(journalState.lastDatedFullAttempt) < cutoff) ||
+          journalState.chatUrl !== page.url() ? null : journalState.head,
         only: retryOnly ? new Set(retry.keys()) : null,
       };
       const notes = new Map(), hashes = await namedSources(store, group), changed = new Set();
@@ -366,13 +392,13 @@ async function main() {
         changed.clear();
       }
       try {
-        const summary = await scanGroup(page, group, async (download, name) => {
+        const summary = await scanGroup(page, group, async (download, name, observation) => {
           const saved = await keepDownload(store, download, hash => {
             const files = hashes.get(name) || new Set();
             files.add(hash);
             hashes.set(name, files);
             changed.add(name);
-          });
+          }, observation);
           if (!failedThisRun.has(name) && retry.delete(name)) await checkpoint();
           return saved;
         }, async rows => { observe(rows); await flush(); }, async (name, reason) => {
@@ -386,6 +412,9 @@ async function main() {
         const audit = await auditMaxFiles({page,group,store});
         queueMissing(audit,retry);
         const verified = audit.status === 'сверено по списку';
+        if (!retryOnly && options.ending === 'top') journalState.lastDatedFullAttempt = startedAt;
+        if (verified && !retry.size && !retryOnly && !summary.failed && options.ending === 'top' &&
+          options.dated.size === audit.remoteCount && summary.found === audit.remoteCount) journalState.completeDatedHistoryThrough = startedAt;
         console.log(group + ': во вкладке «Файлы» ' + audit.remoteCount + ', сверено ' + audit.verifiedCount + '.');
         journalState.lastRun = {startedAt, at:new Date().toISOString(), ending:options.ending, retryOnly, ...summary};
         if (verified && !retry.size && options.head && (options.ending === 'top' || options.ending === 'checkpoint')) {

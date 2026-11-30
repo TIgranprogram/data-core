@@ -1,7 +1,8 @@
 /** Чистые правила workspace: без DOM, сессии и транспорта. Сервер проверяет их повторно. */
+import { maxStage } from '../core/max-confirmation.js';
 export const lineAmount = (line) => Number(line.lineAmount ?? line.priceHint ?? 0);
 export const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
-export const pendingLines = (invoice) => (invoice.requests || []).filter((r) => !r.deletedAt && !['received', 'cancelled'].includes(r.status));
+export const pendingLines = (invoice) => (invoice.requests || []).filter((r) => !r.deletedAt && !['received', 'cancelled'].includes(r.status) && maxStage(r) !== 'received_direct');
 export const needsPaymentDate = (invoice) => invoice.requiresPaymentDate === true || invoice.paymentState === 'date_required';
 export function permissions(invoice, rights) {
   const whole = !invoice.partial;
@@ -9,18 +10,20 @@ export function permissions(invoice, rights) {
   const boundary = !!(invoice.receiptBoundaryAt || invoice.lockReason || (invoice.requests || []).some((r) => r.status === 'received'));
   const meta = !!rights.canEdit && whole && live;
   const dateRequired = needsPaymentDate(invoice);
+  const external = maxStage(invoice);
   const ledgerLocked = dateRequired || !!invoice.financialLocked || (invoice.paymentAccountingVersion === 1 && Number(invoice.paidAmount || 0) > 0);
-  const finance = meta && !!rights.canMoney && !boundary && !ledgerLocked;
+  const finance = !external && meta && !!rights.canMoney && !boundary && !ledgerLocked;
   const isAdmin = !!(rights.isAdmin || rights.role === 'admin' || rights.user?.isOwner);
   const paid = invoice.status === 'paid';
   // Позиции (добавить / править / убрать) — только админ и только до первой приёмки; оплата счёта не блокирует убрать.
   // Позиции до приёмки — менеджер и админ, как на сервере (решение Б 2026-11-06); из оплаченного убирает только админ.
-  const linesAdmin = meta && !boundary && !ledgerLocked;
+  const linesAdmin = !external && meta && !boundary && !ledgerLocked;
   // «Наша компания» неоплаченного счёта — и после приёмки: без неё счёт не оплатить
-  const payer = meta && !!rights.canMoney && !ledgerLocked && (!boundary || !paid);
+  const payer = !external && meta && !!rights.canMoney && !ledgerLocked && (!boundary || !paid);
   const reconciliation = invoice.reconciliationRequired || invoice.paymentState === 'reconciliation';
   const reason = !whole ? 'Часть строк скрыта другим складом. Доступен только просмотр видимых позиций.'
     : !live ? 'Счёт отменён. Доступен только просмотр.'
+      : external ? 'Номер, дата, сумма и состав сверены с документом MAX. Исправления требуют повторной сверки.'
       : dateRequired ? 'Оплата подтверждена — заполнить дату. Сумма, плательщик и состав зафиксированы до уточнения даты или отзыва подтверждения.'
       : reconciliation ? invoice.reconciliationReason || 'Требуется сверка старой оплаты. Новая оплата недоступна до проверки источника.'
       : ledgerLocked ? 'Внесена оплата: суммы, НДС, валюта и состав зафиксированы. Новые оплаты доступны; для исправления ошибочного платежа обратитесь к администратору.'
@@ -28,17 +31,17 @@ export function permissions(invoice, rights) {
         : 'По счёту уже есть приёмка. Цены исправляет администратор; можно менять номер, дату, файлы и договор.')
         : paid ? 'До первой приёмки позиции можно править; убрать позицию из оплаченного счёта может администратор. Исходный платёж не меняется.' : '';
   // Цену позиции администратор исправляет на любой стадии (решение 2026-11-06); добавить и убрать — только до приёмки.
-  return { whole, live, boundary, ledgerLocked, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
-    deleteInvoice: linesAdmin && !paid && !reconciliation && ['draft', 'issued'].includes(invoice.status),
-    confirmUndated: meta && !!rights.canMoney && !dateRequired && !reconciliation && !foreignInvoice(invoice) && !!invoice.payerCompanyId && Number(invoice.amount) > 0 && !invoice.financialLocked && !invoice.paymentSnapshot && !invoice.paymentsTotal && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0) && !invoice.paidAt && !(invoice.requests || []).some(r => r.paid || r.paidAt) && ['draft', 'issued'].includes(invoice.status),
+  return { whole, live, boundary, external: !!external, ledgerLocked, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
+    deleteInvoice: !external && linesAdmin && !paid && !reconciliation && ['draft', 'issued'].includes(invoice.status),
+    confirmUndated: !external && meta && !!rights.canMoney && !dateRequired && !reconciliation && !foreignInvoice(invoice) && !!invoice.payerCompanyId && Number(invoice.amount) > 0 && !invoice.financialLocked && !invoice.paymentSnapshot && !invoice.paymentsTotal && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0) && !invoice.paidAt && !(invoice.requests || []).some(r => r.paid || r.paidAt) && ['draft', 'issued'].includes(invoice.status),
     revokeUndated: meta && !!rights.canMoney && dateRequired,
-    add: linesAdmin && !!rights.canMoney, editLine: meta && !!rights.canMoney && !ledgerLocked && (isAdmin || !boundary), removeLine: linesAdmin && (isAdmin || !paid),
+    add: linesAdmin && !!rights.canMoney, editLine: !external && meta && !!rights.canMoney && !ledgerLocked && (isAdmin || !boundary), removeLine: linesAdmin && (isAdmin || !paid),
     // ЗЯ-1c: только администратор; сервер повторно проверяет и просит причину.
-    unpay: !dateRequired && !reconciliation && isAdmin && !!rights.canMoney && whole && live && (paid || ledgerLocked) && !boundary,
+    unpay: !external && !dateRequired && !reconciliation && isAdmin && !!rights.canMoney && whole && live && (paid || ledgerLocked) && !boundary,
     rollback: isAdmin && !!rights.canMoney && whole && live,
-    issue: finance && invoice.status === 'draft',
-    pay: !reconciliation && meta && !!rights.canMoney && invoice.status === 'issued',
-    receive: meta && ['issued', 'paid'].includes(invoice.status) && pendingLines(invoice).length > 0 };
+    issue: !external && finance && invoice.status === 'draft',
+    pay: !external && !reconciliation && meta && !!rights.canMoney && invoice.status === 'issued',
+    receive: meta && (['issued', 'paid'].includes(invoice.status) || external === 'awaiting_receipt') && pendingLines(invoice).length > 0 };
 }
 export function lineDraft(line) {
   const sum = lineAmount(line);
@@ -71,6 +74,7 @@ export function addBody(invoice, ids, reason = '') {
 export function metaBody(invoice, draft, rights) {
   const p = permissions(invoice, rights);
   if (!p.meta) throw new Error('Этот счёт доступен только для просмотра');
+  if (p.external) return { contractId: draft.contractId || '' };
   const body = { no: String(draft.no || '').trim(), date: draft.date || '', fileIds: draft.fileIds || [], contractId: draft.contractId || '' };
   if (draft.note !== undefined) body.note = String(draft.note ?? '').trim();
   if (draft.deliveryDate !== undefined) body.deliveryDate = draft.deliveryDate || '';

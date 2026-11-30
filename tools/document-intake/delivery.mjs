@@ -2,6 +2,7 @@ import path from 'node:path';
 import { apiAddress, authorize, checkAutomaticDuplicate, checkOrderAttachment, checkSalesCandidates, connectApi, ensureSalesCustomer, executeIntake, executeOrderAttachment, makeInvoicePayload, proveReviewedInvoice, resolveSalesParties } from './api.mjs';
 import { checkBinding, findReview, reviewStatus, saveDraft as save } from './analysis.mjs';
 import { IntakeError, jsonAtomic, lock, openRoot, readJson, sha256, uid } from './store.mjs';
+import { handoffReceipt, maxOrigin } from './review-handoff.mjs';
 
 const endpoint = '/supply/invoices/intake';
 const confirmationFile = store => path.join(store.root, '.intake', 'confirmation.json');
@@ -14,6 +15,10 @@ function checkInterruption(error, signal) {
 }
 const publicIssue = error => ({ code: error instanceof IntakeError ? error.code : 'DOCUMENT',
   message: error instanceof IntakeError ? error.message : 'Документ требует сверки.', action: error.action || 'Сверьте документ и подготовьте список повторно.' });
+
+async function needsReviewQueue(store, found, actor, target) {
+  return Boolean(await handoffReceipt(store, found.entry.hash, actor.id, target) || await maxOrigin(store, found.entry, found.bytes.length));
+}
 
 async function submit(store, draft, api) {
   const item = draft.submission;
@@ -150,6 +155,10 @@ export function prepareBatch(options, dependencies = {}) {
         const found = await findReview(store, row.arrivalId);
         draft = found.draft;
         checkBinding(draft, target, actor);
+        if (await needsReviewQueue(store, found, actor, target)) {
+          problems.push({name: row.name, message: 'Документ относится к очереди «Разбор документов». Используйте передачу на разбор.'});
+          continue;
+        }
         if (options.automatic && !draft.autoDispatch) continue;
         const kind = draft.proposal?.kind;
         if (options.automatic && !draft.submission && !draft.sendStarted && await checkAutomaticDuplicate(api, { ...draft, bytes: found.bytes })) {
@@ -200,6 +209,10 @@ export function sendBatch(options, dependencies = {}) {
         const found = await findReview(store, item.arrivalId);
         draft = found.draft;
         checkBinding(draft, target, actor);
+        if (await needsReviewQueue(store, found, actor, target)) {
+          problems.push({name: item.name, message: 'Источник или маршрут изменился. Документ подлежит разбору.'});
+          continue;
+        }
         if (sales(item.kind)) { await sendSales(store, api, draft, item, found); uploaded++; continue; }
         if (draft.hash !== item.hash || draft.version !== item.localVersion || draft.submission?.result?.payloadHash !== item.payloadHash
           || draft.submission.withdrawId) throw stale();

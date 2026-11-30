@@ -1,3 +1,4 @@
+import { maxStage, maxReceiptLabel } from '../core/max-confirmation.js';
 import { grp, enhanceSelect } from '../ui/kit/index.js';
 import { paintOrder } from '../core/order-color.js';
 import { api, canUseRequestCart, PREFIX, session } from '../core/api.js';
@@ -68,10 +69,14 @@ async function setStatus(r, key, ctx) {
 export const receiveDialog = (r) => { openSide('reqreceive', r.id); return Promise.resolve(null); };
 export const reqReceive = sideForm({
   id: 'reqreceive', title: 'Принять заявку', entityType: 'SupplyRequest', noun: 'заявку',
-  get: (id) => api(`/supply/requests/${id}`),
+  get: async id => {
+    const row = await api(`/supply/requests/${id}`);
+    if (maxStage(row) === 'received_direct') throw Error('Получение без склада уже подтверждено по MAX.');
+    return row;
+  },
   heading: (r) => 'Принять: ' + name(r),
   subheading: (r) => (r.num ? '№' + r.num : ''),
-  saveLabel: 'Принять на склад',
+  saveLabel: 'Подтвердить получение',
   fields: (r) => [
     { key: 'qty', label: `Количество${r.unit ? ', ' + r.unit : ''}`, type: 'number', min: 0, required: true, span: 1 },
     { key: 'costCenter', label: 'Куда пошло', type: 'segment', wide: true, options: Object.entries(COST_CENTER).map(([value, label]) => ({ value, label })),
@@ -214,7 +219,7 @@ const fields = async (r) => {
     { key: 'photos', label: 'Фото', type: 'photos', hint: 'Своё фото заявки показывается вместо фото позиции склада' },
     { section: 'Поставщик и счёт', tone: 'money' },
     // «Получено» — только через «Принять» (приход на склад), в форме его не выбрать
-    inv ? fromInvoice('Статус', SUPPLY_STATUS[supplyKey(r)]?.label) : { key: 'status', label: 'Статус', type: 'select', options: statusOptions().filter((o) => !['received', 'ordered', 'paid'].includes(o.value) || (r && supplyKey(r) === o.value)), /* «В работе»/«Оплачено» — кнопками шага (Д 2026-11-06) */ hint: r && supplyKey(r) === 'received' ? undefined : '«Получено» ставится кнопкой «Принять» — тогда товар встанет на склад' },
+    inv ? fromInvoice('Статус', SUPPLY_STATUS[supplyKey(r)]?.label) : { key: 'status', label: 'Статус', type: 'select', options: statusOptions().filter((o) => !['received', 'ordered', 'paid'].includes(o.value) || (r && supplyKey(r) === o.value)), /* «В работе»/«Оплачено» — кнопками шага (Д 2026-11-06) */ hint: r && supplyKey(r) === 'received' ? undefined : '«Получено» ставится кнопкой «Принять» — укажите место получения' },
     inv ? fromInvoice('Поставщик', r.supplierName) : { key: 'supplierName', label: 'Поставщик', type: 'combo', options: lk.suppliers, max: 200, extra: (t, shown, form) => partnerAction('supplier', t, lk.suppliers, (n) => { form.add(n); form.set('supplierName', n); }) },
     { key: 'priceHint', money: true, label: 'Вся сумма с НДС, ₽', type: 'money', min: 0, hint: 'За всю позицию целиком, не цена за штуку. На складе закупка без НДС — не копируйте слепо' }, articleField,
     inv ? fromInvoice('Наша компания', r.companyName) : { key: 'companyName', label: 'Компания', type: 'select', options: lk.companies, hint: 'Нужна для платёжного календаря' },
@@ -239,7 +244,7 @@ const COLUMN_HINT = {
   requested: 'Выберите позиции и закажите у поставщика.',
   ordered: 'Ждём оплату. Оплатили — «Счёт оплачен» на карточке счёта (одна кнопка на весь счёт).',
   paid: 'Оплачено, ждём поставку. Пришло — «Принять».',
-  received: 'Принято на склад. Делать ничего не нужно.',
+  received: 'Позиции получены. Место получения указано в карточке.',
   in_progress: 'Ждут решения: заказывать или отменить.',
   cancelled: 'Отменённые — в расчёты не идут.',
 };
@@ -257,7 +262,7 @@ function stepFoot(r, ctx) {
   const st = nextStep(r);
   if (!st || (r.invoiceId && st.to === 'paid')) return null; // позиция в счёте: «Счёт оплачен» — одна кнопка на карточке счёта (C067)
   const miss = st.kind === 'receive' ? [] : missingFor(r, st.to);
-  const btn = button({ label: st.verb, size: 'S', kind: st.kind === 'receive' ? 'primary' : 'secondary', title: st.kind === 'receive' ? 'Принять на склад' : 'Статус → «' + SUPPLY_STATUS[st.to].label + '»', onClick: async () => {
+  const btn = button({ label: st.verb, size: 'S', kind: st.kind === 'receive' ? 'primary' : 'secondary', title: st.kind === 'receive' ? 'Выбрать место получения' : 'Статус → «' + SUPPLY_STATUS[st.to].label + '»', onClick: async () => {
     btn.disabled = true; btn.classList.add('is-busy');
     try {
       if (st.kind === 'receive') { if (await receiveDialog(r)) ctx.changed(); }
@@ -355,12 +360,12 @@ export const requests = {
     // Завершённое копится — сворачивается по месяцам получения/отмены (TASKS фаза М)
     periods: (P) => (['received', 'cancelled'].includes(P.status) ? { date: (r) => r.receivedAt || r.requestDate || r.updatedAt, total: session.canMoney ? (rs) => money(rs.reduce((s, r) => s + (Number(r.priceHint) || 0), 0)) : undefined } : null),
     hints: {
-      '': 'Все заявки. Кнопка в строке — следующий шаг: «Заказал у поставщика» → «Счёт оплачен» → «Принять» на склад.',
+      '': 'Все заявки. Кнопка в строке — следующий шаг: «Заказал у поставщика» → «Счёт оплачен» → «Принять».',
       in_progress: 'Ждут решения: заказывать («Заказать») или отменить в карточке.',
       requested: 'Нужно заказать у поставщика. Заказали — «Заказал у поставщика».',
       ordered: 'Заказано, ждём счёт и оплату. Оплатили — «Счёт оплачен» на карточке счёта (нужны № и дата счёта).',
-      paid: 'Оплачено, ждём поставку. Пришло — «Принять»: товар встанет на склад.',
-      received: 'Получено и принято на склад. Делать ничего не нужно.',
+      paid: 'Оплачено, ждём поставку. Пришло — «Принять»: выберите, куда поступил товар.',
+      received: 'Позиции получены. Место получения указано в карточке.',
       cancelled: 'Отменённые заявки — в расчёты не идут.',
     },
     bulk: requestBulk,
@@ -368,7 +373,7 @@ export const requests = {
       const k = supplyKey(r);
       const st = nextStep(r);
       if (!st) return null;
-      if (st.kind === 'receive') return { label: st.verb, title: 'Принять на склад', run: async (row) => !!(await receiveDialog(row)) };
+      if (st.kind === 'receive') return { label: st.verb, title: 'Выбрать место получения', run: async (row) => !!(await receiveDialog(row)) };
       return { label: st.verb, title: 'Статус → «' + SUPPLY_STATUS[st.to].label + '»', run: async (row) => {
         if (!(await advance(row, st.to, patchStatus))) return false; // не хватает данных — открылась панель «Следующий шаг»
         toast(`${heading(row)} → ${SUPPLY_STATUS[st.to].label}`, { undo: async () => { await patchStatus(row, k); window.dispatchEvent(new Event('data-changed')); } });
@@ -376,7 +381,7 @@ export const requests = {
     },
     board: {
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
-      group: (r) => (r.invoiceId || r.invoiceNo ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
+      group: (r) => (r.invoiceId || r.invoiceNo ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: [r.supplierName, maxReceiptLabel(r)].filter(Boolean).join(' · '), date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, !maxStage(r) && (r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required') ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
       groupActions: invoiceActions, groupSum: (r) => r.priceHint, // кнопки счёта (C067); сумма счёта на карточке группы
       groupTotal: (r) => r.invoiceAmount, // нет цен у позиций — сумма из записи счёта
       colOf: (r) => supplyKey(r), // колонка доски по записи — для точечного обновления после смены статуса
@@ -404,7 +409,9 @@ export const requests = {
         foot: session.canEdit ? stepFoot(r, ctx) : null,
       }),
       /** Перетаскивание в колонку: «Получено» — через приём на склад, не хватает данных — панель «Следующий шаг», остальное — смена статуса. */
+      canDrop: (row, target) => !maxStage(row) || (maxStage(row) === 'awaiting_receipt' && target === 'received'),
       move: async (r, to) => {
+        if (maxStage(r) && (supplyKey(r) !== 'paid' || to !== 'received')) return false;
         if (to === 'received') return !!(await receiveDialog(r));
         if (!(await advance(r, to, patchStatus))) return false;
         toast(`«${name(r)}» → ${SUPPLY_STATUS[to].label}`);
@@ -447,7 +454,7 @@ export const requests = {
       menu: (r) => [
         { label: 'Изменить', run: (row, ctx) => ctx.edit() }, // правка — в «⋯»: одна главная кнопка этапа
         !r.invoiceId && !['received', 'cancelled'].includes(supplyKey(r)) ? { label: 'Сменить статус…', run: changeStatus } : null, // в счёте статус ведёт счёт
-        supplyKey(r) === 'received' && isAdmin() ? { label: 'Отменить приёмку', run: rollbackReceipt } : null,
+        r.status === 'received' && isAdmin() ? { label: 'Отменить приёмку', run: rollbackReceipt } : null,
         !isAdmin() ? { label: 'Удаление через администратора', run: () => toast('Чтобы удалить заявку, обратитесь к администратору') } : null,
       ],
     }),

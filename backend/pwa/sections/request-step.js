@@ -54,7 +54,7 @@ export function nextStep(r) {
   if (k === 'in_progress') return { to: 'requested', verb: 'Заказать' };
   if (k === 'requested') return { to: 'ordered', verb: 'Заказал у поставщика' };
   if (k === 'ordered') return { to: 'paid', verb: 'Счёт оплачен' };
-  if (k === 'paid') return { to: 'received', verb: 'Принять на склад', kind: 'receive' };
+  if (k === 'paid') return { to: 'received', verb: 'Принять', kind: 'receive' };
   return null;
 }
 
