@@ -104,7 +104,9 @@ export function buildBook(ctx) {
     org.trademark ? h('span', { class: 'bk-tm' }, `«${String(org.trademark).replace(/[«»"]/g, '')}»`) : null) : null,
     contacts ? h('p', { class: 'bk-contacts' }, contacts) : null,
     h('p', { class: 'bk-ptitle' }, template ? 'ОБРАЗЕЦ ПАСПОРТА' : 'ПАСПОРТ № ' + (numberOf(r) || '—')),
-    ctx.editable(h('p', { class: 'bk-pname' }, r.name || h('span', { class: 'muted' }, 'Название не задано')), scalarSpec('Название в этом паспорте', r.name, (v) => ctx.patchPassport(passportNamePatch(r, v)), { fieldKey: 'name' })),
+    ctx.editable(h('p', { class: 'bk-pname' }, r.name || h('span', { class: 'muted' }, 'Название не задано')), template
+      ? { open: ctx.openTemplateName }
+      : scalarSpec('Название в этом паспорте', r.name, (value, source) => ctx.patchPassport(passportNamePatch(r, value, source)), { fieldKey: 'name' })),
     r.productCode || statusOf(r) === 'issued'
       ? ctx.editable(h('p', { class: 'bk-pcode' }, 'Номер изделия: ', r.productCode || '—'),
         scalarSpec('Номер изделия', r.productCode, (v) => ctx.patchPassport({ productCode: v, confirmNumbers: true }), { readonly: !(ctx.canNumber && statusOf(r) === 'issued') }))

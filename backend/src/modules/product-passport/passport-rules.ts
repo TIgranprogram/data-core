@@ -1,4 +1,5 @@
 import { PASSPORT_IMAGE_KINDS } from './product-passport.schema';
+import { gameEquipment, type GameEquipment } from './passport-game-equipment';
 import { foundationPlan, imageKindAllowed, planOfContext, variantOf, OPTIONAL_FIELDS, type InstallKind, type PassportVariant, type VariantCtx } from './passport-variants';
 
 /**
@@ -233,7 +234,12 @@ export function missingFieldsV2(p: PassportV2Like, cat?: { requiredImages?: stri
   const empty = (v: unknown) => v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length) || (typeof v === 'number' && !Number.isFinite(v));
   if (empty(p.elements) && code !== 'BLG') m.push('Элементы');
   if (empty(p.installationTypeId) || opts?.install === 'unknown') m.push('Способ установки');
-  for (const [k, label] of requiredFieldsOf(code, cat)) if (empty(p[k]) && !(ctx.variant === 'short' && OPTIONAL_FIELDS.includes(k))) m.push(label);
+  const snap = p.textSnapshot as { gameEquipment?: GameEquipment | null } | undefined;
+  const game = snap?.gameEquipment === undefined ? gameEquipment(code, p.name) : snap.gameEquipment;
+  for (const [k, label] of requiredFieldsOf(code, cat)) {
+    if (k === 'maxUsers' && game) continue;
+    if (empty(p[k]) && !(ctx.variant === 'short' && OPTIONAL_FIELDS.includes(k))) m.push(label);
+  }
   // «safety» (v1) и «safety_zone» (v2) — одно и то же требование
   const has = new Set((p.images || []).map((i) => (i.kind === 'safety' ? 'safety_zone' : i.kind)));
   for (const kind of requiredImageKinds(p, cat, ctx)) {

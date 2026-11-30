@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { printableText, type PrintGap } from './passport-blanks';
+import { currentGameText, gamePrintStyle } from './passport-game-equipment';
 import { has as hasNum } from './passport-pdf-v2-common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { promises as fs } from 'fs';
@@ -137,7 +138,9 @@ export class PassportPdfService {
     const p = noDraftNumber(await this.withText(raw, readOnly));
     const { orgIn, asset } = await this.orgOf(p);
     const frozen = this.sources(p);
-    const buf = await renderStandPdf({ passport: p as never, org: orgIn, text: printableText(p.textSnapshot as PdfV2Text, { draft: p.status === 'draft' }), style: frozen ? frozen.style : await this.styleOf(p), logo: await this.asset(asset('logo')) });
+    const text = printableText(p.textSnapshot as PdfV2Text, { draft: p.status === 'draft' });
+    const style = gamePrintStyle(frozen ? frozen.style : await this.styleOf(p), text.gameEquipment);
+    const buf = await renderStandPdf({ passport: (text.gameEquipment ? { ...p, maxUsers: null } : p) as never, org: orgIn, text, style, logo: await this.asset(asset('logo')) });
     return { buf, filename: standFileName(p) };
   }
 
@@ -336,12 +339,12 @@ export class PassportPdfService {
     }); // выпуск: пустые фразы выпадают; черновик: «не заполнено» (passport-blanks.ts)
     return {
       watermark: this.watermark(p),
-      passport: { ...p, ...((!frozen || frozen.installationPlan) && ctx.installationPlan?.known && !ctx.installationPlan.depthApplicable ? { foundationDepth: null } : {}) } as never,
+      passport: { ...p, ...(text.gameEquipment ? { maxUsers: null } : {}), ...((!frozen || frozen.installationPlan) && ctx.installationPlan?.known && !ctx.installationPlan.depthApplicable ? { foundationDepth: null } : {}) } as never,
       org: orgIn,
       text,
       images,
       missingImages: p.status === 'draft' ? absent.map((kind) => ({ kind, label: IMAGE_KIND_LABELS[kind] ?? kind })) : [],
-      style: frozen ? frozen.style : await this.styleOf(p),
+      style: gamePrintStyle(frozen ? frozen.style : await this.styleOf(p), text.gameEquipment),
       logo: await this.asset(asset('logo')),
       defectImages: await this.defectImages(text, frozen ? frozen.photoUrls ?? {} : undefined),
       moduleImages: brief ? {} : await this.photosById(((p.modules as Array<{ photoId?: string }> | undefined) || []).map((m) => String(m.photoId || '')), frozen ? frozen.photoUrls ?? {} : undefined),
@@ -387,6 +390,11 @@ export class PassportPdfService {
    * категории нет — 400 с подсказкой.
    */
   private async withText(p: Doc, readOnly = false): Promise<Doc> {
+    const snap = p.textSnapshot as PdfV2Text | null;
+    if (snap?.sections?.length && p.status !== 'annulled' && !p.deletedAt) {
+      const text = currentGameText(p, snap);
+      if (text !== snap) return { ...p, textSnapshot: text };
+    }
     if (p.presentationVersion === 1) {
       if (!p.textSnapshot) throw new BadRequestException('У паспорта нет текста — заполните тип и проверьте готовность');
       return p;

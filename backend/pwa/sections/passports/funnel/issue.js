@@ -30,7 +30,7 @@ export async function openPositions(productId) {
       if (String(l.productId || '') !== pid) continue;
       const seq = l.seqNo ?? l.lineNo;
       out.push({
-        incomeId: String(l.id), salesOrderId: String(o.id), lineNo: seq,
+        incomeId: String(l.id), salesOrderId: String(o.id), lineNo: seq, title: l.title,
         orderNo: o.orderNo || o.productionNo || '', customerName: o.customer || '', orderText,
         meta: [seq != null ? 'поз. ' + seq : '', l.title || 'позиция'].filter(Boolean).join(' · '),
       });

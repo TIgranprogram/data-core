@@ -6,9 +6,8 @@ import * as kit from '../ui/kit/index.js';
 import { busyBtn } from '../ui/kit/busy.js';
 import { canWorkPassport as canEdit } from './passports/common.js';
 import { ORDER_FORMATS, printQuery } from './passports/print-options.js';
-import { displayName } from './passports/fill/model.js';
 import { bookVariants, variantName } from './passports/book-template.js';
-import { missingCount, shortMissing, summaryText } from './order-passport-text.js';
+import { missingCount, passportLineName, shortMissing, summaryText } from './order-passport-text.js';
 import { attachmentSource, selectedPassportActions, openPassportSourcePicker } from './passport-source-picker.js';
 
 /*
@@ -37,7 +36,7 @@ export async function printOrderDialog(row, { only = null } = {}) { // only — 
   const issued = (row.lines || []).filter((l) => l.state === 'issued' && l.passport?.id);
   if (!issued.length) return;
   const boxes = issued.map((l) => {
-    const text = [`${l.lineNo ?? '—'}`, displayName(l.title) || 'Позиция', l.passport.number ? '№ ' + l.passport.number : ''].filter(Boolean).join(' · ');
+    const text = [`${l.lineNo ?? '—'}`, passportLineName(l), l.passport.number ? '№ ' + l.passport.number : ''].filter(Boolean).join(' · ');
     const el = kit.guide.toggle({ label: text, checked: !only || only.has(String(l.incomeId)), onChange: () => sync() });
     const cb = el.querySelector('input'); cb.dataset.id = String(l.passport.id);
     return { cb, el };
@@ -122,13 +121,16 @@ const pic = (l) => kit.posPic(l.photo || null, 'sm'); // и без издели�
 function lineView(l, reload, issueOne, order) {
   const choose = canEdit() && l.productId ? kit.button({ label: 'Выбрать вложенный паспорт', size: 'S', kind: 'ghost',
     onClick: (e) => openPassportSourcePicker(order.orderId, l.incomeId, { parent: e.currentTarget.closest('.drawer'), onSaved: () => reload() }) }) : null;
-  if (attachmentSource(l)) return kit.section({ title: `${l.lineNo ?? '—'} · ${displayName(l.title) || 'Позиция'}`, lead: pic(l), open: true, plain: true,
+  const name = `${l.lineNo ?? '—'} · ${passportLineName(l)}`;
+  const orderTitle = l.title && l.title !== l.printName ? 'В заказе: ' + l.title : '';
+  if (attachmentSource(l)) return kit.section({ title: name, sub: orderTitle, lead: pic(l), open: true, plain: true,
     body: [selectedPassportActions(order.orderId, l.incomeId, l, { reload, editable: canEdit() }), siteHistory(l.sitePassports)] });
   const [label, tone] = STATE[l.state] || ['—', 'dim'];
-  const name = `${l.lineNo ?? '—'} · ${displayName(l.title) || 'Позиция'}`;
   const format = l.passport ? variantName(l.passport.variant) || 'Прежний формат' : null;
-  const meta = [l.article, l.productName && l.productName !== l.title ? displayName(l.productName) : '', l.productId ? (l.categoryName || 'категория не выбрана') : '', l.qty != null ? `${l.qty} шт` : '', format].filter(Boolean).join(' · ');
+  const meta = [l.article, orderTitle, l.productId ? (l.categoryName || 'категория не выбрана') : '', l.qty != null ? `${l.qty} шт` : '', format].filter(Boolean).join(' · ');
   const after = () => reload().catch((e) => kit.toastError(e, 'обновить план паспортов'));
+  const position = { salesOrderId: order.orderId, incomeId: l.incomeId, passportId: l.passport?.id, title: l.title,
+    lineNo: l.lineNo, orderNo: order.orderNo, supplierOrgId: !order.firm ? pickOf(order.orderId)?.id : undefined };
   const templateButton = () => kit.button({
     label: 'Править шаблон', size: 'S', kind: 'ghost',
     onClick: async (e) => {
@@ -138,8 +140,7 @@ function lineView(l, reload, issueOne, order) {
         const { openBookForProduct } = await import('./passports/open-book.js');
         await openBookForProduct(l.productId, {
           variant: l.passport?.variant || order._variant,
-          position: { salesOrderId: order.orderId, incomeId: l.incomeId, lineNo: l.lineNo, orderNo: order.orderNo,
-            supplierOrgId: !order.firm ? pickOf(order.orderId)?.id : undefined },
+          position,
           onClose: after, isCurrent: () => b.isConnected,
         });
       } finally { end(); }
@@ -148,7 +149,7 @@ function lineView(l, reload, issueOne, order) {
   const openDraft = l.passport?.status === 'draft' && l.passport.id
     ? kit.button({ label: 'Открыть черновик', size: 'S', onClick: async () => {
       const { openBookEditor } = await import('./passports/book-editor.js');
-      await openBookEditor(l.passport.id, { onClose: after });
+      await openBookEditor(l.passport.id, { position, onClose: after });
     } }) : null;
   if (l.state === 'blocked' && l.productId && !firmOnly(l)) {
     // C086: название — обычным текстом; что не так и что делать — второй строкой; состояние — меткой справа, а не цветом всей строки
@@ -195,7 +196,7 @@ function lineView(l, reload, issueOne, order) {
           const b = e.currentTarget; b.classList.add('is-busy');
           try {
             const { openBookEditor } = await import('./passports/book-editor.js');
-            await openBookEditor(pid, { onClose: after });
+            await openBookEditor(pid, { position, onClose: after });
           }
           catch (er) { kit.toastError(er, 'открыть паспорт'); }
           finally { b.classList.remove('is-busy'); }

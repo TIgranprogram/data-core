@@ -9,7 +9,20 @@ export function bindBookInlineEvents(view, open) {
   });
 }
 
+export function bookEscapeHandler(S, slot) {
+  return (e) => {
+    if (e.key !== 'Escape' || document.querySelector('.modal-back:not(.bk-back)')) return;
+    if (S.template?.variant === 'short' && slot.contains(e.target)
+      && e.target.matches?.('[role="combobox"][aria-expanded="true"]')) return;
+    e.stopImmediatePropagation(); e.preventDefault();
+    if (S.cur) S.cur.cancel();
+  };
+}
+
 /** «Только в этом паспорте»: ручное имя не возвращается к имени изделия при обновлении черновика. */
-export function passportNamePatch(row, name) {
-  return { name, manualText: [...new Set([...(row.manualText || []), 'name'])] };
+export function passportNamePatch(row, name, nameSource) {
+  const title = name.trim();
+  if (!title) throw new Error('Введите название для печати.');
+  return { name: title, manualText: [...new Set([...(row.manualText || []), 'name'])],
+    ...(row.updatedAt ? { expectedUpdatedAt: row.updatedAt } : {}), ...(nameSource ? { nameSource } : {}) };
 }

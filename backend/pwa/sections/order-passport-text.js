@@ -7,6 +7,15 @@
 
 const MORE = /^и ещё (\d+)$/i;
 
+/** Наименование для списка и выбора печати. У готового PDF известен только файл. */
+export function passportLineName(line) {
+  if (line.printName) return line.printName;
+  const file = line.printFileName || line.attachment?.originalName;
+  if (file) return 'PDF · ' + file;
+  if (line.source === 'attachment') return 'Вложенный паспорт';
+  return 'Название паспорта не определено';
+}
+
 /** Одна причина → название недостающего («Фото изделия»). */
 export function missingName(m) {
   let s = String(m ?? '').trim();

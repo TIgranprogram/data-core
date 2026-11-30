@@ -7,6 +7,7 @@ import { resolveKinds } from '../../common/passport/kind';
 import { isIssued } from './passport-consts';
 import { loadPhotos } from '../../common/photos';
 import { variantOf, type PassportVariant } from './passport-variants';
+import { changedDraftNames, printedTitle, PRINT_NAME_FIELDS, type DraftNameReader } from './passport-print-name';
 
 type Doc = Record<string, unknown>;
 type Db = NonNullable<Connection['db']>;
@@ -15,6 +16,7 @@ type Presentation = { presentationVersion: 1; variant: PassportVariant };
 /** Что плану и выпуску по заказу нужно от сервиса паспортов. */
 export interface OrderHost {
   db: () => Db;
+  draftPrintName: DraftNameReader;
   /** Чего не хватает у изделия (шаблон): список подписей. */
   templateMissing: (productId: string, variant?: string, presentationVersion?: 1) => Promise<string[]>;
   /** Черновик на позицию. title оставлен для совместимости host; автоматически имя берётся из изделия. `supplierOrgId` — выбранная фирма, если в заказе её ещё нет. */
@@ -36,6 +38,9 @@ export interface PlanLine {
   title: string;
   productId: string | null;
   productName: string | null;
+  /** Название на обложке PDF сайта или исходное имя загруженного файла. */
+  printName: string | null;
+  printFileName: string | null;
   /** артикул изделия (sku) */
   article: string | null;
   /** тип паспорта изделия (название): свой или от группы каталога; null — не задан */
@@ -104,7 +109,7 @@ export async function orderPlan(h: OrderHost, orderId: string, variant?: string,
   const cancelled = await db.collection('incomes').countDocuments({ orderId: order._id, deletedAt: null, cancelledAt: { $ne: null } });
   const attachments = await selectedAttachments(db, incomes);
   const ids = incomes.map((i) => i._id);
-  const pass = ids.length ? await db.collection('productpassports').find({ incomeId: { $in: ids }, deletedAt: null, status: { $ne: 'annulled' } }, { projection: { incomeId: 1, status: 1, passportNumber: 1, supplierOrgId: 1, presentationVersion: 1, variant: 1 } }).sort({ createdAt: 1 }).toArray() : [];
+  const pass = ids.length ? await db.collection('productpassports').find({ incomeId: { $in: ids }, deletedAt: null, status: { $ne: 'annulled' } }, { projection: { ...PRINT_NAME_FIELDS, incomeId: 1, passportNumber: 1, supplierOrgId: 1 } }).sort({ createdAt: 1 }).toArray() : [];
   const byIncome = new Map<string, Doc>();
   const duplicates = new Set<string>();
   for (const p of pass) {
@@ -120,6 +125,7 @@ export async function orderPlan(h: OrderHost, orderId: string, variant?: string,
   const pphoto = new Map(prods.map((p) => { const f = photoOf(p as Doc); const ph = f ? phs.get(String(f)) : undefined; return [String(p._id), ph ? { url: ph.url, thumb: ph.thumb } : null]; }));
   const liveProducts = new Set(prods.filter(p => !p.deletedAt).map(p => String(p._id)));
   const pname = new Map(prods.map((p) => [String(p._id), String(p.name ?? '')]));
+  const draftNames = await changedDraftNames(pass, prods, h.draftPrintName);
   // C086: справочник и группы с родителями загружаются пакетно, независимо от числа позиций заказа.
   const cats = (prods.length ? await db.collection('dict_values').find({ dict: 'passportCategories', deletedAt: null }, { projection: { code: 1, name: 1, catalogNames: 1 } }).toArray() : []) as unknown as PpCat[];
   const catNames = new Map(cats.map((c) => [String(c.code), String(c.name ?? c.code)]));
@@ -189,6 +195,9 @@ export async function orderPlan(h: OrderHost, orderId: string, variant?: string,
     }
     lines.push({
       incomeId: String(inc._id), lineNo: (inc.lineNo as number) ?? null, title: String(inc.title ?? ''), productId, productName: productId ? pname.get(productId) ?? null : null, article: productId ? psku.get(productId) ?? null : null, categoryName: productId ? pcat.get(productId) ?? null : null, photo: productId ? pphoto.get(productId) ?? null : null, qty: (inc.qty as number) ?? null,
+      ...(attached || duplicates.has(String(inc._id))
+        ? { printName: null, printFileName: effective.attachment?.originalName || null }
+        : printedTitle(p, productId && pname.get(productId), draftNames)),
       source: attached ? 'attachment' : 'site', selection, passportEpoch: epochOf(inc), contextToken: passportContextToken(inc, file?.selectionGeneration), attachment: effective.attachment, sitePassports,
       passport: !attached && p && !duplicate ? { id: String(p._id), number: issued ? String(p.passportNumber ?? '') : null, status: issued ? 'issued' : 'draft', ...(p.presentationVersion === 1 ? { presentationVersion: 1, variant: variantOf(p.variant) } : {}) } : null,
       state: attached ? effective.missing.length ? 'blocked' : 'attached' : issued ? 'issued' : missing.length ? 'blocked' : 'ready', missing: attached ? effective.missing : missing,

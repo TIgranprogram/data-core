@@ -162,6 +162,7 @@ function build() {
       incomeId: S.order?.incomeId,
       orderNo: S.order?.orderNo,
       lineNo: S.order?.lineNo,
+      title: S.order?.title,
     };
     let opening = false;
     let retry = null;

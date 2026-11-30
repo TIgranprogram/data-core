@@ -29173,6 +29173,24 @@
             "enum": [
               1
             ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Название на обложке этого паспорта."
+          },
+          "nameSource": {
+            "type": "string",
+            "enum": [
+              "orderLine"
+            ],
+            "description": "Проверить показанное название позиции при сохранении."
+          },
+          "manualText": {
+            "description": "Поля, введённые вручную. Для собственного названия при создании укажите name в этом списке.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -29431,7 +29449,45 @@
       },
       "UpdateProductPassportDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "variant": {
+            "type": "string",
+            "enum": [
+              "short",
+              "full"
+            ],
+            "default": "short"
+          },
+          "presentationVersion": {
+            "type": "number",
+            "enum": [
+              1
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Название на обложке этого паспорта."
+          },
+          "nameSource": {
+            "type": "string",
+            "enum": [
+              "orderLine"
+            ],
+            "description": "Проверить показанное название позиции при сохранении."
+          },
+          "manualText": {
+            "description": "Поля, введённые вручную. Для собственного названия при создании укажите name в этом списке.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expectedUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "updatedAt открытого экземпляра; устаревшая версия получает 409."
+          }
+        }
       },
       "PdmItemDto": {
         "type": "object",

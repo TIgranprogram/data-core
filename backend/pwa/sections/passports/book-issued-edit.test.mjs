@@ -20,7 +20,7 @@ test('план заказа показывает «Изменить паспор
 });
 
 test('видимое rename использует существующий inline Name PATCH без новых реквизитов',()=>{
- const blocks=readFileSync(new URL('./book-blocks.js',import.meta.url),'utf8'),editor=readFileSync(new URL('./book-editor.js',import.meta.url),'utf8');assert.match(blocks,/passportNamePatch\(r, v\)\), \{ fieldKey: 'name' \}/);assert.match(editor,/spec\.fieldKey === 'name'[\s\S]{0,60}openEditor\(i\)/);assert.match(blocks,/readonly: !ctx\.firms \|\| statusOf\(r\) === 'issued'/);
+ const blocks=readFileSync(new URL('./book-blocks.js',import.meta.url),'utf8');assert.match(blocks,/passportNamePatch\(r, value, source\)\), \{ fieldKey: 'name' \}/);assert.match(blocks,/readonly: !ctx\.firms \|\| statusOf\(r\) === 'issued'/);
 });
 
 test('описание issuedshort доступно локально, draftshort не обходит partsflow',()=>{

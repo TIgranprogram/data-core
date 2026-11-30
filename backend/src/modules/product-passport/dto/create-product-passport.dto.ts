@@ -1,6 +1,7 @@
 import type { SourceRef } from '../../../common/catalog/material-source-refs';
-import { IsArray, IsBoolean, IsDateString, IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { IsArray, IsBoolean, IsDateString, IsIn, IsNumber, IsObject, IsOptional, IsString, IsUUID, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Transform } from 'class-transformer';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 import { IsObjectId } from '../../../common/decorators/is-object-id.decorator';
 import { PASSPORT_JOINT_CODES } from '../../../common/passport/traits';
 import { PASSPORT_IMAGE_KINDS } from '../product-passport.schema';
@@ -17,7 +18,11 @@ export class CreateProductPassportDto extends PassportPresentationDto {
   @IsOptional() @IsString() productCode?: string;
   @IsOptional() @IsString() warrantyCode?: string;
   @IsOptional() @IsDateString() date?: string;
+  @ApiPropertyOptional({ description: 'Название на обложке этого паспорта.' })
   @IsOptional() @IsString() name?: string;
+  /** Явная подстановка показанного названия позиции. Ручной ввод не задаёт источник. */
+  @ApiPropertyOptional({ enum: ['orderLine'], description: 'Проверить показанное название позиции при сохранении.' })
+  @ValidateIf((_, value) => value !== undefined) @IsIn(['orderLine']) nameSource?: 'orderLine';
   @IsOptional() @IsString() category?: string;
   @IsOptional() @IsString() article?: string;
   @IsOptional() @IsString() description?: string;
@@ -88,6 +93,7 @@ export class CreateProductPassportDto extends PassportPresentationDto {
   /** Подтверждение смены выданных номера / талона / даты (иначе 409). */
   @IsOptional() @IsBoolean() confirmNumbers?: boolean;
   /** ТЭ: какие текстовые поля изменены вручную (purpose, installationMethod, description…). */
+  @ApiPropertyOptional({ type: [String], description: 'Поля, введённые вручную. Для собственного названия при создании укажите name в этом списке.' })
   @IsOptional() @IsArray() @IsString({ each: true }) manualText?: string[];
   /** Коды дефектов, которых нет у этого изделия (не печатаются в таблицах осмотра). */
   @IsOptional() @IsArray() @IsString({ each: true }) excludeDefects?: string[];

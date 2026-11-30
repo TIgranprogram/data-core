@@ -27,12 +27,12 @@ const printed = async (foundationDepth?: number) => {
 };
 
 describe('C105: глубина Г под схемой установки', () => {
-  it('есть глубина — подпись «Глубина Г = 850 мм» перед «Рисунок …»', async () => {
-    const lines = await printed(850);
-    expect(lines.some((s) => s.startsWith('Глубина Г = 850 мм\nРисунок'))).toBe(true);
+  it('отличает заглубление опоры от полной глубины скважины и округляет размер из Inventor', async () => {
+    const lines = await printed(506.00001525878724);
+    expect(lines.some((s) => s.startsWith('Заглубление опоры Г = 506 мм\nРисунок'))).toBe(true);
   });
   it('нет глубины или 0 — строки нет', async () => {
-    expect((await printed()).some((s) => s.includes('Глубина Г'))).toBe(false);
-    expect((await printed(0)).some((s) => s.includes('Глубина Г'))).toBe(false);
+    expect((await printed()).some((s) => s.includes('Заглубление опоры'))).toBe(false);
+    expect((await printed(0)).some((s) => s.includes('Заглубление опоры'))).toBe(false);
   });
 });

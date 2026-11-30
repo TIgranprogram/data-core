@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { missingCount, missingName, shortMissing, summaryText } from './order-passport-text.js';
+import { missingCount, missingName, passportLineName, shortMissing, summaryText } from './order-passport-text.js';
+
+test('заголовок паспорта совпадает с печатным именем, включая регистр; внешнее вложение обозначено файлом', () => {
+  const line = { title: 'Название договора', productName: 'Название каталога' };
+  assert.equal(passportLineName({ ...line, printName: 'СЕКЦИЯ СП-12' }), 'СЕКЦИЯ СП-12');
+  assert.equal(passportLineName({ ...line, printName: null, printFileName: 'Стойка.pdf' }), 'PDF · Стойка.pdf');
+  assert.equal(passportLineName({ ...line, source: 'attachment' }), 'Вложенный паспорт');
+  assert.equal(passportLineName({ ...line, printName: null }), 'Название паспорта не определено');
+});
 
 test('missingName: служебная фраза → название', () => {
   assert.equal(missingName('Обязательный рисунок не читается: Фото изделия. Загрузите изображение заново'), 'Фото изделия');

@@ -6,6 +6,7 @@ import { buildForest, forProduct, resolveChoices, toNode } from '../../common/pa
 import { groupChain } from './passport-facet-phrases';
 import { loadFacets } from './passport-funnel';
 import { applicability, facetApplies, productType, USER_FIELDS } from './passport-applicability';
+import type { GameEquipment } from './passport-game-equipment';
 
 const s = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
 
@@ -75,7 +76,7 @@ export function applyCategoryDefaults(p: Record<string, unknown>, rule?: Categor
 }
 
 interface Checker {
-  check(body: Record<string, unknown>, usedFields?: Set<string>): Promise<{ missing: Array<{ label: string; key: string }>; defaulted?: Array<{ label: string; key: string }> }>;
+  check(body: Record<string, unknown>, usedFields?: Set<string>): Promise<{ missing: Array<{ label: string; key: string }>; defaulted?: Array<{ label: string; key: string }>; gameEquipment?: GameEquipment }>;
   categoryRules(): Promise<Map<string, CategoryRule>>;
 }
 
@@ -212,6 +213,7 @@ export async function productGaps(svc: Checker, db: mongo.Db, id: string) {
     missing.unshift({ key: 'kind', label: 'Вид изделия', kind: 'kind', required: true, options });
   }
   const applicable = applicability(code, rules.get(code), type);
+  if (checked.gameEquipment) delete applicable.fields.maxUsers;
   for (const key of usedFields) if (USER_FIELDS.includes(key)) applicable.fields[key] = 'required';
   // поле, которого ждёт текст именно этого изделия (подстановка {maxUsers} в правилах для качелей и т. п.), применимо и обязательно
   for (const m of missing) if (m.kind === 'field' && m.required && USER_FIELDS.includes(m.key)) applicable.fields[m.key] = 'required';
