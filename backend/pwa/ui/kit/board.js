@@ -99,7 +99,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const mc = config();
     syncChecks();
     if (!mc || !sel.size) { dropBar(); return; }
-    if (!bar) { bar = h('div', { class: 'board-bar', role: 'toolbar', 'aria-label': 'Выбранные заявки' }); document.body.append(bar); document.body.classList.add('has-board-bar'); }
+    if (!bar) { bar = h('div', { class: 'board-bar', role: 'toolbar', 'aria-label': board.selectionLabel || 'Выбранные заявки' }); document.body.append(bar); document.body.classList.add('has-board-bar'); }
     if (mc.actions) { bar.replaceChildren(...selection.buttons([...sel.values()])); return; }
     const go = h('button', { class: 'btn btn-primary', type: 'button', onclick: async () => {
       go.disabled = true; go.classList.add('is-busy');
@@ -277,7 +277,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     return node;
   }
   function pickEl(row) {
-    const cb = h('input', { type: 'checkbox', 'aria-label': 'Выбрать заявку', dataset: { id: row.id }, checked: sel.has(row.id), disabled: selection.busy });
+    const cb = h('input', { type: 'checkbox', 'aria-label': board.pickLabel?.(row) || 'Выбрать заявку', dataset: { id: row.id }, checked: sel.has(row.id), disabled: selection.busy });
     cb.addEventListener('change', () => { if (cb.checked) sel.set(row.id, row); else sel.delete(row.id); cb.closest('.tcard')?.classList.toggle('selected', cb.checked); paintBar(); });
     return quiet(h('label', { class: 't-pick', title: 'Выбрать' }, cb));
   }
