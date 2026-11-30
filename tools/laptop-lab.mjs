@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -33,11 +34,13 @@ try {
     if (!/^[a-f0-9]{40,64}$/.test(commit)) fail('Не удалось определить версию main.');
     if (run('git', ['status', '--porcelain'], { capture: true })) console.log('Есть незакоммиченные файлы. На ноутбук отправляется только сохранённый main.');
     const bundle = path.join(os.tmpdir(), `datacore-lab-${process.pid}-${Date.now()}.bundle`);
+    const pending = '/home/lab/bootstrap/data-core.' + crypto.randomBytes(8).toString('hex') + '.bundle.pending';
     try {
       run('git', ['bundle', 'create', bundle, 'main']);
       if (run('git', ['rev-parse', 'main'], { capture: true }) !== commit) fail('main изменился во время подготовки. Повторите запуск.');
-      run('scp', [...common, bundle, `${target}:/home/lab/bootstrap/data-core.bundle.pending`], { timeout: 10 * 60000 });
-      ssh('mv /home/lab/bootstrap/data-core.bundle.pending /home/lab/bootstrap/data-core.bundle && sudo -n systemctl start --no-block datacore-qa.service');
+      run('scp', [...common, bundle, `${target}:${pending}`], { timeout: 10 * 60000 });
+      // Тот же flock держит вся служба QA: таймер и передача не меняют снимок одновременно.
+      ssh(`if flock -n /home/lab/.cache/datacore-qa.lock mv ${pending} /home/lab/bootstrap/data-core.bundle; then sudo -n systemctl start --no-block datacore-qa.service; else rm -f -- ${pending}; echo 'Прогон уже выполняется; снимок не изменён.' >&2; exit 1; fi`);
       console.log(`На ноутбук отправлен сохранённый main ${commit.slice(0, 8)}. Запуск принят; выполнение продолжается независимо от Пульта.`);
     } finally { if (fs.existsSync(bundle)) fs.unlinkSync(bundle); }
   }

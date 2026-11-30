@@ -1,0 +1,136 @@
+{
+  "kind": "infrastructure-acceptance-with-test-findings",
+  "releaseProof": false,
+  "commit": "7509def52b439ce4c249b8e583c88f314d39c181",
+  "host": "asus",
+  "vm": "datacore-test",
+  "run": "2026-12-01_000757",
+  "durationMs": 2154509,
+  "green": 9,
+  "red": 2,
+  "steps": [
+    {
+      "step": "tsc",
+      "code": 0,
+      "ok": true,
+      "ms": 2625
+    },
+    {
+      "step": "unit",
+      "code": 0,
+      "ok": true,
+      "ms": 26616
+    },
+    {
+      "step": "imports",
+      "code": 0,
+      "ok": true,
+      "ms": 4496
+    },
+    {
+      "step": "eslint",
+      "code": 0,
+      "ok": true,
+      "ms": 15429
+    },
+    {
+      "step": "design-lint",
+      "code": 0,
+      "ok": true,
+      "ms": 285
+    },
+    {
+      "step": "tools-unit",
+      "code": 0,
+      "ok": true,
+      "ms": 1374
+    },
+    {
+      "step": "e2e",
+      "code": 1,
+      "ok": false,
+      "ms": 1860175
+    },
+    {
+      "step": "smoke",
+      "code": 0,
+      "ok": true,
+      "ms": 44054
+    },
+    {
+      "step": "screen-walk",
+      "code": 0,
+      "ok": true,
+      "ms": 73692
+    },
+    {
+      "step": "scenarios",
+      "code": 1,
+      "ok": false,
+      "ms": 33835
+    },
+    {
+      "step": "stock-filters",
+      "code": 0,
+      "ok": true,
+      "ms": 31774
+    }
+  ],
+  "e2e": {
+    "suites": {
+      "passed": 114,
+      "failed": 2,
+      "skipped": 0,
+      "total": 116
+    },
+    "tests": {
+      "passed": 996,
+      "failed": 3,
+      "skipped": 0,
+      "total": 999
+    },
+    "complete": true,
+    "expectedSuites": 116
+  },
+  "focusedRecheck": {
+    "kind": "focused-diagnostic-not-release-proof",
+    "results": [
+      {
+        "name": "c189-app-keys",
+        "exitCode": 1,
+        "timedOut": false,
+        "tests": 15,
+        "passed": 14,
+        "failed": 1,
+        "skipped": 0,
+        "failedCases": [
+          "C189 — ключ собственного приложения запросы ключа в своё приложение проходят общий лимит частоты"
+        ]
+      },
+      {
+        "name": "c188-order-archive",
+        "exitCode": 0,
+        "timedOut": false,
+        "tests": 10,
+        "passed": 10,
+        "failed": 0,
+        "skipped": 0,
+        "failedCases": []
+      }
+    ]
+  },
+  "model": {
+    "name": "qwen3.5:4b",
+    "generatedTokens": 256,
+    "totalSeconds": 3.67,
+    "tokensPerSecond": 71.78
+  },
+  "localChecks": {
+    "backendUnitTests": 4372,
+    "browserButtons": "3 intercepted, 0 executed, 0 page errors",
+    "dcCheck": "PASS",
+    "pwaTests": 762,
+    "projectGuardChecks": 7,
+    "pultTests": 133
+  }
+}
