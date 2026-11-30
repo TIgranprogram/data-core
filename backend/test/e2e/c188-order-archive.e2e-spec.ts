@@ -285,7 +285,7 @@ describe('C188 — архив договора', () => {
       client.off('commandStarted', capture);
     }
     const prepared = commands.find(cmd => cmd.find === 'salesorders' && !cmd.txnNumber && String(cmd.filter._id) === String(order));
-    const snapshot = commands.find(cmd => cmd.find === 'salesorderarchives' && cmd.startTransaction);
+    const snapshot = commands.find(cmd => cmd.find === 'salesorderarchives' && cmd.startTransaction && String(cmd.filter.orderId) === String(order));
     expect(prepared?.lsid).toBeDefined();
     expect(snapshot?.lsid).toEqual(prepared?.lsid);
     expect(snapshot?.readConcern.afterClusterTime).toBeDefined();

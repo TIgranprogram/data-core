@@ -107,6 +107,16 @@ export async function createTestApp(options: { strictValidation?: boolean; regis
   await app.listen(0, '127.0.0.1');
 
   const connection = app.get<Connection>(getConnectionToken());
+  // autoIndex запускается асинхронно. Commit построения индекса требует
+  // эксклюзивный lock коллекции: между двумя искусственно связанными
+  // транзакциями теста он может образовать ожидание до transaction lifetime.
+  // Набор получает готовые коллекции и уникальные индексы до первого запроса.
+  try {
+    await Promise.all(connection.modelNames().map(name => connection.model(name).init()));
+  } catch (error) {
+    await app.close();
+    throw error;
+  }
 
   const cleanup = async () => {
     try {
