@@ -28,6 +28,13 @@ Module Regression
             solids.Add(Block(app, -3.8, -3.2, -3.7, 3.7, angle))
             solids.Add(Block(app, -3.2, 3.2, webStart, webStart + 0.6, angle))
             solids.Add(Block(app, 3.2, 3.8, -3.7, 3.7, angle))
+        ElseIf shape = "tube" Then
+            Dim tg=app.TransientGeometry, brep=app.TransientBRep
+            Dim start=tg.CreatePoint(-500,-39.5,0), finish=tg.CreatePoint(-500,23.5,0)
+            Dim outer=brep.CreateSolidCylinderCone(start,finish,5.1,5.1,5.1)
+            Dim inner=brep.CreateSolidCylinderCone(start,finish,4.5,4.5,4.5)
+            brep.DoBoolean(outer,inner,BooleanTypeEnum.kBooleanTypeDifference)
+            solids.Add(outer)
         Else
             solids.Add(Block(app, -4, 0, -4, 0, 0))
             If shape = "gap" Then solids.Add(Block(app, 0.002, 4.002, -4, 0, 0))
@@ -95,6 +102,7 @@ Module Regression
             Next
             Check(app, rule, args(0), "C", 37, 1)
             Check(app, rule, args(0), "single", 0, 1)
+            Check(app, rule, args(0), "tube", 0, 1)
             Check(app, rule, args(0), "gap", 0, 2)
             Check(app, rule, args(0), "corner", 0, 2)
         Catch ex As Exception

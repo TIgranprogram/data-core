@@ -1229,6 +1229,10 @@ End Sub
                 Dim count As Integer, coords() As Double = New Double() {}
                 ev.GetStrokes(lo,hi,0.02,count,coords)
                 If count < 2 Then Continue For
+                ' У кольца первая и последняя точки могут различаться на машинное округление.
+                For vertex As Integer=0 To coords.Length-1
+                    coords(vertex)=Math.Round(coords(vertex),8)
+                Next
                 poly.lines.Add(coords)
                 For j As Integer = 0 To count-1
                     poly.x0=Math.Min(poly.x0,coords(j*3)*10)
