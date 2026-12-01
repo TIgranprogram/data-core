@@ -1,0 +1,146 @@
+{
+    "audit_exit":  1,
+    "sha":  "6b687225bafa508456e02437a0e198234f6f3473",
+    "high":  0,
+    "low":  0,
+    "moderate":  17,
+    "decisions":  [
+                      {
+                          "module":  "file-type",
+                          "decision":  "fix",
+                          "title":  "file-type affected by infinite loop in ASF parser on malformed input with zero-size sub-header",
+                          "vulnerable":  "\u003e=13.0.0 \u003c21.3.1",
+                          "patched":  "\u003e=21.3.1",
+                          "why":  "upload/MIME path — prefer bump when available"
+                      },
+                      {
+                          "module":  "file-type",
+                          "decision":  "fix",
+                          "title":  "file-type: ZIP Decompression Bomb DoS via [Content_Types].xml entry",
+                          "vulnerable":  "\u003e=20.0.0 \u003c=21.3.1",
+                          "patched":  "\u003e=21.3.2",
+                          "why":  "upload/MIME path — prefer bump when available"
+                      },
+                      {
+                          "module":  "@nestjs/core",
+                          "decision":  "accept",
+                          "title":  "@nestjs/core Improperly Neutralizes Special Elements in Output Used by a Downstream Component (\u0027Injection\u0027)",
+                          "vulnerable":  "\u003c=11.1.17",
+                          "patched":  "\u003e=11.1.18",
+                          "why":  "framework; upgrade Nest separately (OUT of P0-02 scope)"
+                      },
+                      {
+                          "module":  "uuid",
+                          "decision":  "accept",
+                          "title":  "uuid: Missing buffer bounds check in v3/v5/v6 when buf is provided",
+                          "vulnerable":  "\u003c11.1.1",
+                          "patched":  "\u003e=11.1.1",
+                          "why":  "buf overload edge-case; app path needs inventory"
+                      },
+                      {
+                          "module":  "qs",
+                          "decision":  "accept",
+                          "title":  "qs has a remotely triggerable DoS: qs.stringify crashes with TypeError on null/undefined entries in comma-format arrays when encodeValuesOnly is set",
+                          "vulnerable":  "\u003e=6.11.1 \u003c=6.15.1",
+                          "patched":  "\u003e=6.15.2",
+                          "why":  "express query parser; needs coordinated express/body stack bump"
+                      },
+                      {
+                          "module":  "qs",
+                          "decision":  "accept",
+                          "title":  "qs array-limit bypass via bracket-key comma parsing",
+                          "vulnerable":  "\u003e=6.14.2 \u003c=6.15.3",
+                          "patched":  "\u003e=6.16.0",
+                          "why":  "express query parser; needs coordinated express/body stack bump"
+                      },
+                      {
+                          "module":  "qs",
+                          "decision":  "accept",
+                          "title":  "qs: Denial of Service via Attacker Controlled isBuffer",
+                          "vulnerable":  "\u003e=2.2.5 \u003c6.16.0",
+                          "patched":  "\u003e=6.16.0",
+                          "why":  "express query parser; needs coordinated express/body stack bump"
+                      },
+                      {
+                          "module":  "ip-address",
+                          "decision":  "accept",
+                          "title":  "ip-address: Address6.isLinkLocal() recognizes fe80::/64 rather than fe80::/10, allowing SSRF and trust-boundary bypass to on-link hosts",
+                          "vulnerable":  "\u003c=10.5.0",
+                          "patched":  "\u003e=10.5.1",
+                          "why":  "proxy-addr stack already forced; residual ip-address advisories"
+                      },
+                      {
+                          "module":  "ip-address",
+                          "decision":  "accept",
+                          "title":  "ip-address: no classifier recognizes the NAT64 local-use range 64:ff9b:1::/48, allowing SSRF and trust-boundary bypass",
+                          "vulnerable":  "\u003e=10.2.0 \u003c=10.5.0",
+                          "patched":  "\u003e=10.5.1",
+                          "why":  "proxy-addr stack already forced; residual ip-address advisories"
+                      },
+                      {
+                          "module":  "ip-address",
+                          "decision":  "accept",
+                          "title":  "ip-address: isInSubnet() and isHostInSubnet() compare addresses of different families as if they shared an address space, allowing an allowlist check to admit an address outside its range",
+                          "vulnerable":  "\u003c=10.7.0",
+                          "patched":  "\u003e=10.7.1",
+                          "why":  "proxy-addr stack already forced; residual ip-address advisories"
+                      },
+                      {
+                          "module":  "ip-address",
+                          "decision":  "accept",
+                          "title":  "ip-address: Address6 builds a parse diagnostic proportional to the input with no length bound, allowing a single long string to stall or crash the process",
+                          "vulnerable":  "\u003c=10.7.0",
+                          "patched":  "\u003e=10.7.1",
+                          "why":  "proxy-addr stack already forced; residual ip-address advisories"
+                      },
+                      {
+                          "module":  "brace-expansion",
+                          "decision":  "accept",
+                          "title":  "brace-expansion: Quadratic-time expansion of the `{a},b}` rewrite causes CPU denial of service",
+                          "vulnerable":  "\u003e=2.0.0 \u003c2.1.7",
+                          "patched":  "\u003e=2.1.7",
+                          "why":  "patched to 1.1.20/2.1.6; residual moderate on rewrite DoS"
+                      },
+                      {
+                          "module":  "fast-copy",
+                          "decision":  "accept",
+                          "title":  "fast-copy: Stack exhaustion in fast-copy when copying deeply-nested values",
+                          "vulnerable":  "\u003e=3.0.0 \u003c3.1.0",
+                          "patched":  "\u003e=3.1.0",
+                          "why":  "transitive; deep-nest DoS not on hot path"
+                      },
+                      {
+                          "module":  "ip-address",
+                          "decision":  "accept",
+                          "title":  "ip-address: Address6 matches a zone identifier in quadratic time ahead of its length limit, allowing a single long string to stall the process",
+                          "vulnerable":  "\u003c=10.7.3",
+                          "patched":  "\u003e=10.7.4",
+                          "why":  "proxy-addr stack already forced; residual ip-address advisories"
+                      },
+                      {
+                          "module":  "qs",
+                          "decision":  "accept",
+                          "title":  "qs : qs.stringify with arrayFormat \u0027comma\u0027 throws an uncaught TypeError on array elements carrying a non-callable own toString (DoS)",
+                          "vulnerable":  "\u003e=6.7.0 \u003c=6.16.0",
+                          "patched":  "\u003e=6.16.1",
+                          "why":  "express query parser; needs coordinated express/body stack bump"
+                      },
+                      {
+                          "module":  "minimatch",
+                          "decision":  "accept",
+                          "title":  "minimatch has potential denial of service via globparts amplification",
+                          "vulnerable":  "\u003e=7.0.0 \u003c11.0.1",
+                          "patched":  "\u003e=11.0.1",
+                          "why":  "transitive via tooling/glob chain; no direct app API"
+                      },
+                      {
+                          "module":  "glob",
+                          "decision":  "accept",
+                          "title":  "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
+                          "vulnerable":  "\u003e=9.0.0 \u003c13.0.7",
+                          "patched":  "\u003e=13.0.7",
+                          "why":  "forced to 10.5.0 already; remaining advisory needs Nest/cli consumer review"
+                      }
+                  ],
+    "critical":  0
+}

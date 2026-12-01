@@ -5,11 +5,11 @@
 ## Текущий статус
 
 - Дата создания: 2026-12-01
-- Последняя проверка: **2026-12-01 ~10:40 (МСК)** · SHA `e21c0a43`
-- Решение: **`NO-GO`** — локальные K0 зелёные; P0-02 (audit) и OWNER-пункты P0-06…P0-09 / P0-10 не закрыты; дерево не чистое
-- Следующий запуск: после чистого SHA или перед объявлением stable / следующего RC
+- Последняя проверка: **2026-12-01 ~11:35 (МСК)** · SHA `6b687225`
+- Решение: **`PREVIEW-ONLY`** — P0-01…P0-05 PASS на merge SHA; P0-06…P0-10 SKIP (нет владельца); P1 не закрыты для stable
+- GO не объявлен. Тег/выпуск — только по `datacore-deploy` после OWNER.
 - Полный исходный аудит: `docs/crew/pre-release-readiness/REPORT-FULL.md`
-- Evidence этого прогона: `evidence/20261201-103546/`
+- Evidence merge: `evidence/c287-p0-02-merged/` · moderate: `evidence/c287-p0-02-merged/moderate-fix-accept.md`
 
 ## Протокол записи
 
@@ -25,6 +25,44 @@ SHA:
 Evidence:
 Новые блокеры:
 Следующий пункт:
+```
+
+## Запуск 2026-12-01 ~11:30 (координатор, P0-gate)
+
+```text
+Дата/время: 2026-12-01 11:30–11:40 МСК
+SHA: 6b687225bafa508456e02437a0e198234f6f3473
+  (предки: 6d532da9 docs WIP, f8795afc e2e P2-07, 348bc247 deps, merge no-ff)
+Модель/роль: координатор Cursor
+Пункты: P0-01…P0-11, P1-01…P1-13 (статусы), P2-07
+Команды:
+  git status / docs-only commit / test e2e commit / push main
+  git merge --no-ff wip/c287-deps (сохраняет 348bc247)
+  cd backend && corepack pnpm install --frozen-lockfile  → exit 0
+  corepack pnpm audit --prod --json                     → exit 1 (moderate)
+  npx tsc --noEmit; npx nest build; npx jest --runInBand --silent
+Результаты:
+  P0-01 PASS — main чистый, origin обновлён
+  P0-02 PASS — critical 0 / high 0; 17 moderate → fix/accept (file-type×2 = fix, остальное accept до OWNER)
+  P0-03 PASS — typecheck exit 0
+  P0-04 PASS — build exit 0
+  P0-05 PASS — 430/430 · 4399/4399 · exit 0
+  P0-06…P0-10 SKIP — нет действий владельца / нет QA restore
+  P0-11 PREVIEW-ONLY — stable GO запрещён без OWNER P0-06…09
+  P1-01 ☐ исключено до C285 lab
+  P1-02 PARTIAL — план есть, снимков нет
+  P1-03 ☐ · P1-05 ☐ · P1-08 ☐ · P1-09 ☐ · P1-11 ☐ · P1-12 ☐
+  P1-04 PARTIAL — договор/счёт OUT (C284); заявка/заказ ждут targeted e2e
+  P1-06 PARTIAL — только project-guard.yml, нет tsc/unit/e2e CI jobs
+  P1-07 PARTIAL — TRUST_PROXY=1 доверяет всем; сужение — OWNER
+  P1-10 PARTIAL — IN/OUT черновик, ждёт OWNER
+  P1-13 PARTIAL — владельцы/сроки проставлены в CHECKLIST
+Evidence: evidence/c287-p0-02-merged/ (+ moderate-fix-accept.md)
+Новые блокеры:
+  1) OWNER: backup/restore/off-site/secrets (P0-06…09)
+  2) OWNER: принять moderate accept/fix (особенно file-type)
+  3) P1 lab/UI/CI/smoke до stable
+Следующий пункт: OWNER подтверждает P0-06…09 и moderate; затем C285 E2E + UI-ACCEPTANCE
 ```
 
 ## Запуск 2026-12-01 (координатор, локальный K0 + audit)
