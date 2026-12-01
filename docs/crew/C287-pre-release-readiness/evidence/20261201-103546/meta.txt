@@ -1,0 +1,2 @@
+SHA=e21c0a436299f98496ada597eb5bb7bbbdc9763d
+DIR=docs/crew/C287-pre-release-readiness/evidence/20261201-103546

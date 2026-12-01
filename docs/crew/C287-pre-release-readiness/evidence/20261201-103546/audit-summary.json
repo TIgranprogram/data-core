@@ -1,0 +1,417 @@
+{
+  "sha": "e21c0a436299f98496ada597eb5bb7bbbdc9763d",
+  "when": "2026-12-01T10:40+03:00",
+  "metadata": {
+    "vulnerabilities": {
+      "info": 0,
+      "low": 5,
+      "moderate": 26,
+      "high": 34,
+      "critical": 3
+    },
+    "dependencies": 568,
+    "devDependencies": 0,
+    "optionalDependencies": 0,
+    "totalDependencies": 568
+  },
+  "criticalHighCount": 34,
+  "byModule": {
+    "cross-spawn": {
+      "severity": "critical",
+      "titles": [
+        "cross-spawn: Command injection on Windows when spawning batch files"
+      ]
+    },
+    "mongoose": {
+      "severity": "critical",
+      "titles": [
+        "Mongoose: sanitizeFilter not applied on countDocuments",
+        "Mongoose: Connection-level sanitizeFilter not applied",
+        "Mongoose walks into inherited properties when hydrating, setting, and merging, allowing overwrites of built-in functions (denial of service) and shared schema state"
+      ]
+    },
+    "proxy-addr": {
+      "severity": "critical",
+      "titles": [
+        "proxy-addr vulnerable to IP spoofing via IPv4-mapped IPv6 trust subnet"
+      ]
+    },
+    "body-parser": {
+      "severity": "high",
+      "titles": [
+        "body-parser vulnerable to Denial of Service via trailing bytes after a compressed request body"
+      ]
+    },
+    "brace-expansion": {
+      "severity": "high",
+      "titles": [
+        "brace-expansion: DoS via exponential-time expansion of consecutive non-expanding {} groups",
+        "brace-expansion: DoS via unbounded expansion length causing an out-of-memory process crash",
+        "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation",
+        "brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion",
+        "brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion"
+      ]
+    },
+    "compression": {
+      "severity": "high",
+      "titles": [
+        "compression vulnerable to Denial of Service via memory leak on premature response close"
+      ]
+    },
+    "glob": {
+      "severity": "high",
+      "titles": [
+        "glob CLI: Command injection via -c/--cmd executes matches with shell:true"
+      ]
+    },
+    "joi": {
+      "severity": "high",
+      "titles": [
+        "joi: Quadratic regular-expression backtracking in `Joi.string().isoDate()`",
+        "joi: quadratic-time split in `string().email({ multiple: true })` allows denial of service"
+      ]
+    },
+    "js-yaml": {
+      "severity": "high",
+      "titles": [
+        "js-yaml: YAML merge-key chains can force quadratic CPU consumption",
+        "JS-YAML: Quadratic CPU consumption in !!omap resolution (3.x and 4.x) — CVE-2026-59870 fix not backported",
+        "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources"
+      ]
+    },
+    "lodash": {
+      "severity": "high",
+      "titles": [
+        "lodash vulnerable to Code Injection via `_.template` imports key names"
+      ]
+    },
+    "multer": {
+      "severity": "high",
+      "titles": [
+        "Multer vulnerable to Denial of Service via incomplete cleanup",
+        "Multer vulnerable to Denial of Service via resource exhaustion",
+        "Multer Vulnerable to Denial of Service via Uncontrolled Recursion",
+        "Multer vulnerable to Denial of Service via deeply nested field names",
+        "multer vulnerable to Denial of Service via crafted multipart field names",
+        "multer vulnerable to Denial of Service via file descriptor leak on aborted uploads",
+        "multer vulnerable to Denial of Service via oversized array index in field names",
+        "multer vulnerable to Denial of Service via a pending asynchronous fileFilter after request teardown"
+      ]
+    },
+    "sharp": {
+      "severity": "high",
+      "titles": [
+        "sharp: Vulnerabilities in libheif: GHSA-g89c-p67h-r497 and GHSA-2jg2-4ch7-h545",
+        "sharp : Vulnerability in librsvg dependency CVE-2026-96889"
+      ]
+    }
+  },
+  "advisories": [
+    {
+      "id": 1250823,
+      "severity": "critical",
+      "module": "cross-spawn",
+      "title": "cross-spawn: Command injection on Windows when spawning batch files",
+      "vulnerable_versions": ">=7.0.0 <7.1.0",
+      "recommendation": "Upgrade to version 7.1.0 or later",
+      "url": "https://github.com/advisories/GHSA-ghv9-86vm-4v8m"
+    },
+    {
+      "id": 1245999,
+      "severity": "critical",
+      "module": "mongoose",
+      "title": "Mongoose: sanitizeFilter not applied on countDocuments",
+      "vulnerable_versions": ">=8.0.0 <8.24.3",
+      "recommendation": "Upgrade to version 8.24.3 or later",
+      "url": "https://github.com/advisories/GHSA-pcrw-h46h-c93h"
+    },
+    {
+      "id": 1241210,
+      "severity": "critical",
+      "module": "proxy-addr",
+      "title": "proxy-addr vulnerable to IP spoofing via IPv4-mapped IPv6 trust subnet",
+      "vulnerable_versions": ">=1.1.0 <2.0.8",
+      "recommendation": "Upgrade to version 2.0.8 or later",
+      "url": "https://github.com/advisories/GHSA-jqcg-44mw-7w3h"
+    },
+    {
+      "id": 1243073,
+      "severity": "high",
+      "module": "body-parser",
+      "title": "body-parser vulnerable to Denial of Service via trailing bytes after a compressed request body",
+      "vulnerable_versions": "<1.20.9",
+      "recommendation": "Upgrade to version 1.20.9 or later",
+      "url": "https://github.com/advisories/GHSA-27r3-jxmh-p828"
+    },
+    {
+      "id": 1123896,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via exponential-time expansion of consecutive non-expanding {} groups",
+      "vulnerable_versions": ">=2.0.0 <2.1.2",
+      "recommendation": "Upgrade to version 2.1.2 or later",
+      "url": "https://github.com/advisories/GHSA-3jxr-9vmj-r5cp"
+    },
+    {
+      "id": 1123897,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via exponential-time expansion of consecutive non-expanding {} groups",
+      "vulnerable_versions": "<1.1.16",
+      "recommendation": "Upgrade to version 1.1.16 or later",
+      "url": "https://github.com/advisories/GHSA-3jxr-9vmj-r5cp"
+    },
+    {
+      "id": 1130588,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via unbounded expansion length causing an out-of-memory process crash",
+      "vulnerable_versions": "<1.1.17",
+      "recommendation": "Upgrade to version 1.1.17 or later",
+      "url": "https://github.com/advisories/GHSA-mh99-v99m-4gvg"
+    },
+    {
+      "id": 1130589,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via unbounded expansion length causing an out-of-memory process crash",
+      "vulnerable_versions": ">=2.0.0 <2.1.3",
+      "recommendation": "Upgrade to version 2.1.3 or later",
+      "url": "https://github.com/advisories/GHSA-mh99-v99m-4gvg"
+    },
+    {
+      "id": 1130736,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation",
+      "vulnerable_versions": ">=2.0.0 <2.1.4",
+      "recommendation": "Upgrade to version 2.1.4 or later",
+      "url": "https://github.com/advisories/GHSA-rgw5-rvv9-x895"
+    },
+    {
+      "id": 1130737,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via unbounded intermediate arrays, bypassing the CVE-2026-14257 mitigation",
+      "vulnerable_versions": "<1.1.18",
+      "recommendation": "Upgrade to version 1.1.18 or later",
+      "url": "https://github.com/advisories/GHSA-rgw5-rvv9-x895"
+    },
+    {
+      "id": 1240104,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion",
+      "vulnerable_versions": "<1.1.20",
+      "recommendation": "Upgrade to version 1.1.20 or later",
+      "url": "https://github.com/advisories/GHSA-qhr7-859c-m2p7"
+    },
+    {
+      "id": 1240105,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via uncontrolled recursion on nested brace groups causing stack exhaustion",
+      "vulnerable_versions": ">=2.0.0 <2.1.6",
+      "recommendation": "Upgrade to version 2.1.6 or later",
+      "url": "https://github.com/advisories/GHSA-qhr7-859c-m2p7"
+    },
+    {
+      "id": 1240108,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion",
+      "vulnerable_versions": "<1.1.19",
+      "recommendation": "Upgrade to version 1.1.19 or later",
+      "url": "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p"
+    },
+    {
+      "id": 1240109,
+      "severity": "high",
+      "module": "brace-expansion",
+      "title": "brace-expansion: DoS via uncontrolled recursion in parseCommaParts causing stack exhaustion",
+      "vulnerable_versions": ">=2.0.0 <2.1.5",
+      "recommendation": "Upgrade to version 2.1.5 or later",
+      "url": "https://github.com/advisories/GHSA-6j4f-fj2g-mc7p"
+    },
+    {
+      "id": 1241221,
+      "severity": "high",
+      "module": "compression",
+      "title": "compression vulnerable to Denial of Service via memory leak on premature response close",
+      "vulnerable_versions": "<1.8.2",
+      "recommendation": "Upgrade to version 1.8.2 or later",
+      "url": "https://github.com/advisories/GHSA-vc2v-76pw-4v95"
+    },
+    {
+      "id": 1109842,
+      "severity": "high",
+      "module": "glob",
+      "title": "glob CLI: Command injection via -c/--cmd executes matches with shell:true",
+      "vulnerable_versions": ">=10.2.0 <10.5.0",
+      "recommendation": "Upgrade to version 10.5.0 or later",
+      "url": "https://github.com/advisories/GHSA-5j98-mcp5-4vw2"
+    },
+    {
+      "id": 1241279,
+      "severity": "high",
+      "module": "joi",
+      "title": "joi: Quadratic regular-expression backtracking in `Joi.string().isoDate()`",
+      "vulnerable_versions": ">=17.2.0 <17.13.7",
+      "recommendation": "Upgrade to version 17.13.7 or later",
+      "url": "https://github.com/advisories/GHSA-6h2x-m376-mqjq"
+    },
+    {
+      "id": 1244009,
+      "severity": "high",
+      "module": "joi",
+      "title": "joi: quadratic-time split in `string().email({ multiple: true })` allows denial of service",
+      "vulnerable_versions": ">=17.1.1 <17.13.9",
+      "recommendation": "Upgrade to version 17.13.9 or later",
+      "url": "https://github.com/advisories/GHSA-4528-x5fx-h6hg"
+    },
+    {
+      "id": 1123911,
+      "severity": "high",
+      "module": "js-yaml",
+      "title": "js-yaml: YAML merge-key chains can force quadratic CPU consumption",
+      "vulnerable_versions": ">=4.0.0 <4.3.0",
+      "recommendation": "Upgrade to version 4.3.0 or later",
+      "url": "https://github.com/advisories/GHSA-52cp-r559-cp3m"
+    },
+    {
+      "id": 1138115,
+      "severity": "high",
+      "module": "js-yaml",
+      "title": "JS-YAML: Quadratic CPU consumption in !!omap resolution (3.x and 4.x) — CVE-2026-59870 fix not backported",
+      "vulnerable_versions": ">=4.0.0 <4.3.1",
+      "recommendation": "Upgrade to version 4.3.1 or later",
+      "url": "https://github.com/advisories/GHSA-5p4m-2wfm-xmqj"
+    },
+    {
+      "id": 1193727,
+      "severity": "high",
+      "module": "js-yaml",
+      "title": "js-yaml: maxTotalMergeKeys does not limit CPU use for empty merge sources",
+      "vulnerable_versions": ">=4.0.0 <4.3.2",
+      "recommendation": "Upgrade to version 4.3.2 or later",
+      "url": "https://github.com/advisories/GHSA-2883-xcg3-v3hh"
+    },
+    {
+      "id": 1115806,
+      "severity": "high",
+      "module": "lodash",
+      "title": "lodash vulnerable to Code Injection via `_.template` imports key names",
+      "vulnerable_versions": ">=4.0.0 <=4.17.23",
+      "recommendation": "Upgrade to version 4.18.0 or later",
+      "url": "https://github.com/advisories/GHSA-r5fr-rjxr-66jc"
+    },
+    {
+      "id": 1245994,
+      "severity": "high",
+      "module": "mongoose",
+      "title": "Mongoose: Connection-level sanitizeFilter not applied",
+      "vulnerable_versions": ">=8.0.0 <8.24.7",
+      "recommendation": "Upgrade to version 8.24.7 or later",
+      "url": "https://github.com/advisories/GHSA-gg4r-jv3p-qx3c"
+    },
+    {
+      "id": 1246018,
+      "severity": "high",
+      "module": "mongoose",
+      "title": "Mongoose walks into inherited properties when hydrating, setting, and merging, allowing overwrites of built-in functions (denial of service) and shared schema state",
+      "vulnerable_versions": ">=8.0.0 <8.24.7",
+      "recommendation": "Upgrade to version 8.24.7 or later",
+      "url": "https://github.com/advisories/GHSA-8332-j7wj-wjw4"
+    },
+    {
+      "id": 1113635,
+      "severity": "high",
+      "module": "multer",
+      "title": "Multer vulnerable to Denial of Service via incomplete cleanup",
+      "vulnerable_versions": "<2.1.0",
+      "recommendation": "Upgrade to version 2.1.0 or later",
+      "url": "https://github.com/advisories/GHSA-xf7r-hgr6-v32p"
+    },
+    {
+      "id": 1113636,
+      "severity": "high",
+      "module": "multer",
+      "title": "Multer vulnerable to Denial of Service via resource exhaustion",
+      "vulnerable_versions": "<2.1.0",
+      "recommendation": "Upgrade to version 2.1.0 or later",
+      "url": "https://github.com/advisories/GHSA-v52c-386h-88mc"
+    },
+    {
+      "id": 1113996,
+      "severity": "high",
+      "module": "multer",
+      "title": "Multer Vulnerable to Denial of Service via Uncontrolled Recursion",
+      "vulnerable_versions": "<2.1.1",
+      "recommendation": "Upgrade to version 2.1.1 or later",
+      "url": "https://github.com/advisories/GHSA-5528-5vmv-3xc2"
+    },
+    {
+      "id": 1121089,
+      "severity": "high",
+      "module": "multer",
+      "title": "Multer vulnerable to Denial of Service via deeply nested field names",
+      "vulnerable_versions": ">=1.0.0 <2.2.0",
+      "recommendation": "Upgrade to version 2.2.0 or later",
+      "url": "https://github.com/advisories/GHSA-72gw-mp4g-v24j"
+    },
+    {
+      "id": 1193790,
+      "severity": "high",
+      "module": "multer",
+      "title": "multer vulnerable to Denial of Service via crafted multipart field names",
+      "vulnerable_versions": "<2.3.0",
+      "recommendation": "Upgrade to version 2.3.0 or later",
+      "url": "https://github.com/advisories/GHSA-wc9g-mqfw-jrwm"
+    },
+    {
+      "id": 1193791,
+      "severity": "high",
+      "module": "multer",
+      "title": "multer vulnerable to Denial of Service via file descriptor leak on aborted uploads",
+      "vulnerable_versions": "=2.2.0",
+      "recommendation": "Upgrade to version 2.3.0 or later",
+      "url": "https://github.com/advisories/GHSA-qfvm-cv95-jqjf"
+    },
+    {
+      "id": 1193793,
+      "severity": "high",
+      "module": "multer",
+      "title": "multer vulnerable to Denial of Service via oversized array index in field names",
+      "vulnerable_versions": "<2.3.0",
+      "recommendation": "Upgrade to version 2.3.0 or later",
+      "url": "https://github.com/advisories/GHSA-535w-7cp7-47q4"
+    },
+    {
+      "id": 1243083,
+      "severity": "high",
+      "module": "multer",
+      "title": "multer vulnerable to Denial of Service via a pending asynchronous fileFilter after request teardown",
+      "vulnerable_versions": ">=2.0.0 <2.5.0",
+      "recommendation": "Upgrade to version 2.5.0 or later",
+      "url": "https://github.com/advisories/GHSA-q7qp-rjg7-q26m"
+    },
+    {
+      "id": 1193725,
+      "severity": "high",
+      "module": "sharp",
+      "title": "sharp: Vulnerabilities in libheif: GHSA-g89c-p67h-r497 and GHSA-2jg2-4ch7-h545",
+      "vulnerable_versions": "<0.35.4",
+      "recommendation": "Upgrade to version 0.35.4 or later",
+      "url": "https://github.com/advisories/GHSA-rgj7-g3m4-5g8c"
+    },
+    {
+      "id": 1241331,
+      "severity": "high",
+      "module": "sharp",
+      "title": "sharp : Vulnerability in librsvg dependency CVE-2026-96889",
+      "vulnerable_versions": "<0.35.5",
+      "recommendation": "Upgrade to version 0.35.5 or later",
+      "url": "https://github.com/advisories/GHSA-wq5f-xc86-pv6w"
+    }
+  ]
+}
