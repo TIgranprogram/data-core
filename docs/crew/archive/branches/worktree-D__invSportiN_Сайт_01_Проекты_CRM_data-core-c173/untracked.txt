@@ -1,0 +1,9 @@
+backend/test/e2e/c173-passport-scenarios.e2e-spec.ts
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/A1-sample-short-no-scheme.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/B0-issued-r1-anchor-no-scheme.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/B0-issued-r1-booklet.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/B1-issued-r2-anchor-with-scheme.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/B1-issued-r2-booklet-bw.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/B1-issued-r2-variant-full-query.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/pdf/B5-concrete-full-depth0.pdf
+docs/crew/C173-passport-independent-release-check/evidence/scenarios/results.json

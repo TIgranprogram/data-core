@@ -1,0 +1,4 @@
+﻿branch=stash/2026-11-12-c092
+tip=1beaaa4470c86b93f7c52ec1e700180c12af5ddc
+unique=1
+

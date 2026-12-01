@@ -1,0 +1,465 @@
+[
+ {
+  "id": "A1",
+  "templateStatus": 200,
+  "missing": [
+   "Фото изделия",
+   "Рисунок: Чертёж с размерами",
+   "Норматив MINTRUD_883N не найден",
+   "Норматив GOST_15150 не найден",
+   "Норматив GOST_9_014 не найден",
+   "Норматив GOST_26653 не найден",
+   "Норматив GOST_12_3_009 не найден",
+   "Норматив SP_325 не найден",
+   "Как соединены части (болты, сварка)"
+  ],
+  "passportsBefore": 0,
+  "passportsAfter": 0,
+  "pdf": {
+   "file": "pdf/A1-sample-short-no-scheme.pdf",
+   "bytes": 43950,
+   "sha": "83825379af384511",
+   "isPdf": true
+  }
+ },
+ {
+  "id": "B0",
+  "create1": 201,
+  "create2": 201,
+  "sameIdOnRepeat": true,
+  "issue": [
+   400,
+   400
+  ],
+  "issueErrors": [
+   "Заполните недостающее перед выпуском",
+   "Заполните недостающее перед выпуском",
+   [
+    {
+     "label": "Норматив MINTRUD_883N не найден",
+     "key": "std:MINTRUD_883N",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_15150 не найден",
+     "key": "std:GOST_15150",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_9_014 не найден",
+     "key": "std:GOST_9_014",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_26653 не найден",
+     "key": "std:GOST_26653",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_12_3_009 не найден",
+     "key": "std:GOST_12_3_009",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив SP_325 не найден",
+     "key": "std:SP_325",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "key": "joints",
+     "label": "Как соединены части (болты, сварка)",
+     "hint": "Карточка изделия → Паспорт → «Как соединены части (болты, сварка)»"
+    }
+   ]
+  ],
+  "status": "draft",
+  "number": "draft-6b0175f1276b03a20a99c76d",
+  "images": [],
+  "effective": [],
+  "liveForProduct": 1,
+  "pdfPages": {
+   "status": 200,
+   "file": "pdf/B0-issued-r1-anchor-no-scheme.pdf",
+   "bytes": 144049,
+   "sha": "bad3dc8831375bec",
+   "isPdf": true
+  },
+  "pdfBooklet": {
+   "status": 200,
+   "file": "pdf/B0-issued-r1-booklet.pdf",
+   "bytes": 141818,
+   "sha": "1a64ac94daefb923",
+   "isPdf": true
+  }
+ },
+ {
+  "id": "B1",
+  "status": 200,
+  "body": {
+   "status": "applied",
+   "updatedKinds": [
+    "overview",
+    "dimensions",
+    "mounting"
+   ],
+   "confirmedFields": [
+    "dimensions",
+    "weightKg"
+   ],
+   "issued": [],
+   "drafts": [
+    "6b0175f1276b03a20a99c76d"
+   ],
+   "skipped": [],
+   "warnings": [
+    "Паспорт draft-6b0175f1276b03a20a99c76d: без заказа"
+   ]
+  },
+  "numberBefore": "draft-6b0175f1276b03a20a99c76d",
+  "numberAfter": "draft-6b0175f1276b03a20a99c76d",
+  "revisions": [],
+  "oldImagesInHistory": [],
+  "oldPrintEffective": [],
+  "images": [
+   "overview:99c7e2",
+   "dimensions:99c7ec",
+   "mounting:99c7f6"
+  ],
+  "effective": [],
+  "passportDims": [
+   340,
+   340,
+   720,
+   20.1
+  ],
+  "productDims": {
+   "length": 340,
+   "width": 340,
+   "height": 720,
+   "unit": "мм"
+  },
+  "productWeight": 20.1,
+  "productLinks": [
+   "overview:99c7e2",
+   "dimensions:99c7ec",
+   "mounting:99c7f6"
+  ],
+  "pdf": {
+   "status": 200,
+   "file": "pdf/B1-issued-r2-anchor-with-scheme.pdf",
+   "bytes": 174345,
+   "sha": "1cf5beda64628be9",
+   "isPdf": true
+  },
+  "pdfFullQuery": {
+   "status": 200,
+   "file": "pdf/B1-issued-r2-variant-full-query.pdf",
+   "bytes": 174345,
+   "sha": "90463550b4e3a972",
+   "isPdf": true
+  },
+  "pdfBookletBw": {
+   "status": 200,
+   "file": "pdf/B1-issued-r2-booklet-bw.pdf",
+   "bytes": 171106,
+   "sha": "53597a3b37ff1545",
+   "isPdf": true
+  }
+ },
+ {
+  "id": "B2",
+  "sameIds": [
+   200,
+   "unchanged"
+  ],
+  "sameBytesNewIds": [
+   200,
+   "unchanged"
+  ],
+  "links": [
+   "overview:99c7e2",
+   "dimensions:99c7ec",
+   "mounting:99c7f6"
+  ]
+ },
+ {
+  "id": "B3",
+  "status": 409,
+  "message": "Изделие или паспорта изменились после начала отправки. Перечитайте контекст и повторите импорт",
+  "images": [
+   "overview:99c7e2",
+   "dimensions:99c7ec",
+   "mounting:99c7f6"
+  ]
+ },
+ {
+  "id": "B4",
+  "photoDeleteStatuses": [],
+  "managerCreated": 201,
+  "revisionsBefore": [],
+  "revisionDeleteByManager": 400,
+  "revisionsAfter": []
+ },
+ {
+  "id": "B5",
+  "importStatus": 200,
+  "importBody": {
+   "status": "applied",
+   "updatedKinds": [
+    "overview",
+    "dimensions",
+    "foundation"
+   ],
+   "confirmedFields": [
+    "passportDefaults.foundationDepth"
+   ],
+   "issued": [],
+   "drafts": [
+    "6b0175f1276b03a20a99c76d"
+   ],
+   "skipped": [],
+   "warnings": [
+    "Паспорт draft-6b0175f1276b03a20a99c76d: без заказа"
+   ]
+  },
+  "productLinks": [
+   "mounting:99c7f6",
+   "overview:99c8ce",
+   "dimensions:99c8d8",
+   "foundation:99c8e2"
+  ],
+  "productDepth": 0,
+  "oldPassportImages": [
+   "overview:99c8ce",
+   "dimensions:99c8d8",
+   "mounting:99c8e2"
+  ],
+  "draft": {
+   "create": 201,
+   "effective": [
+    "overview:99c8ce",
+    "dimensions:99c8d8",
+    "mounting:99c7f6",
+    "foundation:99c8e2"
+   ],
+   "missing": [
+    "Материалы",
+    "Норматив MINTRUD_883N не найден",
+    "Норматив GOST_15150 не найден",
+    "Норматив GOST_9_014 не найден",
+    "Норматив GOST_26653 не найден",
+    "Норматив GOST_12_3_009 не найден",
+    "Норматив SP_325 не найден",
+    "Как соединены части (болты, сварка)"
+   ],
+   "issue": 400,
+   "issueErr": "Заполните недостающее перед выпуском",
+   "issueMissing": [
+    {
+     "key": "materials",
+     "label": "Материалы",
+     "hint": "Карточка изделия → Состав → Материалы изделия"
+    },
+    {
+     "label": "Норматив MINTRUD_883N не найден",
+     "key": "std:MINTRUD_883N",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_15150 не найден",
+     "key": "std:GOST_15150",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_9_014 не найден",
+     "key": "std:GOST_9_014",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_26653 не найден",
+     "key": "std:GOST_26653",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив GOST_12_3_009 не найден",
+     "key": "std:GOST_12_3_009",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "label": "Норматив SP_325 не найден",
+     "key": "std:SP_325",
+     "hint": "Документация → Справочники → Нормативы: добавьте запись с этим кодом"
+    },
+    {
+     "key": "joints",
+     "label": "Как соединены части (болты, сварка)",
+     "hint": "Карточка изделия → Паспорт → «Как соединены части (болты, сварка)»"
+    }
+   ],
+   "number": "draft-6b0175f3276b03a20a99c903",
+   "printEffective": [],
+   "depth": 0
+  },
+  "pdf": {
+   "status": 200,
+   "file": "pdf/B5-concrete-full-depth0.pdf",
+   "bytes": 196149,
+   "sha": "e9855fa674e5fb79",
+   "isPdf": true
+  }
+ },
+ {
+  "id": "B5-id",
+  "concretePassportId": "6b0175f3276b03a20a99c903"
+ },
+ {
+  "id": "C1",
+  "firstImport": 200,
+  "lines": [
+   {
+    "line": "99c979",
+    "create": 400,
+    "err": "Выпуск на позицию не принимает ключ самостоятельного создания",
+    "incomeId": ""
+   },
+   {
+    "line": "99c97a",
+    "create": 400,
+    "err": "Выпуск на позицию не принимает ключ самостоятельного создания",
+    "incomeId": ""
+   }
+  ],
+  "orderPdf": {
+   "status": 400,
+   "error": "{\"statusCode\":400,\"timestamp\":\"2026-11-21T10:44:04.451Z\",\"path\":\"/api/passports/order/6b0175f4276b03a20a99c978/pdf?readOnly=1\",\"method\":\"GET\",\"message\":\"По заказу нет выпущенных паспортов, которые можно напечатать\"}"
+  },
+  "orderBooklet": {
+   "status": 400,
+   "error": "{\"statusCode\":400,\"timestamp\":\"2026-11-21T10:44:04.460Z\",\"path\":\"/api/passports/order/6b0175f4276b03a20a99c978/pdf?readOnly=1&mode=print\",\"method\":\"GET\",\"message\":\"По заказу нет выпущенных паспортов, которые можно напечатать\"}"
+  },
+  "closedImport": {
+   "status": 200,
+   "skipped": [],
+   "warnings": []
+  },
+  "manualPatchOnClosed": {},
+  "revisionDeleteOnClosed": null
+ },
+ {
+  "id": "C2",
+  "matrix": [
+   {
+    "role": "user",
+    "created": 201,
+    "context": 403,
+    "import": 403
+   },
+   {
+    "role": "accountant",
+    "created": 201,
+    "context": 200,
+    "import": 409
+   },
+   {
+    "role": "manager",
+    "created": 201,
+    "context": 200,
+    "import": 409
+   },
+   {
+    "role": "director",
+    "created": 201,
+    "context": 200,
+    "import": 409
+   },
+   {
+    "key": "read",
+    "issued": 201,
+    "context": 200,
+    "import": 403,
+    "upload": 403
+   },
+   {
+    "key": "write",
+    "issued": 201,
+    "context": 200,
+    "import": 200,
+    "importStatus": "applied",
+    "upload": 201
+   },
+   {
+    "key": "legacy",
+    "issued": 201,
+    "context": 200,
+    "import": 200,
+    "importStatus": "unchanged",
+    "upload": 201
+   }
+  ]
+ },
+ {
+  "id": "C3",
+  "statuses": [
+   200,
+   409
+  ],
+  "bodies": [
+   "applied",
+   "Изделие или паспорта изменились после начала отправки. Перечитайте контекст и повторите импорт"
+  ],
+  "links": [
+   "mounting:99c7f6",
+   "overview:99ca72",
+   "dimensions:99ca7c",
+   "foundation:99ca86"
+  ]
+ },
+ {
+  "id": "C4",
+  "cases": [
+   {
+    "name": "dims0",
+    "status": 400,
+    "msg": "Некорректные данные запроса. Проверьте заполнение полей."
+   },
+   {
+    "name": "unitCm",
+    "status": 400,
+    "msg": "confirmed.dimensions.unit must be equal to мм"
+   },
+   {
+    "name": "weightNeg",
+    "status": 400,
+    "msg": "Некорректные данные запроса. Проверьте заполнение полей."
+   },
+   {
+    "name": "weightStr",
+    "status": 400,
+    "msg": "Некорректные данные запроса. Проверьте заполнение полей."
+   },
+   {
+    "name": "depthNull",
+    "status": 400,
+    "msg": "Некорректные данные запроса. Проверьте заполнение полей."
+   },
+   {
+    "name": "weightNull",
+    "status": 400,
+    "msg": "Некорректные данные запроса. Проверьте заполнение полей."
+   },
+   {
+    "name": "confirmedNull",
+    "status": 400,
+    "msg": "Поле \"confirmed\": confirmed must be an object; Некорректные данные запроса. Проверьте заполнение полей."
+   },
+   {
+    "name": "fourImages",
+    "status": 400
+   },
+   {
+    "name": "infinityJson",
+    "status": 400
+   }
+  ]
+ }
+]

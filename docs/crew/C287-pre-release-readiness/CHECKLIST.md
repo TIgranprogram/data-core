@@ -4,7 +4,7 @@
 >
 > Статусы: `PASS` — доказано текущей проверкой; `FAIL` — воспроизводимая проблема; `PARTIAL` — проверена только часть; `SKIP` — нет безопасного доступа/условий. Старый результат не переносится на новый SHA.
 >
-> Текущий SHA проверки: **`6b687225`** (merge `wip/c287-deps` → main). Решение координатора: **`PREVIEW-ONLY`** (P0-06…P0-09 без владельца).
+> Текущий SHA проверки: **`13710920`** (+ cleanup-коммит после). Решение координатора: **`PREVIEW-ONLY`** (P0-06…P0-09 без владельца).
 >
 > Модель: **K0** механика/сбор; **K1** сверка и классификация; **K2** инженерный анализ; **K3** архитектура/security; **OWNER** только владелец/доступ.
 
@@ -13,7 +13,7 @@
 | ID | Проверка и критерий | Модель | Команда/источник | Evidence | Статус |
 |---|---|---|---|---|---|
 | P0-01 | Зафиксировать SHA, ветку и чистоту рабочих путей. Release не смешивается с чужим WIP. | K0 | `git rev-parse HEAD; git status --short --branch` | `6b687225` · main чистый после docs+e2e+merge | **PASS** |
-| P0-02 | Dependency audit текущего lockfile: critical/high исправлены, обоснованы или приняты владельцем. | K2 → K3 | `cd backend && corepack pnpm audit --prod --json` | `evidence/c287-p0-02-merged/` · 0 crit / 0 high / 17 mod · [moderate-fix-accept.md](evidence/c287-p0-02-merged/moderate-fix-accept.md) | **PASS** |
+| P0-02 | Dependency audit текущего lockfile: critical/high исправлены, обоснованы или приняты владельцем. | K2 → K3 | `cd backend && corepack pnpm audit --prod --json` | `evidence/c287-cleanup-audit.json` · 0 crit / 0 high / **15** mod · [c287-cleanup-moderate-15.md](evidence/c287-cleanup-moderate-15.md) | **PASS** |
 | P0-03 | TypeScript проходит. | K0 | `npx tsc --noEmit` | `evidence/c287-p0-02-merged/typecheck.exit` = 0 | **PASS** |
 | P0-04 | Production build проходит из текущего SHA. | K0 | `npx nest build` | `evidence/c287-p0-02-merged/build.exit` = 0 | **PASS** |
 | P0-05 | Unit suite проходит полностью, числа зафиксированы. | K0 | `npx jest --runInBand --silent` | 430 / 4399 · `evidence/c287-p0-02-merged/unit.exit` = 0 | **PASS** |
@@ -30,17 +30,17 @@
 |---|---|---|---|---|---|
 | P1-01 | Полный E2E на disposable Mongo rs0, без production DB; результат привязан к SHA. | K2 | C285 lab / `pnpm test:e2e` | **PASS** — night `03a401c8`: 117/117 наборов, 1008 тестов, 0 ошибок; `evidence/full-e2e.json` | **PASS** · владелец: координатор |
 | P1-02 | Browser acceptance критичных ролей и потоков: login, admin, manager, requests, stock, orders, finance, uploads, PDF. | K1/K2 + OWNER | `docs/UI-ACCEPTANCE.md` | план в `TRIAGE-2026-12-01.md` · снимков нет | **PARTIAL** · владелец: designer+OWNER · срок: до stable |
-| P1-03 | Матрица ошибок 400/401/403/404/409/413/429/500/timeout/offline; введённые данные не теряются, retry безопасен. | K2 | UI/API fixtures | не прогонялось | ☐ · владелец: qa · срок: до stable |
+| P1-03 | Матрица ошибок 400/401/403/404/409/413/429/500/timeout/offline; введённые данные не теряются, retry безопасен. | K2 | UI/API fixtures | не прогонялось | **EXCLUDED** из preview · владелец: qa · срок: до stable |
 | P1-04 | CAS/version для критичных сущностей: заявка, заказ, договор, счёт, финансовая операция; два редактора дают 409, не overwrite. | K3 | targeted e2e | общие коллекции OUT (C284) → отдельное ТЗ | **PARTIAL** · scope: заявка/заказ IN; договор/счёт OUT · владелец: backend · срок: отдельное ТЗ |
-| P1-05 | Release smoke авторизованный, не только health: representative read/write flow, version.json, API prefix `/db/`. | K2 | QA stand/release smoke | прод/стенд не трогались | ☐ / **исключено до OWNER stand** · владелец: access · срок: до stable |
+| P1-05 | Release smoke авторизованный, не только health: representative read/write flow, version.json, API prefix `/db/`. | K2 | QA stand/release smoke | прод/стенд не трогались | **EXCLUDED** до OWNER stand · владелец: access · срок: до stable |
 | P1-06 | CI required checks: typecheck, build, unit; отдельные QA jobs для E2E/Docker. | K2 | `.github/workflows/` | есть только `project-guard.yml` (нет tsc/unit/e2e jobs) | **PARTIAL** · владелец: tooling · срок: до stable |
 | P1-07 | Backend-порт и `TRUST_PROXY` безопасны: loopback/reverse proxy/firewall подтверждены, forwarded headers очищаются. | K3 + OWNER | `main.ts:198` + host evidence | код: `TRUST_PROXY===1` → trust all; сужение хопов — OWNER | **PARTIAL** · владелец: OWNER infra · срок: до stable |
-| P1-08 | Observability: error tracking, latency/error metrics, backup-age/disk alerts, on-call, RPO/RTO и тестовое alert delivery. | K2/K3 + OWNER | health/deploy docs | акт владельца не получен | ☐ · владелец: OWNER · срок: до stable |
-| P1-09 | Производительность: согласованные p50/p95 SLO на репрезентативной копии; склад и `/me/counters` не хуже принятого порога. | K2 | performance smoke | не измерялось | ☐ · владелец: qa · срок: до stable |
+| P1-08 | Observability: error tracking, latency/error metrics, backup-age/disk alerts, on-call, RPO/RTO и тестовое alert delivery. | K2/K3 + OWNER | health/deploy docs | акт владельца не получен | **EXCLUDED** из preview · владелец: OWNER · срок: до stable |
+| P1-09 | Производительность: согласованные p50/p95 SLO на репрезентативной копии; склад и `/me/counters` не хуже принятого порога. | K2 | performance smoke | не измерялось | **EXCLUDED** из preview · владелец: qa · срок: до stable |
 | P1-10 | Scope freeze: C284, mobile, passports/PDM, finance и document flows помечены IN/OUT; незавершённое не рекламируется. | K1 → OWNER | `TRIAGE-2026-12-01.md` | черновик IN/OUT готов; ждёт владельца | **PARTIAL** · владелец: OWNER · срок: подтвердить OUT |
-| P1-11 | OpenAPI/API contract синхронизирован с exact build для публичных маршрутов; query/response/errors/idempotency описаны. | K2 | `openapi:export` + diff | не экспортировался на `6b687225` | ☐ · владелец: backend · срок: до stable |
-| P1-12 | Rollback rehearsal: код откатывается, data migration compatibility проверена отдельно. | K2/K3 | isolated release lab | не выполнялось | ☐ · владелец: deploy · срок: до stable |
-| P1-13 | P1 без PASS имеет владельца, срок и явное решение: исключить scope / принять риск / блокировать. | K3 + OWNER | эта таблица + REPORT | владельцы/сроки проставлены; GO блокируется | **PARTIAL** |
+| P1-11 | OpenAPI/API contract синхронизирован с exact build для публичных маршрутов; query/response/errors/idempotency описаны. | K2 | `openapi:export` + diff | не экспортировался | **EXCLUDED** из preview · владелец: backend · срок: до stable |
+| P1-12 | Rollback rehearsal: код откатывается, data migration compatibility проверена отдельно. | K2/K3 | isolated release lab | не выполнялось | **EXCLUDED** из preview · владелец: deploy · срок: до stable |
+| P1-13 | P1 без PASS имеет владельца, срок и явное решение: исключить scope / принять риск / блокировать. | K3 + OWNER | эта таблица + REPORT | владельцы/сроки/EXCLUDED проставлены | **PARTIAL** |
 
 ## P2 — важные улучшения, не блокируют ограниченный preview при явном учёте
 

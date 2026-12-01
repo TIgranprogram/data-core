@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const planFile = 'starozhil/PLAN.md';
-const states = ['готово к работе', 'в работе', 'на проверке', 'заблокировано', 'принято'];
+const states = ['готово к работе', 'в работе', 'на проверке', 'заблокировано', 'принято', 'не в работе', 'отложено'];
 const defaultState = { ' ': states[0], '~': states[1], x: states[4] };
 
 function parsePlan(text) {

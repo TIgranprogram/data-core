@@ -1,0 +1,4 @@
+﻿branch=stash/2026-11-12-product-filter
+tip=e59669cde3d6e6703644e3b4cc908c1d0de31584
+unique=1
+

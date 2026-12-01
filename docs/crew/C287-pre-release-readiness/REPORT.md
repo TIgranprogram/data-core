@@ -5,11 +5,12 @@
 ## Текущий статус
 
 - Дата создания: 2026-12-01
-- Последняя проверка: **2026-12-01 ~11:35 (МСК)** · SHA `6b687225`
-- Решение: **`PREVIEW-ONLY`** — P0-01…P0-05 PASS на merge SHA; P0-06…P0-10 SKIP (нет владельца); P1 не закрыты для stable
+- Последняя проверка: **2026-12-01 ~15:00 (МСК)** · SHA `13710920` (+ cleanup)
+- Решение: **`PREVIEW-ONLY`** — P0-06…09 без владельца; cleanup PLAN/веток/worktree выполнен
 - GO не объявлен. Тег/выпуск — только по `datacore-deploy` после OWNER.
 - Полный исходный аудит: `docs/crew/pre-release-readiness/REPORT-FULL.md`
-- Evidence merge: `evidence/c287-p0-02-merged/` · moderate: `evidence/c287-p0-02-merged/moderate-fix-accept.md`
+- Cleanup: [CLEANUP-REPORT.md](CLEANUP-REPORT.md) · moderate 15: `evidence/c287-cleanup-moderate-15.md`
+- Запрос владельцу P0-06…09: `docs/QUESTIONS.md` §3
 
 ## Протокол записи
 
@@ -25,6 +26,28 @@ SHA:
 Evidence:
 Новые блокеры:
 Следующий пункт:
+```
+
+## Запуск 2026-12-01 ~15:00 (координатор, cleanup PLAN/ветки/worktree)
+
+```text
+Дата/время: 2026-12-01 ~14:50–15:10 МСК
+SHA: 13710920c0d06e6a42a07f48539be6642d4675de (база) → cleanup-коммит
+Модель/роль: координатор Cursor
+Пункты: PLAN open→решения; C287 P0-06…09 запрос; P1 EXCLUDED/PARTIAL; ветки; worktree
+Команды:
+  node tools/logs/rewrite-plan-c287.cjs
+  node docs/crew/C283-project-reliability/evidence/verify-plan.mjs → PASS
+  corepack pnpm audit --prod --json → 0/0/15 moderate
+  git branch -d / format-patch+branch -D; git worktree remove; prune
+Результаты:
+  PLAN: у владельца 83, отложено 151, [x] 34; verify-plan PASS
+  C287: PREVIEW-ONLY; moderate акт в evidence/c287-cleanup-moderate-15.md
+  ветки: только main; архив docs/crew/archive/branches/
+  worktree: 2 (main + tools/.night/worktree)
+Evidence: CLEANUP-REPORT.md, archive/branches/INDEX.md, QUESTIONS.md §3
+Новые блокеры: ответ владельца P0-06…09 + moderate accept/fix
+Следующий пункт: OWNER артефакты backup/restore/off-site/secrets
 ```
 
 ## Запуск 2026-12-01 ~11:30 (координатор, P0-gate)

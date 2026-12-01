@@ -1,0 +1,127 @@
+From 6962803f896eecb1a03b6bf553ca18f57680d803 Mon Sep 17 00:00:00 2001
+From: Nova <nova@local>
+Date: Fri, 20 Nov 2026 09:32:58 +0300
+Subject: [PATCH 1/4] =?UTF-8?q?fix(pwa):=20=D0=BF=D0=B5=D1=80=D0=B5=D0=B4?=
+ =?UTF-8?q?=D0=B0=D1=82=D1=8C=20=D0=B4=D0=B0=D0=BD=D0=BD=D1=8B=D0=B5=20?=
+ =?UTF-8?q?=D1=8E=D1=80=D0=B8=D0=B4=D0=B8=D1=87=D0=B5=D1=81=D0=BA=D0=B8?=
+ =?UTF-8?q?=D1=85=20=D1=84=D0=BE=D1=80=D0=BC=20=D0=B2=20=D0=BE=D0=B1=D1=80?=
+ =?UTF-8?q?=D0=B0=D0=B1=D0=BE=D1=82=D1=87=D0=B8=D0=BA=20kit?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Identity toBody для обеих форм КП и общих юридических форм. Регресс исполняет реальный kit save.onclick до reload/close:11PASS, imports367/0. Backend после полного QA не менялся.
+
+Класс: S
+
+Дизайнер: PARTIAL
+
+⚠ Недоделано: завершается desktop C164; общий выпуск с C166 после полной приёмки. Остаток10 счетов разрешён владельцем, без повторения черновика.
+
+🏠 Продолжаю работать дома
+---
+ backend/pwa/sections/offer-source.js      |  2 +
+ backend/pwa/sections/sales-legal.js       |  1 +
+ backend/pwa/sections/sales-legal.test.mjs | 50 ++++++++++++++++++++++-
+ 3 files changed, 52 insertions(+), 1 deletion(-)
+
+diff --git a/backend/pwa/sections/offer-source.js b/backend/pwa/sections/offer-source.js
+index 88dd94e8..22c18219 100644
+--- a/backend/pwa/sections/offer-source.js
++++ b/backend/pwa/sections/offer-source.js
+@@ -34,6 +34,7 @@ function scopeItem(record, index, ctx) {
+   let saved = false;
+   const title = exclude ? 'Исключить из согласованного состава' : 'Вернуть в согласованный состав';
+   const panel = { title, newTitle: title, card: {}, form: {
++    toBody: (values) => values,
+     fields: () => [
+       { note: 'Исходный состав и цена остаются в истории. Изменяется только согласованный объём предложения.' },
+       { key: 'reason', label: 'Основание решения', type: 'textarea', required: true, max: 1000, wide: true },
+@@ -95,6 +96,7 @@ export async function linkOfferContract(record, ctx) {
+   let saved = false;
+   const clientUid = newKey();
+   const panel = { title: 'Связать КП с договором', newTitle: 'Связать КП с договором', card: {}, form: {
++    toBody: (values) => values,
+     fields: () => [
+       { note: 'Связь сохраняет историю предложения. Статус оплаты и принятый состав не меняются.' },
+       { key: 'orderId', label: 'Договор покупателя', type: 'select', required: true, choose: true, wide: true, options: candidates.map((x) => ({ value: x.id, label: `Договор ${x.orderNo || '—'} · ${x.customer || 'заказчик не указан'}` })) },
+diff --git a/backend/pwa/sections/sales-legal.js b/backend/pwa/sections/sales-legal.js
+index dbfdfb54..edc4653e 100644
+--- a/backend/pwa/sections/sales-legal.js
++++ b/backend/pwa/sections/sales-legal.js
+@@ -22,6 +22,7 @@ function legalForm(kind, record, ctx, { title, fields, initial = {}, change, rea
+   let confirmed = false;
+   let conflict = false;
+   const panel = { title, newTitle: title, card: {}, form: {
++    toBody: (values) => values,
+     fields: () => fields, initial: () => initial, closeAfterCreate: true, saveLabel: 'Сохранить',
+     async create(values) {
+       if (conflict) throw new Error('Документ уже изменили. Закройте форму и обновите карточку перед новой правкой.');
+diff --git a/backend/pwa/sections/sales-legal.test.mjs b/backend/pwa/sections/sales-legal.test.mjs
+index ec7ecf47..82a55e8c 100644
+--- a/backend/pwa/sections/sales-legal.test.mjs
++++ b/backend/pwa/sections/sales-legal.test.mjs
+@@ -118,7 +118,7 @@ test('nested offer actions expose callable kit fields, preserve exclusion eviden
+     ...pure, session: { canEditOrders: true, canMoney: true },
+     document: { querySelectorAll: () => [{}] }, isoDay: () => '2026-11-20', newKey: () => 'link-uid',
+     openCard: (panel) => { panels.push(panel); return panel; },
+-    api: async (path, options) => { if (!options) return { items: [{ id: 'contract1', companyId: 'company1' }] }; writes.push({ path, ...options }); return { id: 'offer1' }; },
++    api: async (path, options) => { if (!options?.method) return { items: [{ id: 'contract1', companyId: 'company1' }] }; writes.push({ path, ...options }); return { id: 'offer1' }; },
+   });
+   vm.runInContext(bare('./offer-source.js') + '\nglobalThis.subject={scopeItem,linkOfferContract};', sandbox);
+   const record = { id: 'offer1', companyId: 'company1', legalVersion: 7, legal: {}, items: [{ productName: 'Строка 6', quantity: 1, unitPrice: 1070000, sourceRowKey: '6' }] };
+@@ -143,3 +143,51 @@ test('nested offer actions expose callable kit fields, preserve exclusion eviden
+   assert.equal(typeof legal.panels[0].panel.form.fields, 'function');
+   assert.ok(legal.panels[0].panel.form.fields().some((x) => x.key === 'objectAddress'));
+ });
++
++
++// Исполняем тот же обработчик сохранения kit, включая toBody, ошибки и закрытие панели.
++async function submitThroughKit(panel, values, panelCtx = {}) {
++  const card = source('../ui/kit/card.js');
++  const start = card.indexOf('save.onclick = async () => {');
++  const end = card.indexOf('\n    // readonly:', start);
++  const errors = [], changed = [], closed = [];
++  const sandbox = vm.createContext({
++    section: panel, form: { read: () => ({ values }) }, row: null, isNew: true,
++    save: { disabled: false }, cancel: {}, err: {}, body: { querySelectorAll: () => [] },
++    saving: false, busyBtn: () => () => {}, reportError: (e) => errors.push(e),
++    isFailure: () => false, errText: (e) => e.message,
++    ctx: { changed: () => { changed.push(true); panelCtx.changed?.(); }, close: () => { closed.push(true); panelCtx.close?.(); } },
++    window: { dispatchEvent() {} }, CustomEvent: class {}, destroy() {},
++  });
++  vm.runInContext(card.slice(start, end) + '\nglobalThis.submit=save.onclick;', sandbox);
++  await sandbox.submit();
++  assert.deepEqual(errors.map((e) => e.message), [], 'настоящий kit submit не должен ловить ошибку до API');
++  assert.equal(changed.length, 1); assert.equal(closed.length, 1);
++}
++
++test('kit save promise submits exclusion, existing-contract link and legal edit through toBody', async () => {
++  const panels = [], contexts = [], writes = [];
++  let reloaded = 0; const parentCtx = { reload: async () => { reloaded++; }, changed() {} };
++  const sandbox = vm.createContext({
++    ...pure, session: { canEditOrders: true, canMoney: true },
++    document: { querySelectorAll: () => [{}] }, isoDay: () => '2026-11-20', newKey: () => 'link-uid',
++    openCard: (panel, _opts, ctx) => { panels.push(panel); contexts.push(ctx); return panel; },
++    api: async (path, options) => { if (!options?.method) return { items: [{ id: 'contract1', companyId: 'company1' }] }; writes.push({ path, ...options }); return { id: 'offer1' }; },
++  });
++  vm.runInContext(bare('./offer-source.js') + '\nglobalThis.subject={scopeItem,linkOfferContract};', sandbox);
++  const record = { id: 'offer1', companyId: 'company1', legalVersion: 7, legal: {}, items: [{ productName: 'Строка 6', quantity: 1, unitPrice: 1070000, sourceRowKey: '6' }] };
++  sandbox.subject.scopeItem(record, 0, parentCtx);
++  await submitThroughKit(panels[0], { reason: 'Решение владельца', confirmedAt: '2026-11-20', eventDate: '' }, contexts[0]);
++  assert.equal(writes[0].body.items[0].scopeState, 'excluded');
++  assert.equal(writes[0].body.items[0].exclusionReason, 'Решение владельца');
++  assert.equal(writes[0].body.items[0].exclusionConfirmedAt, '2026-11-20');
++  assert.equal(writes[0].body.items[0].exclusionEventDate, null);
++  await sandbox.subject.linkOfferContract(record, parentCtx);
++  await submitThroughKit(panels[1], { orderId: 'contract1' }, contexts[1]);
++  assert.equal(reloaded, 2);
++  assert.equal(writes[1].body.orderId, 'contract1');
++  const legal = harness(); legal.subject.editLegal('salesorders', base(), parentCtx);
++  await submitThroughKit(legal.panels[0].panel, { objectAddress: 'Уточнённый адрес', state: 'draft', signature: 'unknown', signedDate: '' }, legal.panels[0].ctx);
++  assert.equal(reloaded, 3);
++  assert.equal(legal.writes[0].body.legal.objectAddress, 'Уточнённый адрес');
++});
+-- 
+2.55.0.windows.3
+

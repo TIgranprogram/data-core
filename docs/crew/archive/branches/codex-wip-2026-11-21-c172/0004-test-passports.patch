@@ -1,0 +1,63 @@
+From fe7fa2e5bad6d00a96b007ca0b52f73b54992f90 Mon Sep 17 00:00:00 2001
+From: Nova <nova@local>
+Date: Sat, 21 Nov 2026 13:28:39 +0300
+Subject: [PATCH 4/6] =?UTF-8?q?test(passports):=20=D1=81=D0=BE=D1=85=D1=80?=
+ =?UTF-8?q?=D0=B0=D0=BD=D0=B8=D1=82=D1=8C=20=D1=80=D0=B5=D0=B3=D1=80=D0=B5?=
+ =?UTF-8?q?=D1=81=D1=81=D0=B8=D1=8E=20=D0=BA=D0=BE=D0=BD=D0=BA=D1=83=D1=80?=
+ =?UTF-8?q?=D0=B5=D0=BD=D1=82=D0=BD=D0=BE=D0=B9=20=D0=BF=D1=80=D0=B8=D0=B2?=
+ =?UTF-8?q?=D1=8F=D0=B7=D0=BA=D0=B8=20=D1=80=D0=B8=D1=81=D1=83=D0=BD=D0=BA?=
+ =?UTF-8?q?=D0=BE=D0=B2?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Новый тест products guard входил в полный прогон 3881/3881 и сохраняется отдельным файлом.
+
+Класс: S
+
+🏢 Продолжаю работать на работе
+---
+ .../product-photo-import-guard.spec.ts        | 31 +++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+ create mode 100644 backend/src/modules/product-photo/product-photo-import-guard.spec.ts
+
+diff --git a/backend/src/modules/product-photo/product-photo-import-guard.spec.ts b/backend/src/modules/product-photo/product-photo-import-guard.spec.ts
+new file mode 100644
+index 00000000..91a8d12c
+--- /dev/null
++++ b/backend/src/modules/product-photo/product-photo-import-guard.spec.ts
+@@ -0,0 +1,31 @@
++import { Types } from 'mongoose';
++import { ProductPhotoService } from './product-photo.service';
++
++describe('C172 ручная связь рисунка сериализуется с импортом', () => {
++  const productId = new Types.ObjectId(), photoId = new Types.ObjectId();
++  function setup(found = true) {
++    const endSession = jest.fn(), session = { withTransaction: async (run: () => Promise<void>) => run(), endSession };
++    const touch = jest.fn(async () => ({ matchedCount: found ? 1 : 0 }));
++    const create = jest.fn(async (data: unknown, opts?: unknown) => opts ? [data] : data);
++    const startSession = jest.fn(async () => session);
++    const model = { db: { startSession, db: { collection: () => ({ updateOne: touch }) } }, create };
++    return { svc: new ProductPhotoService(model as never), touch, create, startSession, endSession, session };
++  }
++  it('attach passport overview: product-touch и insert используют одну session', async () => {
++    const { svc, touch, create, session, endSession } = setup();
++    await svc.upsert({ productId: String(productId), photoId: String(photoId), purpose: 'passport', kind: 'overview' });
++    expect(touch).toHaveBeenCalledWith({ _id: productId, deletedAt: null }, { $inc: { __v: 1 }, $set: { updatedAt: expect.any(Date) } }, { session });
++    expect(create).toHaveBeenCalledWith([expect.objectContaining({ productId, photoId, purpose: 'passport', kind: 'overview' })], { session });
++    expect(endSession).toHaveBeenCalledTimes(1);
++  });
++  it('нет живого изделия: новая связь не записана, session закрыта', async () => {
++    const { svc, create, endSession } = setup(false);
++    await expect(svc.upsert({ productId: String(productId), purpose: 'passport', kind: 'overview' })).rejects.toThrow('Изделие не найдено');
++    expect(create).not.toHaveBeenCalled(); expect(endSession).toHaveBeenCalledTimes(1);
++  });
++  it('фото витрины сохраняет старый путь без транзакции', async () => {
++    const { svc, touch, create, startSession } = setup();
++    await svc.upsert({ productId: String(productId), photoId: String(photoId) });
++    expect(create).toHaveBeenCalledTimes(1); expect(startSession).not.toHaveBeenCalled(); expect(touch).not.toHaveBeenCalled();
++  });
++});
+-- 
+2.55.0.windows.3
+
