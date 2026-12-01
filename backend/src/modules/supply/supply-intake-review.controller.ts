@@ -60,8 +60,8 @@ export class SupplyIntakeReviewController {
   @ApiBody({ schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } })
   @UseInterceptors(FileInterceptor('file', {
     // Закрытый карантин в памяти. До повторной проверки не создаётся ни файла, ни PhotoDoc.
-    // Multer обрывает чтение при достижении лимита. Допускаем ровно 15 МиБ.
-    storage: memoryStorage(), limits: { files: 1, fields: 0, fileSize: REVIEW_PDF_MAX_BYTES + 1 },
+    // multer 2.5+ трактует fileSize как максимум включительно: ровно 15 МиБ проходит, +1 байт — 413.
+    storage: memoryStorage(), limits: { files: 1, fields: 0, fileSize: REVIEW_PDF_MAX_BYTES },
     fileFilter: (_req, file, cb) => file.mimetype === PDF_MIME ? cb(null, true) : cb(new BadRequestException('Нужен PDF'), false),
   }))
   commit(@Query() id: InvoiceDraftId, @Headers('x-review-ticket') ticket: string, @UploadedFile() file: { buffer: Buffer } | undefined,
