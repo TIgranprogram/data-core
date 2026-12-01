@@ -5,4 +5,4 @@
 - Ветки: удалено merged 10; unmerged 12 заархивированы в `docs/crew/archive/branches/` + INDEX, затем `-D`; локально остался `main`.
 - Worktree: удалены 9 (вкл. TEMP c138/c153); оставлены main + `tools/.night/worktree`; prune выполнен; грязные хвосты c115/c116/c173 в archive.
 - Проверки: `verify-plan.mjs` PASS; `git branch` = main; `git worktree list` = 2.
-- SHA фиксации: см. коммит cleanup на main.
+- SHA фиксации: `7c8fced3`.
