@@ -14,7 +14,7 @@ const material = (id, name, unit, article, categoryName) => ({
 });
 const stock = [
   { ...material(1, 'Балка 10', 'м', '00010', 'Металл'), materialGrade: 'Ст3', quantity: 7 },
-  { ...material(2, 'Швеллер 12', 'м', '00012', 'Металл'), materialGrade: '09Г2С', quantity: 0 },
+  { ...material(2, 'Балка двутавровая 12', 'м', '00012', 'Металл'), typeName: 'Балка двутавровая', materialGrade: '09Г2С', quantity: 0 },
   material(3, 'Винт М6', 'шт', '00006', 'Крепёж'),
 ];
 const profile = 'Ø21,3×3 (ВГП 15)';
@@ -27,7 +27,7 @@ function stockPipe(id, washed, quantity, lengthM) {
     washed, quantity, free: quantity, dims: { diameter: 21.3, thickness: 3, length: lengthM * 1000 },
   };
 }
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
 const items = (rows) => ({ items: rows, total: rows.length, page: 1, limit: 100, counts: {}, facets: {} });
 let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
@@ -124,23 +124,58 @@ async function sheetFrom(download) {
   assert.fail('Лист XLSX отсутствует');
 }
 
+test('C280: иллюстрации семейств металлопроката и расположение отрезного круга', async t => {
+  const products = [
+    ['Арматура', 'Арматура А240', 'rebar'], ['Балки', 'Балка двутавровая', 'beam'],
+    ['Квадрат', 'Квадрат стальной', 'square'], ['Круг', 'Круг стальной', 'round'],
+    ['Полоса', 'Полоса стальная', 'strip'], ['Проволока', 'Проволока вязальная', 'wire'],
+    ['Профили', 'Профиль строительный', 'profile'], ['Сетка', 'Сетка сварная', 'mesh'],
+    ['Уголок', 'Уголок равнополочный', 'angle'], ['Швеллер', 'Швеллер гнутый', 'channel'],
+    ['Шестигранник', 'Шестигранник горячекатаный', 'hex'],
+  ];
+  const catalog = products.map(([, type], i) => ({ ...material(i + 1, type + ' 10', 'м', 'М-' + i, 'Металл'), typeName: type }));
+  const consumable = material(20, 'Круг отрезной 125 мм', 'шт', 'Д-125', 'Расходники');
+  catalog.push(consumable, stockPipe(21, false, 1, 6), { ...material(22, 'Лист ГК 2', 'шт', 'Л-2', 'Листовой металл'), metal: 'sheet' });
+  const { page, errors } = await fixture(t, {catalog});
+  const panel = await enter(page);
+  const shelf = panel.locator('.k-catalog-shelves > section').filter({ has: page.getByRole('heading', { name: 'Металлопрокат', exact: true }) });
+  await shelf.waitFor();
+  assert.equal(await shelf.getByRole('button').count(), products.length + 2);
+  for (const [family, , image] of products) {
+    const tile = shelf.getByRole('button', { name: new RegExp('^' + family + '\\s') });
+    const photo = tile.locator('img');
+    assert.ok((await photo.getAttribute('src')).endsWith('/metal/' + image + '.webp'), family);
+    await photo.evaluate(img => img.decode());
+    assert.ok(await photo.evaluate(img => img.naturalWidth >= 128 && img.naturalHeight >= 80), family);
+  }
+  await shelf.getByRole('button', { name: /^Круг\s/ }).click();
+  assert.equal(await panel.getByRole('table').locator('tbody tr').count(), 1);
+  await panel.getByText('Круг стальной 10', { exact: true }).waitFor();
+  await btn(panel, 'Все категории').click();
+  await panel.getByRole('button', { name: /^Расходники/ }).click();
+  await btn(panel, 'Все позиции категории').click();
+  await panel.getByText(consumable.name, {exact: true}).waitFor();
+  assert.deepEqual(errors, []);
+});
+
 for (const role of ['manager', 'director', 'user']) test('C280: каталог, корзина, Excel и создание заявок — ' + role, async t => {
   const { page, requests, posts, errors } = await fixture(t, { role });
   const panel = await enter(page);
   assert.equal(await panel.getByRole('table').count(), 0);
-  await panel.getByRole('button', { name: /^Металл/ }).click();
-  assert.equal(await panel.getByRole('table').count(), 0);
-  await panel.getByRole('button', { name: /^Балка/ }).click();
+  await panel.getByRole('button', { name: /^Балки/ }).click();
   const search = panel.getByLabel('Поиск по каталогу', { exact: true });
   await search.fill('00010');
   await btn(panel, 'В корзину: ' + stock[0].name).waitFor();
   await search.fill('не найдено');
   await btn(panel, 'В корзину: ' + stock[0].name).waitFor({ state: 'hidden' });
   await search.fill('');
-  await btn(panel, 'Подкатегории: Металл').click();
-  await btn(panel, 'Все позиции категории').click();
+  assert.equal(await panel.getByRole('table').locator('tbody tr').count(), 2);
+  await panel.getByLabel('Вид', { exact: true }).selectOption('Балка двутавровая');
+  assert.equal(await panel.getByRole('table').locator('tbody tr').count(), 1);
+  await panel.getByText(stock[1].name, { exact: true }).waitFor();
+  await btn(panel, 'Сбросить фильтры').click();
   await panel.getByLabel('Сортировка').selectOption('-name');
-  assert.match(await panel.getByRole('table').locator('tbody tr').first().innerText(), /Швеллер/);
+  assert.match(await panel.getByRole('table').locator('tbody tr').first().innerText(), /Балка двутавровая/);
   await panel.getByLabel('Марка').selectOption('Ст3');
   assert.equal(await panel.getByRole('table').locator('tbody tr').count(), 1);
   await panel.getByLabel('Наличие').selectOption('out');
@@ -172,7 +207,7 @@ for (const role of ['manager', 'director', 'user']) test('C280: каталог, 
   assert.ok(xml.indexOf(stock[0].name) < xml.indexOf(stock[2].name));
   assert.match(xml, /<c r="\w+2" t="inlineStr"><is><t[^>]*>00010<\/t>/);
   assert.match(xml, /<c r="\w+2"><v>4\.5<\/v><\/c>/);
-  assert.doesNotMatch(xml, /Швеллер 12|Цена|Сумма/);
+  assert.doesNotMatch(xml, /Балка двутавровая 12|Цена|Сумма/);
   assert.equal(posts.length, 0);
   await btn(panel, 'Создать заявки').click();
   await panel.waitFor({ state: 'hidden' });
@@ -489,8 +524,7 @@ for (const theme of ['light', 'dark']) test('C280: ровные строки и 
 test('C280: частичная запись после сбоя, блокировка изменений и повтор исходного пакета', async t => {
   const { page, requests, posts, errors } = await fixture(t, { theme: 'dark', loseFirstResponse: true });
   const panel = await enter(page);
-  await panel.getByRole('button', { name: /^Металл/ }).click();
-  await btn(panel, 'Все позиции категории').click();
+  await panel.getByRole('button', { name: /^Балки/ }).click();
   await add(panel, stock[0]);
   await btn(panel, 'Все категории').click();
   await panel.getByRole('button', { name: /^Крепёж/ }).click();
@@ -511,8 +545,7 @@ test('C280: частичная запись после сбоя, блокиро�
   assert.ok(await quantity(panel, stock[0]).isDisabled());
   assert.equal(await panel.getByRole('columnheader', { name: 'Действие' }).count(), 0);
   await btn(panel, 'К каталогу').click();
-  await panel.getByRole('button', { name: /^Металл/ }).click();
-  await btn(panel, 'Все позиции категории').click();
+  await panel.getByRole('button', { name: /^Балки/ }).click();
   assert.ok(await panel.getByRole('button', { name: 'В корзину: ' + stock[0].name, exact: true }).isDisabled());
   await quantity(panel, stock[0]).press('Enter');
   await btn(panel, 'Корзина (2)').click();

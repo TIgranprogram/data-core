@@ -4,6 +4,25 @@ import { requestCatalogType } from './request-cart-types.js';
 
 export const UNCATEGORIZED = 'Без категории';
 
+// В заявках это семейства проката. Учётные категории и ID материалов остаются складскими.
+const families = [
+  ['Арматура', 'rebar', 'арматура'],
+  ['Балки', 'beam', 'балка', 'балки', 'двутавр'],
+  ['Квадрат', 'square', 'квадрат'],
+  ['Круг', 'round', 'круг', 'кругляк'],
+  ['Полоса', 'strip', 'полоса'],
+  ['Проволока', 'wire', 'проволока'],
+  ['Профили', 'profile', 'профиль', 'профили'],
+  ['Сетка', 'mesh', 'сетка'],
+  ['Уголок', 'angle', 'уголок'],
+  ['Швеллер', 'channel', 'швеллер'],
+  ['Шестигранник', 'hex', 'шестигранник'],
+];
+const familyByNoun = new Map(families.flatMap(([label, , ...nouns]) => nouns.map(noun => [noun, label])));
+export const metalArt = new Map(families.map(([label, image]) => [label, 'metal/' + image]));
+const otherMetal = 'Прочий прокат';
+export const opensMetalList = label => metalArt.has(label) || label === otherMetal;
+
 export const pipeArt = new Map([
   ['Круглые трубы', 'pipe-round'],
   ['Квадратные трубы', 'pipe-square'],
@@ -33,10 +52,15 @@ export function catalogRows(items) {
     seen.add(materialId);
     const name = item.invoiceName || item.name || 'Позиция';
     const category = item.categoryName?.trim() || UNCATEGORIZED;
-    const group = item.metal === 'pipe' ? 'Трубы' : item.metal === 'sheet' ? 'Листы' : category;
-    const type = group === 'Трубы' ? pipeSection(item) : item.metal === 'sheet'
-      ? item.typeName?.trim() || item.materialGrade?.trim() || (category === group ? requestCatalogType(item, name) : category)
+    const type = item.metal === 'pipe' ? pipeSection(item) : item.metal === 'sheet'
+      ? item.typeName?.trim() || item.materialGrade?.trim() || (category === 'Листы' ? requestCatalogType(item, name) : category)
       : requestCatalogType(item, name);
+    let group = category;
+    if (item.metal === 'pipe') group = 'Трубы';
+    else if (item.metal === 'sheet') group = 'Листы';
+    else if (/^(металл|металлопрокат)$/iu.test(category)) {
+      group = familyByNoun.get(normSearch(type).split(' ')[0]) || familyByNoun.get(normSearch(name).split(' ')[0]) || otherMetal;
+    }
     const row = { materialId, name, article: item.article, unit: item.unit, category: group, type,
       lastPurchase: item.lastPurchase, openPurchases: item.openPurchases || [], grade: item.materialGrade, size: item.assortment, thickness: item.dims?.thickness, quantity: item.quantity };
     if (group === 'Трубы') addPurchasePipe(pipes, item, row);

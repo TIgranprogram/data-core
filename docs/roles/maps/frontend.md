@@ -31,3 +31,4 @@
 - C266: вложенный список (заявки, долги) в высоте окна — `backend/pwa/ui/panels.css:194` (шапка `--topbar-bg`, скролл `.table-wrap:268`); счётчик/hints/сброс — `backend/pwa/ui/kit/list.js:76,123,240`; продукция — `sections/products.js:65`; блоки заказов — `matching-queue.js:49`, `salesorders-unassigned.js:156`. Коммит: нет. Карта обновлена.
 
 - C280: видимый вторичный вход в «Заявках» — `backend/pwa/sections/requests.js:297`; каталог и корзина — `backend/pwa/sections/request-cart.js:55`, пагинация — `:77`, Excel — `:122`, запись и переход в «Заказать» — `:190`. Коммит: незакоммиченная дельта, фиксирует координатор. Карта обновлена.
+- C280, выбор металлопроката: `backend/pwa/sections/request-cart-catalog.js:22` задаёт фотографии семейств, `:46` распределяет материалы по карточкам; `backend/pwa/sections/request-cart.js:284` показывает виды внутри семейства. [Приёмка](../../crew/C280-request-cart/METAL-CATALOG.md). Коммит: текущая дельта координатора.

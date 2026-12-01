@@ -5,7 +5,7 @@ import { parseNum } from '../core/format.js';
 import { current, go } from '../core/router.js';
 import { bulkLines, exportCart } from './request-cart-output.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
-import { catalogRows, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
+import { catalogRows, metalArt, opensMetalList, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
 import { canCountPipe, hasPipeOrder, orderLineKey, pipeDescription, pipeInputs, pipeOrder, restorePipeDraft } from './request-cart-pipe-input.js';
 import { groupPipeVariants, pipeFamilyKey, pipeVariantView, uniquePurchaseRows } from './request-cart-pipe-variants.js';
 import { purchaseSignals } from './request-cart-open-orders.js';
@@ -88,6 +88,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
   const typeRows = () => groupRows().filter(row => !type || row.type === type);
   const matchesQuery = row => normSearch(query).split(/\s+/).every(part =>
     normSearch([row.name, row.article, row.category, row.type, row.size, row.grade,
+      (opensMetalList(row.category) || row.pipe || row.category === 'Листы') ? 'Металлопрокат' : '',
       ...(row.pipe?.sourceMaterials || []).map(source => source.name + ' ' + (source.article || ''))].filter(Boolean).join(' ')).includes(part));
   const facetValue = (row, key) => key === 'material' ? row.pipe?.material : row[key];
   const filterRows = () => {
@@ -111,7 +112,9 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     for (const row of uniquePurchaseRows(rows)) counts.set(row[key], (counts.get(row[key]) || 0) + 1);
     const makeTile = ([label, count]) => {
       const art = h('span', { 'aria-hidden': 'true' });
-      if (key === 'category' || category === 'Листы') {
+      if (key === 'category' && metalArt.has(label)) {
+        art.append(h('img', { src: new URL('../ui/catalog-art/' + metalArt.get(label) + '.webp', import.meta.url).href, alt: '' }));
+      } else if (key === 'category' || category === 'Листы') {
         art.innerHTML = catArt(key === 'category' ? label : category);
       } else if (category === 'Трубы' && pipeArt.has(label)) {
         art.append(h('img', { src: new URL('../ui/catalog-art/' + pipeArt.get(label) + '.webp', import.meta.url).href, alt: '' }));
@@ -124,7 +127,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     if (key !== 'category') return tileGrid({ compact: true }, ...sorted.map(makeTile));
     const groups = new Map();
     for (const entry of sorted) {
-      const shelf = shelves.find(([, pattern]) => pattern.test(entry[0]))?.[0] || 'Другие категории';
+      const shelf = opensMetalList(entry[0]) ? 'Металлопрокат' : shelves.find(([, pattern]) => pattern.test(entry[0]))?.[0] || 'Другие категории';
       if (!groups.has(shelf)) groups.set(shelf, []);
       groups.get(shelf).push(entry);
     }
@@ -246,7 +249,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     paintBar();
     if (!inCart) {
       const back = category ? actions(button({ label: 'Все категории', onClick: () => choose('', null) }),
-        type !== null && category !== UNCATEGORIZED ? button({ label: 'Подкатегории: ' + category, onClick: () => choose(category, null) }) : null) : null;
+        type !== null && category !== UNCATEGORIZED && !opensMetalList(category) ? button({ label: 'Подкатегории: ' + category, onClick: () => choose(category, null) }) : null) : null;
       if (catalogError || !catalog.length) {
         body.replaceChildren(empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' }));
         return;
@@ -257,7 +260,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
       const paintTiles = () => {
         const found = (category ? groupRows() : catalog).filter(matchesQuery);
         navigation.replaceChildren(found.length ? (category ? tiles(found, 'type', value => choose(category, value))
-          : tiles(found, 'category', value => choose(value, value === UNCATEGORIZED ? '' : null))) : empty({ title: 'Ничего не найдено' }));
+          : tiles(found, 'category', value => choose(value, value === UNCATEGORIZED || opensMetalList(value) ? '' : null))) : empty({ title: 'Ничего не найдено' }));
       };
       if (!category || type === null) {
         body.replaceChildren(stack(centeredSearch, back, h('h2', null, category || 'Категории номенклатуры'), navigation,
@@ -278,6 +281,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
       body.replaceChildren(stack(
         centeredSearch, back, h('h2', null, [category, type].filter(Boolean).join(' → ')),
         actions(
+          opensMetalList(category) ? facet('type', 'Вид') : null,
           category === 'Трубы' ? facet('material', 'Материал') : null, facet('unit', 'Единица'),
           facet('grade', 'Марка'), category === 'Трубы' ? null : facet('size', 'Сечение'), facet('thickness', 'Толщина, мм'),
           rows.some(row => row.quantity != null) ? field('Наличие', select({ label: 'Наличие', value: filters.availability || '',
