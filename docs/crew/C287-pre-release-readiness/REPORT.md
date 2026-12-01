@@ -206,3 +206,20 @@ SHA: e123c946 (origin/main)
 Evidence: tools/.night/runs/2026-12-01_122252/, tools/logs/20261201-124326-night.log
 Следующий пункт: коммит доков → повторный night для full-e2e.json
 ```
+
+## Ночной прогон 2026-12-01 12:44 (P1-01, SHA 03a401c8) — выпускной отчёт
+
+```text
+Дата/время: 2026-12-01 12:44–13:04 МСК
+SHA: 03a401c8a8cbbc00f61560a43a9b49d89fc11c68 (origin/main, чистое дерево)
+Модель/роль: исполнитель DeepSeek (K2), локальный Docker
+Пункты: P1-01
+Команды: node tools/dc.mjs night
+Результаты:
+  PASS — 117/117 наборов, 1008 тестов, failed/skipped/missing 0; exit 0
+  группы: night 105/850, c172-release 5/108, c188 1/6, c198 1/3,
+  c240-c242 2/14, c244 1/4, c274 1/7, t26 1/16
+  Выпускной отчёт сохранён: tools/.night/runs/2026-12-01_124427/full-e2e.json
+Evidence: docs/crew/C287-pre-release-readiness/evidence/full-e2e.json (+ c287-p1-01-summary.json)
+Следующий пункт: OWNER P0-06…09; P1-02 UI-ACCEPTANCE на стенде
+```

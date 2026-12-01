@@ -1,0 +1,126 @@
+{
+  "date": "2026-12-01T09:44:27.581Z",
+  "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+  "quick": false,
+  "durationMs": 1200511,
+  "total": 12,
+  "green": 12,
+  "red": 0,
+  "failed": [],
+  "gateNext": [
+    "customercontract · файлов 39 · f65f32dda50e · 2026-11-30T22:13:33+03:00 · код отличается от отметки сверки карты",
+    "requests · файлов 68 · e123c9469e78 · 2026-12-01T12:22:43+03:00 · код отличается от отметки сверки карты",
+    "shiporder · файлов 1 · 2f5fa2450073 · 2026-11-29T00:27:45+03:00 · код отличается от отметки сверки карты",
+    "suppliercatalog · файлов 1 · 3110aa3f078d · 2026-11-28T12:04:02+03:00 · код отличается от отметки сверки карты"
+  ],
+  "steps": [
+    {
+      "step": "tsc",
+      "code": 0,
+      "ms": 2835,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": ""
+    },
+    {
+      "step": "unit",
+      "code": 0,
+      "ms": 31155,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "ts\nPASS src/modules/product-passport/passport-c100-script.spec.ts\n[Nest] 9888  - 01.12.2026, 12:45:04    WARN [Bootstrap] ⚠️ Weak secret markers detected (TZ-248 — allow-listed in dev/test, will FAIL in production):\n  - INSECURE_JWT_SECRET_TOO_SHORT length=3 required>=32\n[Nest] 9888  - 01.12.2026, 12:45:04    WARN [Bootstrap] ⚠️ Weak secret markers detected (TZ-248 — allow-listed in dev/test, will FAIL in production):\n  - INSECURE_JWT_SECRET_TOO_SHORT length=5 required>=32\n  - INSECURE_JWT_REFRESH_SECRET_TOO_SHORT length=5 required>=32\n  - INSECURE_ADMIN_PASSWORD_TOO_SHORT length=5 required>=12\n  - INSECURE_JWT_REFRESH_SECRET_SAME_AS_ACCESS must differ from JWT_SECRET\n[Nest] 9888  - 01.12.2026, 12:45:04    WARN [Bootstrap] ⏭️  SecretValidationService disabled via DISABLE_SECRET_VALIDATION=1 (TZ-248 opt-out)\nPASS src/modules/control/control.catalog.spec.ts\nPASS src/common/catalog/purchase-needs.spec.ts\nPASS src/modules/product-passport/passport-texts-tree.spec.ts\nPASS src/modules/product-passport/passport-write-retry.spec.ts\nPASS src/common/roles-hierarchy.spec.ts\nPASS src/common/work-schedule.spec.ts\nPASS src/common/print/tech-sheet-rows.spec.ts\nPASS src/modules/product-requests/product-request-rules.spec.ts\nPASS src/common/passport/form-values.spec.ts\nPASS src/modules/admin/admin-list-query.spec.ts\nPASS src/modules/supply/supply-invoice-rules.spec.ts\nPASS src/common/work-facts.spec.ts\nPASS src/modules/payroll/payroll-calc.spec.ts\nPASS src/common/catalog/match-key.spec.ts\nPASS src/modules/stock/stock-match.spec.ts\nPASS src/modules/showcase/catalog-rows.spec.ts\nPASS src/modules/showcase/series-dict.spec.ts\nPASS src/modules/stock/stock-rank.spec.ts\nPASS src/modules/stock/article.spec.ts\nPASS src/common/logging/quiet-nest-logger.spec.ts\nPASS src/modules/notifications/notification-kind.spec.ts\nPASS src/modules/offers/offer-layout.spec.ts\nPASS src/common/date-parse.spec.ts\nPASS src/modules/device-enrollment/device-cookie.spec.ts\nPASS src/modules/stock/weight.spec.ts\nPASS src/common/app-sections.spec.ts\nPASS src/modules/supply/supply-notices.spec.ts\nPASS src/modules/control/switch/schedule.rules.spec.ts\nPASS src/modules/disk/disk-usage.spec.ts\nPASS src/modules/product-passport/passport-schemes.spec.ts\nPASS src/modules/matching/matching-lines.spec.ts\nPASS src/modules/product-passport/passport-product-images.spec.ts\nPASS src/modules/audit/record-history.spec.ts\nPASS src/common/interceptors/latency-histogram.spec.ts\nPASS src/modules/showcase/composition-cycle.spec.ts\nPASS src/modules/dicts/dicts.payroll.spec.ts\nPASS src/common/print/fill-text.spec.ts\nPASS src/modules/stock/article-clean.spec.ts\nPASS src/common/text/search-norm.spec.ts\nPASS src/modules/salesorders/order-readiness.spec.ts\nPASS src/modules/finance/legal-forecast.spec.ts\nPASS src/common/uploads/safe-path.spec.ts\nPASS src/common/text/shipment-calc.spec.ts\nPASS src/modules/showcase/passport-models.spec.ts\nPASS src/modules/partners/customer-names.spec.ts\nPASS src/common/raw-query.spec.ts\nPASS src/common/guards/user-activity-cache.spec.ts\nPASS src/modules/stock/catalog-purchases.spec.ts\nPASS src/modules/offers/offer-ready.spec.ts\nPASS src/common/catalog/names.spec.ts\nPASS src/common/stock-views.spec.ts\nPASS src/modules/design/design-note-rules.spec.ts\nPASS src/modules/device-enrollment/device-crypto.spec.ts\nPASS src/modules/design/znp-line.spec.ts\nPASS src/common/shared-collections/read.spec.ts\nPASS src/modules/stock/metal.spec.ts\nPASS src/modules/audit/action-ru.spec.ts\nPASS src/common/print/font-dir.spec.ts\nPASS src/common/issued-net.spec.ts\nPASS src/modules/product-passport/passport-pdf-v2-cover.spec.ts\nPASS src/common/text/order-key.spec.ts\nPASS src/modules/admin/toClientUser.spec.ts\nPASS src/modules/control/control.rollup.spec.ts\nPASS src/common/uploads/upload-folder.spec.ts\nPASS src/common/financial-classification.spec.ts\nPASS src/common/catalog/product-match.spec.ts\nPASS src/modules/showcase/order-product-name.spec.ts\n\nTest Suites: 430 passed, 430 total\nTests:       4399 passed, 4399 total\nSnapshots:   0 total\nTime:        30.121 s, estimated 37 s\n"
+    },
+    {
+      "step": "imports",
+      "code": 0,
+      "ms": 4328,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "импорты и синтаксис: 453 файлов, ошибок 0\n"
+    },
+    {
+      "step": "eslint",
+      "code": 0,
+      "ms": 14073,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "ifferent type  @typescript-eslint/no-explicit-any\n   45:130  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n   81:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  139:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  156:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  177:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  194:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  199:30   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  211:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  216:30   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  237:17   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  285:19   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  291:22   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  298:19   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\product-passport\\passport-compose-parts.spec.ts\n  43:56  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  43:74  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  49:64  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  78:43  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  78:61  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  78:79  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\product-passport\\passport-gaps.ts\n  158:13  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\product\\product-stock-readonly.spec.ts\n  70:36  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\salesorders\\salesorders.service.ts\n   76:140  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  402:41   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  449:518  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  501:50   warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\supply\\supply-invoice.schema.ts\n  61:67  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  63:95  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\supply\\undated-payment.ts\n  6:25  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  6:31  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\nD:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\src\\modules\\unit\\unit.service.spec.ts\n   84:46  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  102:46  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n  113:46  warning  Unexpected any. Specify a different type  @typescript-eslint/no-explicit-any\n\n✖ 227 problems (0 errors, 227 warnings)\n\n"
+    },
+    {
+      "step": "design-lint",
+      "code": 0,
+      "ms": 385,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "\nИтого новых: 0; всего сейчас 5383\n"
+    },
+    {
+      "step": "tools-unit",
+      "code": 0,
+      "ms": 2557,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "ючён из общего набора PWA (6.5524ms)\n✔ orderStats: экран чист, если его файлов нет среди нарушений (0.2595ms)\n✔ C128: журнал берёт последний коммит участка, включает удаление и читает отметки карты (2319.7242ms)\n✔ parseGateArgs: свой запуск, чужой источник с отчётом, --since и ошибки (0.2548ms)\n✔ C128: ночная сводка считает участки из stdout и сохраняет сбой ворот красным шагом (283.97ms)\n✔ прерванный процесс завершён и сохраняет красный шаг в телеметрии (901.0749ms)\n✔ isNightDb: только имена на -night (0.3052ms)\n✔ assertStandSafe: плохая БД или порт основного контура — код 2 (0.4099ms)\n✔ ночная копия останавливается до подключения при .env; bootstrap сохраняет выданный URI (153.0532ms)\n✔ lockState: свободен, занят, протух (возраст, мёртвый pid), чужой ПК (2.5744ms)\n✔ acquireLock: второй экземпляр отказывается, протухший заменяется, release снимает (1.7176ms)\n✔ tailBytes: не больше n байт, хвост сохраняется (0.1955ms)\n✔ failSignature: одинаковый провал с другими числами и путями — одна сигнатура (0.6858ms)\n✔ makeStep / summarize / stepLine (0.3304ms)\n✔ parseEnvFile и pickBackup (0.1816ms)\n✔ pushRunToControl: нет файла ключа — пропуск без падения; есть — POST с ключом; сеть упала — строка, не исключение (1.4809ms)\n✔ T23: каждый run уникальный; project и обе DB на -night, legacy/подделка паспорта отвергаются (1.6657ms)\n✔ T23: чужой container/DB/volume/network/mount и неизвестный ID — fail-closed (1.8156ms)\n✔ T23: stop сохраняет ресурсы и использует только immutable IDs созданных контейнеров (0.3286ms)\n✔ T23: новый up, read-only status, stop и повторный start без восстановления данных (6.6528ms)\n✔ T23: занятый порт и существующий project не меняются; down без паспорта отказывается (1.5372ms)\n✔ T23: исключение и неуспешный compose up очищают только свои созданные containers, volumes остаются (5.2913ms)\n✔ T23: неизвестный ownership после partial up — cleanup НЕ останавливает ресурс (3.6828ms)\n✔ T23: Docker inventory отбирает project, не читает чужие ENV и при сбое отказывается (0.4096ms)\n✔ T23: lifecycle не содержит удаления томов/коллекций, полной ночи не нужен legacy и live upload (0.7389ms)\n✔ ранний отказ ночной подготовки оставляет локальную сводку, исходный код выхода и свободный замок (254.8544ms)\n✔ T23: настоящий boot использует только новую пустую DB, loopback ports и restore без удаления (9.7852ms)\n✔ run-all: явные файлы тестов, без повторного backend Jest и без live/Docker/E2E команд (0.2853ms)\n✔ run-all: только успешный dc check заменяет входящие в него тесты пульта (3.0546ms)\n✔ run-all: fake runner; пути с пробелами без shell, полный журнал и честный код сбоя (1.784ms)\nℹ tests 172\nℹ suites 0\nℹ pass 172\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 2510.2607\n"
+    },
+    {
+      "step": "e2e",
+      "code": 0,
+      "ms": 891562,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "117 наборов, 1008 тестов"
+    },
+    {
+      "step": "smoke",
+      "code": 0,
+      "ms": 45463,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "✓ desk                       622 мс без записи\n✓ home                       620 мс без записи\n✓ requests                   619 мс запись открыта\n✓ stock                      615 мс без записи\n✓ suppliercatalog            622 мс без записи\n✓ contracts                  620 мс запись открыта\n✓ salesorders                618 мс запись открыта\n✓ matching                   624 мс запись открыта\n✓ design                     623 мс запись открыта\n✓ work                       622 мс запись открыта\n✓ workschedule               626 мс без записи\n✓ products                   615 мс без записи\n✓ modules                    617 мс запись открыта\n✓ parts                      619 мс запись открыта\n✓ offers                     619 мс запись открыта\n✓ docs                       625 мс запись открыта\n✓ partners                   620 мс запись открыта\n✓ money                      621 мс без записи\n✓ expenses                   622 мс запись открыта\n✓ payroll                    621 мс без записи\n✓ staff                      621 мс без записи\n✓ money?tab=calendar         619 мс запись открыта\n✓ money?tab=debts            623 мс запись открыта\n✓ money?tab=forecast         621 мс без записи\n✓ docs?tab=queue             622 мс запись открыта\n✓ docs?tab=orders            621 мс без записи\n✓ docs?tab=archive           619 мс запись открыта\n✓ movements                  620 мс запись открыта\n✓ dicts                      622 мс запись открыта\n✓ trash                      622 мс запись открыта\n✓ history                    622 мс запись открыта\n✓ help                       614 мс без записи\n\nэкранов 32, со сбоями 0, ширина 1280, пользователь qa\n"
+    },
+    {
+      "step": "screen-walk",
+      "code": 0,
+      "ms": 74004,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "(node:21656) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///D:/invSportiN/%D0%A1%D0%B0%D0%B9%D1%82/01_%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B_CRM/data-core/tools/.night/worktree/backend/pwa/core/garbage.js is not specified and it doesn't parse as CommonJS.\nReparsing as ES module because module syntax was detected. This incurs a performance overhead.\nTo eliminate this warning, add \"type\": \"module\" to \\\\?\\D:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\package.json.\n(Use `node --trace-warnings ...` to show where the warning was created)\nОбход http://localhost:50971/app/: экранов 21, панелей 29, находок 0\n"
+    },
+    {
+      "step": "scenarios",
+      "code": 0,
+      "ms": 36154,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "Сценарии http://localhost:50971/app/: 5, дефектов 0\n  ✅ A. Паспорт: книжка шаблона и PDF-образец без номера — изделие 6107 Арт-объект «Великан»; PDF 46958 байт\n  ✅ B. Документация: паспорта по заказам и выпущенные — «По заказам»: строк 14; «Выпущенные паспорта»: строк 1\n  ✅ C. Проектирование: «Заказы» слева, группы на доске, ⇕, сохранение состояния — слева: Заказы · 4, карточек 4, с открытой работой 4\n  ✅ D. Продукция: плитки, разделы каталога, галочка и панель «Выбрано» — плиток: 3\n  ✅ E. Доски: колонки 290–520 px, фото ≤ 140 px, текст не столбиком — «В работе»: колонок 3, фото 0, названий 0; «Заказы»: колонок 5, фото 0, названий 33\n"
+    },
+    {
+      "step": "stock-filters",
+      "code": 0,
+      "ms": 39157,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "(node:32556) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///D:/invSportiN/%D0%A1%D0%B0%D0%B9%D1%82/01_%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B_CRM/data-core/tools/.night/worktree/backend/pwa/core/facets.js is not specified and it doesn't parse as CommonJS.\nReparsing as ES module because module syntax was detected. This incurs a performance overhead.\nTo eliminate this warning, add \"type\": \"module\" to \\\\?\\D:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\package.json.\n(Use `node --trace-warnings ...` to show where the warning was created)\nФильтры «Остатков»: проверено 884, расхождений 0\n"
+    },
+    {
+      "step": "gate-next",
+      "code": 0,
+      "ms": 771,
+      "commit": "03a401c8a8cbbc00f61560a43a9b49d89fc11c68",
+      "ok": true,
+      "signature": null,
+      "tail": "[\"customercontract · файлов 39 · f65f32dda50e · 2026-11-30T22:13:33+03:00 · код отличается от отметки сверки карты\",\"requests · файлов 68 · e123c9469e78 · 2026-12-01T12:22:43+03:00 · код отличается от отметки сверки карты\",\"shiporder · файлов 1 · 2f5fa2450073 · 2026-11-29T00:27:45+03:00 · код отличается от отметки сверки карты\",\"suppliercatalog · файлов 1 · 3110aa3f078d · 2026-11-28T12:04:02+03:00 · код отличается от отметки сверки карты\"]\n(node:33900) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///D:/invSportiN/%D0%A1%D0%B0%D0%B9%D1%82/01_%D0%9F%D1%80%D0%BE%D0%B5%D0%BA%D1%82%D1%8B_CRM/data-core/tools/.night/worktree/backend/pwa/sections/atlas-data.js is not specified and it doesn't parse as CommonJS.\nReparsing as ES module because module syntax was detected. This incurs a performance overhead.\nTo eliminate this warning, add \"type\": \"module\" to \\\\?\\D:\\invSportiN\\Сайт\\01_Проекты_CRM\\data-core\\tools\\.night\\worktree\\backend\\package.json.\n(Use `node --trace-warnings ...` to show where the warning was created)\n"
+    }
+  ]
+}

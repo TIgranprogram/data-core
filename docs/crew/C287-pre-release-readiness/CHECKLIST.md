@@ -28,7 +28,7 @@
 
 | ID | Проверка и критерий | Модель | Команда/источник | Evidence | Статус |
 |---|---|---|---|---|---|
-| P1-01 | Полный E2E на disposable Mongo rs0, без production DB; результат привязан к SHA. | K2 | C285 lab / `pnpm test:e2e` | **PASS** — night `e123c946`: 117 наборов / 1008 тестов, exit 0; `full-e2e.json` — перепрогон на чистом дереве | **PASS** · владелец: координатор |
+| P1-01 | Полный E2E на disposable Mongo rs0, без production DB; результат привязан к SHA. | K2 | C285 lab / `pnpm test:e2e` | **PASS** — night `03a401c8`: 117/117 наборов, 1008 тестов, 0 ошибок; `evidence/full-e2e.json` | **PASS** · владелец: координатор |
 | P1-02 | Browser acceptance критичных ролей и потоков: login, admin, manager, requests, stock, orders, finance, uploads, PDF. | K1/K2 + OWNER | `docs/UI-ACCEPTANCE.md` | план в `TRIAGE-2026-12-01.md` · снимков нет | **PARTIAL** · владелец: designer+OWNER · срок: до stable |
 | P1-03 | Матрица ошибок 400/401/403/404/409/413/429/500/timeout/offline; введённые данные не теряются, retry безопасен. | K2 | UI/API fixtures | не прогонялось | ☐ · владелец: qa · срок: до stable |
 | P1-04 | CAS/version для критичных сущностей: заявка, заказ, договор, счёт, финансовая операция; два редактора дают 409, не overwrite. | K3 | targeted e2e | общие коллекции OUT (C284) → отдельное ТЗ | **PARTIAL** · scope: заявка/заказ IN; договор/счёт OUT · владелец: backend · срок: отдельное ТЗ |
