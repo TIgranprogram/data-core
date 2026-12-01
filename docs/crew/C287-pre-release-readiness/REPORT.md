@@ -149,3 +149,60 @@ Evidence: docs/crew/C287-pre-release-readiness/TRIAGE-2026-12-01.md
   B) отдельное ТЗ на апгрейд зависимостей (P0-02)
   C) владельцу — scope IN/OUT (P1-10)
 ```
+
+## Запуск 2026-12-01 ~11:50 (исполнитель, P0-02 follow-up + P1-01 старт)
+
+```text
+Дата/время: 2026-12-01 ~11:50 МСК
+SHA: 6584cbc5 (main; merge wip/c287-moderate), origin/main обновлён
+Модель/роль: исполнитель DeepSeek (K2)
+Пункты: P0-02 (file-type), P1-01 (запуск)
+Команды: corepack pnpm install; pnpm audit --prod --json; tsc; jest; nest build; node tools/dc.mjs night
+Результаты:
+  P0-02 follow-up — file-type 21.3.4 (override); moderate 17 → 15, critical/high 0;
+         FileTypeValidator/ParseFilePipe в коде не используются → риск рантайма нулевой
+  Проверки — tsc 0, unit 430/430 (4399), build 0
+  P1-01 — запущен полный night-прогон локально (Docker); результат — отдельной записью
+Evidence: evidence/c287-moderate/, MODERATE-FILE-TYPE-REPORT.md
+Следующий пункт: дождаться night → P1-01; OWNER P0-06…09
+```
+
+## Ночной прогон 2026-12-01 11:51 (P1-01, SHA 6584cbc5)
+
+```text
+Дата/время: 2026-12-01 11:51–12:21 МСК
+SHA: 6584cbc5 (origin/main)
+Модель/роль: исполнитель DeepSeek (K2), локальный Docker
+Пункты: P1-01
+Команды: node tools/dc.mjs night
+Результаты:
+  FAIL — test/e2e/c169-photo-intake.e2e-spec.ts:124
+         «принимает PDF ровно в 20 МиБ, больший файл отклоняет до резервации»
+         expected 413, got 409
+  Остальные группы: 5+1+1+2+1+1+1 наборов (108+6+3+14+4+7+16 тестов) — PASS
+Причина: multer 2.5+ трактует limits.fileSize как максимум включительно
+         (busboy получает fileSize+1); при limit = MAX+1 файл MAX+1 проходит
+         и падает на проверке размера → 409 вместо 413.
+Исправление: e123c946 — fileSize = MAX (20 МиБ и 15 МиБ), +1 убран.
+Evidence: tools/.night/runs/2026-12-01_115129/, tools/logs/20261201-122100-night.log
+Следующий пункт: повторный night на e123c946
+```
+
+## Ночной прогон 2026-12-01 12:24 (P1-01, SHA e123c946)
+
+```text
+Дата/время: 2026-12-01 12:22–12:43 МСК
+SHA: e123c946 (origin/main)
+Модель/роль: исполнитель DeepSeek (K2), локальный Docker
+Пункты: P1-01
+Команды: node tools/dc.mjs night
+Результаты:
+  PASS — 117 наборов, 1008 тестов: night 105/850, c172-release 5/108,
+         c188-external 1/6, c198-acts 1/3, c240-c242 2/14,
+         c244-photo 1/4, c274-stock 1/7, t26 1/16; exit 0
+  c169-photo-intake после правки e123c946 — PASS
+Замечание: выпускной отчёт full-e2e.json не сохранён — в рабочей копии были
+  незакоммиченные доки (REPORT/CHECKLIST), checkInputs отказал.
+Evidence: tools/.night/runs/2026-12-01_122252/, tools/logs/20261201-124326-night.log
+Следующий пункт: коммит доков → повторный night для full-e2e.json
+```
