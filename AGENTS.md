@@ -101,7 +101,7 @@ pnpm в PATH может не быть → используй `npx`.
 
 **Новый компьютер на Ubuntu:** `bash tools/setup-ubuntu.sh` — проверит и поставит Node, pnpm, Docker, Chrome, хуки, `dc` (на Linux `dc` = `node tools/dc.mjs`); `--check` — только проверка. Секреты и ключ SSH переносятся руками.
 
-**Тесты на ноутбуке ASUS:** кнопки Пульта «Ноутбук» → `tools/laptop-lab.mjs`; отправляется сохранённый main в отдельную VM, полный прогон и отчёт — [C285](docs/crew/C285-laptop-test-lab/REPORT.md).
+**Тесты на ноутбуке ASUS:** кнопки Пульта «Ноутбук» → `tools/laptop-lab.mjs`; ноутбук получает свежий GitHub main и закрепляет SHA. Наблюдатель собирает проверяемые находки без автоматических исправлений и публикации — [C288](docs/crew/C288-laptop-project-observer/REPORT.md); паспорт стенда — [C285](docs/crew/C285-laptop-test-lab/PASSPORT.md).
 
 **Сначала `tools/dc.cmd`** (из корня; любой ИИ с терминалом): `start` · `check` (tsc, юнит, импорты, карта сайта) · `find <слово>` и `doc <путь>` (доки и архив на сервере) · `atlas <блок>` (сводка раздела по «Карте сайта») · `errors [часы]` · `data` (сводка «Требуют заполнения») · `status` · `logs`.
 
