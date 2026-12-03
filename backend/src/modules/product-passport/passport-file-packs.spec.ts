@@ -60,6 +60,18 @@ describe('Готовые файлы в общем PDF и ZIP', () => {
     expect(markIssued.mock.calls).toEqual([['101'], ['105']]);
   });
 
+  it('заказ с явным отказом от реквизита и неопознанным PDF не выдаётся частично', async () => {
+    const raw = await original(120);
+    const item = { ...passport('73'), printFile: await storePrintPdf(raw, 'original.pdf') };
+    const generated = { ...passport('74'), presentationVersion: 1, variant: 'short', passportCategory: 'BLG',
+      textSnapshot: { sections: [] }, printSnapshot: { effectiveImages: [], standardImages: [], readiness: { requiredImages: [] } } };
+    const { service, markIssued } = pdfService([generated, item]);
+    await expect(service.orderPdf('order', { stamp: true, sign: false })).rejects.toThrow('Паспорт № 73');
+    expect(markIssued).not.toHaveBeenCalled();
+    const unchanged = await printFiles.readPrintFile(item);
+    expect(unchanged?.buf).toEqual(raw);
+  });
+
   it('пропавший и оборванный файл сообщаются по экземпляру, отметку получает только собранный', async () => {
     const bytes = await original(120);
     const { service, markIssued } = pdfService([
