@@ -1,5 +1,6 @@
 import { BadRequestException, PayloadTooLargeException } from '@nestjs/common';
 import { PDFDocument } from 'pdf-lib';
+import { suppressAttachedMarks, type AttachmentMarks } from './passport-attached-marks';
 
 export function checkPassportPackBytes(bytes: number) {
   if (bytes > 128 * 1024 * 1024) {
@@ -19,7 +20,7 @@ export class PassportOrderPages {
     return new PassportOrderPages(target);
   }
 
-  async append(buf: Buffer) {
+  async append(buf: Buffer, marks?: AttachmentMarks) {
     this.bytes += buf.length;
     checkPassportPackBytes(this.bytes);
     try {
@@ -27,9 +28,11 @@ export class PassportOrderPages {
       const source = await PDFDocument.load(buf, { throwOnInvalidObject: true });
       const indices = source.getPageIndices();
       if (!indices.length) throw new Error();
+      if (marks) await suppressAttachedMarks(source, marks);
       const pages = await this.target.copyPages(source, indices);
       for (const page of pages) this.target.addPage(page);
-    } catch {
+    } catch (error) {
+      if (marks) throw new BadRequestException('Не удалось подготовить готовый PDF с выбранными печатью и подписью. Проверьте исходный файл.');
       throw new BadRequestException('Не удалось прочитать страницы PDF — проверьте целостность файла и защиту паролем');
     }
   }
