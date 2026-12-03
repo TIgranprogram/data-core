@@ -118,3 +118,20 @@ test('оба листа ограничивают длинную сторону P
   assert.match(rule, /SaveSheetPng\(app, cam, .*"02_Габаритные размеры.png"\), boxW, boxH\)/);
   assert.match(rule, /SaveSheetPng\(app, sCam, .*"03_Схема установки.png"\), sBoxRight - sBoxLeft, sBoxTop - sBoxBottom\)/);
 });
+
+test('создание изделия из CAD начинается только после точного поиска и подтверждения формы', () => {
+  const form = rule.match(/Function ChooseNewCard[\s\S]*?End Function/)[0];
+  const save = rule.match(/Function SaveNewCard[\s\S]*?End Function/)[0];
+  assert.ok(pick.indexOf('FindExactProduct(client,sku,productName)') < pick.indexOf('If productId Is Nothing Then'));
+  assert.ok(pick.includes('If card Is Nothing Then Return False'));
+  assert.match(form,/\.Text="Создать изделие"/);
+  assert.match(form,/formValues\.GetProperty\("sections"\)/);
+  assert.match(form,/formValues\.GetProperty\("groups"\)/);
+  assert.doesNotMatch(form,/create\.Enabled[^\n]*group\.SelectedIndex/);
+  assert.match(form,/If dialog.ShowDialog\(\)<>DialogResult.OK Then Return Nothing/);
+  assert.ok(save.indexOf('FindExactProduct(client,card.Sku,existingName,True)') < save.indexOf('"photos/upload"'));
+  assert.match(save,/\.photoIds=New String\(\)\{imageId\}/);
+  assert.equal((save.match(/HttpMethod.Post,"showcase",body/g)||[]).length,1);
+  assert.match(save,/JsonString\(cover,"id"\)<>imageId/);
+  assert.doesNotMatch(save,/PATCH|HttpMethod\.Delete|For attempt/i);
+});
