@@ -1,4 +1,5 @@
 import { grp, enhanceSelect } from '../ui/kit/index.js';
+import { mountRequestBoard } from './design-board-view.js';
 import { paintOrder } from '../core/order-color.js';
 import { api, canUseRequestCart, PREFIX, session } from '../core/api.js';
 import { normSearch } from '../core/facets.js';
@@ -239,7 +240,7 @@ const COLUMN_HINT = {
   requested: 'Выберите позиции и закажите у поставщика.',
   ordered: 'Ждём оплату. Оплатили — «Счёт оплачен» на карточке счёта (одна кнопка на весь счёт).',
   paid: 'Оплачено, ждём поставку. Пришло — «Принять».',
-  received: 'Принято на склад. Делать ничего не нужно.',
+  received: 'Позиции, полученные на складе или напрямую на объекте.',
   in_progress: 'Ждут решения: заказывать или отменить.',
   cancelled: 'Отменённые — в расчёты не идут.',
 };
@@ -360,7 +361,7 @@ export const requests = {
       requested: 'Нужно заказать у поставщика. Заказали — «Заказал у поставщика».',
       ordered: 'Заказано, ждём счёт и оплату. Оплатили — «Счёт оплачен» на карточке счёта (нужны № и дата счёта).',
       paid: 'Оплачено, ждём поставку. Пришло — «Принять»: товар встанет на склад.',
-      received: 'Получено и принято на склад. Делать ничего не нужно.',
+      received: 'Получено на складе или напрямую на объекте.',
       cancelled: 'Отменённые заявки — в расчёты не идут.',
     },
     bulk: requestBulk,
@@ -375,6 +376,7 @@ export const requests = {
       } };
     },
     board: {
+      mount: mountRequestBoard,
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
       group: (r) => (r.invoiceId || r.invoiceNo ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
       groupActions: invoiceActions, groupSum: (r) => r.priceHint, // кнопки счёта (C067); сумма счёта на карточке группы

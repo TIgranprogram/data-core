@@ -1,0 +1,17 @@
+{
+  "source": "checkout shell, fixture API",
+  "states": [
+    "light",
+    "dark"
+  ],
+  "errors": [],
+  "screenshots": [
+    "light-closed.png",
+    "light-received.png",
+    "light-received.png",
+    "dark-closed.png",
+    "dark-received.png",
+    "dark-received.png"
+  ],
+  "status": "PASS"
+}
