@@ -71,8 +71,9 @@ function createSchedule(el, p0, set, extra0 = {}, host = {}) {
   let scaleK = SCALES.includes(P.scale) ? P.scale : pref('scale', 'fit');
   if (!LENSES.includes(lens)) lens = 'orders';
   if (!SCALES.includes(scaleK)) scaleK = 'fit';
-  const savedOpen = pref('open', null);
-  let open = new Set(savedOpen || []);
+  const previousOpen = pref('open', null);
+  let hasSavedOpen = Array.isArray(previousOpen);
+  let open = new Set(hasSavedOpen ? previousOpen : []);
   let chartWidth = 0, shownBars = [];
   const box = stack();
   const top = actions();
@@ -195,7 +196,7 @@ function createSchedule(el, p0, set, extra0 = {}, host = {}) {
     filterBox.replaceChildren(...(steps2.length ? [fn.el] : []));
   }
 
-  function saveOpen() { savePref('open', [...open].slice(-OPEN_MAX)); }
+  function saveOpen() { hasSavedOpen = true; savePref('open', [...open].slice(-OPEN_MAX)); }
   const modelFor = (bars) => buildModel({ bars, people: data.people, lens, allBars: data.bars });
 
   function paintChart(bars) {
@@ -210,7 +211,7 @@ function createSchedule(el, p0, set, extra0 = {}, host = {}) {
     const lensSeg = segmented({ items: [{ key: 'orders', label: 'По заказам' }, { key: 'people', label: 'По людям' }], value: lens, label: 'Что в строках', onChange: (k) => set({ mode: k }) });
     chartWidth = fitW();
     shownBars = bars;
-    const defaultOpen = !savedOpen && !touched && bars.length <= 12
+    const defaultOpen = !hasSavedOpen && !touched && bars.length <= 12
       ? new Set(model.nodeIds) : open;
     if (chart) resize.unobserve(chart.scroller);
     chart = planner({

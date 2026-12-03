@@ -7,6 +7,7 @@ import type { ClientSession, Connection } from 'mongoose';
 import { Types } from 'mongoose';
 import { personWorkTypeIds } from '../../common/catalog/person-work-types';
 import { DataVersionService } from '../../common/data-version/data-version.service';
+import { loadLinePhotos, type LinePhoto } from '../../common/photos';
 import { oid } from '../../common/list-query';
 import type { PartRow, StepRow } from '../../common/work-route-rows';
 import { WHOLE_PRODUCT } from '../../common/work-route-rows';
@@ -20,6 +21,7 @@ export type BarStatus = 'plan' | 'work' | 'done';
 export interface Bar {
   /** Версия плана позиции для переноса шага. У полос старого задания без плана её нет. */
   rev?: number;
+  photo?: LinePhoto;
   stepId: string; planId: string; incomeId: string; orderNo: string | null; /** производственный номер заказа (C053) */ productionNo?: string | null; title: string; partName: string; workTypeName: string; /** id вида работ шага */ workTypeId: string | null;
   assigneeId: string | null; /** 'ГГГГ-ММ-ДД', end включительно */ start: string; end: string; hours: number; status: BarStatus;
   /** Факт-отметки шага и норма на 1 шт. */
@@ -193,6 +195,13 @@ export class WorkScheduleService {
     const loadBars = !scopePlans || person ? scopeBars : who.length ? await this.barsOf(await this.livePlans({ 'steps.assigneeId': { $in: who } }), today) : [];
     const load = loadByDay(loadBars.filter(inRange)).filter((l) => l.date >= isoDay(from) && l.date <= isoDay(to) && (!person || l.personId === String(person)));
     const bars = scope.filter(inRange).map((b) => this.strip(b));
+    if (bars.length) {
+      const ids = [...new Set(bars.map((bar) => bar.incomeId))].filter(Types.ObjectId.isValid).map((id) => new Types.ObjectId(id));
+      const lines = await this.db().collection('incomes').find({ _id: { $in: ids }, deletedAt: null },
+        { projection: { productId: 1, photoIds: 1 } }).toArray();
+      const photos = await loadLinePhotos(this.db(), lines);
+      for (const bar of bars) bar.photo = photos.get(bar.incomeId) ?? null;
+    }
     const types = await this.workTypes();
     const used = new Set(bars.map((b) => b.workTypeId).filter(Boolean));
     const legend = types.filter((t) => used.has(String(t._id))).map((t) => ({ workTypeId: String(t._id), name: String(t.name ?? ''), hue: workTypeHue(String(t._id), t.accentHue) }))

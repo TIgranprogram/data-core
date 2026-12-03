@@ -13,7 +13,7 @@ const personId = (b) => b.assigneeId ? String(b.assigneeId) : NONE;
 
 export function buildModel({ bars: raw, people, lens, allBars = raw }) {
   const bars = raw.slice().sort((a, b) => String(a.orderNo || '').localeCompare(String(b.orderNo || ''), 'ru', { numeric: true }) || String(a.start).localeCompare(String(b.start)));
-  const seen = new Map(), operationsOf = new Map(), positionTotals = new Map();
+  const seen = new Map(), operationsOf = new Map(), positionTotals = new Map(), positionPhotos = new Map();
   const node = (row) => {
     if (!seen.has(row.id)) seen.set(row.id, row);
     return seen.get(row.id);
@@ -21,6 +21,7 @@ export function buildModel({ bars: raw, people, lens, allBars = raw }) {
   const bump = (id) => operationsOf.set(id, (operationsOf.get(id) || 0) + 1);
   for (const b of allBars) {
     const position = String(b.incomeId);
+    if (b.photo?.thumb || b.photo?.url) positionPhotos.set(position, b.photo);
     positionTotals.set(position, (positionTotals.get(position) || 0) + 1);
   }
   const peopleBy = new Map(people.map((x) => [String(x.id), x]));
@@ -45,7 +46,7 @@ export function buildModel({ bars: raw, people, lens, allBars = raw }) {
       ? node({ id: owner, kind: 'person', label: who(b) })
       : node({ id: 'o:' + (b.orderId || b.orderNo || '—'), kind: 'order', label: 'Заказ № ' + (b.orderNo || '—'), sub: b.productionNo ? 'в производстве № ' + b.productionNo : '' });
     const pos = node({
-      id: byPeople ? `pi:${owner}:${position}` : `i:${position}`, parentId: root.id, kind: 'position', label: posLabel(b), drop,
+      id: byPeople ? `pi:${owner}:${position}` : `i:${position}`, parentId: root.id, kind: 'position', label: posLabel(b), photo: positionPhotos.get(position), drop,
       sub: byPeople && b.orderNo ? `№ ${b.orderNo}` : '',
     });
     bump(root.id);

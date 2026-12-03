@@ -67,7 +67,7 @@ describe('WorkScheduleService: люди Ганта и вид работ испо
 describe('Гант-дерево (C053 Э1): фильтры в БД, поля, legend/hue', () => {
   const id = () => new Types.ObjectId();
   const mk = () => {
-    const c = Object.fromEntries(['persons', 'worktypes', 'incomes', 'worktasks', 'orderlineplans', 'salesorders', 'designtasks', 'products'].map((n) => [n, new Coll()])) as Record<string, Coll>;
+    const c = Object.fromEntries(['persons', 'worktypes', 'incomes', 'worktasks', 'orderlineplans', 'salesorders', 'designtasks', 'products', 'photos', 'productphotos', 'productpassports'].map((n) => [n, new Coll()])) as Record<string, Coll>;
     const finds: Row[] = [];
     const orig = c.orderlineplans.find;
     c.orderlineplans.find = (f: Row = {}) => { finds.push(f); return orig(f); };
@@ -87,11 +87,16 @@ describe('Гант-дерево (C053 Э1): фильтры в БД, поля, le
 
   it('поля полосы, people.workTypeIds и legend (только встречающиеся виды)', async () => {
     const { c, svc } = mk(); seed(c);
+    const photoId = id();
+    c.products.rows[0].photoIds = [photoId];
+    c.photos.rows.push({ _id: photoId, storageUrl: '/uploads/bench.jpg' });
     const r = await svc.schedule({});
     const a = r.bars.find((b) => b.assigneeId === String(ann))!;
     expect([a.orderId, a.productName, a.partId, a.hue]).toEqual([String(ord1), 'Беседка-1', String(part), workTypeHue(String(weld), 180)]);
+    expect(a.photo).toEqual({ url: '/uploads/bench.jpg', thumb: '/uploads/bench.jpg' });
     expect(a.partRowId).toBe(String(row));
     const b = r.bars.find((x) => x.assigneeId === String(bob))!;
+    expect(b.photo).toBeNull();
     expect(b.partRowId).toBeNull();
     expect([b.productName, b.partId]).toEqual(['Поз2', null]); // нет изделия — название позиции
     expect(r.people.find((p) => p.id === String(ann))!.workTypeIds).toEqual([String(weld), String(cut)]);
