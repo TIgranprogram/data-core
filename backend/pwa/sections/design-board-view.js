@@ -2,33 +2,40 @@ import { h } from '../core/dom.js';
 import { afterDrag, board as mountBoard, button, layout } from '../ui/kit/index.js';
 import { designSide } from './design-side.js';
 
-const SIDE_STATUSES = ['done', 'cancelled', 'paused'];
+export function mountRequestBoard(board, path, query, options) {
+  return mountStatusBoard(board, path, query, options, 'requests', ['received', 'in_progress', 'cancelled']);
+}
 
 export function mountDesignBoard(board, path, initialQuery, options) {
+  return mountStatusBoard(board, path, initialQuery, options, 'design', ['done', 'cancelled', 'paused']);
+}
+
+function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
+  const design = id === 'design';
   let query = initialQuery;
-  const sideColumns = SIDE_STATUSES.map((key) => board.columns.find((col) => col.key === key));
+  const sideColumns = statuses.map((key) => board.columns.find((col) => col.key === key));
   const views = new Map();
-  const panel = h('section', { class: 'design-status-panel', id: 'design-status-panel', hidden: true });
+  const panel = h('section', { class: 'design-status-panel', id: id + '-status-panel', hidden: true });
   let shown;
-  const pauseTarget = (target) => shown?.key === 'paused' && target.dataset.key === 'paused' && target.parentElement === views.get('paused')?.el;
-  const active = mountBoard({ ...board, cls: 'design-board', columns: board.columns.filter((col) => !SIDE_STATUSES.includes(col.key)), externalDrop: pauseTarget }, path, query, options);
+  const pauseTarget = (target) => shown && (!design || shown.key === 'paused') && target.parentElement === views.get(shown.key)?.el;
+  const active = mountBoard({ ...board, cls: ['design-board', board.cls].filter(Boolean).join(' '), prefKey: board.prefKey || board.cls || (design ? 'design-board' : path), columns: board.columns.filter((col) => !statuses.includes(col.key)), externalDrop: pauseTarget }, path, query, options);
   const reloadColumns = () => {
     active.reload();
     views.get(shown?.key)?.reload();
   };
-  const side = designSide({ query, board: active.el, pauseTarget, env: board.env, onBoard: reloadColumns });
+  const side = design ? designSide({ query, board: active.el, pauseTarget, env: board.env, onBoard: reloadColumns }) : null;
 
   const tabs = sideColumns.map((col) => {
     const tab = button({ label: col.label, size: 'S', kind: 'ghost', cls: 'design-status-tab', onClick: () => show(shown === col ? null : col) });
-    tab.id = `design-status-tab-${col.key}`;
+    tab.id = `${id}-status-tab-${col.key}`;
     tab.setAttribute('aria-controls', panel.id);
     tab.setAttribute('aria-expanded', 'false');
     return tab;
   });
-  const rail = h('div', { class: 'design-status-rail', role: 'group', 'aria-label': 'Дополнительные статусы задач' }, ...tabs);
+  const rail = h('div', { class: 'design-status-rail', role: 'group', 'aria-label': design ? 'Дополнительные статусы задач' : 'Дополнительные статусы заявок' }, ...tabs);
   const main = h('div', { class: 'design-board-area' }, active.el, rail, panel);
-  const el = layout.split({ side: side.el, main, sideLabel: 'Заказы в проектировании' });
-  el.classList.add('design-board-layout');
+  const el = side ? layout.split({ side: side.el, main, sideLabel: 'Заказы в проектировании' }) : main;
+  if (side) el.classList.add('design-board-layout');
 
   function show(col) {
     shown = col;
@@ -37,14 +44,14 @@ export function mountDesignBoard(board, path, initialQuery, options) {
     for (const [key, view] of views) view.el.hidden = key !== col?.key;
     if (!col) return;
 
-    panel.setAttribute('aria-labelledby', `design-status-tab-${col.key}`);
+    panel.setAttribute('aria-labelledby', `${id}-status-tab-${col.key}`);
     const existing = views.get(col.key);
     if (existing) existing.setQuery(query);
     else {
-      const paused = col.key === 'paused';
-      const view = mountBoard({ ...board, cls: 'design-status-board', columns: [col], headCount: false,
-        move: paused ? board.move : undefined, add: paused ? board.add : undefined,
-        externalDrop: paused ? (target) => target.parentElement === active.el : undefined,
+      const interactive = !design || col.key === 'paused';
+      const view = mountBoard({ ...board, cls: ['design-status-board', board.cls].filter(Boolean).join(' '), prefKey: design ? 'design-status-board' : (board.prefKey || board.cls || path) + '-' + col.key, columns: [col], headCount: false,
+        move: interactive ? board.move : undefined, add: interactive ? board.add : undefined,
+        externalDrop: interactive ? (target) => target.parentElement === active.el : undefined,
       }, path, query, options);
       views.set(col.key, view);
       panel.append(view.el);
@@ -59,17 +66,26 @@ export function mountDesignBoard(board, path, initialQuery, options) {
 
   const reload = () => afterDrag(() => {
     reloadColumns();
-    side.reload();
+    side?.reload();
   });
   return {
-    el, reload, reloadFor: reload,
+    el, reload,
+    reloadFor: design ? reload : (row) => {
+      active.reloadFor(row);
+      views.get(shown?.key)?.reloadFor(row);
+    },
+    destroy() {
+      active.destroy();
+      for (const view of views.values()) view.destroy();
+      views.clear();
+    },
     setQuery: (next) => {
       // Открытие соседней панели не должно сбрасывать выбор и перезагружать колонки при тех же фильтрах.
       if (JSON.stringify(next) === JSON.stringify(query)) return;
       query = next;
       afterDrag(() => {
         active.setQuery(query);
-        side.setQuery(query);
+        side?.setQuery(query);
         views.get(shown?.key)?.setQuery(query);
       });
     },
