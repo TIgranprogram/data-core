@@ -1,11 +1,10 @@
 import path from 'node:path';
 import { apiAddress, authorize, checkAutomaticDuplicate, checkOrderAttachment, checkSalesCandidates, connectApi, ensureSalesCustomer, executeIntake, executeOrderAttachment, makeInvoicePayload, proveReviewedInvoice, resolveSalesParties } from './api.mjs';
-import { checkBinding, draftFile, findReview, reviewStatus } from './analysis.mjs';
+import { checkBinding, findReview, reviewStatus, saveDraft as save } from './analysis.mjs';
 import { IntakeError, jsonAtomic, lock, openRoot, readJson, sha256, uid } from './store.mjs';
 
 const endpoint = '/supply/invoices/intake';
 const confirmationFile = store => path.join(store.root, '.intake', 'confirmation.json');
-const save = (store, draft) => jsonAtomic(draftFile(store, draft.hash), draft);
 const sales = kind => ['contract', 'offer', 'order'].includes(kind);
 const salesProof = draft => sha256(JSON.stringify([draft.hash, draft.version, draft.proposal, draft.parties, draft.orderContract, draft.orderReference]));
 const stale = () => new IntakeError('VERSION', 'Список документов изменён. Подготовьте его ещё раз.');

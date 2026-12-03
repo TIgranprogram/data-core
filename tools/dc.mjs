@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // dc — одна команда вместо россыпи шагов. Без зависимостей, на обоих ПК.
-//   node tools/dc.mjs start | errors [часы] | check | data | status | logs [имя] | atlas [блок|слово] [--json] | gate [участок|next]
+//   node tools/dc.mjs start | errors [часы] | check | data | status | look <hash> | logs [имя] | atlas [блок|слово] [--json] | gate [участок|next]
 //                     full (полная проверка одной кнопкой) · audit [last] (большая проверка сайта) · order (порядок интерфейса одной строкой) · stand [up|down|status] (ночной стенд на копии прода) | night [--quick] (ночной прогон в worktree)
 // Полный вывод — tools/logs/<дата-время>-<команда>.log, в консоль — короткий итог (до 15 строк).
 // Коды выхода: 0 норма · 1 есть находки · 2 сбой инструмента.
@@ -605,6 +605,7 @@ async function main(argv) {
       return;
     }
     const table = {
+      look: async () => (await import('./look.mjs')).cmdLook(argv.slice(1), { say, log }),
       start: () => cmdStart(),
       errors: () => cmdErrors(Number(arg) > 0 ? Number(arg) : 24).code,
       check: () => cmdCheck(),
@@ -619,7 +620,7 @@ async function main(argv) {
       doc: () => cmdDoc(arg, argv[2]),
     };
     if (!table[cmd]) {
-      console.log('dc start | errors [часы] | check | full | data | status | find <слово> | doc <путь> [слово] | logs [имя] | stand [up|down|status] | night [--quick] | gate [участок|next]\nКоды выхода: 0 норма · 1 находки · 2 сбой инструмента');
+      console.log('dc start | errors [часы] | check | full | data | status | find <слово> | doc <путь> [слово] | look <hash> | logs [имя] | stand [up|down|status] | night [--quick] | gate [участок|next]\nКоды выхода: 0 норма · 1 находки · 2 сбой инструмента');
       process.exit(cmd ? 2 : 0);
     }
     finish(cmd, await table[cmd]());

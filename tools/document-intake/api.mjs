@@ -40,7 +40,7 @@ export function connectApi({ apiBase, token, signal }) {
     if (status === 400 || status === 413 || status === 422) throw question('DataCore отклонил реквизиты или формат файла.', 'Сверьте обязательные поля в карточке и проверьте тип оригинала.');
     throw new IntakeError('API_UNAVAILABLE', 'DataCore недоступен или не смог подтвердить операцию.', 'Проверьте соединение с тем же сайтом и возобновите разбор.');
   }
-  async function response(url, { method = 'GET', body, absent = false, ticket } = {}) {
+  async function response(url, { method = 'GET', body, absent = false, ticket, rawStatus = false } = {}) {
     signal?.throwIfAborted();
     let access;
     try { access = typeof token === 'function' ? await token() : token; }
@@ -63,6 +63,7 @@ export function connectApi({ apiBase, token, signal }) {
       if (signal?.aborted) throw e;
       failed();
     }
+    if (rawStatus) return r;
     if (absent && r.status === 404) return null;
     if (!r.ok) {
       await r.body?.cancel().catch(() => {});
@@ -80,6 +81,17 @@ export function connectApi({ apiBase, token, signal }) {
     get: (endpoint, query, absent) => json(`${endpoint}${params(query)}`, { absent }),
     patch: (endpoint, body) => json(endpoint, { method: 'PATCH', body }),
     post: (endpoint, body, query) => json(`${endpoint}${params(query)}`, { method: 'POST', body }),
+    async diagnosticEvent(body) {
+      const r = await response(base + '/client-errors/events', { method: 'POST', body, rawStatus: true });
+      if (r.status !== 200) {
+        await r.body?.cancel().catch(() => {});
+        const seconds = Number(r.headers.get('Retry-After'));
+        return r.status === 429 && Number.isSafeInteger(seconds) && seconds > 0
+          ? { retryAt: Date.now() + seconds * 1000 } : {};
+      }
+      const receipt = await r.json().catch(() => null);
+      return { confirmed: Boolean(receipt && Object.keys(receipt).length === 1 && receipt.eventId === body.eventId) };
+    },
     commitReviewed: (draftId, ticket, body) => json('/supply/invoices/intake/commit' + params({ draftId }), { method: 'POST', body, ticket }),
     async original(url, expectedLength) {
       // API может быть опубликован под /db. Хранимый URL начинается в корне приложения.
@@ -502,6 +514,47 @@ const INVOICE_RESOLVE = 'Откройте «Снабжение» → «Счет�
 
 const printableNumber = number => nameKey(number).replace(/^№\s*/u, '').replace(/\s+/gu, '');
 const similarNumber = number => printableNumber(number).replace(/[^\p{L}\p{N}]/gu, '');
+
+// Business equality is a read-only observation. Publication still requires its own original and receipt.
+export async function compareInvoiceFields(api, parties, p) {
+  const result = (status, message) => ({ status, message });
+  const conflict = message => result('conflict', message);
+  const rows = await all(api, invoiceEndpoint, { supplierId: parties.supplierId });
+  const candidates = rows.filter(row => row.supplierId === parties.supplierId && similarNumber(row.no) === similarNumber(p.number));
+  if (!candidates.length) return result('none', 'В доступных счетах поставщика похожий номер не найден.');
+  const sameKey = row => printableNumber(row.no) === printableNumber(p.number) &&
+    row.supplierId === parties.supplierId && row.payerCompanyId === parties.payerCompanyId && dayOf(row.date) === p.date;
+  // The list exposes the payer's display name. Resolve each possible ID from its authorised detail.
+  if (candidates.length > 12) return conflict('Больше 12 похожих номеров у поставщика. Сверьте счета вручную.');
+  const exact = [];
+  for (const row of candidates) {
+    const id = idOf(row);
+    if (row.partial || !objectId(id)) return conflict('Карточка счёта недоступна целиком.');
+    const detail = await api.get(invoiceEndpoint + '/' + id, undefined, true);
+    if (!detail || idOf(detail) !== id || detail.partial || detail.deletedAt || !detail.payerCompanyId || !detail.date ||
+      detail.supplierId !== parties.supplierId || similarNumber(detail.no) !== similarNumber(p.number)) {
+      return conflict('Не подтверждены стороны, дата или полная карточка похожего счёта.');
+    }
+    if (sameKey(detail)) exact.push(detail);
+  }
+  if (exact.length !== 1 || exact[0].status === 'cancelled') return conflict('Единственный действующий счёт с полным ключом не подтверждён.');
+  const [saved] = exact;
+  const id = idOf(saved);
+  const { tax } = supplierTotals(p.lines, p.vat);
+  if (saved.currency !== p.currency || !equalMoney(saved.sourceAmount, p.gross) || !equalMoney(saved.amount, p.gross)
+    || saved.vatMode !== p.vat.mode || (p.vat.mode !== 'none' && saved.vatRate !== p.vat.rate)
+    || !equalMoney(saved.calculatedVatAmount, tax / 100) || (saved.declaredVatAmount != null && !equalMoney(saved.declaredVatAmount, tax / 100))) {
+    return conflict('Реквизиты совпали. Валюта, итог или НДС расходятся с карточкой счёта.');
+  }
+  const key = (title, qty, unit, price, amount) => JSON.stringify([title, qty, unit, price, amount]);
+  const source = p.lines.map(row => key(row.title, row.qty, row.unit, row.unitPrice, row.amount)).sort();
+  const current = saved.requests;
+  if (!Array.isArray(current) || current.some(row => row.deletedAt || row.status === 'cancelled') ||
+      !isDeepStrictEqual(source, current.map(row => key(row.title, row.qty, row.unit, row.sourceUnitPrice, row.sourceLineAmount)).sort())) {
+    return conflict('Суммы совпали. Состав, количество, единицы или цены позиций отличаются.');
+  }
+  return { ...result('matched', 'Существующий счёт подтверждён по обеим сторонам, номеру, дате, валюте, НДС и позициям.'), invoiceId: id };
+}
 
 export async function checkAutomaticDuplicate(api, doc) {
   const p = doc.proposal;

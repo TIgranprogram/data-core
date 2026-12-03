@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const values = new Map([['dca_access', 'test-access']]);
+const token = sub => 'test.' + Buffer.from(JSON.stringify({ sub })).toString('base64url') + '.test';
+const values = new Map([['dca_access', token('A')]]);
 const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: (key) => values.delete(key) };
 const stub = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 stub('localStorage', storage);
 stub('sessionStorage', { getItem: () => null, setItem() {}, removeItem() {} });
-stub('navigator', { onLine: true, userAgent: 'test' });
+stub('navigator', { locks: navigator.locks, onLine: true, userAgent: 'test' });
 stub('location', { pathname: '/app/', hash: '#partners?open=undefined&search=PRIVATE-SEARCH', origin: 'http://local.test' });
 const listeners = {};
 stub('window', { addEventListener(name, callback) { (listeners[name] ||= []).push(callback); } });
@@ -20,10 +21,10 @@ let message = 'Некорректный id контрагента';
 let delayReport = false;
 let rejectReport;
 stub('fetch', async (url, options) => {
-  if (url.endsWith('/client-errors')) {
+  if (url.endsWith('/client-errors/events')) {
     reports.push(JSON.parse(options.body));
     if (delayReport) await new Promise((_, reject) => { rejectReport = reject; });
-    return new Response(null, { status: 204 });
+    return new Response(JSON.stringify({ eventId: JSON.parse(options.body).eventId }), { status: 200 });
   }
   return new Response(JSON.stringify({ message }), { status: 400, headers: { 'Content-Type': 'application/json' } });
 });
@@ -51,7 +52,7 @@ test('реальная цепочка api→events→reportError сохраня�
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 test('HTTP400 не повторяет значение поля ни в сообщении, ни в многострочном stack/пути заказчика', async () => {
-  session.access = 'test-access';
+  session.access = token('A');
   message = 'Товар PRIVATE-FORM-VALUE уже существует\n    at PRIVATE-FORM-VALUE';
   await assert.rejects(api('/partners/c%3APRIVATE-FORM-VALUE'), (error) => error.message === message);
   await tick();
@@ -62,7 +63,7 @@ test('HTTP400 не повторяет значение поля ни в сооб
 });
 
 test('logout и поздний отказ отправки не переносят траекторию предыдущего пользователя', async () => {
-  session.access = 'test-access';
+  session.access = token('A');
   errorContext.add('Выбрать изделие', '#orders?open=111111111111111111111111');
   delayReport = true;
   reportError(Object.assign(new Error('400'), { status: 400 }), { url: '/incomes/111111111111111111111111' });
@@ -71,13 +72,39 @@ test('logout и поздний отказ отправки не перенося
   delayReport = false;
   rejectReport(new TypeError('offline'));
   await tick(); await tick();
-  const persisted = values.get('dc-client-errors');
+  const persisted = values.get('dc-client-error-events');
   assert.ok(persisted);
   assert.equal(persisted.includes('Контекст действий'), false);
   assert.equal(persisted.includes('Выбрать изделие'), false);
-  session.access = 'test-access-new-user';
+  session.access = token('A');
   for (const callback of listeners.online || []) callback();
   await tick(); await tick();
   assert.equal(JSON.stringify(reports.at(-1)).includes('Выбрать изделие'), false);
-  assert.equal(values.has('dc-client-errors'), false);
+  assert.equal(values.has('dc-client-error-events'), false);
+});
+
+test('смена общего входа в другой вкладке не отправляет след прежнего пользователя', async () => {
+  session.access = token('A');
+  navigator.onLine = false;
+  errorContext.add('Выбрать документ', '#orders');
+  reportError(new TypeError('Смена входа'));
+  await tick();
+  assert.equal(values.get('dc-client-error-events').includes('Выбрать документ'), false);
+  const originalCount = reports.length;
+  values.set('dca_access', token('B')); // другая вкладка меняет общее хранилище
+  navigator.onLine = true;
+  for (const callback of listeners.online || []) await callback();
+  assert.equal(reports.length, originalCount);
+  assert.equal(JSON.parse(values.get('dc-client-error-events'))[0].owner, 'A');
+  reportError(new TypeError('Отчёт Б'));
+  await tick(); await tick();
+  assert.equal(reports.at(-1).message, 'Отчёт Б');
+  assert.equal(JSON.parse(values.get('dc-client-error-events')).length, 1);
+  session.clear();
+  session.access = token('A');
+  for (const callback of listeners.online || []) await callback();
+  assert.equal(reports.at(-1).message, 'Смена входа');
+  assert.equal(JSON.stringify(reports.at(-1)).includes('Выбрать документ'), false);
+  assert.equal(Object.hasOwn(reports.at(-1), 'localId'), false);
+  assert.equal(values.has('dc-client-error-events'), false);
 });

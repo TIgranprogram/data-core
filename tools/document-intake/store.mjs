@@ -13,6 +13,16 @@ const helper = (name) => fileURLToPath(new URL(name, import.meta.url));
 export const uid = () => randomUUID();
 export const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 export const MAX_BYTES = 20 * 1024 * 1024;
+// Сигнатура описывает контейнер. Вид делового документа подтверждает следующий шаг.
+export function describeSource(bytes) {
+  const prefix = bytes.subarray(0, 8).toString('hex');
+  let container = 'unknown';
+  if (prefix.startsWith('255044462d')) container = 'pdf';
+  else if (prefix.startsWith('504b0304') || prefix.startsWith('504b0506')) container = 'zip';
+  else if (prefix === '89504e470d0a1a0a') container = 'png';
+  else if (prefix.startsWith('ffd8ff')) container = 'jpeg';
+  return { version: 1, byteLength: bytes.length, container };
+}
 export const FOLDERS = { inbox: 'Inbox', processing: 'Processing', ready: 'Ready', question: 'Question' };
 export const RUSSIAN_FOLDERS = { inbox: 'Входящие', processing: 'В разборе', ready: 'Проверенные', question: 'Сомнительные' };
 

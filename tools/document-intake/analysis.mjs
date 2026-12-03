@@ -1,11 +1,13 @@
 // C171: локальная проверка не имеет средств записи в DataCore.
 import path from 'node:path';
+import { classifyRows, invoiceRoute, pageRows, sheetRows } from './routing.mjs';
+import { diagnosticCounts, recordDiagnostic } from './diagnostics.mjs';
 import {
-  IntakeError, MAX_BYTES, arrivalsOf, claim, exists, finishArrival, inboxFiles, jsonAtomic, lock,
+  IntakeError, MAX_BYTES, arrivalsOf, claim, describeSource, exists, finishArrival, inboxFiles, jsonAtomic, lock,
   openRoot, readJson, readOriginal, reconcileArrival, reconcileRetry, saveArrival, sha256, startRetry, uid,
 } from './store.mjs';
-import { apiAddress, authorize, connectApi, decideInvoice, findOrderContract, lookupParty, resolveSalesParties } from './api.mjs';
-import { applyInvoiceLayout, checkPages, confirmParties, confirmReadFact, EXTRACTOR_VERSION, extractDocument, extractPartyColumns, extractTables, evidencedKind, learnInvoiceLayout, mergeVisionProof, recoverPrintedRows, propose, referencedContract, renderPages, resolvePrintedDoubts, RULES_VERSION, validateProposal, validInn, verifyCitations, VISION_VERSION } from './proposal.mjs';
+import { apiAddress, authorize, compareInvoiceFields, connectApi, decideInvoice, findOrderContract, lookupParty, resolveSalesParties } from './api.mjs';
+import { applyInvoiceLayout, checkPages, confirmParties, confirmReadFact, EXTRACTOR_VERSION, extractDocument, inspectWorkbook, extractPartyColumns, extractTables, evidencedKind, learnInvoiceLayout, mergeVisionProof, recoverPrintedRows, propose, referencedContract, renderPages, resolvePrintedDoubts, RULES_VERSION, validateProposal, validInn, verifyCitations, VISION_VERSION } from './proposal.mjs';
 
 const interrupted = new Set(['AUTH', 'ACTOR', 'CONTOUR', 'API_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'EXTRACTOR', 'ABORTED']);
 const fileBusy = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -18,6 +20,36 @@ function readOnly(api) {
   return Object.freeze({ get: api.get.bind(api) });
 }
 
+// Старые журналы сохраняют прежний путь. Совпадающие байты в другом контуре
+// или у другого владельца получают независимые версии и квитанции.
+async function readBoundDraft(store, hash, owner, target, format) {
+  if (!/^[a-f0-9]{64}$/.test(hash)) throw new IntakeError('JOURNAL', 'Не подтверждён хеш черновика.');
+  const legacy = draftFile(store, hash);
+  if (!owner && !target) return { file: legacy, draft: await readJson(legacy) };
+  if (!owner || !target) throw new IntakeError('JOURNAL', 'Не подтверждена принадлежность поступления.');
+  const scope = sha256(JSON.stringify([owner, target]));
+  if (format === 'xlsx') {
+    const file = path.join(store.documents, 'c284-xlsx-' + hash + '-' + scope + '.json');
+    const draft = await readJson(file);
+    if (draft && (draft.owner !== owner || draft.target !== target || draft.hash !== hash)) throw new IntakeError('JOURNAL', 'Не подтверждена принадлежность книги.');
+    return { file, draft };
+  }
+  const scoped = path.join(store.documents, 'c171-' + hash + '-' + scope + '.json');
+  const separate = await readJson(scoped);
+  if (separate) {
+    if (separate.owner !== owner || separate.target !== target) throw new IntakeError('JOURNAL', 'Не подтверждена принадлежность черновика.');
+    return { file: scoped, draft: separate };
+  }
+  const prior = await readJson(legacy);
+  if (!prior || (prior.owner === owner && prior.target === target)) return { file: legacy, draft: prior };
+  return { file: scoped, draft: null };
+}
+
+export async function saveDraft(store, draft) {
+  const { file } = await readBoundDraft(store, draft.hash, draft.owner, draft.target, draft.workbook ? 'xlsx' : undefined);
+  await jsonAtomic(file, draft);
+}
+
 export function checkBinding(draft, target, actor) {
   if (draft.target !== target) throw new IntakeError('CONTOUR', 'Черновик относится к другому контуру.', 'Верните прежний адрес DataCore.');
   if (draft.owner !== actor.id) throw new IntakeError('ACTOR', 'Черновик создан другой учётной записью.', 'Войдите под прежней учётной записью.');
@@ -25,13 +57,13 @@ export function checkBinding(draft, target, actor) {
 
 export async function findReview(store, arrivalId) {
   const entry = (await arrivalsOf(store)).find(row => row.arrivalId === arrivalId && row.workflow === 'c171');
-  if (!entry?.hash || !/^[a-f0-9]{64}$/.test(entry.hash)) throw new IntakeError('SELECTION', 'Черновик не найден.');
+  if (!entry?.hash || entry.sourceMismatch || !/^[a-f0-9]{64}$/.test(entry.hash)) throw new IntakeError('SELECTION', 'Черновик не найден.');
   const destination = entry.pending?.state;
   const moved = destination && await exists(path.join(store.folders[destination], entry.arrivalId));
   const location = moved ? destination : entry.state;
   const bytes = await readOriginal(store, entry, MAX_BYTES, location);
   if (sha256(bytes) !== entry.hash) throw new IntakeError('ORIGINAL', 'Оригинал изменён.', 'Восстановите неизменённый исходный файл.');
-  const draft = await readJson(draftFile(store, entry.hash));
+  const { draft } = await readBoundDraft(store, entry.hash, entry.reviewOwner, entry.reviewTarget, entry.reviewFormat);
   if (!draft || draft.hash !== entry.hash || draft.workflow !== 'c171') throw new IntakeError('JOURNAL', 'Черновик не соответствует оригиналу.');
   return { entry, draft, bytes, original: path.join(store.folders[location], entry.arrivalId, entry.name) };
 }
@@ -45,6 +77,7 @@ async function validate(draft, api, loadColumns, raw = draft.raw) {
   draft.kind = null;
   draft.orderContract = null;
   draft.orderReference = null;
+  delete draft.route;
   delete draft.evidence;
   try {
     checkPages(draft.pages);
@@ -112,6 +145,9 @@ async function validate(draft, api, loadColumns, raw = draft.raw) {
     } else {
       const result = await decideInvoice(api, proposal);
       draft.kind = result.kind;
+      const proofs = [evidence.kindEvidence, evidence.seller, evidence.buyer].map(({ page, quote }) => ({ page, quote }));
+      draft.route = invoiceRoute(result.kind, { number: proposal.number, date: proposal.date },
+        { seller: proposal.seller, buyer: proposal.buyer }, result.parties, proofs);
       if (result.kind !== 'supplier_invoice') throw new IntakeError('QUESTION', 'Счёт выставлен нашей компанией.', 'Добавьте PDF в комплект документов договора заказчика.');
       draft.proposal = { ...proposal, kind: result.kind };
       draft.parties = result.parties;
@@ -139,14 +175,18 @@ async function fileReviewResult(store, entry, draft) {
 function distinctCopies(items) {
   const rank = { uploaded: 5, existing: 4, checked: 3, sending: 2, question: 1 };
   const documents = new Map();
+  const copies = new Map();
   for (const item of items) {
-    const key = /^[\da-f]{64}$/.test(item.hash || '') ? item.hash : item.arrivalId;
+    const digest = /^[\da-f]{64}$/.test(item.hash || '') ? item.hash : item.arrivalId;
+    const key = item.sourceMismatch ? digest + ':mismatch:' + item.sourceMismatch.declared : digest + ':' + (item.reviewFormat || 'c171');
+    if (!copies.has(key)) copies.set(key, []);
+    copies.get(key).push({ arrivalId: item.arrivalId, batchId: item.batchId, name: item.name, receivedAt: item.receivedAt });
     const previous = documents.get(key);
     if (!previous || (rank[item.state] || 0) > (rank[previous.state] || 0)
       || (item.state === 'question' && previous.state === 'question' && previous.issues.some(issue => issue.code === 'DOCUMENT')
         && !item.issues.some(issue => issue.code === 'DOCUMENT'))) documents.set(key, item);
   }
-  return [...documents.values()];
+  return [...documents].map(([key, item]) => copies.get(key).length > 1 ? { ...item, copies: copies.get(key) } : item);
 }
 
 export async function reviewStatus({ root, owner, target, collapseCopies = false }) {
@@ -154,11 +194,14 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
   const entries = (await arrivalsOf(store)).filter(row => row.workflow === 'c171');
   let items = [];
   let automatic = 0;
+  const diagnostics = diagnosticCounts(entries, owner, target);
   for (const entry of entries) {
+    if (owner && entry.reviewOwner && entry.reviewOwner !== owner) continue;
+    if (target && entry.reviewTarget && entry.reviewTarget !== target) continue;
     let draft = null, journalIssue = null;
     try {
       if (entry.hash && !/^[a-f0-9]{64}$/.test(entry.hash)) throw new IntakeError('JOURNAL', 'Не подтверждён хеш черновика.');
-      draft = entry.hash ? await readJson(draftFile(store, entry.hash)) : null;
+      draft = entry.hash && !entry.sourceMismatch ? (await readBoundDraft(store, entry.hash, entry.reviewOwner, entry.reviewTarget, entry.reviewFormat)).draft : null;
       if (draft && (draft.workflow !== 'c171' || draft.hash !== entry.hash || !Array.isArray(draft.issues))) {
         throw new IntakeError('JOURNAL', 'Черновик не соответствует поступлению.');
       }
@@ -179,6 +222,8 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
       return { field, name: party.name, inn: party.inn, ...(page ? { page } : {}) };
     }).filter(Boolean) : [];
     items.push({ arrivalId: entry.arrivalId, batchId: entry.batchId, name: entry.name, hash: entry.hash,
+      receivedAt: entry.createdAt, ...(entry.sourceMismatch ? { sourceMismatch: entry.sourceMismatch } : {}),
+      ...(entry.reviewFormat === 'xlsx' ? { reviewFormat: 'xlsx' } : {}), ...(entry.source ? { source: entry.source } : {}),
       kind: draft?.kind || draft?.proposal?.kind || null,
       state: entry.reviewIssue || journalIssue ? 'question' : draft?.state || 'pending', version: draft?.version || 0,
       issues, ...(reviewParties.length ? { reviewParties } : {}),
@@ -186,7 +231,7 @@ export async function reviewStatus({ root, owner, target, collapseCopies = false
       updatedAt: draft?.updatedAt || entry.updatedAt });
   }
   if (collapseCopies) items = distinctCopies(items);
-  return { items, counts: {
+  return { items, ...(diagnostics ? { diagnostics } : {}), counts: {
     pending: items.filter(row => ['pending', 'extracting', 'proposing'].includes(row.state)).length,
     checked: items.filter(row => row.state === 'checked').length,
     question: items.filter(row => row.state === 'question').length,
@@ -214,6 +259,26 @@ export async function getDraft({ root, arrivalId }) {
   return { ...draft, issues, arrivalId, name: entry.name, batchId: entry.batchId };
 }
 
+export async function compareSavedInvoice(options, dependencies = {}) {
+  const api = readOnly((dependencies.connect || connectApi)(options));
+  const actor = await authorize(api);
+  const { draft } = await findReview(await openRoot(options.root, { create: false }), options.arrivalId);
+  checkBinding(draft, apiAddress(options.apiBase), actor);
+  if (draft.version !== options.version) throw new IntakeError('VERSION', 'Обновите изменившийся черновик.');
+  if (draft.kind !== 'supplier_invoice') throw new IntakeError('SELECTION', 'Сначала подтвердите направление счёта.');
+  const { workbook, route, proposal } = draft;
+  if (workbook && (!workbook.money || workbook.money.issue)) throw new IntakeError('QUESTION', workbook.money?.issue || 'Требуется сверка денежных реквизитов книги.');
+  const facts = workbook ? { ...route.document, ...workbook.money } : proposal;
+  if (!facts?.lines?.length || !facts.vat || facts.currency !== 'RUB') throw new IntakeError('QUESTION', 'Не подтверждены валюта, строки и налог счёта.');
+  const sides = workbook ? route.parties : proposal;
+  const resolved = await decideInvoice(api, sides);
+  const prior = workbook ? route.matched : draft.parties;
+  if (resolved.kind !== 'supplier_invoice' || resolved.parties.supplierId !== prior?.supplierId || resolved.parties.payerCompanyId !== prior?.payerCompanyId) {
+    throw new IntakeError('QUESTION', 'Организации изменились после разбора. Повторите сверку сторон.');
+  }
+  return compareInvoiceFields(api, resolved.parties, facts);
+}
+
 export async function getReviewOriginal({ root, arrivalId }) {
   const { draft, bytes, original } = await findReview(await openRoot(root, { create: false }), arrivalId);
   if (path.extname(original).toLowerCase() !== '.pdf' || bytes.subarray(0, 5).toString() !== '%PDF-') {
@@ -231,6 +296,7 @@ export async function reviewDecision(options, dependencies = {}) {
     const api = readOnly((dependencies.connect || connectApi)(options));
     const actor = await authorize(api);
     checkBinding(draft, apiAddress(options.apiBase), actor);
+    if (draft.workbook || draft.routeOnly) throw new IntakeError('SELECTION', 'Документ доступен для локальной сверки маршрута.');
     if (draft.version !== version || draft.version >= 100 || draft.state !== 'question'
       || draft.submission || draft.sendStarted || entry.pending) {
       throw new IntakeError('VERSION', 'Документ уже изменился. Откройте его из отчёта ещё раз.');
@@ -272,7 +338,7 @@ export async function reviewDecision(options, dependencies = {}) {
     delete draft.autoDispatch;
     draft.updatedAt = now;
     draft.version++;
-    await jsonAtomic(draftFile(store, draft.hash), draft);
+    await saveDraft(store, draft);
     await fileReviewResult(store, entry, draft);
     return getDraft({ root, arrivalId });
   } finally { await release(); }
@@ -293,6 +359,7 @@ export async function reviseDraft(options, dependencies = {}) {
     const api = readOnly(connection);
     const actor = await authorize(api);
     checkBinding(draft, apiAddress(options.apiBase), actor);
+    if (draft.workbook || draft.routeOnly) throw new IntakeError('SELECTION', 'Документ доступен для локальной сверки маршрута.');
     if (draft.submission) {
       const { withdrawReview } = await import('./delivery.mjs');
       await withdrawReview(store, draft, connection);
@@ -310,7 +377,7 @@ export async function reviseDraft(options, dependencies = {}) {
     draft.updatedAt = new Date().toISOString();
     await validate(draft, api);
     abort(signal);
-    await jsonAtomic(draftFile(store, draft.hash), draft);
+    await saveDraft(store, draft);
     if (entry.pending) await reconcileArrival(store, entry);
     await fileReviewResult(store, entry, draft);
     return getDraft({ root, arrivalId });
@@ -342,6 +409,19 @@ async function lookAtPages(draft, file, options, runtime, onStart) {
   return result;
 }
 
+const xlsxName = name => path.extname(name).toLowerCase() === '.xlsx';
+
+/** Выбирает проверки для текущей пачки, не читая содержимое и черновики чужих учётных записей. */
+export async function workbookBatch({ root, owner, target, scope }) {
+  const store = await openRoot(root, { create: false });
+  const entries = (await arrivalsOf(store)).filter(entry => entry.workflow === 'c171'
+    && entry.reviewOwner === owner && entry.reviewTarget === target
+    && (entry.state === 'processing' || (scope === 'review' && entry.state === 'question')));
+  const incoming = scope === 'review' ? [] : await inboxFiles(store);
+  const names = [...entries.map(entry => entry.name), ...incoming];
+  return names.length > 0 && names.every(xlsxName);
+}
+
 export async function analyze(options, dependencies = {}) {
   const { root, signal, onProgress, scope, automatic } = options;
   const store = await openRoot(root);
@@ -352,6 +432,7 @@ export async function analyze(options, dependencies = {}) {
   };
   const layoutFile = path.join(store.root, '.intake', 'vision-layouts.json');
   let layouts;
+  let reportBinding;
   let current = '', stage = 'preparing', processed = 0, total = 0;
   let lastEventAt = new Date().toISOString();
   const notify = (event = false) => {
@@ -372,8 +453,9 @@ export async function analyze(options, dependencies = {}) {
     const target = apiAddress(options.apiBase);
     const api = readOnly(runtime.connect(options));
     const actor = await authorize(api);
+    reportBinding = { root, owner: actor.id, target };
     const entries = [];
-    const candidates = existingEntries.filter(entry => entry.workflow === 'c171' && entry.reviewOwner === actor.id && entry.reviewTarget === target);
+    const candidates = existingEntries.filter(entry => entry.workflow === 'c171' && entry.reviewOwner === actor.id && entry.reviewTarget === target && (!options.workbookOnly || xlsxName(entry.name)));
     const retrying = new Set(candidates.filter(entry => entry.state === 'processing' && entry.retryIntent).map(entry => entry.arrivalId));
     const selected = scope === 'review' ? new Set((await reviewStatus({ root, owner: actor.id, target, collapseCopies: true })).items
       .filter(item => !item.returnToManager && (item.state === 'question' || retrying.has(item.arrivalId)))
@@ -389,7 +471,7 @@ export async function analyze(options, dependencies = {}) {
       if (entry.phase === 'retrying') await reconcileRetry(store, entry);
       if (entry.state === 'processing') entries.push(entry);
     }
-    const incoming = scope === 'review' ? [] : await inboxFiles(store);
+    const incoming = scope === 'review' ? [] : (await inboxFiles(store)).filter(name => !options.workbookOnly || xlsxName(name));
     // Снимок пачки: новые поступления во время анализа остаются до следующего запуска.
     total = entries.length + incoming.length;
     const work = async entry => {
@@ -400,8 +482,20 @@ export async function analyze(options, dependencies = {}) {
       const hash = sha256(bytes);
       if (entry.hash && entry.hash !== hash) throw new IntakeError('ORIGINAL', 'Оригинал изменён.', 'Восстановите исходные байты.');
       entry.hash = hash;
+      entry.source = describeSource(bytes);
+      const declared = path.extname(entry.name).slice(1).toLowerCase();
+      if ((declared === 'xlsx' && entry.source.container !== 'zip') || (declared === 'pdf' && entry.source.container !== 'pdf')) {
+        entry.sourceMismatch = { declared, container: entry.source.container };
+        entry.reviewIssue = problem('SOURCE_MISMATCH', 'Расширение ' + declared.toUpperCase() + ' не совпадает с содержимым файла (' + entry.source.container + ').',
+          'Проверьте оригинал и положите правильно названный документ во «Входящие».');
+        await saveArrival(store, entry);
+        await finishArrival(store, entry, { state: 'question' });
+        return 'question';
+      }
+      if (declared === 'xlsx') entry.reviewFormat = 'xlsx'; // отдельная сверка; тип книги подтвердит манифест OOXML
       await saveArrival(store, entry);
-      let draft = await readJson(draftFile(store, hash));
+      const stored = await readBoundDraft(store, hash, actor.id, target, entry.reviewFormat);
+      let draft = stored.draft;
       if (draft) {
         checkBinding(draft, target, actor);
         if (draft.submission || draft.sendStarted || draft.state === 'uploaded' || draft.returnToManager) {
@@ -411,14 +505,30 @@ export async function analyze(options, dependencies = {}) {
       }
       else {
         draft = { workflow: 'c171', hash, target, owner: actor.id, version: 1, history: [],
-          engine: { rules: RULES_VERSION, extractor: EXTRACTOR_VERSION, model: options.model },
+          engine: entry.reviewFormat === 'xlsx' ? { workbookReader: 1 } : { rules: RULES_VERSION, extractor: EXTRACTOR_VERSION, model: options.model },
           state: 'extracting', pages: null, raw: null, issues: [], updatedAt: new Date().toISOString() };
-        await jsonAtomic(draftFile(store, hash), draft);
+        await jsonAtomic(stored.file, draft);
       }
       const filename = path.join(store.folders.processing, entry.arrivalId, entry.name);
       const loadColumns = () => runtime.extractColumns(filename, signal);
       const canRender = path.extname(entry.name).toLowerCase() === '.pdf' && bytes.subarray(0, 5).toString() === '%PDF-';
       try {
+        delete draft.route;
+        delete draft.routeOnly;
+        if (xlsxName(entry.name)) {
+          draft.workbook = await inspectWorkbook(filename, signal);
+          draft.kind = null;
+          if (!draft.workbook.reason) {
+            draft.route = await classifyRows(sheetRows(draft.workbook), api, { workbook: true, routingIssue: draft.workbook.routingIssue });
+            draft.kind = draft.route?.kind || null;
+            if (draft.route) throw new IntakeError(draft.route.handler ? 'ROUTE_REVIEW' : 'ROUTE_QUESTION',
+              draft.route.message || 'Назначение и стороны установлены. Сверьте реквизиты перед передачей.',
+              'Откройте источники маршрута и строки книги.');
+          }
+          throw new IntakeError(draft.workbook.reason ? 'XLSX_QUESTION' : 'XLSX_REVIEW',
+            draft.workbook.reason || 'Таблица позиций извлечена из книги XLSX.',
+            draft.workbook.reason ? 'Сверьте книгу и положите исправленную копию во «Входящие».' : 'Откройте строки и сверьте значения с указанными ячейками.');
+        }
         if (!draft.pages) {
           if (!canRender) {
             const word = path.extname(entry.name).toLowerCase() === '.docx';
@@ -426,13 +536,23 @@ export async function analyze(options, dependencies = {}) {
               word ? 'Сохраните документ Word в PDF и положите его во «Входящие».' : 'Добавьте PDF.');
           }
           draft.pages = await runtime.extract(filename, bytes, signal);
-          await jsonAtomic(draftFile(store, hash), draft);
+          await jsonAtomic(stored.file, draft);
         }
         checkPages(draft.pages);
+        const route = await classifyRows(pageRows(draft.pages), api);
+        if (route) {
+          draft.route = route;
+          draft.routeOnly = true;
+          draft.proposal = null;
+          draft.kind = route.kind || null;
+          delete draft.autoDispatch;
+          throw new IntakeError(route.handler ? 'ROUTE_REVIEW' : 'ROUTE_QUESTION', route.message || 'Найден исходный договор дополнения.',
+            'Сверьте документ и основание в журнале перед прикреплением.');
+        }
         if (!draft.raw) {
           stage = 'proposing'; draft.state = stage; notify(true);
           draft.raw = await runtime.propose({ pages: draft.pages, modelBase: options.modelBase, model: options.model, signal });
-          await jsonAtomic(draftFile(store, hash), draft);
+          await jsonAtomic(stored.file, draft);
         }
         stage = 'validating'; notify(true);
         let needsVision = await validate(draft, api, loadColumns);
@@ -483,7 +603,7 @@ export async function analyze(options, dependencies = {}) {
       abort(signal);
       if (automatic && draft.state === 'checked' && !draft.manualParties && !draft.manualFacts) draft.autoDispatch = true;
       draft.updatedAt = new Date().toISOString();
-      await jsonAtomic(draftFile(store, hash), draft);
+      await jsonAtomic(stored.file, draft);
       await fileReviewResult(store, entry, draft);
       return draft.state;
     };
@@ -491,7 +611,11 @@ export async function analyze(options, dependencies = {}) {
       try {
         stage = await work(entry);
       } catch (error) {
-        if (interrupted.has(error.code) || signal?.aborted) throw error;
+        if (signal?.aborted) throw error;
+        if (interrupted.has(error.code)) {
+          await recordDiagnostic(store, entry, stage, error);
+          throw error;
+        }
         entry.reviewDiagnostic = { stage, code: typeof error.code === 'string' && /^[A-Z_]{2,40}$/.test(error.code) ? error.code : 'UNEXPECTED',
           errorClass: /^[A-Za-z]{3,30}$/.test(error?.name) ? error.name : 'Error' };
         entry.reviewIssue = fileBusy.has(error.code)
@@ -514,9 +638,11 @@ export async function analyze(options, dependencies = {}) {
       if (!entry) continue; // Занятый или ещё сохраняемый файл не считается проверенным.
       await workSafely(entry);
     }
-    return { ...await reviewStatus({ root }), processed, total };
+    return { ...await reviewStatus(reportBinding), processed, total };
   } catch (error) {
-    return { ...await reviewStatus({ root }), processed, total, stopped: signal?.aborted
+    const report = reportBinding ? await reviewStatus(reportBinding)
+      : { items: [], counts: { pending: 0, checked: 0, question: 0, uploaded: 0 } };
+    return { ...report, processed, total, stopped: signal?.aborted
       ? problem('ABORTED', 'Проверка остановлена.', 'Нажмите «Возобновить».')
       : fileBusy.has(error.code) ? problem('FILE_BUSY', current
         ? 'Windows заблокировала файловую операцию при разборе «' + current + '».'

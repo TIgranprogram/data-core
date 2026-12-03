@@ -4,8 +4,8 @@ const endpoint = '/api/document-intake/';
 const production = 'https://kppdf-crm.ru/db/api';
 const defaultModel = 'google/gemma-4-12b-qat';
 const folderLabels = { inbox: 'Входящие', processing: 'Разбираются', checked: 'Проверено в Пульте', question: 'Нужна сверка', uploaded: 'Отправлено на сайт' };
-const kinds = { supplier_invoice: 'Счёт поставщика', customer_invoice: 'Счёт покупателю', contract: 'Договор заказчика', order: 'Заказ покупателя', offer: 'Коммерческое предложение', acceptance: 'Акт' };
-const destination = { supplier_invoice: 'Снабжение → Счета', contract: 'Заказы → Договоры заказчиков', offer: 'КП', order: 'Комплект договора заказчика', customer_invoice: 'Комплект договора заказчика', acceptance: 'Комплект договора заказчика' };
+const kinds = { supplier_invoice: 'Счёт поставщика', customer_invoice: 'Счёт покупателю', contract: 'Договор заказчика', amendment: 'Дополнительное соглашение', order: 'Заказ покупателя', offer: 'Коммерческое предложение', acceptance: 'Акт' };
+const destination = { supplier_invoice: 'Снабжение → Счета', contract: 'Заказы → Договоры заказчиков', amendment: 'Комплект договора заказчика', offer: 'КП', order: 'Комплект договора заказчика', customer_invoice: 'Комплект договора заказчика', acceptance: 'Комплект договора заказчика' };
 const fileStages = [['extracting', 'Чтение PDF'], ['proposing', 'Ожидаем ответ LM Studio'], ['validating', 'Проверка реквизитов'], ['viewing', 'ИИ смотрит страницу PDF']];
 
 export function createIntakeView({ api, el }) {
@@ -52,6 +52,7 @@ export function createIntakeView({ api, el }) {
   let draftRoot = '';
   let openReview = null;
   let restoreReview = '';
+  let material = null;
   let reportResultFor = '';
   let draftButtons = [];
   let preparationKey = '';
@@ -156,8 +157,20 @@ export function createIntakeView({ api, el }) {
   const reportTime = el('p', 'intake-updated');
   const reportStatus = feedback('intake-feedback');
   const reportItems = el('div', 'intake-report-items');
+  const clearMaterial = button('Показать весь отчёт', () => {
+    material = null;
+    history.replaceState(null, '', '#document-intake');
+    clearMaterial.hidden = true;
+    loadReport(true);
+  });
+  clearMaterial.hidden = true;
   const reportAction = feedback('intake-feedback');
   const retryReview = button('Повторить проверку сомнительных', () => perform('analyze', { scope: 'review' }, reportStatus));
+  const diagnosticStatus = el('p', 'intake-updated');
+  const retryDiagnostics = button('Повторить отправку диагностики', () => perform('diagnostics', {}, reportAction));
+  const diagnosticPanel = el('div');
+  diagnosticPanel.append(diagnosticStatus, retryDiagnostics);
+  diagnosticPanel.hidden = true;
   const sideReport = el('section', 'intake-pane');
   const confirmation = el('section', 'card intake-card');
   let confirmationId = '';
@@ -166,7 +179,7 @@ export function createIntakeView({ api, el }) {
   const imageReview = createDocumentImages({ el, button, actionRow, call, getView: () => view,
     canRun: () => !pending && !view?.busy && !view?.running && !!view?.signedIn,
     setBusy: action => { pending = action; update(); }, refresh });
-  sideReport.append(el('h2', '', 'Результаты проверки'), confirmation, imageReview.element, retryReview, reportTime, reportStatus, reportAction, reportItems);
+  sideReport.append(el('h2', '', 'Результаты проверки'), confirmation, imageReview.element, retryReview, diagnosticPanel, reportTime, reportStatus, clearMaterial, reportAction, reportItems);
   sideSettings.hidden = true;
   sideReport.hidden = true;
   side.append(actionRow(settingsButton, sideReportButton), sideSettings, sideReport);
@@ -228,6 +241,7 @@ export function createIntakeView({ api, el }) {
     run.textContent = canResume ? 'Продолжить разбор' : 'Разобрать входящие';
     retryReview.hidden = !hasQuestions;
     retryReview.disabled = !canStart;
+    retryDiagnostics.disabled = Boolean(pending || view?.busy || !view?.signedIn);
     stop.hidden = !running;
     stop.disabled = !!pending || !view?.canStop;
     for (const control of draftButtons) control.disabled = busy || running || !view?.signedIn;
@@ -245,16 +259,16 @@ export function createIntakeView({ api, el }) {
     else if (running) statusText.textContent = job?.total ? `Обработано ${job.processed} из ${job.total}` : 'Готовим документы к проверке…';
     else if (stalled) statusText.textContent = job.message;
     else if (view?.reviewCounts?.processing) statusText.textContent = 'Есть незавершённый разбор. Нажмите «Продолжить разбор».';
-    else if (!settings?.root) statusText.textContent = view ? 'Откройте входящие и сложите туда PDF.' : '';
+    else if (!settings?.root) statusText.textContent = view ? 'Откройте входящие и сложите туда PDF или XLSX.' : '';
     else if (!settings.apiBase || !settings.model) statusText.textContent = 'Сохраните адрес сайта и параметры своей локальной модели.';
     else if (!view.signedIn) statusText.textContent = 'Войдите в DataCore через «Настройки».';
     else if (job?.state === 'finished' && job.message) statusText.textContent = job.message;
-    else if (job?.state === 'finished' && job.processed) statusText.textContent = `Обработано ${job.processed} из ${job.total}. ${incoming ? 'Результаты в отчёте.' : 'Входящих PDF нет.'}`;
+    else if (job?.state === 'finished' && job.processed) statusText.textContent = `Обработано ${job.processed} из ${job.total}. ${incoming ? 'Результаты в отчёте.' : 'Во входящих нет новых файлов.'}`;
     else if (!incoming) statusText.textContent = hasQuestions
-      ? 'Входящих PDF нет. Сомнительные файлы можно проверить повторно в отчёте.'
-      : 'Входящих PDF нет. Положите новые файлы в папку «Входящие».';
+      ? 'Во входящих нет новых файлов. Сомнительные файлы можно проверить повторно в отчёте.'
+      : 'Во входящих нет новых файлов. Положите новые файлы в папку «Входящие».';
     else if (job?.state === 'finished' && job.total && !job.processed) statusText.textContent = 'Файлы ещё не готовы к чтению. Проверьте, завершилось ли копирование.';
-    else statusText.textContent = 'Во входящих есть PDF. Нажмите «Разобрать входящие».';
+    else statusText.textContent = 'Во входящих есть документы. Нажмите «Разобрать входящие».';
     progress.hidden = !running;
     if (job?.total) { progress.max = job.total; progress.value = job.processed; }
     else progress.removeAttribute('value');
@@ -293,7 +307,7 @@ export function createIntakeView({ api, el }) {
         draftRoot = binding;
         resetConfirmation();
         imageReview.reset();
-        closeReview(); reportRequest++;
+        closeReview(); reportRequest++; diagnosticPanel.hidden = true;
         reportItems.replaceChildren(); reportStatus.textContent = ''; reportTime.textContent = ''; reportAction.textContent = '';
         lastReportKey = ''; draftButtons = [];
       }
@@ -412,6 +426,20 @@ export function createIntakeView({ api, el }) {
           const row = el('tr', 'intake-report-row');
           const document = el('th', 'intake-report-doc', item.name);
           document.scope = 'row';
+          if (item.copies?.length > 1) {
+            const detail = el('details', 'intake-copies');
+            detail.append(el('summary', '', 'Поступления · ' + item.copies.length));
+            detail.addEventListener('toggle', () => {
+              if (!detail.open || detail.querySelector('ul')) return;
+              const list = el('ul');
+              for (const copy of item.copies) {
+                const when = new Date(copy.receivedAt);
+                list.append(el('li', '', copy.name + (Number.isNaN(when.getTime()) ? '' : ' · ' + when.toLocaleString('ru-RU'))));
+              }
+              detail.append(list);
+            });
+            document.append(detail);
+          }
           const evidence = el('td', 'intake-report-evidence');
           const actions = el('td', 'intake-report-controls');
           const people = item.reviewParties || [];
@@ -483,6 +511,7 @@ export function createIntakeView({ api, el }) {
       reportRequest++;
       lastReportKey = '';
       reportTime.textContent = '';
+      diagnosticPanel.hidden = true;
       reportStatus.textContent = '';
       reportItems.replaceChildren(el('p', 'intake-updated', !view.settings.root ? 'Выберите папку, чтобы открыть её отчёт.' : 'Войдите в DataCore в настройках, чтобы открыть локальные черновики.'));
       return;
@@ -496,6 +525,23 @@ export function createIntakeView({ api, el }) {
       if (reportRequest !== request) return;
       reportTime.textContent = `Обновлено в ${formatClock()}`;
       reportStatus.textContent = report.stopped || '';
+      if (material) {
+        clearMaterial.hidden = false;
+        let selected;
+        if (view.settings.apiBase?.replace(/\/$/, '') === material.target) {
+          for (const item of report.items) {
+            const arrival = [item, ...(item.copies || [])].find(row => row.arrivalId === material.arrival && row.batchId === material.batch);
+            if (arrival) { selected = { ...item, ...arrival }; break; }
+          }
+        }
+        report.items = selected ? [selected] : [];
+        reportStatus.textContent = selected ? 'Открыто поступление из журнала разбора.' : 'Поступление недоступно в выбранной папке, учётной записи или контуре.';
+      }
+      diagnosticPanel.hidden = !report.diagnostics;
+      if (report.diagnostics) {
+        diagnosticStatus.textContent = 'Сбои обработки документов. Ожидают отправки: ' + report.diagnostics.pending + '. Подтверждены: ' + report.diagnostics.confirmed + '.';
+        retryDiagnostics.hidden = !report.diagnostics.pending;
+      }
       const exceptions = report.items.filter((item) => item.state === 'question');
       const needsData = item => item.issues.some(issue => /отсутствует в справочнике|счёт выставлен нашей компанией|нужен оригинал PDF|привязать к договору|похожий номер|документ с этим номером|роль поставщика/iu.test(issue.message));
       const returned = exceptions.filter(item => item.returnToManager);
@@ -580,6 +626,65 @@ export function createIntakeView({ api, el }) {
   }
 
   function renderDraft(draft, draftContent, draftFeedback, editField) {
+    const routing = [];
+    if (draft.route) {
+      const route = draft.route;
+      routing.push(el('h3', '', route.handler ? kinds[route.kind] + ' · ' + destination[route.kind] : 'Маршрут требует сверки'));
+      if (route.message) routing.push(el('p', 'intake-report-issue', route.message));
+      if (route.reference) routing.push(el('p', '', 'Основание: договор № ' + route.reference.number + ' от ' + route.reference.date));
+      const list = el('ul', 'intake-model-doubts');
+      for (const proof of route.evidence) {
+        const at = proof.page ? 'Стр. ' + proof.page : proof.sheet + '!' + proof.cells.join(', ');
+        list.append(el('li', '', at + ' · ' + proof.quote));
+      }
+      routing.push(list);
+    }
+    if (draft.kind === 'supplier_invoice') {
+      const money = draft.workbook?.money;
+      if (money) {
+        const detail = el('details', 'intake-review-details');
+        detail.append(el('summary', '', money.issue || ('Итого ' + money.gross + ' ' + money.currency + ' · НДС ' + money.vat.amount)));
+        const proofs = el('ul', 'intake-model-doubts');
+        for (const cell of money.evidence) proofs.append(el('li', '', draft.workbook.sheet + '!' + cell.address + ' · ' + cell.value));
+        for (const row of money.lines || []) proofs.append(el('li', '', row.title + ' · ' + row.qty + ' × ' + row.unitPrice + ' (' +
+          draft.workbook.sheet + '!' + row.priceCell + ') = ' + row.amount + ' (' + draft.workbook.sheet + '!' + row.amountCell + ')'));
+        detail.append(proofs);
+        routing.push(detail);
+      }
+      if (!draft.workbook || (money && !money.issue)) {
+        const feedback = el('p', 'intake-updated');
+        const compare = button('Сверить с учтённым счётом', async () => {
+          compare.disabled = true;
+          try {
+            const match = await call('invoicecompare', { revision: view.revision, arrivalId: draft.arrivalId, version: draft.version });
+            feedback.textContent = match.message + (match.invoiceId ? ' ID ' + match.invoiceId : '');
+          } catch (error) { feedback.textContent = error.message; }
+          finally { compare.disabled = false; }
+        });
+        routing.push(actionRow(compare), feedback);
+      }
+    }
+    if (draft.workbook) {
+      const book = draft.workbook;
+      if (book.reason) { draftContent.replaceChildren(el('p', 'intake-report-issue', book.reason)); return; }
+      const table = el('table', 'intake-report-table');
+      const headers = table.createTHead().insertRow();
+      for (const title of ['Строка', 'Наименование', 'Количество', 'Ед. изм.']) headers.append(el('th', '', title));
+      const body = table.createTBody();
+      for (const item of book.rows) {
+        const row = body.insertRow();
+        row.append(el('th', '', String(item.row)));
+        for (const key of ['title', 'quantity', 'unit']) {
+          const cell = row.insertCell();
+          cell.append(el('span', '', item[key].value), el('small', 'intake-updated', ' · ' + item[key].address));
+        }
+      }
+      draftContent.replaceChildren(...routing, el('h3', '', 'Таблица позиций · ' + book.sheet),
+        ...(book.routingIssue && !draft.route ? [el('p', 'intake-report-issue', book.routingIssue)] : []),
+        el('p', 'intake-updated', 'Листы книги: ' + book.sheets.join(', ') + '. Заголовки в строке ' + book.headerRow + '.'),
+        table);
+      return;
+    }
     const raw = draft.raw;
     const pages = Array.isArray(draft.pages) ? draft.pages : [];
     const issues = (draft.issues || []).filter(issue => issue?.message);
@@ -760,7 +865,7 @@ export function createIntakeView({ api, el }) {
       return section;
     }
 
-    const content = [];
+    const content = [...routing];
     if (draft.vision?.pages?.length && draft.vision.state !== 'unavailable') {
       const detail = draft.vision.fields?.length ? ' · подтверждено полей: ' + draft.vision.fields.length : '';
       content.push(el('p', 'intake-updated', 'ИИ посмотрел страницы PDF ' + draft.vision.pages.join(', ') + detail));
@@ -785,7 +890,7 @@ export function createIntakeView({ api, el }) {
       const otherFields = fields.filter(row => !flagged.has(row.key));
       if (otherFields.length) content.push(folded('Остальные реквизиты', comparison(otherFields, 'Остальные реквизиты')));
     } else if (fields.length) content.push(comparison(fields, 'Реквизиты'));
-    else content.push(el('p', 'intake-updated', 'Пульт не прочитал реквизиты документа.'));
+    else if (!draft.route) content.push(el('p', 'intake-updated', 'Пульт не прочитал реквизиты документа.'));
     const otherLines = lines.filter(row => !flagged.has(row.key));
     if (otherLines.length) {
       const section = folded('Позиции · ' + otherLines.length, comparison(otherLines, 'Позиции документа'));
@@ -856,9 +961,10 @@ export function createIntakeView({ api, el }) {
       const result = await call(action, { ...body, revision: view?.revision });
       message.textContent = success;
       if (action === 'modelprobe' && result.ready) message.classList.add('intake-model-ready');
-      if (action === 'inbox') message.textContent = result.focused ? 'Входящие открыты. Положите туда PDF.' : 'Проверьте Проводник на панели задач. Путь к входящим виден в настройках.';
+      if (action === 'inbox') message.textContent = result.focused ? 'Входящие открыты. Положите туда PDF или XLSX.' : 'Проверьте Проводник на панели задач. Путь к входящим виден в настройках.';
       if (result.cancelled) message.textContent = 'Папка осталась прежней.';
       if (action === 'analyze') showPane('report');
+      if (action === 'diagnostics') await loadReport(true);
     } catch (error) {
       message.textContent = error.message;
     } finally {
@@ -870,6 +976,13 @@ export function createIntakeView({ api, el }) {
 
   update();
   return {
+    selectMaterial(query) {
+      const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+      const arrival = query.get('arrival'), batch = query.get('batch'), target = query.get('target');
+      if (uuid.test(arrival) && uuid.test(batch) && target && target.length <= 400) {
+        material = { arrival, batch, target: target.replace(/\/$/, '') };
+      }
+    },
     mount(center, aside) {
       if (center.firstChild !== main) center.replaceChildren(main);
       if (aside.firstChild !== side) aside.replaceChildren(side);

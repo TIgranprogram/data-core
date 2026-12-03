@@ -106,10 +106,10 @@ async function raw(path, opts = {}, token) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), opts.timeout || (isForm ? 120000 : 20000));
   try {
-    const { timeout: _t, ...rest } = opts;
+    const { timeout: _t, readResponse, ...rest } = opts;
     const res = await fetch(API + path, { ...rest, headers, body: isForm || opts.body === undefined ? opts.body : JSON.stringify(opts.body), signal: ctrl.signal });
     events.onNet(true);
-    return res;
+    return readResponse ? await readResponse(res) : res;
   } catch {
     const timedOut = ctrl.signal.aborted;
     if (!timedOut) events.onNet(false);
@@ -320,13 +320,22 @@ async function sendRetry(url) {
 }
 const parse = (text) => (text ? JSON.parse(text) : null);
 
+function jwtClaims(token) {
+  try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); }
+  catch { return null; }
+}
+
 /** JWT истекает в ближайшие 30 с (или нет токена). Не разобрался — false: решит ответ сервера. */
 function expiresSoon(token) {
   if (!token) return true;
-  try {
-    const p = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return typeof p.exp === 'number' && p.exp * 1000 < Date.now() + 30000;
-  } catch { return false; }
+  const exp = jwtClaims(token)?.exp;
+  return typeof exp === 'number' && exp * 1000 < Date.now() + 30000;
+}
+
+/** Область серверной квитанции — пользователь. Авторизацию проверяет сервер. */
+export function clientErrorOwner(token = session.access) {
+  const sub = jwtClaims(token)?.sub;
+  return typeof sub === 'string' && sub ? sub : null;
 }
 
 /** Запрос с продлением входа по 401; тело ответа — текстом (пустое — null). */
@@ -351,6 +360,21 @@ export async function apiQuiet(path, body) {
   if (viewAsActive(session.realUser)) return 403; // без toast — тихий канал ошибок
   const res = await raw(path, { method: 'POST', body, timeout: 10000 }, session.access);
   return res.status;
+}
+
+/** Тихая доставка отчёта. Проверяем владельца именно того токена, которым уйдёт POST. */
+export async function sendClientError(body, owner) {
+  const access = session.access;
+  if (!owner || clientErrorOwner(access) !== owner || viewAsActive(session.realUser)) return {};
+  return raw('/client-errors/events', {
+    method: 'POST', body, timeout: 10000,
+    async readResponse(res) {
+      if (res.status === 429) return { status: 429, retryAt: rateLimitDeadline(res.headers) };
+      if (res.status !== 200) return { status: res.status };
+      const receipt = await res.json().catch(() => null);
+      return { status: 200, eventId: receipt && Object.keys(receipt).length === 1 ? receipt.eventId : undefined };
+    },
+  }, access);
 }
 
 export async function login(username, password, remember = true) {

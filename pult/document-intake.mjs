@@ -279,9 +279,15 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
   async function reviewReport() {
     if (!settings.root) return { counts: {}, items: [] };
     const result = await (await engine()).reviewStatus({ root: settings.root, owner: auth.claims.sub, target: settings.apiBase, collapseCopies: true });
-    return { counts: result.counts, items: result.items.map(item => ({
+    return { counts: result.counts, ...(result.diagnostics ? { diagnostics: { pending: asCount(result.diagnostics.pending), confirmed: asCount(result.diagnostics.confirmed) } } : {}), items: result.items.map(item => ({
       arrivalId: asText(item.arrivalId, 36), batchId: asText(item.batchId, 36), name: asText(item.name, 400),
       state: asText(item.state, 32), kind: asText(item.kind, 32), version: asCount(item.version), hash: asText(item.hash, 64), updatedAt: asText(item.updatedAt, 40),
+      ...(item.source?.version === 1 && Number.isSafeInteger(item.source.byteLength) && item.source.byteLength >= 0
+        && ['pdf', 'zip', 'png', 'jpeg', 'unknown'].includes(item.source.container)
+        ? { source: { version: 1, byteLength: item.source.byteLength, container: item.source.container } } : {}),
+      ...(Array.isArray(item.copies) ? { copies: item.copies.map(row => ({
+        arrivalId: asText(row.arrivalId, 36), batchId: asText(row.batchId, 36), name: asText(row.name, 400), receivedAt: asText(row.receivedAt, 40),
+      })) } : {}),
       ...(item.returnToManager ? { returnToManager: true } : {}),
       ...(item.reviewParties?.length ? { reviewParties: item.reviewParties.map(party => ({
         field: asText(party.field, 10), name: safeText(party.name), inn: asText(party.inn, 12), page: asCount(party.page),
@@ -395,9 +401,12 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
     heartbeat?.unref?.();
     task = Promise.resolve().then(engine).then(async (intake) => {
       controller.signal.throwIfAborted();
+      const workbookOnly = mode === 'analyze' && session.claims && await intake.workbookBatch?.({
+        root, owner: session.claims.sub, target: apiBase, scope,
+      });
       if (mode === 'analyze') {
         const preparationSteps = [];
-        preparation = await prepare({ root, apiBase, token, modelBase, model, signal: controller.signal,
+        preparation = await prepare({ root, apiBase, token, modelBase, model, workbookOnly, signal: controller.signal,
           onStep: step => {
             const index = preparationSteps.findIndex(item => item.id === step.id);
             if (index < 0) preparationSteps.push(step); else preparationSteps[index] = step;
@@ -407,10 +416,10 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (!preparation.ready) return { stopped: { code: 'PREPARATION', message: 'Подготовка не завершена.',
           action: preparation.steps.filter(step => step.status === 'blocked').map(step => step.recovery).join(' ') } };
       }
-      const options = { root, apiBase, token, modelBase, model, onProgress, signal: controller.signal,
+      const options = { root, apiBase, token, modelBase, model, onProgress, ...(workbookOnly ? { workbookOnly: true } : {}), signal: controller.signal,
         ...(arrivalIds ? { arrivalIds } : {}), ...(scope ? { scope } : {}) };
       const result = await intake[mode](mode === 'analyze' ? { ...options, automatic } : options);
-      if (!automatic || result?.stopped) return result;
+      if (workbookOnly || !automatic || result?.stopped) return result;
       controller.signal.throwIfAborted();
       onProgress({ ...progress, state: 'processing', stage: 'sending', current: '', message: 'Проверяем дубли и отправляем подтверждённые документы.' });
       const batch = await intake.prepareBatch({ ...options, automatic: true });
@@ -421,6 +430,11 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
 
     })
       .then(async (result) => {
+        if (mode === 'analyze' && auth === session && !controller.signal.aborted && session.claims
+            && !['PREPARATION', 'AUTH', 'ACTOR', 'CONTOUR', 'ABORTED'].includes(result?.stopped?.code)) {
+          try { await (await engine()).sendDiagnostics?.({ root, apiBase, token, owner: session.claims.sub, signal: controller.signal }); }
+          catch { /* событие уже в журнале; результат разбора или отправки документов остаётся доступен */ }
+        }
         if (result?.stopped?.code === 'AUTH' && !controller.signal.aborted) await forgetAuth(session);
         const message = safeStopped(result?.stopped);
         progress = publicProgress({ ...progress,
@@ -493,7 +507,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (!await forgetAuth()) return fail(409, 'Вход закрыт в этом окне. Пульт не смог удалить сохранённый вход с диска. Повторите выход.');
         return ok({ signedIn: false });
       }
-      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe'].includes(action)) return fail(404, 'Нет такого действия.');
+      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe', 'diagnostics'].includes(action)) return fail(404, 'Нет такого действия.');
       const body = await readBody();
       if (body?.revision !== revision) return fail(409, 'Настройки изменились в другом окне. Проверьте показанный адрес и повторите действие.');
       if (action === 'modelprobe') {
@@ -526,7 +540,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
           return fail(error.code === 'AUTH' ? 401 : 409, safeStopped(error));
         } finally { active = null; task = null; }
       }
-      if (action === 'prepare' || action === 'send') {
+      if (action === 'prepare' || action === 'send' || action === 'diagnostics') {
         if (!settings.root || !loggedIn() || !auth.claims) return fail(401, 'Выберите папку и войдите под учётной записью менеджера.');
         if (action === 'send' && !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/.test(body.confirmationId || '')) return fail(400, 'Подтвердите показанный список документов.');
         const controller = new AbortController();
@@ -534,7 +548,9 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         active = controller;
         try {
           const intake = await engine();
-          task = intake[action === 'prepare' ? 'prepareBatch' : 'sendBatch']({ ...settings, confirmationId: body.confirmationId, token, signal: controller.signal });
+          task = action === 'diagnostics'
+            ? intake.sendDiagnostics({ root: settings.root, apiBase: settings.apiBase, owner: auth.claims.sub, token, signal: controller.signal })
+            : intake[action === 'prepare' ? 'prepareBatch' : 'sendBatch']({ ...settings, confirmationId: body.confirmationId, token, signal: controller.signal });
           return ok(await task);
         } catch (error) {
           return fail(error.code === 'AUTH' ? 401 : 409, safeStopped(error));
@@ -546,13 +562,13 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (settings.root && loggedIn()) {
           const { reviewCounts } = await view();
           if (reviewCounts && body.scope === 'incoming' && !reviewCounts.inbox && !reviewCounts.processing && !(automatic && reviewCounts.automatic)) {
-            return fail(409, 'Во входящих нет PDF. Сомнительные файлы можно повторно проверить в отчёте.');
+            return fail(409, 'Во входящих нет документов. Сомнительные файлы можно повторно проверить в отчёте.');
           }
           if (reviewCounts && body.scope === 'review' && !reviewCounts.question) return fail(409, 'Документов для повторной проверки нет.');
         }
         return start(action, undefined, body.scope, automatic);
       }
-      if (['draft', 'original', 'reviewdecision'].includes(action)) {
+      if (['draft', 'original', 'reviewdecision', 'invoicecompare'].includes(action)) {
         if (!settings.root || !loggedIn() || !auth.claims) return fail(401, 'Войдите в учётную запись менеджера.');
         if (typeof body.arrivalId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.arrivalId)) return fail(400, 'Выберите документ в отчёте.');
         const intake = await engine();
@@ -560,6 +576,10 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         try {
           const { root, apiBase } = settings;
           const { arrivalId, version, decision, field, name, inn, value } = body;
+          if (action === 'invoicecompare') {
+            const token = tokenProvider(auth, { root, apiBase });
+            return ok(await intake.compareSavedInvoice({ root, apiBase, token, arrivalId, version }));
+          }
           if (action === 'reviewdecision') {
             const token = tokenProvider(auth, { root, apiBase });
             draft = await intake.reviewDecision({ root, apiBase, token, arrivalId, version, decision, field, name, inn, value });
@@ -578,7 +598,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         }
         // История и служебные поля не нужны для просмотра оператором.
         return ok({ arrivalId: body.arrivalId, name: draft.name, version: draft.version, state: draft.state,
-          pages: draft.pages, partyColumns: draft.partyColumns, printedRows: draft.printedRows, raw: draft.evidence || draft.raw, kind: draft.kind || draft.proposal?.kind,
+          workbook: draft.workbook, route: draft.route, pages: draft.pages, partyColumns: draft.partyColumns, printedRows: draft.printedRows, raw: draft.evidence || draft.raw, kind: draft.kind || draft.proposal?.kind,
           reference: draft.orderReference, issues: draft.issues,
           manualParties: draft.manualParties, returnToManager: Boolean(draft.returnToManager),
           vision: draft.vision && { state: draft.vision.state, pages: draft.vision.pages, fields: draft.vision.fields },
