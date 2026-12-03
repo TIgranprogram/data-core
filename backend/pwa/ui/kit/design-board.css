@@ -113,6 +113,33 @@ body > .drag-ghost:is(.design-side-line, .design-board-task) { --drag-rotation: 
 .filter-layout:has(.design-board-layout) > .filter-tools .chip { height: var(--control-height); margin: 0; }
 .filter-layout:has(.design-board-layout):has(.filter-tools > .chips) .list-panel.compact:not(:has(> :not([hidden]))) { display: none; }
 
+/* Каждый статус списка сохраняет заголовок при прокрутке карточек. */
+.ls-main > div > .design-board-area > .design-status-panel:not([hidden]) {
+  display: flex;
+  flex-direction: column;
+}
+.ls-main > div > .design-board-area .design-status-board {
+  align-items: stretch;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+/* Обёртка статусов получает доступную высоту списка. Карточки прокручиваются внутри колонок. */
+@media (min-width: 1101px) {
+  .ls-main > div > .design-board-area {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .ls-main > div > .design-board-area > .design-board {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .ls-main > div > .design-board-area > .design-status-panel {
+    min-height: min(100%, var(--design-status-panel-height));
+    max-height: 100%;
+  }
+  .ls-main > div > .design-board-area .design-status-tab { min-height: 0; }
+}
+
 @media (max-width: 720px) {
   .design-board-layout { grid-template-columns: minmax(0, 1fr); }
   .design-board-area > .design-board { grid-auto-columns: 85vw; }
