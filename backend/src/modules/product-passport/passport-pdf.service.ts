@@ -21,6 +21,7 @@ import { renderPassportCoverPreview, renderPassportPdfV2, renderPassportsPdfV2, 
 import { PassportLookService } from './passport-look.service';
 import { packOf, type PrintPack } from './print-pack';
 import { readPrintFile } from './passport-print-file';
+import type { AttachmentMarks } from './passport-attached-marks';
 import { checkPassportPackBytes, PassportOrderPages } from './passport-order-pages';
 import { IMAGE_KIND_LABELS, imageRules } from './passport-rules';
 import { readPassportImage } from './passport-image-files';
@@ -249,6 +250,11 @@ export class PassportPdfService {
     const want = new Set(only);
     const items = want.size ? all.items.filter((it) => want.has(String((it as Doc)._id))) : all.items;
     if (want.size && !items.length && !(all.skipped ?? []).some(r => want.has(String(r._id)))) throw new BadRequestException('Выбранные паспорта не найдены среди выпущенных паспортов этого заказа');
+    const hide: AttachmentMarks['hide'] = [];
+    if (opts.seal !== undefined || opts.sign !== undefined) {
+      if (!opts.stamp || opts.seal === false) hide.push('seal');
+      if (!opts.stamp || opts.sign === false) hide.push('sign');
+    }
     const inputs = [];
     const included: Types.ObjectId[] = [];
     const title = `Паспорта заказа ${orderNo ?? ''}`.trim();
@@ -262,13 +268,23 @@ export class PassportPdfService {
       try {
         if (merged) {
           const attached = await readPrintFile(r);
-          await merged.append(attached ? attached.buf : await this.render(await this.withText(r, opts.readOnly), opts));
+          if (attached && hide.length) {
+            const { asset } = await this.orgOf(r);
+            const marks: AttachmentMarks = { hide };
+            for (const role of hide) marks[role] = await this.asset(asset(role === 'sign' ? 'signature' : role));
+            await merged.append(attached.buf, marks);
+          } else {
+            await merged.append(attached ? attached.buf : await this.render(await this.withText(r, opts.readOnly), opts));
+          }
         } else {
           inputs.push(await this.input(await this.withText(r, opts.readOnly), opts));
         }
         included.push(r._id as Types.ObjectId);
       } catch (e) {
         if (e instanceof PayloadTooLargeException) throw e;
+        if (hide.length && (r.printFile as { path?: string } | undefined)?.path) {
+          throw new BadRequestException(`Паспорт № ${r.passportNumber || 'без номера'}: ${failReason(e)}`);
+        }
         failed.push({ id: String(r._id), passportNumber: String(r.passportNumber ?? ''), name: String(r.name ?? ''), reason: failReason(e) });
       }
     }
