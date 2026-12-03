@@ -5,7 +5,7 @@ import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-
 import { invoicePaymentSummaries } from './invoice-payment-summary';
 import { expenseArticleMatch } from './expense-article-filter';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
-import { FINANCIAL_META, SOURCE_LINE_KEYS, financials, factDate, type FinancialRecord } from './invoice-financials';
+import { FINANCIAL_META, SOURCE_LINE_KEYS, cents, financials, factDate, type FinancialRecord } from './invoice-financials';
 import { CreateInvoicePaymentDto, ReceiveInvoiceDto, VoidInvoicePaymentDto } from './dto-invoice';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -389,6 +389,38 @@ export class SupplyInvoiceService {
     return { items: await Promise.all(made.map((i) => this.get(i))) };
   }
 
+  /** После приёмки выставляем документ по уже зафиксированным ценам. */
+  private async issueReceived(inv: Lean, actorId?: string) {
+    const id = String(inv._id);
+    if (inv.status === 'issued') return this.get(id);
+    if (inv.status !== 'draft' || Number(inv.paidAmount) > 0) throw new ConflictException('Проверьте статус и оплаты счёта');
+    const lack = missing(ISSUED_GATE, inv);
+    if (lack.length) throw new BadRequestException(`Счёт нельзя отметить выставленным — не заполнено: ${lack.join(', ')}`);
+    this.validateFinancialMeta(inv);
+    await this.tx(async (session) => {
+      await this.claimRequests({ invoiceId: inv._id }, session);
+      const lines = await this.linesOf(inv, session);
+      const valuation = financials(inv, lines);
+      if (valuation.accountingAmountRub === null || cents(valuation.accountingAmountRub) !== cents(Number(inv.amount))
+        || valuation.requests.some(row => row.accountingLineAmountRub !== (Number((row as Lean).priceHint) || 0))) {
+        throw new ConflictException('Суммы принятого счёта и его строк требуют сверки');
+      }
+      const result = await this.model.updateOne({
+        _id: inv._id, status: 'draft', deletedAt: null, version: inv.version ?? { $exists: false },
+        'undatedPaymentEvidence.state': { $ne: 'pending' },
+      }, { $set: { status: 'issued' }, $inc: { version: 1 } }, { session }).exec();
+      if (!result.matchedCount) throw new ConflictException('Счёт изменился — обновите карточку');
+      await this.recordPrices(inv, 'invoice_issued', session);
+    });
+    await this.notifyIssued(inv, actorId);
+    return this.get(id);
+  }
+
+  private async notifyIssued(inv: Lean, actorId?: string) {
+    const what = [inv.no ? `№${inv.no}` : '', inv.supplierName ? `от ${inv.supplierName}` : ''].filter(Boolean).join(' ');
+    await this.notices.toRoles(['admin', 'director', 'accountant'], { type: 'invoice_awaiting_payment', text: `Счёт ${what || 'без номера'} выставлен — ждёт оплаты`, href: `#requests?tab=invoices&open=${inv._id}` }, actorId);
+  }
+
   /** Правка счёта. Финансовые поля разрешены до первой приёмки, даже после оплаты. */
   async update(id: string, dto: PatchInvoiceDto, actorId?: string, scope: StockScope | null = null) {
     const inv = await this.load(id);
@@ -402,6 +434,9 @@ export class SupplyInvoiceService {
     const meta = ['fileIds', 'contractId', 'no', 'date', 'deliveryDate', 'note', ...(inv.status !== 'paid' ? ['payerCompanyId'] : [])];
     const financial = Object.entries(dto).filter(([k, v]) => v !== undefined && !meta.includes(k));
     if (lock) {
+      if (dto.issue === true && Object.entries(dto).every(([key, value]) => key === 'issue' || value === undefined)) {
+        return this.issueReceived(inv, actorId);
+      }
       if (financial.length) throw new BadRequestException(`${lock}. Менять можно файлы, договор, номер, дату и нашу компанию (до оплаты)`);
       return this.patchLocked(inv, dto);
     }
@@ -526,10 +561,7 @@ export class SupplyInvoiceService {
         await this.requests.updateMany({ invoiceId: inv._id, deletedAt: null }, { $set: { supplierId: set.supplierId, editedInApp: true } }, { session }).exec();
       }
     });
-    if (status === 'issued' && inv.status !== 'issued') {
-      const what = [next.no ? `№${next.no}` : '', next.supplierName ? `от ${next.supplierName}` : ''].filter(Boolean).join(' ');
-      await this.notices.toRoles(['admin', 'director', 'accountant'], { type: 'invoice_awaiting_payment', text: `Счёт ${what || 'без номера'} выставлен — ждёт оплаты`, href: `#requests?tab=invoices&open=${id}` }, actorId);
-    }
+    if (status === 'issued' && inv.status !== 'issued') await this.notifyIssued(next, actorId);
     return warnings.length ? { ...(await this.get(id)), warnings } : this.get(id);
   }
 

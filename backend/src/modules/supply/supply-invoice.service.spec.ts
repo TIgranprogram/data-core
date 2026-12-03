@@ -492,6 +492,53 @@ describe('Счета: оплата', () => {
 });
 
 describe('Счета: блокировка после первой приёмки', () => {
+  function received(fields: Doc = {}) {
+    const id = new Types.ObjectId(), lineId = new Types.ObjectId();
+    const inv: Doc = { _id: id, no: 'М-16', date: new Date(), status: 'draft', amount: 100, payerCompanyId: new Types.ObjectId(), receiptBoundaryAt: new Date(), ...fields };
+    const line = { _id: lineId, invoiceId: id, qty: 1, priceHint: 100, status: 'received' };
+    return { ...makeSvc({ invoices: { [String(id)]: inv }, lines: [line] }), inv, line, id: String(id) };
+  }
+
+  it('выставляет принятый черновик единожды, оставляя строки как были', async () => {
+    const { svc, inv, line, requests, model, id } = received();
+    const before = { ...line };
+    await svc.update(id, { issue: true });
+    await svc.update(id, { issue: true });
+    expect(inv.status).toBe('issued');
+    expect(model.updates).toEqual([[expect.objectContaining({ status: 'draft', version: { $exists: false } }), { $set: { status: 'issued' }, $inc: { version: 1 } }]]);
+    expect(line).toEqual(before);
+    expect(requests.updates).toEqual([]);
+  });
+
+  it('принимает сохранённый пересчёт валюты без редактирования цен', async () => {
+    const { svc, inv, line, id } = received({ currency: 'USD', confirmedAmountRub: 100, conversionNote: 'По выписке' });
+    inv.financialLines = { [String(line._id)]: { sourceLineAmount: 2 } };
+    await svc.update(id, { issue: true });
+    expect(inv).toMatchObject({ amount: 100, status: 'issued' });
+  });
+
+  it.each([{ amount: 99 }, { payerCompanyId: null }, { currency: 'USD' }, { paidAmount: 1 }])('отклоняет непроверяемый документ %j', async (fields) => {
+    const { svc, model, id } = received(fields);
+    await expect(svc.update(id, { issue: true })).rejects.toThrow();
+    expect(model.updates).toEqual([]);
+  });
+
+  it('совместное выставление и правки после приёмки отклоняются целиком', async () => {
+    const { svc, model, id } = received();
+    await expect(svc.update(id, { issue: true, no: 'ДРУГОЙ' })).rejects.toThrow(/приёмка/i);
+    await expect(svc.update(id, { issue: true, amount: 100 })).rejects.toThrow(/приёмка/i);
+    expect(model.updates).toEqual([]);
+  });
+
+  it('конкурентная запись оставляет цены и строки нетронутыми', async () => {
+    const { svc, model, requests, prices, id } = received({ version: 9 });
+    model.updateOne.mockImplementationOnce(() => chain({ matchedCount: 0 }));
+    await expect(svc.update(id, { issue: true })).rejects.toThrow(ConflictException);
+    expect(model.updateOne.mock.calls[0][0]).toMatchObject({ version: 9, status: 'draft' });
+    expect(requests.updates).toEqual([]);
+    expect(prices.record).not.toHaveBeenCalled();
+  });
+
   it('оплаченный: метаданные и сумму по строкам можно скорректировать до приёмки', async () => {
     const invId = new Types.ObjectId();
     const inv = { _id: invId, status: 'paid', supplierId: new Types.ObjectId(), amount: 100, paidAt: new Date(), version: 1, fileIds: [] };
