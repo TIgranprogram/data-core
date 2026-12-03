@@ -1,0 +1,26 @@
+{
+  "result": "PASS",
+  "source": "локальная фикстура",
+  "counts": [
+    {
+      "theme": "light",
+      "width": 1440,
+      "hash": "#work?view=gantt",
+      "callsToSchedule": 1,
+      "detailLookups": 0
+    },
+    {
+      "theme": "dark",
+      "width": 1024,
+      "hash": "#workschedule",
+      "callsToSchedule": 1,
+      "detailLookups": 0
+    }
+  ],
+  "screens": [
+    "light-orders.png",
+    "light-people.png",
+    "dark-orders.png",
+    "dark-people.png"
+  ]
+}

@@ -38,7 +38,7 @@ const sample = {
   start: plus(-2), end: plus(3), deadline: plus(-1), overdue: true, hours: 12, hoursPerUnit: 6, status: 'work',
 };
 const initialBars = () => [
-  { ...sample, stepId: 'step1' },
+  { ...sample, stepId: 'step1', photo: {thumb:'/app/ui/catalog-art/categories/canopy.webp',url:'/uploads/original.jpg'} },
   { ...sample, stepId: 'step2', partRowId: 'roof', partName: 'Крыша', workTypeId: 'cut', workTypeName: 'Резка', hue: 3, start: plus(1), end: plus(4), assigneeId: null, status: 'plan' },
   { ...sample, stepId: 'step3', planId: 'plan2', incomeId: 'item2', orderId: 'order2', orderNo: '24-68', productionNo: '', productName: 'Опора ограждения', workTypeId: 'cut', workTypeName: 'Резка', hue: 3, start: plus(3), end: plus(8), assigneeId: 'boris', overdue: false, inDesign: true, status: 'plan' },
   { ...sample, stepId: 'step4', planId: 'plan3', incomeId: 'item3', orderId: 'order3', orderNo: '24-78', productName: 'Стойка светильника', partRowId: null, partName: null, start: plus(0), end: plus(0), assigneeId: 'anna', status: 'done', overdue: false },
@@ -498,6 +498,7 @@ test('Поиск в «В работе» применён к полосам и с
     assert.match(await search.getAttribute('placeholder'), /исполнитель/);
     assert.equal(await page.locator('.list-panel .chips').isVisible(), false);
     const calls = requests.length;
+    await chart.getByRole('button', {name:'Свернуть всё'}).click();
     await search.fill('соколова рама');
     await search.press('Enter');
     await chart.locator('[data-bar="step1"]').waitFor();
@@ -508,6 +509,7 @@ test('Поиск в «В работе» применён к полосам и с
     await chart.getByText('По этим фильтрам работ нет').waitFor();
     await page.getByRole('button', { name: 'Очистить поиск' }).click();
     await chart.locator('[data-row="o:order2"]').waitFor();
+    assert.equal(await chart.locator('[data-bar]').count(),0,'снятие фильтра восстанавливает свёрнутое дерево');
     await view.getByRole('button', { name: 'Список' }).click();
     assert.match(new URL(page.url()).hash, /status=done/);
     assert.match(await search.getAttribute('placeholder'), /W-12/);
@@ -732,5 +734,34 @@ test('C214: границы календарной шкалы совпадают 
     await finished.getByText('Конец по плану', { exact: true }).waitFor();
     assert.equal(await finished.getByRole('button', { name: /Изменить|Сохранить/ }).count(), 0);
     assert.deepEqual(errors, []);
+  } finally { await browser.close(); }
+});
+
+test('Фото позиции в Ганте по заказам и по людям', async () => {
+  const { browser, page, open, requests, errors } = await fixture();
+  try {
+    await open();
+    const chart = page.locator('.k-planner');
+    const verifyPhoto = async (id) => {
+      const row = chart.locator(`[data-row="${id}"]`);
+      const img = row.locator('.gt-label img');
+      await img.waitFor();
+      assert.equal(await img.getAttribute('src'), '/app/ui/catalog-art/categories/canopy.webp');
+      await page.waitForFunction(el => el.complete && el.naturalWidth > 0, await img.elementHandle());
+      const box = await img.boundingBox();
+      assert.ok(box.width > 0 && box.height <= 36);
+      assert.equal(await row.locator('button button').count(),0);
+    };
+    await chart.getByRole('button',{name:'Раскрыть всё'}).click();
+    await verifyPhoto('i:item1');
+    assert.equal(await chart.locator('[data-row="i:item2"] img').count(),0);
+    await screenshot(page, 'gantt-photo-orders.png');
+    const reads = requests.length;
+    await chart.getByRole('button',{name:'По людям',exact:true}).click();
+    await chart.getByRole('button',{name:'Раскрыть всё'}).click();
+    await verifyPhoto('pi:anna:item1');
+    assert.equal(requests.length,reads);
+    await screenshot(page, 'gantt-photo-people.png');
+    assert.deepEqual(errors,[]);
   } finally { await browser.close(); }
 });
