@@ -4,6 +4,8 @@ AddReference "System.Private.Uri.dll"
 AddReference "System.Memory.dll"
 AddReference "System.Text.Json.dll"
 AddReference "System.Private.Windows.Core.dll"
+AddReference "System.Drawing.Common.dll"
+AddReference "System.Drawing.Primitives.dll"
 
 Imports WF = System.Windows.Forms
 
@@ -133,33 +135,8 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     System.IO.Directory.CreateDirectory(folder)
 
     stage = "Экспорт общего вида"
-    model.Activate()
-    Dim view As Inventor.View = app.ActiveView
-    Dim original As Inventor.Camera = view.Camera
-    Dim camera As Inventor.Camera = view.Camera
-    Dim restoreVisibility As New Global.System.Collections.Generic.List(Of Action)
+    Dim original As Inventor.Camera = ExportCardCover(model,folder)
     Dim assembly As Inventor.AssemblyDocument = TryCast(model, Inventor.AssemblyDocument)
-    Dim visibility As Inventor.ObjectVisibility
-    If assembly Is Nothing Then
-        visibility = CType(model, Inventor.PartDocument).ObjectVisibility
-    Else
-        visibility = assembly.ObjectVisibility
-    End If
-    Try
-        model.SelectSet.Clear()
-        HideForExport(visibility, restoreVisibility)
-        view.Update()
-        camera.ViewOrientationType = Inventor.ViewOrientationTypeEnum.kIsoTopRightViewOrientation
-        camera.Perspective = False
-        camera.Fit()
-        camera.ApplyWithoutTransition()
-        SavePng(app, camera, folder, "01_Общий вид.png", 1800)
-    Finally
-        For Each restore As Action In restoreVisibility
-            restore()
-        Next
-        original.ApplyWithoutTransition()
-    End Try
 
     stage = "Создание листа A4"
     Dim drawing As Inventor.DrawingDocument = CType(app.Documents.Add(
@@ -611,26 +588,29 @@ Function PickProductPlan(model As Inventor.Document,plan As ImportPlan,ByRef sta
 
     Using client=PassportClient()
             stage = "Поиск изделия по артикулу " & sku
-            Dim productId As String = Nothing
             Dim productName As String = Nothing
-            Dim page As Integer = 1
-            Const pageSize As Integer = 100
-            Do
-                Dim result As Global.System.Text.Json.JsonElement = RequestJson(client, Global.System.Net.Http.HttpMethod.Get,
-                    "showcase?search=" & Global.System.Uri.EscapeDataString(sku) & "&limit=" & pageSize & "&page=" & page)
-                For Each item As Global.System.Text.Json.JsonElement In result.GetProperty("items").EnumerateArray()
-                    If Not String.Equals(JsonString(item, "sku"), sku, StringComparison.OrdinalIgnoreCase) Then Continue For
-                    If productId IsNot Nothing Then
-                        Throw New InvalidOperationException("Найдено несколько изделий с этим артикулом.")
-                    End If
-                    productId = ApiId(item)
-                    productName = JsonString(item, "name")
-                Next
-                If page * pageSize >= result.GetProperty("total").GetInt32() Then Exit Do
-                page += 1
-            Loop
-            If productId Is Nothing Then Throw New InvalidOperationException("Изделие с точным артикулом не найдено.")
-            If MessageBox.Show("Артикул: " & sku & vbCrLf & "Изделие: " & productName & vbCrLf & vbCrLf &
+            Dim productId As String = FindExactProduct(client,sku,productName)
+            Dim confirmation As String = ""
+            If productId Is Nothing Then
+                stage = "Подготовка новой карточки изделия"
+                Dim values = RequestJson(client,Global.System.Net.Http.HttpMethod.Get,"showcase/form-values")
+                Dim previewDir=System.IO.Directory.CreateDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(),"DataCore-" & Guid.NewGuid().ToString("N"))).FullName
+                Dim imagePath=System.IO.Path.Combine(previewDir,"01_Общий вид.png")
+                Try
+                    ExportCardCover(model,previewDir)
+                    Dim card=ChooseNewCard(ProposedProductName(model),sku,values,imagePath)
+                    If card Is Nothing Then Return False
+                    sku=card.Sku
+                    productName=card.Name
+                    stage = "Создание изделия " & sku
+                    productId=SaveNewCard(client,card,imagePath)
+                Finally
+                    If System.IO.File.Exists(imagePath) Then System.IO.File.Delete(imagePath)
+                    If Not System.IO.Directory.EnumerateFileSystemEntries(previewDir).Any() Then System.IO.Directory.Delete(previewDir)
+                End Try
+                confirmation="Карточка создана с главным фото. При отмене паспорта она останется в каталоге." & vbCrLf & vbCrLf
+            End If
+            If MessageBox.Show(confirmation & "Артикул: " & sku & vbCrLf & "Изделие: " & productName & vbCrLf & vbCrLf &
                                "Обновить общий вид, габариты и схему установки изделия и подходящих действующих паспортов?" & vbCrLf &
                                "Паспорта с другим или неизвестным способом установки будут пропущены. Номера сохранятся, прежние данные останутся в истории. Закрытые договоры не изменятся.",
                                "Подтвердите изделие", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
@@ -912,6 +892,147 @@ Function ImportArray(result As Global.System.Text.Json.JsonElement, name As Stri
     If result.ValueKind = Global.System.Text.Json.JsonValueKind.Object AndAlso result.TryGetProperty(name, value) AndAlso
        value.ValueKind = Global.System.Text.Json.JsonValueKind.Array Then Return value
     Throw New InvalidOperationException("Сайт вернул неполный результат импорта: " & name & ". Проверьте результат на сайте.")
+End Function
+
+Function ExportCardCover(model As Inventor.Document, folder As String) As Inventor.Camera
+    Dim app As Inventor.Application=ThisApplication
+    model.Activate()
+    Dim view As Inventor.View = app.ActiveView
+    Dim original As Inventor.Camera = view.Camera
+    Dim camera As Inventor.Camera = view.Camera
+    Dim restoreVisibility As New Global.System.Collections.Generic.List(Of Action)
+    Dim assembly As Inventor.AssemblyDocument = TryCast(model, Inventor.AssemblyDocument)
+    Dim visibility As Inventor.ObjectVisibility
+    If assembly Is Nothing Then
+        visibility = CType(model, Inventor.PartDocument).ObjectVisibility
+    Else
+        visibility = assembly.ObjectVisibility
+    End If
+    Try
+        model.SelectSet.Clear()
+        HideForExport(visibility, restoreVisibility)
+        view.Update()
+        camera.ViewOrientationType = Inventor.ViewOrientationTypeEnum.kIsoTopRightViewOrientation
+        camera.Perspective = False
+        camera.Fit()
+        camera.ApplyWithoutTransition()
+        SavePng(app, camera, folder, "01_Общий вид.png", 1800)
+    Finally
+        For Each restore As Action In restoreVisibility
+            restore()
+        Next
+        original.ApplyWithoutTransition()
+    End Try
+    Return original
+End Function
+
+Function FindExactProduct(client As Global.System.Net.Http.HttpClient, sku As String, ByRef productName As String, Optional allStatuses As Boolean=False) As String
+    Dim found As String = Nothing
+    Dim page As Integer = 1
+    Const pageSize As Integer = 100
+    Do
+        Dim result = RequestJson(client, Global.System.Net.Http.HttpMethod.Get,
+            "showcase?" & If(allStatuses,"status=all&","") & "search=" & Global.System.Uri.EscapeDataString(sku) & "&limit=" & pageSize & "&page=" & page)
+        Dim items = result.GetProperty("items")
+        For Each item As Global.System.Text.Json.JsonElement In items.EnumerateArray()
+            If Not String.Equals(JsonString(item, "sku"), sku, StringComparison.OrdinalIgnoreCase) Then Continue For
+            If found IsNot Nothing Then Throw New InvalidOperationException("Найдено несколько изделий с этим артикулом.")
+            found = ApiId(item)
+            productName = JsonString(item, "name")
+        Next
+        If page * pageSize >= result.GetProperty("total").GetInt32() Then Exit Do
+        If items.GetArrayLength() = 0 Then Throw New InvalidOperationException("Сайт вернул неполный список изделий.")
+        page += 1
+    Loop
+    Return found
+End Function
+
+Function ProposedProductName(model As Inventor.Document) As String
+    ' Стандартные идентификаторы iProperties одинаковы для русской и английской установки.
+    For Each key As String In New String() {"{F29F85E0-4FF9-1068-AB91-08002B27B3D9}", "{32853F0F-3444-11D1-9E93-0060B03C1CA6}"}
+        Try
+            Dim propId As Integer = If(key.StartsWith("{F29"), 2, 29) ' Title, Description
+            Dim value = Convert.ToString(model.PropertySets.Item(key).ItemByPropId(propId).Value).Trim()
+            If value <> "" Then Return value
+        Catch ex As Global.System.Runtime.InteropServices.COMException
+            ' В импортированных моделях стандартное свойство может отсутствовать.
+        End Try
+    Next
+    Return ""
+End Function
+
+Class NewProductCard
+    Public Name, Sku, Section, Group As String
+End Class
+
+Function ChooseNewCard(proposalName As String, sku As String, formValues As Global.System.Text.Json.JsonElement, imagePath As String) As NewProductCard
+    Using dialog As New WF.Form With {.Text="Новое изделие", .ClientSize=New System.Drawing.Size(560,325),
+            .StartPosition=WF.FormStartPosition.CenterScreen, .FormBorderStyle=WF.FormBorderStyle.FixedDialog, .MinimizeBox=False, .MaximizeBox=False},
+          image=System.Drawing.Image.FromFile(imagePath)
+        Dim labels = New String() {"Артикул", "Название изделия", "Раздел каталога", "Группа изделий (по желанию)"}
+        For i As Integer = 0 To labels.Length-1
+            dialog.Controls.Add(New WF.Label With {.Text=labels(i),.Left=16,.Top=16+i*60,.AutoSize=True})
+        Next
+        Dim skuBox As New WF.TextBox With {.Text=sku,.Left=16,.Top=36,.Width=304}
+        Dim nameBox As New WF.TextBox With {.Text=proposalName,.Left=16,.Top=96,.Width=304}
+        Dim section As New WF.ComboBox With {.Left=16,.Top=156,.Width=304,.DropDownStyle=WF.ComboBoxStyle.DropDownList}
+        Dim group As New WF.ComboBox With {.Left=16,.Top=216,.Width=304,.DropDownStyle=WF.ComboBoxStyle.DropDownList}
+        Dim preview As New WF.PictureBox With {.Left=338,.Top=36,.Width=204,.Height=200,.SizeMode=WF.PictureBoxSizeMode.Zoom,.Image=image}
+        Dim create As New WF.Button With {.Text="Создать изделие",.Left=272,.Top=270,.Width=158,.Height=32,.Enabled=False,.DialogResult=DialogResult.OK}
+        Dim cancel As New WF.Button With {.Text="Отмена",.Left=440,.Top=270,.Width=102,.Height=32,.DialogResult=DialogResult.Cancel}
+        Dim validate As Action = Sub()
+            create.Enabled = skuBox.Text.Trim()<>"" AndAlso nameBox.Text.Trim()<>"" AndAlso section.SelectedIndex>=0
+        End Sub
+        For Each item In formValues.GetProperty("sections").EnumerateArray()
+            Dim root=JsonString(item,"value")
+            If root<>"" AndAlso Not section.Items.Contains(root) Then section.Items.Add(root)
+        Next
+        If section.Items.Count=0 Then Throw New InvalidOperationException("В каталоге нет доступных разделов изделий.")
+        section.Sorted=True
+        group.Sorted=True
+        AddHandler section.SelectedIndexChanged, Sub(sender,e)
+            group.Items.Clear()
+            For Each item In formValues.GetProperty("groups").EnumerateArray()
+                Dim value=JsonString(item,"value")
+                If JsonString(item,"section")=section.Text AndAlso value<>"" AndAlso Not group.Items.Contains(value) Then group.Items.Add(value)
+            Next
+            group.Enabled=group.Items.Count>0
+            validate()
+        End Sub
+        AddHandler group.SelectedIndexChanged, Sub(sender,e) validate()
+        AddHandler skuBox.TextChanged, Sub(sender,e) validate()
+        AddHandler nameBox.TextChanged, Sub(sender,e) validate()
+        dialog.Controls.AddRange(New WF.Control(){skuBox,nameBox,section,group,preview,New WF.Label With {.Text="Главное фото",.AutoSize=True,.Left=338,.Top=16},create,cancel})
+        dialog.CancelButton=cancel
+        If dialog.ShowDialog()<>DialogResult.OK Then Return Nothing
+        Return New NewProductCard With {.Name=nameBox.Text.Trim(),.Sku=skuBox.Text.Trim(),.Section=section.Text,.Group=group.Text}
+    End Using
+End Function
+
+Function SaveNewCard(client As Global.System.Net.Http.HttpClient, card As NewProductCard, imagePath As String) As String
+    Dim existingName As String = Nothing
+    If FindExactProduct(client,card.Sku,existingName,True) IsNot Nothing Then Throw New InvalidOperationException("Артикул " & card.Sku & " уже занят. Проверьте карточку изделия.")
+    Dim imageId As String
+    Using form As New Global.System.Net.Http.MultipartFormDataContent()
+        Dim file As New Global.System.Net.Http.ByteArrayContent(System.IO.File.ReadAllBytes(imagePath))
+        file.Headers.ContentType = New Global.System.Net.Http.Headers.MediaTypeHeaderValue("image/png")
+        form.Add(file,"file","overview.png")
+        imageId=ApiId(RequestJson(client,Global.System.Net.Http.HttpMethod.Post,"photos/upload",form))
+    End Using
+    Dim data=New With {.sku=card.Sku,.name=card.Name,.type=card.Section,.group=card.Group,.photoIds=New String(){imageId}}
+    Dim saved As Global.System.Text.Json.JsonElement
+    Using body As New Global.System.Net.Http.StringContent(Global.System.Text.Json.JsonSerializer.Serialize(data),Global.System.Text.Encoding.UTF8,"application/json")
+        Try
+            saved=RequestJson(client,Global.System.Net.Http.HttpMethod.Post,"showcase",body)
+        Catch ex As Exception
+            Throw New InvalidOperationException("Проверьте карточку по артикулу " & card.Sku & " перед повторным созданием." & vbCrLf & ex.Message,ex)
+        End Try
+    End Using
+    Dim cover As Global.System.Text.Json.JsonElement
+    If Not String.Equals(JsonString(saved,"sku"),card.Sku,StringComparison.OrdinalIgnoreCase) OrElse
+       Not saved.TryGetProperty("photo",cover) OrElse cover.ValueKind<>Global.System.Text.Json.JsonValueKind.Object OrElse
+       JsonString(cover,"id")<>imageId Then Throw New InvalidOperationException("Сайт принял создание изделия " & card.Sku & ". Проверьте его карточку и главное фото перед продолжением.")
+    Return ApiId(saved)
 End Function
 
 Function ReadPassportSlots(client As Global.System.Net.Http.HttpClient, path As String) As Global.System.Collections.Generic.Dictionary(Of String, String)
