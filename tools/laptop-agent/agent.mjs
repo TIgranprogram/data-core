@@ -42,10 +42,15 @@ function ingest() {
     const r = read(file); if (!r) continue;
     state.latest = { run: name, commit: r.commit, green: r.green, red: r.red, at: Date.parse(r.date), minutes: Math.round(r.durationMs / 60000), evidence: file };
     if (state.ingested.includes(name) || Date.parse(r.date) < state.startedAt) continue;
+    // Полностью успешный E2E-прогон подтверждает восстановление подготовки/cleanup, даже без шага tool.
+    if (r.red === 0 && (r.steps || []).some(s => s.step === 'e2e' && s.ok)) {
+      resolveJob(state, 'night:tool'); resolveJob(state, 'night:cleanup');
+    }
     for (const step of r.steps || []) {
       const job = 'night:' + step.step;
       if (step.ok) resolveJob(state, job);
-      else observe(state, { job, signature: step.signature || step.step, commit: r.commit, evidence: file,
+      else observe(state, { job, signature: /all predefined address pools have been fully subnetted/.test(step.tail || '') ? 'docker-address-pools-exhausted' : step.signature || step.step,
+        kind: step.step === 'tool' || step.step === 'cleanup' ? 'infrastructure' : 'test-failure', commit: r.commit, evidence: file,
         title: `${step.step}: код ${step.code}; ${redact(step.tail || '').split('\n').find(l => /FAIL|Error|ошиб|сбой/i.test(l)) || 'см. отчёт'}` });
     }
     state.ingested = [...state.ingested, name].slice(-500);

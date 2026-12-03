@@ -33,7 +33,10 @@ async function mount(page) {
   await page.evaluate(async () => {
     const { mountList } = await import('/app/ui/kit/list.js');
     window.list = mountList({ id: 'test', title: 'Проверка подгрузки', list: { path: '/test', limit: 100, sortDefault: 'name', card: { title: (r) => r.name, sub: () => '' }, columns: [{ key: 'name', label: 'Название' }] } }, {}, { onOpen() {}, onCreate() {}, onChanged() {} });
-    document.body.append(window.list.el);
+    // Штатная оболочка включает CSS высоты и внутренней прокрутки таблицы.
+    const main = document.createElement('main'); main.className = 'main';
+    const page = document.createElement('div'); page.className = 'page';
+    page.append(window.list.el); main.append(page); document.body.append(main);
   });
   await page.waitForFunction(() => document.querySelector('.list-foot')?.textContent.includes('100 из 250'), null, { timeout: 4000 });
 }

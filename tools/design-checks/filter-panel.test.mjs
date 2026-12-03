@@ -65,7 +65,7 @@ test('Галерея продукции, возврат к родителю, в�
     await toggle.click();
     await panel.getByTitle('Убрать: Серия').waitFor();
     assert.equal(await toggle.textContent(), 'Фильтры · 1');
-    await panel.getByRole('button', { name: 'Сбросить всё' }).click();
+    await page.locator('.filter-tools').getByRole('button', { name: 'Сбросить всё' }).click();
     await page.waitForURL(url => url.hash.includes('grp=g') && !url.hash.includes('series='));
     await panel.getByRole('radio').first().click();
     await page.waitForURL(url => decodeURIComponent(url.hash).includes('series=А'));

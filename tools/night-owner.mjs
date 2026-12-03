@@ -81,7 +81,7 @@ export function dockerInventory(run, docker) {
     return { ...c, name: c.name.replace(/^\//, ''), service: c.labels?.['com.docker.compose.service'], mounts: (c.mounts || []).map((m) => ({ type: m.Type, name: m.Name, destination: m.Destination, readOnly: m.RW === false })), networks: Object.keys(c.networks || {}) };
   });
   const volumes = rows(['volume', 'ls']).filter(relevant).map((r) => JSON.parse(query(['volume', 'inspect', '--format', '{"name":{{json .Name}},"labels":{{json .Labels}}}', r.Name])));
-  const networks = rows(['network', 'ls', '--no-trunc']).filter(relevant).map((r) => JSON.parse(query(['network', 'inspect', '--format', '{"name":{{json .Name}},"labels":{{json .Labels}},"internal":{{json .Internal}}}', r.ID])));
+  const networks = rows(['network', 'ls', '--no-trunc']).filter(relevant).map((r) => JSON.parse(query(['network', 'inspect', '--format', '{"id":{{json .Id}},"name":{{json .Name}},"labels":{{json .Labels}},"internal":{{json .Internal}}}', r.ID])));
   return { containers, volumes, networks };
 }
 export function portFree(port) {
@@ -102,4 +102,15 @@ export function stopOwned(run, snapshot, docker) {
   const ids = snapshot.containers.filter((c) => c.running).map((c) => c.id);
   if (!ids.length) return { code: 0, out: 'Контейнеры уже остановлены. База и volumes сохранены.' };
   return docker(['container', 'stop', ...ids]);
+}
+
+/** Только остановленный автоматический full: освобождаем compute/сети, все named volumes остаются. */
+export function retireOwned(run, snapshot, docker) {
+  assertOwned(run, snapshot);
+  if (snapshot.containers.some((c) => c.running)) fail('retire: контейнер ещё работает');
+  if (snapshot.networks.some((n) => !/^[a-f0-9]{64}$/.test(n.id || ''))) fail('retire: нет immutable ID сети');
+  const checked = (args) => { const result = docker(args); if (result.code !== 0) fail('retire: ' + String(result.out || result.error?.message || 'Docker отказал').slice(-300)); };
+  if (snapshot.containers.length) checked(['container', 'rm', ...snapshot.containers.map((c) => c.id)]);
+  for (const network of snapshot.networks) checked(['network', 'rm', network.id]);
+  return snapshot.volumes.map((v) => v.name);
 }

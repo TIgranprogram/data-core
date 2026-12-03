@@ -270,6 +270,7 @@ export const standRefresh = (ctx, src = ROOT) => withManualStandLock(() => stand
 export const standRenew = (ctx) => withManualStandLock(() => stand.renew(ctx)); // новый стенд из свежей копии, старый — отложен без удаления
 export const standInfo = () => stand.info();
 export const standDown = (ctx, run) => run ? stand.down(ctx, run) : withManualStandLock(() => stand.down(ctx));
+export const standRetire = (ctx, run) => stand.retire(ctx, run);
 export const standStatus = (ctx) => stand.status(ctx);
 export const standDevelopmentOwned = () => stand.developmentOwned().data;
 export const latestStandBackup = () => stand.latestBackup();
@@ -453,7 +454,7 @@ async function runNight(quick, ctx, t0, signal) {
     slog(e.stack || '');
     steps.push(makeStep('tool', { code: 2, ms: 0, out: e.message }, commit));
   } finally {
-    if (run) { try { standDown(sctx, run); } catch (e) { ctx.say('Cleanup отказан, данные сохранены: ' + e.message); steps.push(makeStep('cleanup', { code: 2, ms: 0, out: e.message }, commit)); } }
+    if (run) { try { standDown(sctx, run); standRetire(sctx, run); } catch (e) { ctx.say('Cleanup отказан, данные сохранены: ' + e.message); steps.push(makeStep('cleanup', { code: 2, ms: 0, out: e.message }, commit)); } }
   }
   const sum = summarize(steps);
   if (releaseProof && !sum.red) {

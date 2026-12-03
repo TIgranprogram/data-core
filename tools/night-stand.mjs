@@ -2,7 +2,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertRun, assertOwned, captureCreated, DEVELOPMENT_METADATA_TARGET, DEVELOPMENT_PORTS, dockerInventory, newStandRun, portFree, stopOwned } from './night-owner.mjs';
+import { assertRun, assertOwned, captureCreated, DEVELOPMENT_METADATA_TARGET, DEVELOPMENT_PORTS, dockerInventory, newStandRun, portFree, stopOwned, retireOwned } from './night-owner.mjs';
 
 const bad = (text) => { throw Object.assign(new Error('Защита стенда: ' + text), { code: 2 }); };
 const secretKeys = [['NIGHT_ROOT_PW', 12], ['NIGHT_APP_PW', 12], ['NIGHT_JWT', 24], ['NIGHT_JWT_REFRESH', 24], ['NIGHT_ADMIN_PW', 12], ['NIGHT_KEYFILE', 48], ['NIGHT_QA_PW', 12]];
@@ -148,6 +148,21 @@ export function createNightStand({ docker, sh, root, composeFile, nightDir, back
     if (!run) bad('нет паспорта своего стенда; legacy dcnight не останавливаю');
     const r = stopOwned(run, inventory(run), docker); checked(r, 'остановка не удалась', ctx);
     ctx.say('Стенд остановлен. База, volumes и сеть сохранены: ' + run.project);
+    return 0;
+  }
+  function retire(ctx, run) {
+    assertRun(run);
+    if (current()?.id === run.id || [run.apiPort, run.mongoPort].some((p) => Object.values(DEVELOPMENT_PORTS).includes(p))) bad('ручной стенд нельзя автоматически утилизировать');
+    down(ctx, run);
+    const snapshot = inventory(run);
+    // Записываем доказательства до удаления контейнеров, секреты остаются в stand.env, данные — в volumes.
+    const file = path.join(dir(run), 'network-retirement.json');
+    fs.writeFileSync(file, JSON.stringify({ state: 'planned', at: new Date().toISOString(), snapshot }, null, 2), { mode: 0o600 });
+    const retainedVolumes = retireOwned(run, snapshot, docker);
+    const after = inventory(run);
+    if (after.containers.length || after.networks.length || retainedVolumes.some((name) => !after.volumes.some((v) => v.name === name))) bad('retire: сохранность томов/освобождение сетей не подтверждены');
+    fs.writeFileSync(file, JSON.stringify({ state: 'complete', at: new Date().toISOString(), snapshot, retainedVolumes }, null, 2), { mode: 0o600 });
+    ctx.say('Временные контейнеры и сети освобождены; все тома, данные и доказательства сохранены: ' + run.project);
     return 0;
   }
   async function up(ctx, src = root, supplied = null, ports = {}) {
@@ -313,5 +328,5 @@ export function createNightStand({ docker, sh, root, composeFile, nightDir, back
     if (!metadata.code.builtAt) bad('успешная сборка разработки не подтверждена');
     return metadata;
   }
-  return { up, down, refresh, renew, info, status, owned, prepareDevelopment, developmentOwned, latestBackup, credentials, current, runDir: dir, compose, inventory };
+  return { up, down, retire, refresh, renew, info, status, owned, prepareDevelopment, developmentOwned, latestBackup, credentials, current, runDir: dir, compose, inventory };
 }

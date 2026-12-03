@@ -331,7 +331,10 @@ test('Компактная шапка и боковая панель паузы:
       const reason = dialog(page, 'Приостановить задачу');
       await reason.getByRole('button', { name: 'Приостановить', exact: true }).click();
       await reason.getByText('Впишите причину паузы.', { exact: true }).waitFor();
+      const reloadedAfterCancel = page.waitForResponse((response) => response.url().includes('/api/design-tasks') && response.request().method() === 'GET');
       await reason.getByRole('button', { name: 'Отмена', exact: true }).click();
+      await reloadedAfterCancel;
+      await page.locator('.design-board.loading').waitFor({ state: 'detached' });
       await reason.waitFor({ state: 'hidden' });
       assert.deepEqual(writes, []);
 

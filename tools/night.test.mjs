@@ -176,7 +176,7 @@ test('pushRunToControl: нет файла ключа — пропуск без �
 });
 
 // T23: все lifecycle проверки используют только fake Docker и временную папку.
-import { RELAY_COMMAND, assertRun, assertOwned, captureCreated, dockerInventory, newStandRun, ownerLabels, stopOwned } from './night-owner.mjs';
+import { RELAY_COMMAND, assertRun, assertOwned, captureCreated, dockerInventory, newStandRun, ownerLabels, stopOwned, retireOwned } from './night-owner.mjs';
 import { createNightStand } from './night-stand.mjs';
 
 const emptyInventory = () => ({ containers: [], volumes: [], networks: [] });
@@ -184,7 +184,7 @@ function ownedSnapshot(run, { running = true, id = 'a'.repeat(64) } = {}) {
   const labels = ownerLabels(run);
   return {
     volumes: ['mongo-data', 'secrets', 'mongo-config'].map((name) => ({ name: `${run.project}_${name}`, labels })),
-    networks: [{ name: `${run.project}_default`, labels, internal: true }, { name: `${run.project}_access`, labels, internal: false }],
+    networks: [{ id:'d'.repeat(64), name: `${run.project}_default`, labels, internal: true }, { id:'e'.repeat(64), name: `${run.project}_access`, labels, internal: false }],
     containers: [{ id, name: `${run.project}-mongo`, service: 'mongo', labels, running, ports: {}, mounts: [{ type: 'volume', name: `${run.project}_mongo-data`, destination: '/data/db' }], networks: [`${run.project}_default`] },
       { id: 'c'.repeat(64), name: `${run.project}-proxy`, service: 'proxy', labels, running, ports: { '27017/tcp': [{ HostIp: '127.0.0.1', HostPort: String(run.mongoPort) }], '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: String(run.apiPort) }] }, command: [RELAY_COMMAND], entrypoint: ['/bin/sh', '-c'], mounts: [], networks: [`${run.project}_default`, `${run.project}_access`] }],
   };
@@ -193,16 +193,18 @@ function fakeStand(t, { failBoot = false, unknown = false, busyPort = false, com
   const nightDir = fs.mkdtempSync(path.join(os.tmpdir(), 'night-owned-'));
   t.after(() => fs.rmSync(nightDir, { recursive: true, force: true }));
   const calls = []; let snapshot = emptyInventory();
-  const docker = (args) => {
+  const docker = (args, options = {}) => {
     calls.push(args);
     if (args[0] === 'compose') {
       const project = args[args.indexOf('-p') + 1];
       const id = project.slice(3, -6);
-      snapshot = ownedSnapshot(newStandRun({ id }));
+      snapshot = ownedSnapshot(newStandRun({ id, apiPort:Number(options.env?.NIGHT_API_PORT || 3102), mongoPort:Number(options.env?.NIGHT_MONGO_PORT || 27118) }));
       if (unknown) snapshot.volumes[0].labels = {};
       return { code: composeFailure ? 1 : 0, out: 'fake compose', stdout: '' };
     }
     if (args.join(' ').startsWith('container stop')) snapshot.containers.forEach((c) => { c.running = false; });
+    if (args.join(' ').startsWith('container rm')) snapshot.containers = snapshot.containers.filter((c) => !args.slice(2).includes(c.id));
+    if (args.join(' ').startsWith('network rm')) snapshot.networks = snapshot.networks.filter((n) => n.id !== args[2]);
     return { code: 0, out: '', stdout: '' };
   };
   const stand = createNightStand({ docker, sh: () => { throw new Error('real shell запрещён'); }, root: nightDir, composeFile: 'fake.yml', nightDir, backupDir: 'unused', inventoryFn: () => structuredClone(snapshot), portFreeFn: async () => !busyPort, healthFn: async () => true, bootFn: async (run, src, ctx, ops) => {
@@ -293,6 +295,34 @@ test('T23: Docker inventory отбирает project, не читает чужи
   assert.deepEqual(dockerInventory(run, docker), emptyInventory());
   assert.equal(calls.some((args) => args.includes('inspect')), false);
   assert.throws(() => dockerInventory(run, () => ({ code: 1, out: 'fake Docker unavailable' })), /fake Docker unavailable/);
+});
+
+test('retire: остановленный full освобождает только immutable containers/networks и сохраняет volumes', async (t) => {
+  const f=fakeStand(t), run=newStandRun({apiPort:34001,mongoPort:34002});
+  await f.stand.up(f.ctx,'fake',run);
+  const before=f.getSnapshot().volumes;
+  f.stand.retire(f.ctx,run);
+  assert.deepEqual(f.getSnapshot(),{volumes:before,containers:[],networks:[]});
+  const mutation=f.calls.filter(a=>['container','network'].includes(a[0]));
+  assert.deepEqual(mutation.map(a=>a.slice(0,2)),[['container','stop'],['container','rm'],['network','rm'],['network','rm']]);
+  assert.ok(mutation.every(a=>a.slice(2).every(x=>/^[a-f0-9]{64}$/.test(x))));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(f.stand.runDir(run),'network-retirement.json'))).state,'complete');
+  f.stand.retire(f.ctx,run); // повтор после завершения безопасен
+});
+
+test('retire: running, чужие метки, неизвестный ID или данные запрещают любые удаления', () => {
+  for(const mutate of [s=>{s.containers[0].running=true;},s=>{s.networks[0].labels={};},s=>{delete s.networks[0].id;},s=>{s.containers[0].mounts[0].name='foreign';}]) {
+    const run=newStandRun(),s=ownedSnapshot(run,{running:false}); captureCreated(run,s);mutate(s);const calls=[];
+    assert.throws(()=>retireOwned(run,s,a=>{calls.push(a);return {code:0};}));assert.deepEqual(calls,[]);
+  }
+  const run=newStandRun(),s=ownedSnapshot(run,{running:false});captureCreated(run,s);const calls=[];
+  assert.throws(()=>retireOwned(run,s,a=>{calls.push(a);return {code:1,out:'refused'};}),/retire/);
+  assert.equal(calls.length,1); // ошибка удаления контейнера не ведёт к удалению сети
+});
+
+test('retire: ручной сохранённый стенд не удаляется',async t=>{
+  const f=fakeStand(t);await f.stand.up(f.ctx);const count=f.calls.length;
+  assert.throws(()=>f.stand.retire(f.ctx,f.stand.current()),/ручной/);assert.equal(f.calls.length,count);
 });
 
 test('T23: lifecycle не содержит удаления томов/коллекций, полной ночи не нужен legacy и live upload', () => {
