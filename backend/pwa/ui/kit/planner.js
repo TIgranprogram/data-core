@@ -1,4 +1,5 @@
 import { h } from '../../core/dom.js';
+import { pic } from './stock-pic.js';
 import { mark } from './mark.js';
 import { plannerBar } from './planner-bar.js';
 import { plannerAxis } from './planner-axis.js';
@@ -38,7 +39,7 @@ function lanes(items) {
  *
  * planner({ lead? (элемент в начале панели), rowsTitle? (заголовок колонки строк), rows, bars, load?, from, to, scale?: 'day'|'week'|'month'|'fit', fitWidth?, canEdit?, rowsMovable?, onOpen(bar), onMove(bar, { start, end, rowId }) → Promise, empty?,
  *           expanded?: Set<id>, onToggle?(id, open, set), legend?: [{ id, name, hue }], onScale?(scale), onShift?(±1), onToday?() })
- *   rows  [{ id, label, sub?, cap?, parentId?, drop? }] — строка; cap — часов в день (подсветка перегрузки по load);
+ *   rows  [{ id, label, sub?, photo?: {thumb,url}, cap?, parentId?, drop? }] — строка; cap — часов в день (подсветка перегрузки по load);
  *         parentId → дерево: у узла (есть дети) вместо полос рисуется сводная полоса min..max детей (не двигается), дети скрыты, пока узел не в expanded;
  *         drop — куда переносится полоса, брошенная на эту строку (по умолчанию id; null — сюда бросать нельзя)
  *   bars  [{ id, rowId, start, end, title, sub?, tone?: 'info'|'ok'|'warn'|'danger'|'dim', hue?: 1..7 (цвет вида работ), wt? (id вида работ, для подсветки из легенды),
@@ -264,6 +265,7 @@ export function planner({ lead, rowsTitle, rows = [], bars = [], load = {}, from
     const label = node
       ? h('button', { type: 'button', class: 'gt-label k-pl-label k-pl-node', title: r.label, 'aria-expanded': String(isOpen), 'aria-label': `${r.label}: ${isOpen ? 'свернуть' : 'раскрыть'}`, onclick: () => toggle(String(r.id)) }, h('i', { class: 'k-pl-chev', 'aria-hidden': 'true' }), h('span', { class: 'k-pl-lt' }, ...text))
       : h('div', { class: 'gt-label k-pl-label' + (tree.hasKids ? ' k-pl-leaf' : ''), title: r.label }, h('span', { class: 'k-pl-lt' }, ...text));
+    if (r.photo?.thumb || r.photo?.url) label.insertBefore(pic(r.photo), label.lastElementChild);
     label.style.setProperty('--gt-d', String(Math.min(depth, coarse ? 3 : 5)));
     const tr = track(h('div', { class: 'gt-track' }));
     if (r.cap) for (const [iso, hrs] of Object.entries(ld)) {
