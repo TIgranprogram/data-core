@@ -145,6 +145,36 @@ describe('Supply invoices', () => {
     expect((await calendar()).body.pending.invoices.items.map((op: { id: string }) => op.id)).not.toContain(c);
   });
 
+  it('полученный на объект черновик можно выставить и оплатить двумя датами с сохранением склада', async () => {
+    const lineId = await mk({ title: 'Монтаж на площадке', qty: 1, priceHint: 38500, supplierName: 'Крепёж' });
+    const invoice = await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [lineId] }).expect(201);
+    const path = '/api/supply/invoices/' + invoice.body.items[0].id;
+    const patch = (body: object) => http().patch(path).set(auth()).send(body);
+    const pay = (clientUid: string, date: string) => http().post(path + '/payments').set(auth()).send({ clientUid, date, amount: 19250 });
+    const stocks = () => Promise.all(['storageitems', 'stockmovements'].map(name => db().collection(name).find().sort({ _id: 1 }).toArray()));
+    const stockBefore = await stocks();
+    await patch({ no: 'QA-7', date: '2026-07-31', payerCompanyId: String(payerId) }).expect(200);
+    const receipt = { requestIds: [lineId], directCostCenter: 'smr', directCostObject: 'Учебная площадка' };
+    const accepted = await http().post(path + '/receive').set(auth()).send(receipt).expect(200);
+    expect(accepted.body.receivedCount).toBe(1);
+    expect((await http().get(path).set(auth()).expect(200)).body).toMatchObject({ status: 'draft', amount: 38500 });
+    const received = { status: 'received', receivedTo: 'direct', receivedQty: 1, costCenter: 'smr', costObject: 'Учебная площадка', qty: 1, priceHint: 38500 };
+    expect(await row(lineId)).toMatchObject(received);
+    await patch({ issue: true, amount: 1 }).expect(400);
+    expect((await http().get(path).set(auth()).expect(200)).body).toMatchObject({ status: 'draft', amount: 38500 });
+    expect((await patch({ issue: true }).expect(200)).body).toMatchObject({ status: 'issued', amount: 38500 });
+    expect((await patch({ issue: true }).expect(200)).body).toMatchObject({ status: 'issued', amount: 38500 });
+    expect((await pay('qa-advance', '2026-07-31').expect(200)).body).toMatchObject({ paymentState: 'partial', paidAmount: 19250, balanceDue: 19250 });
+    expect(await row(lineId)).toMatchObject(received);
+    expect((await pay('qa-final', '2026-08-12').expect(200)).body).toMatchObject({ status: 'paid', paidAmount: 38500, balanceDue: 0 });
+    await pay('qa-final', '2026-08-12').expect(200);
+    const facts = await db().collection('supplyinvoicepayments').find({ invoiceId: new Types.ObjectId(invoice.body.items[0].id) }).sort({ date: 1 }).toArray();
+    expect(facts.map(f => [new Date(f.date).toISOString().slice(0, 10), f.amount])).toEqual([['2026-07-31', 19250], ['2026-08-12', 19250]]);
+    expect(await row(lineId)).toMatchObject({ ...received, paid: true });
+    expect((await http().post(path + '/receive').set(auth()).send(receipt).expect(200)).body.receivedCount).toBe(0);
+    expect(await stocks()).toEqual(stockBefore);
+  });
+
   it('C068-8: правка заявки со счётом аудирует непосредственно предыдущее значение при параллельной правке счёта', async () => {
     const lineId = await mk({ title: 'Строка для истории', qty: 1, supplierName: 'Крепёж', priceHint: 100 });
     const created = await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [lineId] }).expect(201);

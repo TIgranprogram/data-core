@@ -1,5 +1,7 @@
 # Карта роли qa
 
+- C284, оплата после получения на объект. Регрессия: ackend/test/e2e/supply-invoices.e2e-spec.ts:147. Исходный ответ 400, с исправлением 47/47 тестов. Коммит: 2fd215fb плюс правка перехода и теста. Проверка: 03.12.2026.
+
 - C280, каталог металлопроката: `backend/pwa/sections/c280-request-cart-browser.test.mjs:127`. 17/17 сценариев в Edge. На перечитанном каталоге видны 414/414 материалов Дипос. Снимки `docs/crew/C280-request-cart/evidence/metal-families.png` и `metal-families-dark.png`. Проверенная база, коммит: e8ea7ba5 плюс рабочие изменения каталога.
 
 - C271/C272: критерии `docs/crew/C271-worker-stock-context/QA-PLAN.md:5`, backend full, SHA и нагрузочная проверка `docs/crew/C271-worker-stock-context/QA-REPORT-C271.md:5`. Backend e2e `backend/test/e2e/worker-stock-context.e2e-spec.ts:90`, `:127`, `:156`. Опорный коммит: `6a13c176`. Финальная UI-приёмка после freeze.
