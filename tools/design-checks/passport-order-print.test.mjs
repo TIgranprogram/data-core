@@ -28,15 +28,16 @@ test('Выбор паспортов заказа и печать готовог�
       return route.fulfill({ status: 404 });
     });
     await page.goto(origin + '/app/');
-    await page.evaluate(async () => {
+    const openOrder = () => page.evaluate(async () => {
       const { printOrderDialog } = await import('/app/sections/order-passport-plan.js');
-      void printOrderDialog({ orderId: 'order', orderNo: '36-26', lines: [
+      void printOrderDialog({ orderId: 'order', orderNo: '36-26', firm: { hasSeal: true, hasSignature: true }, lines: [
         { state: 'issued', lineNo: 1, incomeId: 'a', passport: { id: 'site', number: '601' }, printName: 'Скамья' },
         { state: 'issued', lineNo: 2, incomeId: 'b', passport: { id: 'file', number: '602' }, printFileName: 'Стойка.pdf' },
         { state: 'issued', lineNo: 3, incomeId: 'c', passport: { id: 'other', number: '603' }, printName: 'Ворота' },
         { state: 'attached', lineNo: 4, incomeId: 'd', source: 'attachment', printFileName: 'Вложение.pdf' },
       ] }, { only: new Set(['a', 'b']) });
     });
+    await openOrder();
     const dialog = page.getByRole('dialog');
     await dialog.getByText(/Готовые PDF войдут в общий файл/).waitFor();
     assert.equal(await dialog.getByRole('checkbox', { name: /Скамья/ }).isChecked(), true);
@@ -44,11 +45,19 @@ test('Выбор паспортов заказа и печать готовог�
     assert.equal(await dialog.getByRole('checkbox', { name: /Ворота/ }).isChecked(), false);
     assert.equal(await dialog.getByText(/Вложение.pdf/).count(), 0);
     if (process.env.C141_EVIDENCE) await dialog.screenshot({ path: join(process.env.C141_EVIDENCE, 'order-print-mixed.png') });
-    const [bulk] = await Promise.all([page.waitForRequest('**/order/order/pdf?**'), dialog.getByRole('button', { name: 'Скачать PDF' }).click()]);
-    const query = new URL(bulk.url()).searchParams;
-    assert.equal(query.get('ids'), 'site,file');
-    assert.equal(query.get('readOnly'), '1');
-    await dialog.waitFor({ state: 'hidden' });
+    for (const [seal, sign] of [[false, false], [true, false], [false, true], [true, true]]) {
+      if (seal || sign) await openOrder();
+      await dialog.getByRole('checkbox', { name: 'Печать', exact: true }).setChecked(seal);
+      await dialog.getByRole('checkbox', { name: 'Подпись', exact: true }).setChecked(sign);
+      const [bulk] = await Promise.all([page.waitForRequest('**/order/order/pdf?**'), dialog.getByRole('button', { name: 'Скачать PDF' }).click()]);
+      const query = new URL(bulk.url()).searchParams;
+      assert.equal(query.get('ids'), 'site,file');
+      assert.equal(query.get('readOnly'), '1');
+      assert.equal(query.get('stamp'), seal || sign ? '1' : null);
+      assert.equal(query.get('seal'), seal ? '1' : '0');
+      assert.equal(query.get('sign'), sign ? '1' : '0');
+      await dialog.waitFor({ state: 'hidden' });
+    }
 
     const [detail] = await Promise.all([page.waitForRequest('**/passports/file?**'), page.evaluate(async () => {
       const { printDialog } = await import('/app/sections/passports/dialogs.js');

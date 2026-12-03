@@ -57,7 +57,7 @@ export async function printOrderDialog(row, { only = null } = {}) { // only — 
       kit.actions(
         kit.button({ label: 'Отметить все', size: 'S', kind: 'ghost', onClick: () => setAll(true) }),
         kit.button({ label: 'Снять все', size: 'S', kind: 'ghost', onClick: () => setAll(false) })),
-      issued.some((l) => l.printFileName) ? kit.hint('Готовые PDF войдут в общий файл в исходном оформлении. Настройки ниже применяются к паспортам, которые формирует сайт.') : null),
+      issued.some((l) => l.printFileName) ? kit.hint('Готовые PDF войдут в общий файл с выбранными печатью и подписью. Если реквизиты в файле невозможно отделить, появится сообщение с номером паспорта.') : null),
   });
   const body = po.el;
   await kit.modal({
@@ -70,7 +70,10 @@ export async function printOrderDialog(row, { only = null } = {}) { // only — 
       try {
         const v = po.value();
         const all = ids.length === issued.length;
-        const query = { ...printQuery({ variant: row._variant || passportVariant.value, ...v, ids: all ? null : ids }), readOnly: 1 };
+        const query = {
+          ...printQuery({ variant: row._variant || passportVariant.value, ...v, ids: all ? null : ids }),
+          seal: Number(v.seal), sign: Number(v.sign), readOnly: 1,
+        };
         let name;
         try { name = await apiFile(`/passports/order/${row.orderId}/pdf`, { query, timeout: 600000, onFailed: (list) => kit.toast(`Не вошли в PDF: ${list.length}`, { error: true, sub: failedText(list), ms: 15000 }), fallback: `Паспорта_заказ_${row.orderNo || ''}.pdf` }); }
         catch (e) { if (e?.data?.failed) throw new Error(`Ни один паспорт не собрался.
