@@ -1,3 +1,4 @@
+import { catalogPipeGroup, pipeSource } from './catalog-pipe-group';
 import { photoToFront } from '../../common/photo-main';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
@@ -53,13 +54,68 @@ export class SupplierCatalogService {
     return { cats, parent: new Map(cats.map((c) => [String(c._id), c.parentId ? String(c.parentId) : null])) };
   }
 
+  /** Виртуальные группы для чтения. Ссылки материалов и предложений сохраняют исходную категорию. */
+  private async pipeIndex(scope?: StockScope | null) {
+    const { cats } = await this.catParents();
+    const sources = cats.filter(c => pipeSource(String(c.name)));
+    const categoryIds = sources.map(c => c._id);
+    const categoryNames = new Map(sources.map(c => [String(c._id), String(c.name)]));
+    const select = { categoryId: { $in: [...categoryIds, ...categoryIds.map(String)] }, deletedAt: null };
+    const [materials, linked, offerScope] = await Promise.all([
+      this.coll('materials').find({ $and: [select, { ...STOCK_VISIBLE }, scopeMatch(scope)] }, { projection: { categoryId: 1, name: 1, dimensions: 1, materialGrade: 1, assortment: 1 } }).toArray(),
+      this.offerMaterialIds(),
+      docScopeMatch(this.conn, scope),
+    ]);
+    const offers = await this.items.find({
+      deletedAt: null, $and: [offerScope, { $or: [{ categoryId: select.categoryId }, { materialId: { $in: materials.map(m => m._id) } }] }],
+    }, { projection: { categoryId: 1, materialId: 1, name: 1, supplierId: 1 } }).toArray();
+    const byId = new Map(materials.map(m => [String(m._id), m]));
+    const linkedIds = new Set(linked.map(String));
+    const groups = new Map<string, { id: string; name: string; materials: Types.ObjectId[]; offers: Types.ObjectId[]; suppliers: Map<string, number> }>();
+    const groupFor = (categoryId: unknown, material: Doc, offerName?: string) => {
+      const key = catalogPipeGroup(categoryNames.get(String(categoryId)) || '', material, offerName);
+      let group = groups.get(key.id);
+      if (!group) { group = { ...key, materials: [], offers: [], suppliers: new Map() }; groups.set(key.id, group); }
+      return group;
+    };
+    for (const m of materials) if (!linkedIds.has(String(m._id))) groupFor(m.categoryId, m).materials.push(m._id);
+    for (const o of offers) {
+      const material = byId.get(String(o.materialId));
+      const g = groupFor(material?.categoryId ?? o.categoryId, material ?? {}, o.name);
+      g.offers.push(o._id);
+      const supplier = String(o.supplierId);
+      g.suppliers.set(supplier, (g.suppliers.get(supplier) || 0) + 1);
+    }
+    return { groups, sourceIds: categoryIds.map(String) };
+  }
+
   /**
    * Условия поиска: название, артикул (и примечание у предложений) либо название категории —
    * на плитках написано «Метизы», человек так и ищет (находка ИИ-тестировщика 2026-11-11, AIT-6).
    */
   private async searchOr(s: string, withNote: boolean): Promise<Doc[]> {
     const re = new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
-    const or: Doc[] = [{ name: re }, { article: re }];
+    const or: Doc[] = [];
+    const size = /^(\d+(?:[.,]\d+)?)\s*[×xх*]\s*(\d+(?:[.,]\d+)?)(?:\s*[×xх*]\s*(\d+(?:[.,]\d+)?))?$/iu.exec(s);
+    if (size) {
+      const axes = size.slice(1).filter(Boolean);
+      const pattern = axes.map(n => {
+        const [whole, fraction] = n.replace(',', '.').split('.');
+        const decimal = fraction?.replace(/0+$/, '');
+        return decimal ? whole + '[.,]' + decimal + '0*' : whole + '(?:[.,]0+)?';
+      }).join('\\s*[×xх*]\\s*');
+      const dimensionsText = new RegExp('(?:^|[^0-9.,]|(?<![0-9])[.,])' + pattern + '(?![0-9]|[.,][0-9])', 'i');
+      or.push({ name: dimensionsText }, { article: dimensionsText });
+      if (withNote) or.push({ note: dimensionsText });
+      const dimensions = axes.map((n, idx) => ({ $elemMatch: { type: ['width', 'height', 'thickness'][idx], value: Number(n.replace(',', '.')) } }));
+      const dimensionsOr = [{ assortment: dimensionsText }, { dimensions: { $all: dimensions } }];
+      if (withNote) {
+        const ids = await this.coll('materials').distinct('_id', { deletedAt: null, $or: [...dimensionsOr, { name: dimensionsText }] });
+        if (ids.length) or.push({ materialId: { $in: ids } });
+      } else or.push(...dimensionsOr);
+      return or;
+    }
+    or.push({ name: re }, { article: re });
     if (withNote) or.push({ note: re });
     const { cats } = await this.catParents();
     const hit = cats.filter((c) => re.test(String(c.name ?? ''))).map((c) => c._id as Types.ObjectId);
@@ -80,11 +136,12 @@ export class SupplierCatalogService {
     return [...res].map((s) => new Types.ObjectId(s));
   }
 
-  private async filter(q: Record<string, string | undefined>, scope?: StockScope | null): Promise<Doc> {
+  private async filter(q: Record<string, string | undefined>, scope?: StockScope | null, pipeOffers?: Types.ObjectId[]): Promise<Doc> {
     const f: Doc = { deletedAt: null };
     const sup = oids(q.supplierId), mat = oids(q.materialId);
     if (sup.length) f.supplierId = { $in: sup };
-    if (q.categoryId === 'none') f.categoryId = null;
+    if (q.categoryId?.startsWith('pipe:')) f._id = { $in: pipeOffers ?? (await this.pipeIndex(scope)).groups.get(q.categoryId)?.offers ?? [] };
+    else if (q.categoryId === 'none') f.categoryId = null;
     else {
       const cat = oids(q.categoryId);
       if (cat.length) f.categoryId = { $in: await this.withDescendants(cat) };
@@ -206,11 +263,12 @@ export class SupplierCatalogService {
   }
 
   /** view=all: фильтр материалов БЕЗ предложений; null — материалы в этой выборке не нужны. */
-  private async materialFilter(q: Record<string, string | undefined>, scope: StockScope | null | undefined): Promise<Doc | null> {
+  private async materialFilter(q: Record<string, string | undefined>, scope: StockScope | null | undefined, pipeMaterials?: Types.ObjectId[]): Promise<Doc | null> {
     if (oids(q.supplierId).length || oids(q.materialId).length || q.unmatched === '1' || q.noPrice === '1' || q.stale === '1') return null;
     const and: Doc[] = [{ deletedAt: null }, { _id: { $nin: await this.offerMaterialIds() } }];
     if (!withPartsOf(q.withParts)) and.push({ ...STOCK_VISIBLE }); // C057: детали PDM и сортаменты скрыты
-    if (q.categoryId === 'none') and.push({ categoryId: null });
+    if (q.categoryId?.startsWith('pipe:')) and.push({ _id: { $in: pipeMaterials ?? (await this.pipeIndex(scope)).groups.get(q.categoryId)?.materials ?? [] } });
+    else if (q.categoryId === 'none') and.push({ categoryId: null });
     else {
       const cat = oids(q.categoryId);
       if (cat.length) and.push({ categoryId: { $in: await this.withDescendants(cat) } });
@@ -236,9 +294,10 @@ export class SupplierCatalogService {
 
   /** Список «вся номенклатура»: предложения + материалы без предложений, сортировка и страницы на сервере. */
   private async listAll(q: Record<string, string | undefined>, scope: StockScope | null | undefined, page: number, limit: number) {
-    const mf = await this.materialFilter(q, scope);
+    const group = q.categoryId?.startsWith('pipe:') ? (await this.pipeIndex(scope)).groups.get(q.categoryId) : undefined;
+    const mf = await this.materialFilter(q, scope, group?.materials ?? []);
     const noOffers = q.supplierId === 'none'; // «Без поставщика» — предложений нет совсем
-    const offers = noOffers ? {} : await this.filter(q, scope);
+    const offers = noOffers ? {} : await this.filter(q, scope, group?.offers ?? []);
     if (!mf && !noOffers) { // материалы не нужны — как раньше, но с kind
       const [docs, total] = await Promise.all([this.items.find(offers).sort(this.sortOf(q)).skip((page - 1) * limit).limit(limit).toArray(), this.items.countDocuments(offers)]);
       return { items: (await this.present(docs)).map((r) => ({ kind: 'offer', ...r })), total, page, limit };
@@ -304,9 +363,9 @@ export class SupplierCatalogService {
       // материалы без живых предложений (view=all, «Без поставщика»)
       this.coll('materials').countDocuments({ $and: [{ deletedAt: null }, { _id: { $nin: await this.offerMaterialIds() } }, { ...STOCK_VISIBLE }, scopeMatch(scope)] }),
     ]);
-    const [orgs, cats] = await Promise.all([
+    const [orgs, cats, pipes] = await Promise.all([
       bySup.length ? this.coll('organizations').find({ _id: { $in: bySup.map((x) => x._id) } }, { projection: { name: 1, shortName: 1 } }).toArray() : [],
-      this.catParents(),
+      this.catParents(), this.pipeIndex(scope),
     ]);
     const on = new Map(orgs.map((o) => [String(o._id), String(o.shortName || o.name)]));
     const cn = new Map(cats.cats.map((c) => [String(c._id), String(c.name)]));
@@ -319,9 +378,12 @@ export class SupplierCatalogService {
     const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'ru');
     return {
       all, noCategory, unmatched, noPrice, stale: old, noSupplier,
+      pipeSourceCategoryIds: pipes.sourceIds,
+      pipeCategories: [...pipes.groups.values()].map(g => ({ id: g.id, name: g.name, noSupplier: g.materials.length, count: g.materials.length + g.offers.length, own: g.materials.length + g.offers.length, parentId: null })).sort(byName),
       suppliers: bySup.map((x) => ({ id: String(x._id), name: on.get(String(x._id)) ?? '(поставщик удалён)', count: x.n,
         // категории его позиций (null — «Без категории»): левая воронка показывает поставщиков выбранной категории
-        cats: ((x.cats ?? []) as unknown[]).map((c) => (c ? String(c) : 'none')) })).sort(byName),
+        pipeCounts: Object.fromEntries([...pipes.groups.values()].map(g => [g.id, g.suppliers.get(String(x._id)) || 0])),
+        cats: ((x.cats ?? []) as unknown[]).map((c) => (c ? String(c) : 'none')).concat([...pipes.groups.values()].filter(g => g.suppliers.has(String(x._id))).map(g => g.id)) })).sort(byName),
       categories: [...sub].map(([id, count]) => ({ id, name: cn.get(id) ?? '(категория удалена)', parentId: cats.parent.get(id) ?? null, count, own: own.get(id) ?? 0 })).sort(byName),
     };
   }
