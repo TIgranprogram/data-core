@@ -217,7 +217,7 @@ export const stock = {
   form: {
     fields: async (row) => {
       const lk = await lookups().catch(() => ({ categories: [] }));
-      const [ps, metal] = await Promise.all([passportSpecField(row), metalFields()]);
+      const [ps, metal] = await Promise.all([passportSpecField(row), metalFields(lk.categories)]);
       const namesOpen = !!(row?.fullName || row?.invoiceName);
       const stockOpen = !!(row?.weightG || row?.minQuantity);
       return [
@@ -264,7 +264,7 @@ export const stock = {
       if (copyId) {
         const r = await api('/stock/items/' + encodeURIComponent(copyId));
         return { name: r.name.slice(0, 292) + ' (копия)', categoryName: r.categoryName, unit: r.unit, fullName: r.fullName, invoiceName: r.invoiceName,
-          assortment: r.assortment, materialGrade: r.materialGrade, ...metalInitial(r),
+          assortment: r.assortment, materialGrade: r.materialGrade, ...metalInitial(r, { copy: true }),
           minQuantity: r.minQuantity, weightG: r.weightG, notes: r.notes };
       }
       const fromReq = requestFromHash();
