@@ -1,3 +1,4 @@
+import { PIPE_SHAPES, currentPipeShape, mountPipeFields, pipeSize, pipeSizeOptions } from './stock-pipe-shape.js';
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { newUid, parseNum, qty } from '../core/format.js';
@@ -38,21 +39,23 @@ export function metalView(r) {
   ].filter(Boolean);
 }
 
-const METAL_KEYS = ['assortment', 'materialGrade', 'thickness', 'lengthM', 'wash', 'widthM', 'profileWidth', 'profileHeight', 'diameterMm'];
+const METAL_KEYS = ['pipeShape', 'assortment', 'materialGrade', 'thickness', 'lengthM', 'wash', 'widthM', 'profileWidth', 'profileHeight', 'diameterMm'];
 
 /** Поля формы: блок «Труба» / «Лист»; видимость — mount по категории и ед. (C022-1). */
-export async function metalFields() {
+export async function metalFields(categories = []) {
   const names = await dictNames('metalAssortments')().catch(() => []);
+  const pipeOptions = pipeSizeOptions(names);
   return [
     { section: 'Труба', tone: 'info' }, // заголовок меняет mount; у не-металла блок скрыт до первой отрисовки
+    { key: 'pipeShape', label: 'Вид трубы', type: 'select', options: PIPE_SHAPES, span: 2 },
     { key: 'assortment', label: 'Сортамент / сечение', type: 'combo', max: 200, span: 2,
       options: (get) => {
         const k = metalKindUi(get('categoryName'), get('unit'));
-        if (k === 'pipe') return names.filter((n) => !/лист/i.test(n));
+        if (k === 'pipe') return pipeOptions.options(get);
         if (k === 'sheet') return names.filter((n) => !/труб/i.test(n));
         return names;
       },
-      placeholder: 'Выберите или впишите',
+      load: pipeOptions.load, placeholder: 'Выберите или впишите',
       mount: (f) => {
         const unitField = f.field('unit');
         let unitHint = unitField?.querySelector('.hint');
@@ -72,12 +75,19 @@ export async function metalFields() {
           }
           const show = (key, on) => { const el = f.field(key); if (el) el.hidden = !on; };
           for (const key of METAL_KEYS) show(key, !!kind);
-          if (kind === 'pipe') { show('widthM', false); show('wash', true); }
-          if (kind === 'sheet') { for (const key of ['wash', 'profileWidth', 'profileHeight', 'diameterMm']) show(key, false); show('widthM', true); }
+          if (kind === 'pipe') {
+            show('widthM', false);
+            const shape = f.get('pipeShape');
+            show('profileWidth', !PIPE_SHAPES.includes(shape) || PIPE_SHAPES.slice(0,2).includes(shape));
+            show('profileHeight', !PIPE_SHAPES.includes(shape) || PIPE_SHAPES.slice(0,2).includes(shape));
+            show('diameterMm', !PIPE_SHAPES.includes(shape) || PIPE_SHAPES.slice(2).includes(shape));
+            show('wash', !/нерж|stainless|aisi\s*[- ]?[234]\d{2}|\d{1,2}х\d{2}н\d/iu.test(f.get('materialGrade')));
+          }
+          if (kind === 'sheet') { for (const key of ['pipeShape', 'wash', 'profileWidth', 'profileHeight', 'diameterMm']) show(key, false); show('widthM', true); }
           const th = thickHint();
           if (th) {
             th.hidden = !kind;
-            if (kind === 'pipe') th.textContent = 'Стенка трубы. Длина хлыста — обычно 6 или 12 м.';
+            if (kind === 'pipe') th.textContent = 'Толщина стенки трубы в миллиметрах.';
             else if (kind === 'sheet') th.textContent = 'Толщина, длина и ширина — формат листа.';
             else th.textContent = '';
           }
@@ -97,6 +107,8 @@ export async function metalFields() {
         // сразу скрыть до paint (блок иначе вспыхивает «Труба»)
         const blk0 = f.field('assortment')?.closest?.('.form-block');
         if (blk0 && !metalKindUi(f.get('categoryName'), f.get('unit'))) blk0.hidden = true;
+        mountPipeFields(f, categories, apply);
+        f.on('materialGrade', apply);
         f.on('categoryName', apply);
         f.on('unit', apply);
         apply();
@@ -112,15 +124,19 @@ export async function metalFields() {
   ];
 }
 
-export const metalInitial = (r) => ({
-  thickness: r.dims?.thickness ?? null,
+export const metalInitial = (r, { copy = false } = {}) => {
+  const parsed = copy && r.sectionProfile?.state !== 'conflict' ? pipeSize(r.assortment) || pipeSize(r.sectionProfile?.label) : null;
+  return {
+  pipeShape: currentPipeShape(r),
+  thickness: r.dims?.thickness ?? parsed?.thickness ?? null,
   lengthM: r.dims?.length ? r.dims.length / 1000 : null,
   widthM: r.dims?.width ? r.dims.width / 1000 : null,
   wash: r.washed == null ? '' : r.washed ? '1' : '0',
-  profileWidth: r.dims?.width ?? null,
-  profileHeight: r.dims?.height ?? null,
-  diameterMm: r.dims?.diameter ?? null,
-});
+  profileWidth: r.dims?.width ?? parsed?.profileWidth ?? null,
+  profileHeight: r.dims?.height ?? parsed?.profileHeight ?? null,
+  diameterMm: r.dims?.diameter ?? parsed?.diameterMm ?? null,
+  };
+};
 
 /**
  * В тело запроса по виду (C022-2). wasKind — вид при открытии формы (null = создаём / не было металла).
@@ -139,9 +155,24 @@ export const metalBody = (v, { wasKind = null, previous } = {}) => {
   const width = kind === 'sheet' && v.widthM ? Math.round(num(v.widthM) * 1000) : null;
   const dimensions = { thickness, length, width: kind === 'pipe' ? num(v.profileWidth) : width,
     ...(kind === 'pipe' ? { height: num(v.profileHeight), diameter: num(v.diameterMm) } : {}) };
+  const shape = v.pipeShape;
+  const shapeChanged = shape !== currentPipeShape(previous || {});
+  const dimensionsChanged = ['width','height','diameter','thickness'].some(k => dimensions[k] !== num(previous?.dims?.[k]));
+  if (kind === 'pipe' && PIPE_SHAPES.includes(shape) && (!previous || shapeChanged || dimensionsChanged || v.assortment !== previous.assortment)) {
+    const [square, rectangle, round, vgp] = PIPE_SHAPES;
+    if (shape === square && dimensions.width !== dimensions.height) throw new Error('Для квадратной трубы ширина и высота должны совпадать.');
+    if (shape === rectangle && dimensions.width && dimensions.width === dimensions.height) throw new Error('Для прямоугольной трубы укажите разные ширину и высоту.');
+    const size = pipeSize(v.assortment);
+    if (size && (size.shape !== shape || (size.profileWidth && size.profileWidth !== dimensions.width) ||
+      (size.profileHeight && size.profileHeight !== dimensions.height) || (size.diameterMm && size.diameterMm !== dimensions.diameter) ||
+      (size.thickness && size.thickness !== dimensions.thickness))) throw new Error('Сортамент и размеры трубы различаются. Проверьте сечение.');
+    if (shape === round || shape === vgp) { dimensions.width = null; dimensions.height = null; }
+    else dimensions.diameter = null;
+  }
   // Обычная правка не мигрирует read-only разбор и не трогает чужую/неизменённую ось.
   if (previous) for (const key of Object.keys(dimensions)) if (dimensions[key] === num(previous.dims?.[key])) delete dimensions[key];
   return {
+    ...(kind === 'pipe' && shape && (!previous || shapeChanged) ? { typeName: shape } : {}),
     assortment: v.assortment || null,
     materialGrade: v.materialGrade || null,
     washed: kind === 'pipe' ? (v.wash === '' || v.wash == null ? null : v.wash === '1') : null,

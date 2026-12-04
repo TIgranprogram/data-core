@@ -76,6 +76,8 @@ for (const entry of ['stock','catalog','search','viewer']) test('Копиров�
     return;
   }
   await name.fill('Труба новая');
+  assert.equal(await page.locator('[name=pipeShape]').inputValue(),'Квадратная труба');
+  await page.locator('[name=pipeShape]').selectOption('Прямоугольная труба');
   await page.locator('[name=profileWidth]').fill('60');
   await Promise.all([
     page.waitForRequest(r=>r.url().includes('/api/stock/items/copied')),
@@ -84,6 +86,8 @@ for (const entry of ['stock','catalog','search','viewer']) test('Копиров�
   assert.equal(mutations.length,1,JSON.stringify(mutations));
   const created=mutations[0];
   assert.ok(created.url.endsWith('/stock/items?createOnly=1'),created.url);
+  assert.equal(created.body.typeName,'Прямоугольная труба');
+  assert.equal(created.body.assortment,'60×50×2');
   assert.equal(created.body.dims.width,60);
   assert.equal(created.body.dims.height,50);
   for (const key of ['article','quantity','reservedQty','initial','id','internalCode']) assert.ok(!(key in created.body),key);
