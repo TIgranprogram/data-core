@@ -151,7 +151,8 @@ export class StockSearchService {
     // категория хранится и ObjectId, и строкой (пишет kppdf мимо схемы) — читаем сырой коллекцией,
     // чтобы `$in:[ObjectId, hex]` нашёл оба вида: Mongoose приводит строку к ObjectId, и строковая категория не находилась (T8).
     const mats = (await this.connection.db!.collection('materials').find(filter).toArray() as unknown as MaterialDocument[])
-      .filter((m) => matchesAll(tokens, ...[m.name, m.fullName, m.invoiceName, m.article, m.sku, m.notes, m.assortment, m.materialGrade,
+      .filter((m) => !tokens.length || matchesAll(tokens, ...[m.name, m.fullName, m.invoiceName, m.article, m.sku, m.notes, m.assortment, m.materialGrade,
+        sectionProfile({ metal: 'pipe', dims: dimsOf(m.dimensions), assortment: m.assortment })?.label,
         (m as { internalArticle?: string }).internalArticle, ...(held ? [m.pdmCode, ...(m.pdmAliases ?? [])] : [])].map(compactStockDimensions)));
     const ids = mats.map((m) => m._id as Types.ObjectId);
     // скорость С7: независимые чтения — разом, категории — только нужные (не все категории CRM)

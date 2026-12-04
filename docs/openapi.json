@@ -3038,6 +3038,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "createOnly",
+            "required": false,
+            "in": "query",
+            "description": "1 — создать новую позицию; при совпадении имени вернуть 409",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {

@@ -166,9 +166,10 @@ export class StockController {
   @Roles('admin', 'manager')
   @AuditAction({ action: 'stock.item.created', entityType: 'Material' })
   @ApiQuery({ name: 'zoneId', required: false, description: 'Создать новую позицию в категории выбранной доступной зоны; дубль имени — 409' })
-  create(@Body() dto: StockItemDto, @StockScoped() scope: StockScope | null, @Query('zoneId') zoneId?: string) {
+  @ApiQuery({ name: 'createOnly', required: false, description: '1 — создать новую позицию; при совпадении имени вернуть 409' })
+  create(@Body() dto: StockItemDto, @StockScoped() scope: StockScope | null, @Query('zoneId') zoneId?: string, @Query('createOnly') createOnly?: string) {
     const target = String(zoneId ?? '').trim();
-    return this.stock.createItem(dto, narrowToZone(scope, target), Boolean(target));
+    return this.stock.createItem(dto, narrowToZone(scope, target), Boolean(target) || createOnly === '1');
   }
 
   @Post('items/from-coordinate')
