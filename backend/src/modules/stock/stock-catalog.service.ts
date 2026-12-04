@@ -145,7 +145,7 @@ export class StockCatalogService {
     const categoryId = await this.resolveItemCategory(dto);
     const locks = coordinate ? [name, coordinateGuard(coordinate)] : [name];
     const result = await this.names.run(locks, async (session) => {
-      if (createOnly) {
+      if (createOnly && (categoryId || scope || coordinate)) {
         const category = categoryId && await this.connection.db!.collection('categories').findOne({ _id: categoryId, type: 'material', deletedAt: null }, { projection: { name: 1 }, session });
         if (!category) throw new BadRequestException('Выберите действующую категорию материалов этой зоны');
         if (coordinate && categoryId && scope) {

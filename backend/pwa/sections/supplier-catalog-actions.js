@@ -1,3 +1,4 @@
+import { stockCopyAction } from './stock-copy.js';
 import { api } from '../core/api.js';
 import { qty } from '../core/format.js';
 import { go, patch } from '../core/router.js';
@@ -17,14 +18,6 @@ const cut = (s, n) => (s.length > n ? s.slice(0, n) : s);
 
 /** Правка позиции: та же форма, что в «Остатках» (fill=edit — сразу форма без подсветки поля). */
 export const editMaterial = (r) => go('stock', { open: r.materialId, fill: 'edit', new: undefined });
-
-/** Копия позиции: сервер делает «… (копия)», копию открываем на правку. */
-export async function copyMaterial(r, ctx) {
-  const c = await api(`/materials/${r.materialId}/duplicate`, { method: 'POST', body: {} });
-  toast(`Создана копия: ${c.name || 'позиция'}`);
-  ctx.changed();
-  go('stock', { open: c.id || c._id, fill: 'edit', new: undefined });
-}
 
 /** Пароль перед удалением — тот же, что у карточки (ui/confirm-password.js); грузится по действию. */
 const withConfirm = async (...a) => (await import('../ui/confirm-password.js')).withConfirm(...a);
@@ -73,7 +66,7 @@ export function cardActions(r) {
   const mat = !!r.materialId;
   return [
     mat && { label: 'Изменить позицию', primary: isMaterial(r), run: () => editMaterial(r) },
-    mat && { label: 'Создать копию позиции', more: true, run: (row, ctx) => copyMaterial(row, ctx) },
+    mat && stockCopyAction(r.materialId),
     !isMaterial(r) && { label: 'Создать копию предложения', more: true, run: (row, ctx) => copyOffer(row, ctx) },
     !isMaterial(r) && { label: 'Удалить предложение…', more: true, danger: true, run: (row, ctx) => removeOffer(row, ctx) },
     mat && { label: 'Удалить позицию…', more: true, danger: true, run: (row, ctx) => removeMaterial(row, ctx) },

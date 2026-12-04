@@ -1,3 +1,4 @@
+import { stockCopyId } from './stock-copy.js';
 import { stockCard } from './stock-card.js';
 import { stockTableColumns, stockRowClass } from './stock-table-columns.js';
 import { catalogueStockList, catalogueStockQuery, heldStockQuery, stockLookup, stockScopeKey } from '../core/stock-list.js';
@@ -213,7 +214,6 @@ export const stock = {
   },
 
   card: stockCard,
-
   form: {
     fields: async (row) => {
       const lk = await lookups().catch(() => ({ categories: [] }));
@@ -230,7 +230,7 @@ export const stock = {
         { section: 'Ещё названия', tone: 'info', collapsed: !namesOpen },
         { key: 'fullName', label: 'Длинное название', max: 500, span: 3, hint: 'Для документов и паспорта. Пусто — берётся короткое' },
         { key: 'invoiceName', label: 'Название в счёте', max: 500, span: 3, hint: 'Как пишет поставщик — поиск найдёт позицию и по нему' },
-        ...(row ? [] : [{ section: 'Начальный остаток', tone: 'info', fixed: true },
+        ...(row || stockCopyId() ? [] : [{ section: 'Начальный остаток', tone: 'info', fixed: true },
           { key: 'initial', type: 'widget', label: '', wide: true,
             widget: () => {
               const host = h('div');
@@ -259,7 +259,14 @@ export const stock = {
         ...(ps ? [{ section: 'Для паспорта', tone: 'neutral' }, ps] : []),
       ];
     },
-    initial: () => {
+    initial: async () => {
+      const copyId = stockCopyId();
+      if (copyId) {
+        const r = await api('/stock/items/' + encodeURIComponent(copyId));
+        return { name: r.name.slice(0, 292) + ' (копия)', categoryName: r.categoryName, unit: r.unit, fullName: r.fullName, invoiceName: r.invoiceName,
+          assortment: r.assortment, materialGrade: r.materialGrade, ...metalInitial(r),
+          minQuantity: r.minQuantity, weightG: r.weightG, notes: r.notes };
+      }
       const fromReq = requestFromHash();
       const fromCat = catalogFromHash();
       const context = current().params;
@@ -278,14 +285,15 @@ export const stock = {
       return { ...b, ...metalBody(v, { wasKind, previous: row }) };
     },
     create: async (body) => {
+      const copying = Boolean(stockCopyId());
       const same = await api('/stock/items', { query: { search: body.name, limit: 20 } });
       const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
       const twin = same.items.find((i) => norm(i.name) === norm(body.name));
       if (twin) throw new Error(`Позиция «${twin.name}» уже есть на складе — найдите её поиском`);
       const { photoIds, initial, ...rest } = body;
-      let r = await api('/stock/items', { method: 'POST', body: rest });
+      let r = await api('/stock/items', { method: 'POST', query: copying ? { createOnly: 1 } : undefined, body: rest });
       // начальный остаток — штуками или по весу (НО.2): приход в штуках, расчёт — в примечании
-      if (initial?.byWeight || initial?.qty > 0) {
+      if (!copying && (initial?.byWeight || initial?.qty > 0)) {
         try { r = await api(`/stock/items/${r.id}/move`, { method: 'POST', body: { type: 'in', qty: initial.qty || 1, note: 'Ввод начального остатка', ...(initial.byWeight ? { byWeight: initial.byWeight } : {}) } }); }
         catch (e) { toast(`Позиция создана, но начальный остаток не записан: ${errText(e)}. Сделайте «+ Принять» в карточке.`, { error: true }); }
       }
@@ -294,9 +302,9 @@ export const stock = {
         catch (e) { toast(`Позиция создана, но фото не прикрепилось: ${errText(e)}. Добавьте фото в карточке.`, { error: true }); break; }
       }
       lookups.reset();
-      const fromReq = requestFromHash().id; // создано по заявке кладовщика — закрываем её
+      const fromReq = !copying && requestFromHash().id; // создано по заявке кладовщика — закрываем её
       if (fromReq) await closeRequest(fromReq, 'done', r.id).catch(() => toast('Позиция создана, но заявка осталась открытой — отклоните или закройте её в списке', { error: true }));
-      const fromCat = catalogFromHash().id; // C009: из каталога — связать и вернуться, без второго «того же» имени
+      const fromCat = !copying && catalogFromHash().id; // C009: из каталога — связать и вернуться, без второго «того же» имени
       if (fromCat) {
         try {
           await api(`/supply/catalog/items/${fromCat}`, { method: 'PATCH', body: { materialId: r.id } });

@@ -102,6 +102,18 @@ describe('T26: StockCatalogService', () => {
     expect(h.docs[0].article).toMatch(/^СКЛ-\d{4}-001$/);
   });
 
+  it('копия без категории создаётся с нулевым остатком; повтор с иным регистром не изменяет её', async () => {
+    const h = make();
+    await h.service.createItem({ name: 'Копия', unit: 'м' }, null, true);
+    expect(h.storage.updateOne).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      $setOnInsert: expect.objectContaining({ quantity: 0, reservedQty: 0 }),
+    }), expect.objectContaining({ session: h.session }));
+    await expect(h.service.createItem({ name: 'КОПИЯ', unit: 'шт' }, null, true)).rejects.toBeInstanceOf(ConflictException);
+    expect(h.docs).toHaveLength(1);
+    expect(h.docs[0].unit).toBe('м');
+    expect(h.materials.updateOne).not.toHaveBeenCalled();
+  });
+
   it('регистр/повторные пробелы переиспользуют id; invoiceName не перезаписывается', async () => {
     const existing = doc(' Болт\t M8 ', { invoiceName: 'Поставщик A' });
     const h = make([existing]);

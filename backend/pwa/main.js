@@ -575,7 +575,7 @@ async function guardRoute(next) {
 setGuard(async (next) => { const ok = await guardRoute(next); if (ok) approvedRoute = routeKey(next); return ok; });
 
 /** Карточка: open=<id> или new=1; of=<раздел записи>, если запись другого раздела (на «Сегодня», заявка из склада). */
-const cardKey = (ofName, want, params) => ofName + want + (params.fill ? '~' + params.fill : '') + (['stockop', 'resedit', 'specimport', 'compsug'].includes(ofName) ? '@' + (params.op || '') + (params.materialId || '') + (params.rid || '') + (params.orderId || '') + (params.lid || '') : '')
+const cardKey = (ofName, want, params) => ofName + want + (ofName === 'stock' && params.new?.startsWith('copy:') ? '@' + params.new : '') + (params.fill ? '~' + params.fill : '') + (['stockop', 'resedit', 'specimport', 'compsug'].includes(ofName) ? '@' + (params.op || '') + (params.materialId || '') + (params.rid || '') + (params.orderId || '') + (params.lid || '') : '')
   + (ofName === 'stockop' && params.workerZone ? '@' + params.workerZone + ':' + (params.workerKind || '') : '');
 function syncCard(section, params) {
   const ofName = params.of || (section === 'home' ? undefined : section);

@@ -92,6 +92,14 @@ describe('C191 — физический остаток в своей зоне', 
     expect(created).toMatchObject({ categoryId: purchased.categoryId, quantity: 0, dims: newMaterial.dims });
     await http().post('/api/stock/items').query({ zoneId: ownZone }).set(admin).send({ ...newMaterial, unit: 'л' }).expect(409);
     expect((await list({ ...woodQuery, search: newMaterial.name }, keeper)).items[0]).toMatchObject({ id: created.id, quantity: 0, unit: 'шт' });
+    const copies = await Promise.all(['м', 'шт'].map(unit => http().post('/api/stock/items').query({ createOnly: '1' }).set(admin)
+      .send({ ...newMaterial, name: 'Копия доски', unit })));
+    expect(copies.map(r => r.status).sort()).toEqual([201, 409]);
+    const copy = copies.find(r => r.status === 201)!.body;
+    expect(copy.article).not.toBe(created.article);
+    expect(copy.quantity).toBe(0);
+    expect((await list({ search: 'Копия доски' })).items).toEqual([expect.objectContaining({ id: copy.id, unit: copy.unit })]);
+    expect((await http().get('/api/stock/movements').set(admin).query({ materialId: copy.id }).expect(200)).body.total).toBe(0);
     expect(visible(await list({ ...held, zoneId: ownZone }, keeper))).not.toContain(created.id);
     expect(visible(await list({ ...held, ids: [part._id, product._id, module._id].join(',') }))).toEqual([]);
     const parts = (await http().get('/api/materials').set(admin).query({ materialKind: 'part', search: part.article }).expect(200)).body;

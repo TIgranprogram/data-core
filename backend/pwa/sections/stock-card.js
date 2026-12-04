@@ -1,3 +1,4 @@
+import { stockCopyAction } from './stock-copy.js';
 import { api } from '../core/api.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
 import { h } from '../core/dom.js';
@@ -77,6 +78,7 @@ export const stockCard = {
       // все действия — в правой панели «Склад» (SK-9): закрыли панель — вернулись к этой позиции
       menu: (r) => { const lowNone = r.status === 'none' || r.status === 'low'; const inMain = !(r.reservedQty > 0) && lowNone; const outMain = !(r.reservedQty > 0) && !lowNone; return [
         { label: 'Изменить', title: 'Правка полей позиции', run: (row, ctx) => ctx.edit() },
+        stockCopyAction(r.id),
         !inMain && { label: '+ Принять', title: 'Поступление на склад', run: (row) => { openStockOp('in', row.id); return false; } },
         !outMain && { label: '− Выдать', title: 'Кому и под что выдано — в правой панели', run: (row) => { openStockOp('out', row.id); return false; } },
         { label: 'Списать (брак, потеря)', title: 'Причина из списка', run: (row) => { openStockOp('writeoff', row.id); return false; } },
