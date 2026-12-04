@@ -1,3 +1,4 @@
+import { catTops, totalOf, catalogChoices } from './supplier-catalog-categories.js';
 import { compareCatalogRows } from './supplier-catalog-compare.js';
 import { api, apiFile, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -79,8 +80,6 @@ function queryOf(P) {
 
 // ---------- левая панель: категории и быстрые отборы ----------
 const ORDERS = [['', 'По названию'], ['price', 'Цена: сначала дешёвые'], ['-price', 'Цена: сначала дорогие'], ['-priceDate', 'Дата цены: сначала свежие'], ['priceDate', 'Дата цены: сначала старые']];
-const catTops = (c) => { const all = c.categories || []; const ids = new Set(all.map((x) => String(x.id))); return all.filter((x) => !x.parentId || !ids.has(String(x.parentId))); };
-const totalOf = (c) => (c.suppliers || []).reduce((a, s) => a + (s.count || 0), 0) + (c.noSupplier || 0);
 const exportQuery = (P) => { const { view, ...q } = queryOf(P); return q; }; // выгрузка — по предложениям
 
 /** Слева: воронка Категория → Подкатегория (поставщики — плитки списка), быстрые отборы, порядок, «Сбросить», «Показано N из M». */
@@ -91,20 +90,7 @@ function sideFilters() {
     steps: [{ key: 'catId', label: 'Категория' }, { key: 'subId', label: 'Подкатегория', when: (P) => !!P.catId && P.catId !== 'none' }, { key: 'supplierId', label: 'Поставщик' }],
     load: async (P) => {
       const c = await getCounts();
-      const tops = catTops(c).map((x) => ({ value: x.id, label: x.name, n: x.count }));
-      if (c.noCategory) tops.push({ value: 'none', label: 'Без категории', n: c.noCategory });
-      const subs = P.catId ? (c.categories || []).filter((x) => String(x.parentId) === P.catId).map((x) => ({ value: x.id, label: x.name, n: x.count })) : [];
-      // поставщики — только те, у кого есть позиции в выбранной ветке категорий (не весь список пачкой)
-      const pick = P.subId || P.catId;
-      let branch = null;
-      if (pick === 'none') branch = new Set(['none']);
-      else if (pick) {
-        branch = new Set([pick]);
-        for (let grew = true; grew;) { grew = false; for (const x of c.categories || []) if (branch.has(String(x.parentId)) && !branch.has(x.id)) { branch.add(x.id); grew = true; } }
-      }
-      const sups = (c.suppliers || []).filter((s) => !branch || (s.cats || []).some((k) => branch.has(k))).map((s) => ({ value: s.id, label: s.name, n: s.count }));
-      if (c.noSupplier > 0) sups.push({ value: 'none', label: 'Без предложений', n: c.noSupplier });
-      return { catId: tops, subId: subs, supplierId: sups };
+      return catalogChoices(c, P);
     },
   });
   const quickBox = h('div');
