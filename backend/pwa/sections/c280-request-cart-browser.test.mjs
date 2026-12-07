@@ -540,21 +540,35 @@ test('C280: частичная запись после сбоя, блокиро�
   assert.equal(requests.size, 1);
   assert.ok((await quantity(panel, stock[0]).count()) === 0 || await quantity(panel, stock[0]).isDisabled());
   await shot(page, 'retry-dark');
+  // Сохранённый формат предыдущего выпуска: общий ключ хранит и строки, и незавершённый запрос.
+  await page.evaluate(() => {
+    const packetKey = Object.keys(localStorage).find(key => key.startsWith('dc-requestcart:') && key.includes(':send:'));
+    localStorage.setItem(packetKey.split(':send:')[0], localStorage.getItem(packetKey));
+    localStorage.removeItem(packetKey);
+  });
   await page.reload();
   await retry.waitFor();
   assert.ok(await quantity(panel, stock[0]).isDisabled());
   assert.equal(await panel.getByRole('columnheader', { name: 'Действие' }).count(), 0);
   await btn(panel, 'К каталогу').click();
   await panel.getByRole('button', { name: /^Балки/ }).click();
-  assert.ok(await panel.getByRole('button', { name: 'В корзину: ' + stock[0].name, exact: true }).isDisabled());
+  await quantity(panel, stock[0]).fill('200');
   await quantity(panel, stock[0]).press('Enter');
-  await btn(panel, 'Корзина (2)').click();
+  await btn(panel, 'Корзина (1)').click();
+  assert.equal(await quantity(panel, stock[0]).inputValue(), '200');
+  await btn(panel, 'Проверить отправку (2)').click();
   assert.equal(posts.length, 1);
   await retry.click();
   await panel.waitFor({ state: 'hidden' });
   assert.equal(posts.length, 2);
   assert.deepEqual(posts[1], posts[0]);
   assert.equal(requests.size, 2);
+  await enter(page);
+  assert.equal(await quantity(panel, stock[0]).inputValue(), '200');
+  await btn(panel, 'Создать заявки').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(posts[2].items[0].qty, 200);
+  assert.notEqual(posts[2].clientUid, posts[0].clientUid);
   assert.deepEqual(errors, []);
 });
 
