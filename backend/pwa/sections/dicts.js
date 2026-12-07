@@ -1,3 +1,5 @@
+import { productDictKeys, loadMenu } from './dicts-menu.js';
+import { catalogDictRows, catalogSection } from './products/catalog-membership.js';
 import { FINANCIAL_KEYS, financialDictTable, financialDictFields, financialArticleBody, financialDictWrite } from './dicts-financial-articles.js';
 import { loadFinancialArticles } from './financial-articles.js';
 import { api, PREFIX, session } from '../core/api.js';
@@ -26,6 +28,7 @@ const isAdmin = () => session.role === 'admin' || session.user?.isOwner === true
 const isLocked = (meta, r) => (meta?.locked || []).some((l) => (l.id && String(l.id) === String(r.id)) || (l.code && r.code && String(l.code) === String(r.code)));
 export function mountDicts(params) {
   let groups = [];
+  let outsideCatalog = false;
   let data = null;
   let q = '', menuQ = '', sectionFilter = '', kindFilter = '', catFilter = '', scopeMode = 'short';
   let passCats = []; // типы паспорта для фильтра «как в выпадающем списке»
@@ -81,12 +84,16 @@ export function mountDicts(params) {
   function renderTable() {
     const dict = data?.dict || { key: dictKey(), columns: [], fields: [], refs: {} };
     if (FINANCIAL_KEYS.has(dict.key) && data?.financialTree) { summary.replaceChildren(); arrange('search'); body.replaceChildren(financialDictTable(data.financialTree, { q, canEdit: canEditDict(), redraw: renderTable })); return; }
-    const items = data?.items || [];
+    const allItems = data?.items || [];
+    const scope = productDictKeys.includes(dict.key);
+    const refs = dict.refs?.productSections || [];
+    const canonical = scope ? catalogDictRows(dict.key, allItems, refs) : allItems;
+    const items = scope && outsideCatalog ? allItems.filter(row => !canonical.includes(row)) : canonical;
     const cols = dict.columns.filter((c) => !(c.key === 'salaryRate' && !session.canPayroll));
     const fieldOf = (k) => dict.fields.find((f) => f.key === k);
     const tk = dictSearchTokens(q); // GALV_HOT / оцинк — dicts-search.js
     const dup = dupeCounts(items, (x) => (x.material ? `${x.material}|${x.name}` : x.name)); // дубль имени у того же материала
-    const sections = dict.key === 'productGroups' ? (dict.refs?.productSections || []) : [];
+    const sections = dict.key === 'productGroups' ? refs.filter(ref => outsideCatalog || catalogSection(ref.label)) : [];
     const supportsKind = dict.fields.some((f) => f.key === 'kind' && (f.options || []).some((o) => o.value === 'material') && (f.options || []).some((o) => o.value === 'coating'));
     const supportsScope = SCOPE_DICTS.has(dict.key);
     const count = [qf !== 'all', sectionFilter, kindFilter, catFilter, scopeMode !== 'short'].filter(Boolean).length;
@@ -97,7 +104,7 @@ export function mountDicts(params) {
       && (!catFilter || offeredInPassportList(dict.key, x, catFilter, scopeMode))
       && (!tk.length || tk.every((w) => dictHaystack(x).includes(w))));
     const controls = [qualityFilter({ value: qf, counts: { dupes: data ? dup.size : null }, onChange: (v) => { qf = v; renderTable(); } })];
-    if (dict.key === 'productGroups') controls.push(h('label', { class: 'field' }, h('span', null, 'Раздел'), select({ label: 'Раздел', value: sectionFilter, options: [['', 'Все разделы'], ['__none', 'Без раздела'], ...sections.map((o) => [String(o.value), o.label])], onChange: (v) => { sectionFilter = v; renderTable(); } })));
+    if (dict.key === 'productGroups') controls.push(h('label', { class: 'field' }, h('span', null, 'Раздел'), select({ label: 'Раздел', value: sectionFilter, options: [['', 'Все разделы'], ...(outsideCatalog ? [['__none', 'Без раздела']] : []), ...sections.map((o) => [String(o.value), o.label])], onChange: (v) => { sectionFilter = v; renderTable(); } })));
     if (supportsKind) controls.push(h('label', { class: 'field' }, h('span', null, 'Вид'), select({ label: 'Вид', value: kindFilter, options: [['', 'Все'], ['material', 'Материалы'], ['coating', 'Покрытия']], onChange: (v) => { kindFilter = v; renderTable(); } })));
     if (supportsScope && passCats.length) {
       controls.push(h('label', { class: 'field' }, h('span', null, 'Как у типа паспорта'), select({
@@ -123,6 +130,14 @@ export function mountDicts(params) {
     const activeControls = controls.filter(control => !control.hidden);
     const hasFilters = activeControls.length > 0;
     const summaryControls = dict.key === 'productGroups' ? productGroupSortBtns(sortMode, (m) => { sortMode = m; renderTable(); }) : [];
+    if (scope && data) {
+      for (const [mode, label] of [[true, 'Вне каталога'], [false, 'Каталог']]) {
+        summaryControls.unshift(button({ label: label + ' · ' + (mode ? allItems.length - canonical.length : canonical.length),
+          kind: outsideCatalog === mode ? 'primary' : 'ghost', onClick: () => {
+            outsideCatalog = mode; sectionFilter = ''; qf = 'all'; renderTable();
+          } }));
+      }
+    }
     if (data && !loading && !failed) summaryControls.push(h('span', { class: 'muted', role: 'status' }, `Найдено ${rows.length} из ${items.length}`));
     if (count || q.trim()) (hasFilters ? activeControls : summaryControls).push(button({ label: 'Сбросить всё', kind: 'ghost', cls: 'ls-reset', onClick: reset }));
     summary.replaceChildren(toolbar(...summaryControls));
@@ -154,58 +169,42 @@ export function mountDicts(params) {
       }),
     );
   }
-  async function reloadTree(id) {
-    try {
-      const g = await api('/dicts');
-      if (id !== loadId) return;
-      groups = g.items;
-      title.textContent = 'Тексты паспорта'; hintEl.textContent = 'Зачем: готовые тексты разделов без ручного набора. Пример: Назначение → вариант → абзац. Раздел → 2–3 варианта → текст. Менеджер выбирает, а не пишет.';
-      arrange('special'); candBtn.hidden = true; addBtn.hidden = true; cand.hidden = true;
-      renderNav();
-      if (!tree) tree = mountTree();
-      if (!body.contains(tree.el)) body.replaceChildren(tree.el);
-      await tree.reload();
-    } catch (e) { if (id === loadId) body.replaceChildren(failBlock(e, () => reload())); }
-  }
-  async function reloadZones(id) {
-    try {
-      const g = await api('/dicts');
-      if (id !== loadId) return;
-      groups = g.items;
-      title.textContent = 'Склады'; hintEl.textContent = 'Какие позиции видит каждый склад: категории и отдельные позиции. Склад выбирается у роли; кладовщик видит только свой.';
-      arrange('special'); candBtn.hidden = true; addBtn.hidden = true; cand.hidden = true;
-      renderNav();
-      if (!zonesView) zonesView = mountZones();
-      if (!body.contains(zonesView.el)) body.replaceChildren(zonesView.el);
-      await zonesView.reload();
-    } catch (e) { if (id === loadId) body.replaceChildren(failBlock(e, () => reload())); }
-  }
-  async function reloadTexts(id) {
-    try {
-      const g = await api('/dicts');
-      if (id !== loadId) return;
-      groups = g.items;
-      title.textContent = 'Общие разделы паспорта'; hintEl.textContent = 'Зачем: шаблон разделов PDF по типам. Пример: хранение, гарантия — общее «для всех» или своё у воркаута. Клик по пункту — правка справа.';
-      arrange('special'); candBtn.hidden = true; addBtn.hidden = true; cand.hidden = true;
-      renderNav();
-      if (!texts) texts = mountTexts();
-      if (!body.contains(texts.el)) body.replaceChildren(texts.el);
-      await texts.reload();
-    } catch (e) { if (id === loadId) body.replaceChildren(failBlock(e, () => reload())); }
-  }
+  const specialViews = new Map([
+    [TREE_KEY, { title: 'Тексты паспорта', hint: 'Зачем: готовые тексты разделов без ручного набора. Пример: Назначение → вариант → абзац. Раздел → 2–3 варианта → текст. Менеджер выбирает, а не пишет.', mount: () => (tree ||= mountTree()) }],
+    [ZONES_KEY, { title: 'Склады', hint: 'Какие позиции видит каждый склад: категории и отдельные позиции. Склад выбирается у роли; кладовщик видит только свой.', mount: () => (zonesView ||= mountZones()) }],
+    [TEXTS_KEY, { title: 'Общие разделы паспорта', hint: 'Зачем: шаблон раздела PDF по типам. Пример: хранение, гарантия — общее «для всех» или своё у воркаута. Клик по пункту — правка справа.', mount: () => (texts ||= mountTexts()) }],
+  ]);
   async function reload() {
     const id = ++loadId, key = dictKey();
-    if (key === TEXTS_KEY) return reloadTexts(id);
-    if (key === TREE_KEY) return reloadTree(id);
-    if (key === ZONES_KEY) return reloadZones(id);
+    const special = specialViews.get(key);
+    if (special) {
+      try {
+        const menu = await loadMenu();
+        if (id !== loadId) return;
+        groups = menu.items;
+        title.textContent = special.title; hintEl.textContent = special.hint;
+        arrange('special'); candBtn.hidden = true; addBtn.hidden = true; cand.hidden = true;
+        renderNav();
+        const view = special.mount();
+        if (!body.contains(view.el)) body.replaceChildren(view.el);
+        await view.reload();
+      } catch (e) { if (id === loadId) body.replaceChildren(failBlock(e, reload)); }
+      return;
+    }
     loading = true; failed = false; renderTable();
     try {
-      const [g, d] = await Promise.all([api('/dicts'), api(`/dicts/${key}`)]);
+      const record = api(`/dicts/${key}`);
+      const [g, d] = await Promise.all([loadMenu(key, record), record]);
       if (FINANCIAL_KEYS.has(key)) d.financialTree = await loadFinancialArticles({ type: key === 'expenseArticles' ? 'expense' : key === 'incomeArticles' ? 'income' : undefined, includeUsage: true, refresh: true });
       d.codeNames = await loadCodeNames(d.dict, api); if (id !== loadId) return; // коды соседних справочников → названия
       passCats = SCOPE_DICTS.has(key) ? await passportCategoryOptions().catch(() => []) : [];
       if (id !== loadId) return;
-      groups = g.items; data = d; loading = false; curNewTitle = d.dict.newTitle || null;
+      groups = g.items; data = d; loading = false;
+      const opened = current().params.open;
+      if (opened && productDictKeys.includes(key) && d.items.some(row => row.id === opened)) {
+        outsideCatalog = !catalogDictRows(key, d.items, d.dict.refs?.productSections).some(row => row.id === opened);
+      }
+      curNewTitle = d.dict.newTitle || null;
       editRoles = g.items.flatMap((x) => x.items).find((i) => i.key === d.dict.key)?.editRoles || null;
       stockReadOnly = d.dict.readOnly === true;
       addBtn.hidden = !canEditDict();
@@ -216,7 +215,7 @@ export function mountDicts(params) {
       // C145: сверху — зачем справочник (с примером), затем где видно
       const why = [stockReadOnly ? 'Только просмотр: вашей роли недоступна правка справочников.' : '', FINANCIAL_KEYS.has(d.dict.key) ? 'Переименовывайте и переносите статьи, сохраняя связи с документами и суммы.' : String(d.dict.hint || '').trim()].filter(Boolean).join(' ');
       const where = d.dict.sections?.length ? `Где видно: ${d.dict.sections.join(', ')}` : '';
-      hintEl.textContent = [why, where].filter(Boolean).join(' · ') || '';
+      hintEl.textContent = [productDictKeys.includes(key) ? 'Состав каталога задаёт перечень оборудования СпортИН-ЮГ. Дополнительные записи доступны во вкладке «Вне каталога».' : why, where].filter(Boolean).join(' · ') || '';
       candBtn.hidden = FINANCIAL_KEYS.has(d.dict.key) || !canEditDict() || ['colors', 'worktypes', 'payoutSchedules'].includes(d.dict.key);
       renderNav(); renderTable();
     } catch (e) { if (id === loadId) { loading = false; failed = true; renderTable(); body.replaceChildren(failBlock(e, () => reload())); } }
@@ -225,7 +224,7 @@ export function mountDicts(params) {
   reload();
   return {
     el, reload,
-    update: (p) => { if (p.d === TEXTS_KEY && shown === TEXTS_KEY) { texts?.update(); return; } if (p.d === TREE_KEY && shown === TREE_KEY) { tree?.update(); return; } if (p.d === ZONES_KEY && shown === ZONES_KEY) { zonesView?.reload(); return; } if (p.d !== shown) { shown = p.d; sbx.clear(); q = ''; qf = 'all'; sectionFilter = ''; kindFilter = ''; catFilter = ''; scopeMode = 'short'; cand.hidden = true; data = null; addBtn.hidden = true; candBtn.hidden = true; body.replaceChildren(busyBlock('справочник', { retry: () => reload() })); reload(); } },
+    update: (p) => { if (p.d === TEXTS_KEY && shown === TEXTS_KEY) { texts?.update(); return; } if (p.d === TREE_KEY && shown === TREE_KEY) { tree?.update(); return; } if (p.d === ZONES_KEY && shown === ZONES_KEY) { zonesView?.reload(); return; } if (p.d !== shown) { shown = p.d; outsideCatalog = false; sbx.clear(); q = ''; qf = 'all'; sectionFilter = ''; kindFilter = ''; catFilter = ''; scopeMode = 'short'; cand.hidden = true; data = null; addBtn.hidden = true; candBtn.hidden = true; body.replaceChildren(busyBlock('справочник', { retry: () => reload() })); reload(); } },
   };
 }
 /** Объединить дубль: всё связанное перейдёт к выбранному, этот — в корзину. */
@@ -374,7 +373,8 @@ export const dict = {
         type: f.key === 'requiredImages' ? 'widget' : isPhoto(f) ? 'photos' : f.type === 'money' ? 'money' : f.type === 'select' ? 'select' : f.type === 'textarea' ? 'textarea' : f.type === 'date' ? 'date' : 'text',
         money: f.type === 'money',
         placeholder: f.type === 'color' ? '#2e7d32' : undefined,
-        options: f.type === 'select' ? (f.options || info.refs?.[f.ref] || []) : undefined,
+        options: f.type === 'select' ? (f.options || info.refs?.[f.ref] || []).filter(o =>
+          key !== 'productGroups' || f.ref !== 'productSections' || catalogSection(o.label) || String(o.value) === String(r?.parentId)) : undefined,
       });
       // поля, которые после создания не меняются (код элемента и т. п.), — не поля формы: тихой строкой внизу, текстом
       const isFixed = (f) => f.lockAfterCreate && !isNew && (f.key === 'code' || r[f.key]);

@@ -1,4 +1,4 @@
-import { catalogGroups } from './catalog-groups.js';
+import { catalogSection, catalogGroup } from './catalog-membership.js';
 import { api } from '../../core/api.js';
 import { cachedFetch } from '../../core/cache.js';
 import { patch } from '../../core/router.js';
@@ -34,13 +34,10 @@ export async function productClassification() {
   const sections = [];
   const groups = [];
   for (const section of sectionDict.items) {
-    const source = catalogGroups.filter((row) => row.type === section.name);
-    if (!source.length) continue;
+    if (!catalogSection(section.name)) continue;
     sections.push({ value: section.name, n: counts.get(section.id) || 0 });
-    for (const row of source) {
-      const match = groupDict.items.find((g) => g.parentId === section.id &&
-        g.name === row.group && String(g.groupNo) === row.groupNo);
-      if (match) groups.push({ value: match.name, n: counts.get(match.id) || 0, section: section.name });
+    for (const match of groupDict.items.filter(g => g.parentId === section.id && catalogGroup(g, section.name))) {
+      groups.push({ value: match.name, n: counts.get(match.id) || 0, section: section.name });
     }
   }
   return { sections, groups };
