@@ -50,5 +50,5 @@
 
 ## Коммит этой порции
 
-- SHA: *(записывается сразу после `git commit`)*
+- SHA: `862386ee94ed29f501ebea3c294f6f3036e4df34`
 - Состав: `backend/package.json`, `backend/pnpm-lock.yaml`, этот отчёт, строки плана C288-ЗАВИСИМОСТИ и C288-MONGOOSE, строка доски.
