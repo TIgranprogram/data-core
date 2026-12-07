@@ -82,7 +82,16 @@ if [[ $UI == 1 ]]; then
   [[ ${#PWA_TESTS[@]} -gt 0 ]] || stop "нет backend/pwa/**/*.test.mjs"
   # На рабочем ПК браузерные тесты делят процессоры с Chromium. Два набора
   # одновременно оставляют ресурс для отрисовки при полном прогоне.
-  node --experimental-vm-modules --test --test-concurrency=2 "${PWA_TESTS[@]}" >"$LOG" 2>&1 || pwa_tests_failed
+  # Урок C291: на Windows/Edge SmartScreen concurrency=2 иногда роняет shared
+  # browser («Target page, context or browser has been closed») в C068 — один повтор.
+  if ! node --experimental-vm-modules --test --test-concurrency=2 "${PWA_TESTS[@]}" >"$LOG" 2>&1; then
+    if grep -q 'browser has been closed\|Target closed' "$LOG"; then
+      echo "  ! повтор node --test: закрытие браузера при concurrency=2" >&2
+      node --experimental-vm-modules --test --test-concurrency=1 "${PWA_TESTS[@]}" >"$LOG" 2>&1 || pwa_tests_failed
+    else
+      pwa_tests_failed
+    fi
+  fi
   (cd backend && npx jest src/pwa-guards --silent) >"$LOG" 2>&1 || { grep -E '●|Tests:' "$LOG" | head -6; stop "pwa-guards упал"; }
   ok "node --test и pwa-guards зелёные"
 fi
