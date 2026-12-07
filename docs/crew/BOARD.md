@@ -7,7 +7,9 @@
 |--|--|--|
 | C288 | Постоянный наблюдатель ноутбука: свежий GitHub main, нужные проверки, очередь находок без автоисправлений | [ТЗ](C288-laptop-project-observer/TZ.md) · [Аудит](C288-laptop-project-observer/AUDIT.md) · [Приёмка](C288-laptop-project-observer/REPORT.md) · [План](../../starozhil/PLAN.md#task-C288) |
 | C285 | Ноутбук ASUS: отдельная Ubuntu VM, тесты из Пульта и по расписанию | [Схема и доказательства](C285-laptop-test-lab/REPORT.md) · [Главный план](../../starozhil/PLAN.md#task-C285) |
-| C287 | Регулярная независимая проверка готовности pre-release | в работе · [ТЗ и чеклист](C287-pre-release-readiness/TZ.md) · [Отчёт](C287-pre-release-readiness/REPORT.md) · [Полный аудит](../pre-release-readiness/REPORT-FULL.md) |
+| C287 | Регулярная независимая проверка готовности pre-release | PREVIEW-ONLY · ждёт владельца P0 · [ТЗ и чеклист](C287-pre-release-readiness/TZ.md) · [Отчёт](C287-pre-release-readiness/REPORT.md) · [Полный аудит](../pre-release-readiness/REPORT-FULL.md) |
+| C288-ЗАВИСИМОСТИ | qs/Express и production advisory | на проверке · Express 4.22.3 + qs 6.16.2 · [DEPS-QS](C288-laptop-project-observer/DEPS-QS.md) · [План](../../starozhil/PLAN.md#task-C288-ЗАВИСИМОСТИ) |
+| C288-MONGOOSE | high sanitizeProjection mongoose ≥8.24.10 | готово к работе · [Долг](C288-laptop-project-observer/DEPS-QS.md) · [План](../../starozhil/PLAN.md#task-C288-MONGOOSE) |
 | C285-QA | Устойчивость HTTP-тестов и актуальные сценарии интерфейса, затем штатный выпуск | [ТЗ](C285-laptop-test-lab/QA-TZ.md) · [Приёмка](C285-laptop-test-lab/QA-REPORT.md) · [План](../../starozhil/PLAN.md#task-C285-QA) |
 | C284 | Пульт, единая входящая папка и обработчики документов | [ТЗ и приёмка](C284-document-routing/TZ.md) · [Статус в главном плане](../../starozhil/PLAN.md#task-C284-АУДИТ) |
 | C283 | Надёжность Data Core и единый план | [Поручение](C283-project-reliability/PROMPT.md) · [План](../../starozhil/PLAN.md) · [Приёмка](C283-project-reliability/REPORT.md) |
