@@ -11,8 +11,8 @@ export const SUPPLY_STATUS = {
 };
 /** Статусы счёта поставщика (supply/invoices). */
 export const INVOICE_STATUS = {
-  draft: { label: 'Черновик', tone: 'dim' },
-  issued: { label: 'Выставлен', tone: 'info' },
+  draft: { label: 'Запрос поставщику', tone: 'dim' },
+  issued: { label: 'Получен счёт', tone: 'info' },
   paid: { label: 'Оплачен', tone: 'ok' },
   cancelled: { label: 'Отменён', tone: 'danger' },
 };
