@@ -1,3 +1,4 @@
+import { readCart, storeCart, freezeCart, unconfirmedCarts, confirmCart } from './request-cart-drafts.js';
 import { api, canUseRequestCart, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { normSearch } from '../core/facets.js';
@@ -19,25 +20,7 @@ const shelves = [
   ['Крепёж и комплектующие', /креп|метиз|фурнит|комплект|подшип/i],
   ['Расходники и материалы', /расход|краск|хими|древ|пиломат|пласт|электр|резин|упаков/i],
 ];
-const retained = new Map();
 const storageKey = () => 'dc-requestcart:' + (session.user?.id || session.user?._id || 'local');
-
-function readDraft(key) {
-  if (retained.has(key)) return retained.get(key);
-  try {
-    const saved = JSON.parse(localStorage.getItem(key));
-    return Array.isArray(saved?.rows) ? saved : { rows: [], pending: null };
-  }
-  catch { return { rows: [], pending: null }; }
-}
-
-function storeDraft(key, draft) {
-  retained.set(key, draft);
-  try {
-    if (draft.rows.length) localStorage.setItem(key, JSON.stringify(draft));
-    else localStorage.removeItem(key);
-  } catch { /* текущий сеанс продолжает хранить корзину */ }
-}
 
 const numberOf = value => {
   if (typeof value !== 'number' && !/^(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(String(value ?? '').replace(/\s/g, ''))) return null;
@@ -79,8 +62,11 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     if (inCart) bindSave?.(valid(), draft.pending ? 'Повторить отправку' : 'Создать заявки');
     else bindSave?.(true, 'Корзина (' + draft.rows.length + ')', toggle);
   };
-  const persist = () => storeDraft(key, draft);
-  const toggle = () => { feedback.replaceChildren(); inCart = !inCart; paint(); };
+  const persist = () => storeCart(key, draft);
+  const toggle = () => {
+    if (inCart && draft.pending) draft = readCart(key);
+    feedback.replaceChildren(); inCart = !inCart; paint();
+  };
   const position = row => stack(h('strong', null, row.name),
     row.pipe ? pipeDescription(row) : row.article ? hint('Арт. ' + row.article) : null);
   const compare = (a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true });
@@ -240,8 +226,12 @@ function makeForm(items, key, draft, catalogError, demo = false) {
       inCart ? button({ label: 'К каталогу', onClick: toggle }) : null,
       inCart ? button({ label: 'Скачать Excel', disabled: !valid(), onClick: () => exportCart(draft.rows, numberOf) }) : null,
     ));
-    if (!inCart && draft.pending) actionBar.append(hint('Ожидается подтверждение отправки. Каталог доступен для просмотра.'));
-    actionBar.hidden = !inCart && !draft.pending;
+    const waiting = demo ? [] : unconfirmedCarts(key).filter(cart => cart.pending.clientUid !== draft.pending?.clientUid);
+    for (const [i, cart] of waiting.entries()) actionBar.append(button({
+      label: 'Проверить отправку' + (waiting.length > 1 ? ' №' + (i + 1) : '') + ' (' + cart.pending.items.length + ')',
+      onClick: () => { draft = cart; inCart = true; feedback.replaceChildren(); paint(); },
+    }));
+    actionBar.hidden = !inCart && !waiting.length;
     saveState();
   }
 
@@ -301,7 +291,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     const nativeColumn = row => hasPairs && (row.unit === 'шт' || row.unit === 'м') ? row.unit : null;
     const hasOther = draft.rows.some(row => !paired(row) && !nativeColumn(row));
     body.replaceChildren(stack(
-      draft.pending ? hint('Подтверждение получено не для всех заявок. Можно вернуться в каталог или повторить отправку этой корзины.') : null,
+      draft.pending ? hint('Отправка ожидает подтверждения. Повторите её с теми же позициями или перейдите в каталог, чтобы собрать новую корзину.') : null,
       draft.rows.length ? table({
         label: 'Корзина', cls: 'k-cart-review',
         columns: ['Наименование', ...(hasPairs ? ['Штуки', 'Метры'] : []),
@@ -347,7 +337,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
           clientUid: newUid(),
           items,
         };
-        persist();
+        freezeCart(key, draft);
       }
       return { values: { request: draft.pending, key } };
     },
@@ -367,7 +357,9 @@ export const requestCart = {
         return makeForm([sample], '', { rows: [], pending: null }, null, true);
       }
       const key = storageKey();
-      const draft = readDraft(key);
+      let draft = readCart(key);
+      if (draft.pending) freezeCart(key, draft); // Перенос пакета старой версии вместе с исходным ключом повтора.
+      else if (!draft.rows.length) draft = unconfirmedCarts(key)[0] || draft;
       try { return makeForm((await api('/stock/lookup', { query: { catalog: '1' } })).items || [], key, draft); }
       catch (error) {
         if (!draft.rows.length) throw error;
@@ -380,7 +372,7 @@ export const requestCart = {
       if (result?.total !== request.items.length || result?.items?.length !== request.items.length) {
         throw new Error('Не получено подтверждение всех заявок');
       }
-      storeDraft(key, { rows: [], pending: null });
+      confirmCart(key, request.clientUid);
       return result;
     },
     afterSave() {
