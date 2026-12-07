@@ -41,7 +41,7 @@ if __name__ == "__main__":
     folder = Path(__file__).resolve().parent
     encode = lambda x: json.dumps(x, ensure_ascii=False, indent=2) + "\n"
     (folder / "catalog-excel.json").write_text(encode(products), encoding="utf-8")
-    (folder.parent / "pwa/sections/products/catalog-groups.mjs").write_text(
+    (folder.parent / "pwa/sections/products/catalog-groups.js").write_text(
         "// Сгенерировано из Excel через backend/scripts/export-product-catalog.py.\nexport const catalogGroups = "
         + encode(groups).rstrip() + ";\n", encoding="utf-8")
     print(f"Групп {len(groups)}, изделий {len(products)}")

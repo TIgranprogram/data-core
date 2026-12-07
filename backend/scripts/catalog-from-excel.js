@@ -74,7 +74,7 @@ async function main() {
   if (!['local', 'stand', 'prod'].includes(env) || apply && (!out || out.startsWith('--')) ||
       flags.some((arg, i) => !(at >= 0 && i === at + 1) && !['--apply', '--out', '--create-all', '--no-create'].includes(arg)) ||
       create && flags.includes('--no-create')) throw Error('Проверьте параметры запуска (см. начало скрипта)');
-  const { catalogGroups } = await import('../pwa/sections/products/catalog-groups.mjs');
+  const { catalogGroups } = await import('../pwa/sections/products/catalog-groups.js');
   const source = require('./catalog-excel.json');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-excel-'));
   const file = path.join(dir, 'body.json').replaceAll('\\', '/');

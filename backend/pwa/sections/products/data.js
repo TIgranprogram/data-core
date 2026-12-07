@@ -1,4 +1,4 @@
-import { catalogGroups } from './catalog-groups.mjs';
+import { catalogGroups } from './catalog-groups.js';
 import { api } from '../../core/api.js';
 import { cachedFetch } from '../../core/cache.js';
 import { patch } from '../../core/router.js';
