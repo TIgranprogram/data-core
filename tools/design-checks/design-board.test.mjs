@@ -28,12 +28,17 @@ const evidence = process.env.C210_EVIDENCE;
 const compactEvidence = process.env.C217_EVIDENCE;
 const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 
-async function mount(browser, { role = 'manager', theme = 'light', width = 1920, development = false, requests = 0, legacy = false } = {}) {
+async function mount(browser, { role = 'manager', theme = 'light', width = 1920, development = false, requests = 0, legacy = false, extraTasks = 0 } = {}) {
   const context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   const user = { id: 'fixture', username: 'Учебная учётная запись', role };
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   const errors = [], tasks = jobs.map((t) => ({ ...t })), writes = [];
+  for (let i = 0; i < extraTasks; i++) {
+    const n = 200 + i;
+    const fixtureOrder = { orderId: id(n), productionNo: String(n), customer: 'Заказ ' + n };
+    tasks.push(taskRow(n, fixtureOrder, i % 2 ? 'work' : 'queue', 'Изделие ' + n));
+  }
   page.on('pageerror', (error) => errors.push(error.message));
   await context.addInitScript(({ user, theme }) => {
     localStorage.setItem('dc-theme', theme);
@@ -396,5 +401,30 @@ test('Компактная шапка и боковая панель паузы:
       await page.locator('.list-panel .chips').getByRole('button', { name: 'Есть вопрос без ответа', exact: true }).waitFor();
       assert.equal(await page.locator('.filter-tools > .chips').count(), 0);
     } finally { await withRequests.context.close(); }
+  } finally { await browser.close(); }
+});
+
+test('Колесо прокручивает только выбранную колонку проектирования', async () => {
+  const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
+  try {
+    const { page } = await mount(browser, { extraTasks: 40 });
+    const columns = page.locator('.design-board > .col > .col-body');
+    await columns.first().getByText('Изделие 200', { exact: true }).waitFor();
+    const offsets = () => columns.evaluateAll(nodes => nodes.map(n => n.scrollTop));
+    for (const i of [0, 1]) {
+      const col = columns.nth(i);
+      const old = await offsets();
+      const bounds = await col.boundingBox();
+      await page.mouse.move(bounds.x + 35, bounds.y + 80);
+      await page.mouse.wheel(0, 600);
+      await col.evaluate(n => new Promise(resolve => {
+        if (n.scrollTop) resolve();
+        else { n.addEventListener('scroll', resolve, { once: true }); setTimeout(resolve, 600); }
+      }));
+      const next = await offsets();
+      assert.ok(next[i] > old[i], JSON.stringify({ old, next, bounds }));
+      assert.equal(next[1 - i], old[1 - i]);
+      assert.ok(bounds.y + bounds.height <= 1001, JSON.stringify(bounds));
+    }
   } finally { await browser.close(); }
 });

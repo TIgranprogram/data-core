@@ -114,30 +114,40 @@ body > .drag-ghost:is(.design-side-line, .design-board-task) { --drag-rotation: 
 .filter-layout:has(.design-board-layout):has(.filter-tools > .chips) .list-panel.compact:not(:has(> :not([hidden]))) { display: none; }
 
 /* Каждый статус списка сохраняет заголовок при прокрутке карточек. */
-.ls-main > div > .design-board-area > .design-status-panel:not([hidden]) {
+.ls-main .design-board-area > .design-status-panel:not([hidden]) {
   display: flex;
   flex-direction: column;
 }
-.ls-main > div > .design-board-area .design-status-board {
+.ls-main .design-board-area .design-status-board {
   align-items: stretch;
   min-height: 0;
   grid-template-rows: minmax(0, 1fr);
 }
 /* Обёртка статусов получает доступную высоту списка. Карточки прокручиваются внутри колонок. */
 @media (min-width: 1101px) {
-  .ls-main > div > .design-board-area {
+  .ls-main .dr-wrap:has(> .design-board-layout) { flex: 1; min-height: 0; }
+  .ls-main .design-board-layout {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+    align-items: stretch;
+  }
+  .design-board-layout > .k-split-side { min-height: 0; max-height: 100%; }
+  .design-board-layout > .k-split-main { min-height: 0; display: flex; flex-direction: column; }
+  .design-board-layout .design-board > .col { min-height: 0; }
+  .ls-main .design-board-area {
     flex: 1;
     min-height: 0;
     grid-template-rows: minmax(0, 1fr);
   }
-  .ls-main > div > .design-board-area > .design-board {
+  .ls-main .design-board-area > .design-board {
     grid-template-rows: minmax(0, 1fr);
   }
-  .ls-main > div > .design-board-area > .design-status-panel {
+  .ls-main .design-board-area > .design-status-panel {
     min-height: min(100%, var(--design-status-panel-height));
     max-height: 100%;
   }
-  .ls-main > div > .design-board-area .design-status-tab { min-height: 0; }
+  .ls-main .design-board-area .design-status-tab { min-height: 0; }
 }
 
 @media (max-width: 720px) {
