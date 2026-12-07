@@ -8,13 +8,13 @@
 node --experimental-vm-modules --test backend/pwa/sections/c291-invoice-supplier-xlsx.test.mjs backend/pwa/sections/c291-invoice-workspace-ui.test.mjs
 ```
 
-Из `backend/`, переменная `MONGO_DB_TEST=datacore-test-c291`:
+Из `backend/` на учебной `MONGO_DB_TEST` (любое `datacore-test…`, не `datacore`):
 
 ```
 npx jest --config ./test/jest-e2e.json --runInBand --forceExit --testPathPattern c291-supply-workflow.e2e-spec.ts --testTimeout 120000
 ```
 
-UI: 3/3 PASS. HTTP: 1/1 PASS, 14.9 с. Спека сама отказывается стартовать, если имя базы другое.
+UI: 3/3 PASS. HTTP: 1/1 PASS на `datacore-test-c291`. Жёсткое имя БД убрано: ночной стенд даёт своё `datacore-test-…-night`.
 
 ## По пунктам ТЗ
 

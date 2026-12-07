@@ -4,9 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin, type AuthTokens } from '../setup/admin.fixture';
 
-/** C291: учебный счёт на отдельной БД. Прод и datacore не используются. */
-const DB_NAME = 'datacore-test-c291';
-
+/** C291: учебный счёт. Имя БД задаёт harness/night (`datacore-test…`), не прод. */
 describe('C291 снабжение: счёт, оплата, склад и объект', () => {
   let ctx: TestContext | undefined;
   let app: INestApplication;
@@ -21,12 +19,10 @@ describe('C291 снабжение: счёт, оплата, склад и объ�
   }).toArray();
 
   beforeAll(async () => {
-    if (process.env.MONGO_DB_TEST !== DB_NAME) {
-      throw new Error(`C291: нужен MONGO_DB_TEST=${DB_NAME}, сейчас ${process.env.MONGO_DB_TEST || 'не задан'}`);
-    }
     ctx = await createTestApp();
-    if (ctx.connection.db?.databaseName !== DB_NAME) {
-      throw new Error(`C291: подключена база ${ctx.connection.db?.databaseName}, ожидалась ${DB_NAME}`);
+    const name = ctx.connection.db?.databaseName || '';
+    if (!/^datacore-test/.test(name) || name === 'datacore') {
+      throw new Error(`C291: запрещена рабочая БД, сейчас ${name || 'не задана'}`);
     }
     app = ctx.app;
     token = await loginAsAdmin(app);
