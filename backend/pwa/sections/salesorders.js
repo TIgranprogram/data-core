@@ -28,7 +28,7 @@ import { unmatchedTop, unmatchedFlag, unmatchedOrders } from './matching-queue.j
 import { posPic } from '../ui/pos-pic.js';
 import { photoStrip } from '../ui/kit/blocks.js';
 import { moveContract, stageBack, canChangeLines } from './order-line-actions.js';
-import { distribBlock, lineMark, countOf, countBadge } from './order-lines.js';
+import { focusDistribution, distribBlock, lineMark, countOf, countBadge } from './order-lines.js';
 import { archivedOrder, canEditOrder as editableOrder, orderArchiveActions, orderArchiveBlock } from './order-archive.js';
 import { shipmentsBlock, historyBlock, canShip } from './order-shipments.js';
 import { importOrderExcel, downloadOrderTemplate } from './salesorders-import.js';
@@ -408,7 +408,7 @@ const orderCard = screenCard({
   },
   warns: (r, ctx) => [
     r.stage === 'new' && r.lineCount === 0 && !(r.lines || []).length ? { tone: 'error', title: 'В заказе нет позиций — «В производство» не сработает' } : null,
-    countOf(r) ? { title: `${countOf(r)} поз. без изделия — «В производство» не сработает, пока их не распределят`, label: 'Распределить', run: () => ctx.openTab('pos') } : null,
+    countOf(r) ? { title: `${countOf(r)} поз. без изделия — «В производство» не сработает, пока их не распределят`, label: 'Распределить', run: (event) => focusDistribution(event.currentTarget.closest('.drawer')) } : null,
   ],
   next: (r, ctx) => {
     let primary = null;
@@ -451,6 +451,7 @@ const orderCard = screenCard({
       });
       parts.docs = foot.el;
       box.replaceChildren(...[parts.pos, ...notes, parts.run, parts.docs].filter(Boolean));
+      if (current().params.tab === 'distribute' && box.isConnected) { patch({ tab: undefined }, { replace: true }); focusDistribution(box); }
     }).catch((e) => box.replaceChildren(h('p', { class: 'muted' }, 'Позиции не загрузились: ' + (e.message || e))));
     return box;
   },

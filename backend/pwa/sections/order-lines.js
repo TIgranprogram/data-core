@@ -143,6 +143,13 @@ async function newProduct(l) {
   return true;
 }
 
+export function focusDistribution(root) {
+  const block = root?.querySelector('[data-order-distribution]');
+  if (!block) { toast('Нет позиций, для которых сейчас можно выбрать распределение.'); return; }
+  block.querySelector('button')?.focus({ preventScroll: true });
+  block.scrollIntoView({ block: 'start' });
+}
+
 /** Блок «Распределение» в договоре: позиции без изделия, у каждой три выхода. Нет таких — null. */
 export function distribBlock(o, reload) {
   const open = (o.lines || []).filter((l) => l.unassigned && !l.cancelledAt && !(l.lineType === 'new_product' && l.productRequestId));
@@ -155,7 +162,7 @@ export function distribBlock(o, reload) {
       button({ label: 'Подобрать изделие', size: 'S', title: 'Найти изделие в «Продукции» и связать с позицией', onClick: () => patch({ of: 'matching', open: o.id, new: undefined }, { replace: false }) }),
       button({ label: 'Новое изделие', size: 'S', title: 'Изделия ещё нет: проектировщик получит заявку', onClick: (e) => { const b = e.currentTarget; b.classList.add('is-busy'); newProduct(l).then(done).catch(fail).finally(() => b.classList.remove('is-busy')); } }),
       button({ label: 'Это услуга', size: 'S', title: 'Услуга из справочника — изделие не нужно', onClick: () => serviceDialog(l).then(done).catch(fail) })));
-  return h('div', { class: 'ol-box' },
+  return h('div', { class: 'ol-box', 'data-order-distribution': '' },
     h('div', { class: 'ol-head' }, h('b', null, 'Позиции без изделия')),
     h('ul', { class: 'ol-list' }, ...open.map(row)));
 }

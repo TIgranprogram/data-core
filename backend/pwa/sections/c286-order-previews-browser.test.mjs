@@ -53,7 +53,7 @@ for (const [theme, prefix] of [['light', ''], ['dark', '/db']]) {
       const row = rows.find(row => path === '/api/production-orders/' + row.key);
       if (row) {
         details.push(row.key);
-        const lines = row.positionThumbs.map((url, i) => ({ id: 'line-' + i, title: titles[i], qty: 1, photo: { url } }));
+        const lines = row.positionThumbs.map((url, i) => ({ id: 'line-' + i, title: titles[i], qty: 1, unassigned: i === 0, photo: { url } }));
         return route.fulfill({ json: { ...row, orders: [{ id: 'contract', orderNo: row.orderNos[0], customer: row.customers[0], stage: row.stage, lines }] } });
       }
       return route.fulfill({ json: { items: [], total: 0 } });
@@ -83,6 +83,13 @@ for (const [theme, prefix] of [['light', ''], ['dark', '/db']]) {
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     }
     await page.locator('.drawer').getByRole('row').filter({ hasText: titles[0] }).waitFor();
+    const drawer = page.locator('.drawer');
+    if (theme === 'light') await drawer.getByRole('button', { name: 'Распределить', exact: true }).click();
+    await page.waitForFunction(() => document.activeElement?.textContent === 'Подобрать изделие');
+    assert.equal(await drawer.locator('[data-order-distribution] .ol-name').innerText(), titles[0] + ' · 1');
+    await drawer.getByRole('button', { name: 'Это услуга' }).click();
+    await page.getByRole('button', { name: 'Сохранить', exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
     if (proof) await page.screenshot({ path: join(proof, 'opened-' + theme + '.png') });
     assert.equal(details[0], '24-26');
     assert.deepEqual(errors, []);
