@@ -5,6 +5,7 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C291 | Сквозной путь снабжения: Excel из закупки, связи заявка↔счёт↔оплата↔приёмка | в работе · [ТЗ](C291-supply-workflow/TZ.md) · [Очередь](../../starozhil/PLAN.md#task-C291) |
 | C288 | Постоянный наблюдатель ноутбука: свежий GitHub main, нужные проверки, очередь находок без автоисправлений | [ТЗ](C288-laptop-project-observer/TZ.md) · [Аудит](C288-laptop-project-observer/AUDIT.md) · [Приёмка](C288-laptop-project-observer/REPORT.md) · [План](../../starozhil/PLAN.md#task-C288) |
 | C285 | Ноутбук ASUS: отдельная Ubuntu VM, тесты из Пульта и по расписанию | [Схема и доказательства](C285-laptop-test-lab/REPORT.md) · [Главный план](../../starozhil/PLAN.md#task-C285) |
 | C287 | Регулярная независимая проверка готовности pre-release | PREVIEW-ONLY · ждёт владельца P0 · [ТЗ и чеклист](C287-pre-release-readiness/TZ.md) · [Отчёт](C287-pre-release-readiness/REPORT.md) · [Полный аудит](../pre-release-readiness/REPORT-FULL.md) |

@@ -9,9 +9,10 @@ import { modal } from '../ui/kit/dialog.js';
 import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
 import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
-import { adminAction, askReason } from './admin-override.js';
+import { askReason } from './admin-override.js';
 import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, writeInvoice, deleteInvoice } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
+import { draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { positionsTable } from '../ui/kit/screens/blocks.js';
 
@@ -49,13 +50,16 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
       : editable && commands && p.removeLine && mutable
       ? () => actions(button({ label: 'Убрать из счёта', kind: 'ghost', onClick: () => command(invoice, ctx, 'remove', line.id) }))
       : editable && commands && p.rollback && line.status === 'received'
-        ? () => actions(button({ label: 'Отменить приёмку', kind: 'danger', onClick: () => override(invoice, ctx, 'rollback', line) }))
+        ? () => actions(button({ label: 'Отменить приёмку', kind: 'danger', onClick: () => overrideInvoice(invoice, ctx, 'rollback', line, lineTitle) }))
         : null;
-    // Название позиции — текст, без перехода в раздел заявок (один экран счёта).
+    // Название позиции ведёт к исходной заявке на доске; счёт остаётся открыт в истории браузера.
     const direct = line.status === 'received' && line.receivedTo === 'direct';
     const receipt = direct ? badge(line.salesOrderId ? 'На объекте' : directReceiptLabel(line), 'ok')
       : badge(SUPPLY_STATUS, line.status === 'ordered' && line.paid ? 'paid' : line.status);
-    const cells = [stack(h('span', { title: lineTitle(line) }, lineTitle(line)), receipt,
+    const titleLink = line.id
+      ? link({ label: lineTitle(line), href: '#requests?open=' + line.id, title: 'Открыть исходную заявку' })
+      : h('span', { title: lineTitle(line) }, lineTitle(line));
+    const cells = [stack(titleLink, receipt,
       line.salesOrderId ? link({ label: lineOrder(line), href: '#salesorders?open=' + line.salesOrderId }) : null),
       qtyCell, ...(session.canMoney ? [stack(sumCell, h('span', { class: 'muted small' }, priceCell === '—' ? priceCell : `${priceCell} / ед.`))] : [])];
     if (receiveChecks) {
@@ -68,22 +72,6 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
   const empty = { title: 'В счёте пока нет позиций', hint: p.add ? 'Добавьте позицию полем под таблицей или «+ Новая позиция».' : 'Этот счёт доступен только для просмотра.' };
   if (commands) return positionsTable({ label: 'Позиции счёта', columns, groups: [{ rows: rows.map((r) => (r.expand ? r : { cells: r.cells })) }], empty });
   return table({ label: 'Позиции счёта', columns, rows, maxHeight: 'L', empty });
-}
-
-/** Администратор: снять оплату со счёта или отменить приёмку позиции (окно с последствиями и причиной). */
-async function override(invoice, ctx, kind, line) {
-  try {
-    const path = kind === 'unpay' ? `/supply/invoices/${invoice.id}/unpay` : `/supply/requests/${line.id}/rollback-receipt`;
-    const done = await adminAction(path, kind === 'unpay'
-      ? { title: 'Снять оплату со счёта?', okText: 'Снять оплату', lead: 'Счёт вернётся в «Выставлен», деньги уйдут из календаря оплат. Запись о снятии сохранится.' }
-      : { title: 'Отменить приёмку?', okText: 'Отменить приёмку', lead: line.receivedTo === 'direct'
-        ? `Приёмка позиции «${lineTitle(line)}» будет отменена, позиция вернётся на прежний этап.`
-        : `Позиция «${lineTitle(line)}» уйдёт со склада и вернётся на прежний этап.` });
-    if (!done) return;
-    toast(kind === 'unpay' ? 'Оплата снята' : 'Приёмка отменена');
-    ctx.changed();
-    await ctx.reload();
-  } catch (error) { toastError(error); }
 }
 
 async function command(invoice, ctx, operation, lineId, body = {}) {
@@ -296,10 +284,10 @@ function body(invoice, ctx, notes = []) {
     deliveryBlock(invoice, () => refreshInvoice(invoice, ctx)),
     section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
       positions(invoice, ctx, { receiveChecks: checks }),
-      checks ? actions(
+      supplierExcelBar(invoice, checks ? [
         button({ label: 'Принять на склад', onClick: () => command(invoice, ctx, 'receive', null, { requestIds: markedIds(invoice) }) }),
         button({ label: 'Принять на объект', onClick: () => receiveOnObject(invoice, ctx) }),
-      ) : null,
+      ] : []),
       addPicker(invoice, ctx),
       newRequestBar(invoice, ctx),
     ] }),
@@ -345,8 +333,8 @@ export const invoiceCard = {
   // Карточка по эталону заказа (C119 шаг 3): шапка — счёт, поставщик · дата, этап и сумма; позиции сразу под шапкой; команды — в «⋯»
   card: {
     ...screenCard({
-      title: (invoice) => invoice.no ? `Счёт № ${invoice.no}` : 'Счёт без номера',
-      sub: (invoice) => [invoice.supplierName || 'Поставщик не указан', invoice.date ? date(invoice.date) : ''].filter(Boolean).join(' · '),
+      title: invoiceCardTitle,
+      sub: (invoice) => invoiceCardSub(invoice, date),
       stage: invoiceStage,
       side: (invoice) => [invoiceAmount(invoice), invoice.partial ? 'только видимые строки' : null],
       noHistory: true,
@@ -354,6 +342,8 @@ export const invoiceCard = {
       warns: (invoice) => invoiceWarnings(invoice, session),
       next: (invoice, ctx) => {
         if (invoice._refreshError) return null;
+        const draft = draftSupplierNext(invoice);
+        if (draft) return draft;
         const { main } = steps(invoice, ctx);
         return main ? { text: main.text, primary: { label: main.label, run: main.run } } : null; // нет шага — «Что дальше» не показываем
       },
@@ -364,18 +354,19 @@ export const invoiceCard = {
         const p = permissions(invoice, session);
         return [
           { label: 'Обновить', run: () => ctx.reload() },
+          { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) },
           p.meta ? { label: 'Реквизиты счёта', run: () => ctx.edit({ _operation: 'meta' }) } : null,
           ...steps(invoice, ctx).rest.map((s) => ({ label: s.label, run: s.run })),
           p.confirmUndated ? { label: 'Подтвердить оплату без даты', run: () => ctx.edit({ _operation: 'undated' }) } : null,
           p.revokeUndated ? { label: 'Отозвать подтверждение без даты', danger: true, run: () => ctx.edit({ _operation: 'revokeUndated' }) } : null,
-          p.unpay && invoice.paymentAccountingVersion !== 1 ? { label: 'Снять оплату', danger: true, run: () => override(invoice, ctx, 'unpay') } : null,
+          p.unpay && invoice.paymentAccountingVersion !== 1 ? { label: 'Снять оплату', danger: true, run: () => overrideInvoice(invoice, ctx, 'unpay', null, lineTitle) } : null,
           p.deleteInvoice ? { label: 'Удалить счёт', danger: true, run: () => removeWholeInvoice(invoice, ctx) } : null,
         ];
       },
     }),
     // Штатный wrap kit.actions сохраняет статус и полную сумму при длинном номере и в форме.
     headStats: invoice => invoice._refreshError ? null : actions(invoiceStage(invoice), invoiceAmount(invoice)),
-    editTitle: invoice => invoice.no ? `Счёт № ${invoice.no}` : 'Счёт без номера',
+    editTitle: invoiceCardTitle,
     // Реквизиты и позиции — на одном экране в body; нижняя «Реквизиты счёта» не нужна.
     startEdit: invoice => invoice._operation === 'payment' && permissions(invoice, session).pay,
     editable: () => false,

@@ -1,5 +1,14 @@
 import { downloadXlsx } from '../core/xlsx-write.js';
-import { orderLength, pipeOrder } from './request-cart-pipe-input.js';
+import { pipeOrderFromMetres, pipeOrderFromPieces } from './request-cart-pipes.js';
+
+// Те же правила, что в request-cart-pipe-input.js, без импорта kit: строки для поставщика
+// должны открываться в node:test, не поднимая DOM.
+const orderLength = (row) => row.orderLengthM || row.pipe?.lengthM;
+function pipeOrder(row, quantity) {
+  const length = orderLength(row);
+  if (!['pieces', 'metres'].includes(row.pipe?.unitMode) || !(length > 0)) return null;
+  return row.pipe.unitMode === 'pieces' ? pipeOrderFromPieces(quantity, length) : pipeOrderFromMetres(quantity, length);
+}
 
 export function exportCart(rows, numberOf) {
   const withPipes = rows.some(row => row.pipe);
@@ -13,6 +22,30 @@ export function exportCart(rows, numberOf) {
         ...(withPipes ? [row.grade || '', orderLength(row) || '', pieces, metres] : [])];
     }),
   ], 'Заявки');
+}
+
+/** Строки запроса поставщику из сохранённого счёта: только имя, количество и единица. */
+export function supplierRequestRows(requests = []) {
+  return [
+    ['Наименование', 'Единица', 'Количество'],
+    ...requests
+      .filter((line) => !line.deletedAt && line.status !== 'cancelled')
+      .map((line) => {
+        const qty = Number(line.qty);
+        return [
+          String(line.title || line.materialName || 'Позиция'),
+          String(line.unit || ''),
+          Number.isFinite(qty) ? qty : String(line.qty ?? ''),
+        ];
+      }),
+  ];
+}
+
+/** Excel для поставщика из карточки закупки; статусы и цены не попадают в файл. */
+export function exportInvoiceForSupplier(invoice) {
+  const supplier = String(invoice.supplierName || 'поставщик').replace(/[\\/:*?"<>|]+/g, ' ').trim();
+  const label = invoice.no ? `Счёт ${invoice.no}` : 'Запрос поставщику';
+  downloadXlsx(`${label} · ${supplier}.xlsx`, supplierRequestRows(invoice.requests), 'Запрос');
 }
 
 const russian = value => value.toLocaleString('ru-RU', { maximumFractionDigits: 6 });

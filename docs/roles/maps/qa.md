@@ -39,3 +39,5 @@
 - C280: корзина в Chromium, XLSX и права — `backend/pwa/sections/c280-request-cart-browser.test.mjs:109`, `:156`; частичный ответ и повтор после перезагрузки — `:163`. [QA и снимки](../../crew/C280-request-cart/QA-REPORT.md). Карта обновлена, коммит:4bd23dd1 (опорный HEAD; проверено рабочее дерево).
 
 - iLogic, полный прогон выпуска: docs/TEST-LOG.md:360; регрессии импорта: backend/test/e2e/passport-import.e2e-spec.ts:83.
+
+- C291: учебный HTTP на `datacore-test-c291` (mongo:4.4) — `backend/test/e2e/c291-supply-workflow.e2e-spec.ts:48`; Excel и ссылка карточки — `backend/pwa/sections/c291-invoice-supplier-xlsx.test.mjs:5`, `backend/pwa/sections/c291-invoice-workspace-ui.test.mjs:106`. Итог: [ACCEPTANCE](../../crew/C291-supply-workflow/ACCEPTANCE.md). Chromium и файл ПРОММЕТИЗ не открывались. Карта обновлена, коммит: нет.

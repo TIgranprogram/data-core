@@ -23,3 +23,4 @@
 - C240: UI-REVIEW — PASS показанных readonly/config элементов по четырём заполненным fixture; полная админка/ACL/C242 отдельно. C243: UI-REVIEW — PASS минимальной дельты: settled light/dark показывают Нет предложения рядом с историей DNS/85 299; prod/server filter отдельно.
 - C236: UI-REVIEW — PASS после secondary recheck light/dark; PDF-блок ранее проверен на42страницах, use/rules сохранены. 1069 draft; весь стандарт не принят.
 - C242: UI-REVIEW — scoped PASS таблиц/новых W/H/D/readonly по19PNG, light/dark; отдельного edit PNG нет, serverintegration не подтверждена fixture. Общий старый dark-neutral finding отдельно.
+- C291: `UI-REVIEW.md` — PARTIAL без стенда; код-находки закрыты, снимки после выпуска. Под выключенной Excel — hint «Пока нет позиций…» и title. Якоря: `sections/invoice-workspace.js` hasLines/hint, `ui/kit/badges.js` INVOICE_STATUS, `ui/base.css` `.btn-primary` / `.link-btn`.
