@@ -1,3 +1,4 @@
+import { catalogGroups } from './catalog-groups.mjs';
 import { api } from '../../core/api.js';
 import { cachedFetch } from '../../core/cache.js';
 import { patch } from '../../core/router.js';
@@ -24,15 +25,25 @@ export async function productFacetOptions() {
 export const groupsTree = () => cachedFetch('showcase:groups', 30000, () => api('/showcase/groups')).catch(() => []);
 /** Та же иерархия, что на плитках каталога. Типы паспортов в этот выбор не входят. */
 export async function productClassification() {
-  const tree = await cachedFetch('showcase:groups', 30000, () => api('/showcase/groups'));
-  const roots = tree.filter((node) => !node.parentId);
-  const names = new Map(roots.map((node) => [node.id, node.name]));
-  return {
-    sections: roots.map((node) => ({ value: node.name, n: node.count })),
-    groups: tree.filter((node) => names.has(node.parentId)).map((node) => ({
-      value: node.name, n: node.count, section: names.get(node.parentId),
-    })),
-  };
+  const [tree, sectionDict, groupDict] = await Promise.all([
+    cachedFetch('showcase:groups', 30000, () => api('/showcase/groups')),
+    cachedFetch('showcase:sections-dict', 30000, () => api('/dicts/productSections')),
+    cachedFetch('showcase:groups-dict', 30000, () => api('/dicts/productGroups')),
+  ]);
+  const counts = new Map(tree.map((row) => [row.id, row.count]));
+  const sections = [];
+  const groups = [];
+  for (const section of sectionDict.items) {
+    const source = catalogGroups.filter((row) => row.type === section.name);
+    if (!source.length) continue;
+    sections.push({ value: section.name, n: counts.get(section.id) || 0 });
+    for (const row of source) {
+      const match = groupDict.items.find((g) => g.parentId === section.id &&
+        g.name === row.group && String(g.groupNo) === row.groupNo);
+      if (match) groups.push({ value: match.name, n: counts.get(match.id) || 0, section: section.name });
+    }
+  }
+  return { sections, groups };
 }
 /** Дерево без кэша — первая страница «Продукции» (не показывает устаревшие числа после правок). */
 export const groupsFresh = () => api('/showcase/groups').catch(() => null);
