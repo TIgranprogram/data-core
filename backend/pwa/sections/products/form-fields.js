@@ -12,7 +12,7 @@ import { funnelBox } from '../../ui/funnel.js';
 import { canEdit as canEditPassportTexts, dictOpts, dictRows, passportCategoryOptions, productTypeLine } from '../passports/common.js';
 import { jointsPick, JOINT_OPTIONS } from '../passports/traits.js';
 import { withElementTexts } from '../passports/elements-block.js';
-import { formValues, phrases, staffOptions, skuSearch, materialsFromComposition, createProduct, patchProduct, savePd, takePending, pendingProduct, assignSku } from './data.js';
+import { productClassification, formValues, phrases, staffOptions, skuSearch, materialsFromComposition, createProduct, patchProduct, savePd, takePending, pendingProduct, assignSku } from './data.js';
 
 /* Форма изделия в правой панели: поля (ИЗ-4: Изделие → Цена → Паспорт → Характеристики → Описание и материалы → Ещё), тело запроса, создание/правка. */
 
@@ -55,15 +55,6 @@ const specBody = (v, r) => {
 
 const opt = (x) => ({ value: x.value, label: x.value, sub: x.n ? `${qty(x.n)} изд.` : '' });
 const same = (a, b) => String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
-// «Раздел → Группа»: у выбранного раздела есть группы — показываем только их, нет — все (с разделом в подписи); одно название — один раз
-const groupsOf = (fv) => (get) => {
-  const sec = get('type').trim(); const seen = new Set();
-  const mine = sec ? fv.groups.filter((g) => same(g.section, sec)).map((g) => ({ ...opt(g), group: `Раздел «${sec}»` })) : [];
-  mine.forEach((g) => seen.add(g.value.toLowerCase()));
-  const rest = fv.groups.filter((g) => !seen.has(g.value.toLowerCase()) && (seen.add(g.value.toLowerCase()), true))
-    .map((g) => ({ ...opt(g), sub: [opt(g).sub, g.section].filter(Boolean).join(' · '), group: mine.length ? 'Все' : undefined }));
-  return mine.length ? mine : rest;
-};
 // дубль артикула — по тому же правилу, что на сервере (регистр, KC-01 = КС-01), и в корзине тоже
 /** Кнопка под полем «Артикул» (пользователь 2026-11-10): «Присвоить артикул группы» — сразу, с проверкой выпущенных паспортов; был только в меню «⋯». */
 const skuButton = (r) => (fa) => {
@@ -105,14 +96,9 @@ export function productForm({ onSimilar, usePending = true } = {}) {
   return {
     // ФИ: раздел, группа, серия, цвета, размеры — списки из того, что уже есть (одно написание); своё вписать можно
     fields: async (r) => {
-      const [fv, md, staff, catalogSections] = await Promise.all([
-        formValues(), loadMaterialDicts(), staffOptions(), dictRows('productSections'),
+      const [fv, md, staff, catalog] = await Promise.all([
+        formValues(), loadMaterialDicts(), staffOptions(), productClassification(),
       ]);
-      const sections = new Map(fv.sections.filter(({ n }) => n > 0).map((entry) => [entry.value.trim().toLowerCase(), entry]));
-      for (const { name } of catalogSections) {
-        const key = name.trim().toLowerCase();
-        if (!sections.has(key)) sections.set(key, { value: name });
-      }
       // ПП: «Кто проектировал» — из «Сотрудников», выбор с поиском; пусто — можно
       const people = staff.filter((p) => !p.fired); // в выборе — работающие; уже указанный уволенный остаётся (сопоставление — по всем)
       designerIds = new Map(staff.map((p) => [p.label, p.value]));
@@ -128,10 +114,19 @@ export function productForm({ onSimilar, usePending = true } = {}) {
         { key: 'name', label: 'Короткое название', required: true, max: 256, span: 3, hint: 'Для списков, фильтров, поиска и паспорта' },
         { key: '_similar', type: 'widget', wide: true, summary: () => '', widget: () => ({ el: sim.el, value: '' }),
           mount: (api) => { const run = () => sim.check(api.get('name'), r?.id); api.on('name', run); run(); } },
-        { key: 'type', label: 'Раздел', type: 'combo', required: true, max: 100, placeholder: 'Выберите раздел', options: [...sections.values()].map(opt), strict: true,
-          strictText: 'Выберите раздел из списка', extra: () => [{ label: 'Открыть «Разделы изделий»', run: () => go('dicts', { d: 'productSections' }) }],
-          hint: 'Выберите раздел каталога. Новый можно добавить в «Разделах изделий».' },
-        { key: 'group', label: 'Группа', type: 'combo', max: 100, options: groupsOf(fv), hint: 'Сначала группы выбранного раздела, ниже остальные. Можно вписать новую.' },
+        { key: 'type', label: 'Раздел', type: 'combo', required: true, max: 100, placeholder: 'Выберите раздел', options: catalog.sections.map(opt), strict: true,
+          strictText: 'Выберите раздел из списка' },
+        { key: 'group', label: 'Группа', type: 'combo', max: 100, strict: true,
+          options: (get) => catalog.groups.filter((g) => same(g.section, get('type'))).map(opt),
+          hint: 'Группы выбранного раздела каталога.',
+          mount: (api) => {
+            let previous = api.get('type');
+            api.on('type', () => {
+              const next = api.get('type');
+              if (!same(previous, next)) api.set('group', '');
+              previous = next;
+            });
+          } },
         { key: 'series', label: 'Название серии', type: 'combo', max: 100, placeholder: 'Выберите серию', options: fv.series.map(opt), strict: true, strictText: 'Выберите серию из справочника', extra: () => [{ label: 'Открыть справочник серий', run: () => go('dicts', { d: 'productSeries' }) }], hint: 'Нет нужной — добавьте в справочнике. Справочник серий не привязан к группам' },
         { key: 'sku', label: 'Артикул', max: 64, span: 1, warn: skuTaken(r), hint: 'Оставьте пустым — присвоится по номеру группы (временный «ПС-…» заменится)', mount: skuButton(r) },
         { key: 'status', label: 'Статус', type: 'segment', options: [{ value: 'draft', label: 'Черновик' }, { value: 'active', label: 'В продаже', tone: 'ok' }, { value: 'archived', label: 'Архив' }],
