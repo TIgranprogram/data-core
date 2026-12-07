@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { planCatalog } from './catalog-from-excel.js';
-import { catalogGroups } from '../pwa/sections/products/catalog-groups.mjs';
+import { catalogGroups } from '../pwa/sections/products/catalog-groups.js';
 
 const rows = JSON.parse(readFileSync(new URL('./catalog-excel.json', import.meta.url), 'utf8'));
 const sections = [...new Set(catalogGroups.map(x => x.type))].map((name, i) => ({ id: 's' + i, name }));
