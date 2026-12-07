@@ -1,3 +1,4 @@
+import { productClassification } from './products/data.js';
 import { api, PREFIX, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, qty } from '../core/format.js';
@@ -101,9 +102,6 @@ export function withRequestsTab(mountInner) {
 }
 
 // ---------- панель заявки ----------
-let fvCache = null;
-const formValues = () => (fvCache ||= api('/showcase/form-values').catch(() => { fvCache = null; return { sections: [], groups: [] }; }));
-
 /** Окно «Это дубль»: выбор изделия из списка (поиск по названию и артикулу) → id или null. */
 function askProduct() {
   let picked = null;
@@ -130,7 +128,7 @@ function typeGroupWidget(fv) {
       const gs = type ? groupsOf(type) : [];
       return [
         { key: 'type', label: 'Раздел', ask: 'выберите раздел продукции', value: type ? String(types.findIndex((x) => x.name === type)) : '', values: types.map((x, i) => ({ id: String(i), label: x.name, count: x.n })) },
-        { key: 'group', label: 'Группа', ask: 'выберите группу или оставьте без группы', optional: true, skip: !gs.length, value: group ? String(gs.findIndex((x) => x.name === group)) : '', values: gs.map((x, i) => ({ id: String(i), label: x.name, count: x.n })) },
+        { key: 'group', label: 'Группа', ask: 'выберите группу или оставьте без группы', optional: true, skip: !gs.length, value: group ? String(gs.findIndex((x) => x.name === group)) : '', values: [...gs.map((x, i) => ({ id: String(i), label: x.name, count: x.n })), { id: '', label: 'Без группы' }] },
       ];
     };
     const f = funnel({ steps: steps(), onChange: (key, id) => {
@@ -180,7 +178,7 @@ export const designRequest = {
   form: {
     saveLabel: 'Создать изделие',
     fields: async () => {
-      const fv = await formValues();
+      const fv = await productClassification();
       return [
         { section: 'Новое изделие', tone: 'main', fixed: true },
         { key: 'name', label: 'Название', wide: true, required: true, max: 300 },
