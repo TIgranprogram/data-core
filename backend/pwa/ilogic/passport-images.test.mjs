@@ -49,8 +49,11 @@ test('из контекста формируется один комплект P
 test('только подтверждённые конечные числа, отказ ничего не очищает', () => {
   assert.match(upload, /Dim sizeKnown As Boolean = .*mm > 0 .*Not Double.IsInfinity\(mm\).*Not Double.IsNaN\(mm\)/);
   assert.match(upload, /Dim massKnown As Boolean = massKg > 0 .*Not Double.IsNaN\(massKg\)/);
-  assert.match(upload, /Dim writeSize As Boolean = writeSizeAndMass AndAlso sizeKnown/);
-  assert.match(upload, /Dim writeMass As Boolean = writeSizeAndMass AndAlso massKnown/);
+  assert.match(upload, /Dim writeSize As Boolean = sizeKnown AndAlso\s+MessageBox.Show/);
+  assert.match(upload, /Dim writeMass As Boolean = massKnown AndAlso\s+MessageBox.Show/);
+  assert.match(upload, /Материалы всех деталей в Inventor проверены/);
+  assert.match(upload, /"Масса изделия", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,\s+MessageBoxDefaultButton.Button2/);
+  assert.doesNotMatch(upload, /writeSizeAndMass/);
   assert.match(upload, /If writeSize Then confirmed.Add\("dimensions", New With \{\s+\.length = dimensions\(0\), \.width = dimensions\(1\), \.height = dimensions\(2\), \.unit = "мм"\}\)/);
   assert.match(upload, /If writeMass Then confirmed.Add\("weightKg", massKg\)/);
   assert.match(upload, /If writeDepth Then confirmed.Add\("foundationDepth", depthMm\)/);

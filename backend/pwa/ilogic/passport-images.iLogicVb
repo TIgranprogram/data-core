@@ -669,19 +669,20 @@ Function UploadPassportImages(model As Inventor.Document, folder As String,
             ' Значения в карточку — по отдельному согласию: на сайте их могли уже поправить вручную (пользователь 2026-11-13)
             Dim sizeKnown As Boolean = Global.System.Linq.Enumerable.All(dimensions, Function(mm) mm > 0 AndAlso Not Double.IsInfinity(mm) AndAlso Not Double.IsNaN(mm))
             Dim massKnown As Boolean = massKg > 0 AndAlso Not Double.IsInfinity(massKg) AndAlso Not Double.IsNaN(massKg)
-            Dim writeSizeAndMass As Boolean = False
-            If sizeKnown OrElse massKnown Then
-                Dim sizeText As String = If(sizeKnown, FormatMm(dimensions(0)) & " × " & FormatMm(dimensions(1)) & " × " & FormatMm(dimensions(2)) & " мм", "не определены — не запишутся")
-                Dim massText As String = If(massKnown, massKg.ToString("0.0", Global.System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) & " кг", "не определена — не запишется")
-                writeSizeAndMass = MessageBox.Show(
-                    "Записать в карточку изделия на сайте:" & vbCrLf &
-                    "Габариты Д × Ш × В: " & sizeText & vbCrLf & "Масса: " & massText & vbCrLf & vbCrLf &
-                    "«Нет» — на сайте останутся прежние значения.",
-                    "Габариты и масса", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+            ' Масса из условного материала IPT может быть неверной; согласие на габариты её не подтверждает.
+            Dim writeSize As Boolean = sizeKnown AndAlso
+                MessageBox.Show(
+                    "Записать габариты Д × Ш × В: " & FormatMm(dimensions(0)) & " × " & FormatMm(dimensions(1)) & " × " & FormatMm(dimensions(2)) & " мм?" & vbCrLf &
+                    "«Нет» — на сайте останутся прежние размеры.",
+                    "Габариты изделия", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button1) = DialogResult.Yes
-            End If
-            Dim writeSize As Boolean = writeSizeAndMass AndAlso sizeKnown
-            Dim writeMass As Boolean = writeSizeAndMass AndAlso massKnown
+            Dim writeMass As Boolean = massKnown AndAlso
+                MessageBox.Show(
+                    "Материалы всех деталей в Inventor проверены?" & vbCrLf &
+                    "Только если да, записать расчётную массу " & massKg.ToString("0.0", Global.System.Globalization.CultureInfo.GetCultureInfo("ru-RU")) & " кг." & vbCrLf &
+                    "«Нет» — на сайте останется прежняя масса.",
+                    "Масса изделия", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) = DialogResult.Yes
             Dim writeDepth As Boolean = depthApplicable AndAlso depthMm >= 0 AndAlso Not Double.IsInfinity(depthMm) AndAlso Not Double.IsNaN(depthMm) AndAlso
                 MessageBox.Show(
                     "Записать заглубление опоры от уровня земли Г = " & FormatMm(depthMm) & " мм?" & vbCrLf & vbCrLf &
