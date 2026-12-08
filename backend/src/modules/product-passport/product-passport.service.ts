@@ -1093,18 +1093,21 @@ export class ProductPassportService {
    * Нет изделия — 404, нет категории — 400.
    */
   async previewDoc(productId: string, presentationVersion?: 1, variant?: PassportVariant): Promise<Doc> {
+    const withShippingCheck = (p: Doc): Doc => Array.isArray(p.bom) && p.bom.length ? p : {
+      ...p, bom: [{ pos: 1, code: '', name: 'Комплектность поставки требует проверки', unit: '' }],
+    };
     if (presentationVersion === 1) {
-      const template = await this.passportTemplate(productId, variant);
+      const template = await this.passportTemplate(productId, variant, true);
       if (!template.textSnapshot) throw new BadRequestException(template.readiness.missing[0]?.label || 'У изделия не выбран тип паспорта');
-      return template.document;
+      return withShippingCheck(template.document);
     }
     if (!Types.ObjectId.isValid(productId)) throw new NotFoundException(`Изделие ${productId} не найдено`);
     const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null });
     if (!prod) throw new NotFoundException(`Изделие ${productId} не найдено`);
     const p: Doc = { _id: new Types.ObjectId(), productId: prod._id, status: 'draft', passportNumber: '', ...(await productPatch(this.connection.db!, prod as Doc, { captureExercise: true })) };
-    const built = await this.buildText(p);
+    const built = await this.buildText(p, undefined, undefined, true);
     if (!built) throw new BadRequestException('У изделия не выбран тип паспорта — PDF собирается по нему. Задайте тип паспорта в группе или виде изделия');
-    return { ...p, textSnapshot: { ...built.text, sizeLayout: 2, at: new Date() } };
+    return withShippingCheck({ ...p, textSnapshot: { ...built.text, sizeLayout: 2, at: new Date() } });
   }
 
   /** Прежнее представление из сохранённых полей, если у старой записи отсутствует снимок. */
@@ -1120,14 +1123,14 @@ export class ProductPassportService {
     return this.passportTemplate(productId, variant);
   }
 
-  async passportTemplate(productId: string, variant: PassportVariant = 'short') {
+  async passportTemplate(productId: string, variant: PassportVariant = 'short', forPreview = false) {
     if (!Types.ObjectId.isValid(productId)) throw new NotFoundException('Изделие не найдено');
     const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null });
     if (!prod) throw new NotFoundException('Изделие не найдено');
     const productFields = await productPatch(this.connection.db!, prod as Doc, { presentation: true, brief: variant === 'short', captureExercise: true });
     const { document, readiness, suggestions } = await this.evaluatePresentation({
       ...productFields, productId, presentationVersion: 1, variant, status: 'draft',
-    }, 'template');
+    }, 'template', undefined, undefined, forPreview);
     return {
       mode: 'template' as const, productId, presentationVersion: 1 as const, variant,
       product: { name: String(prod.name ?? ''), article: prod.sku ? String(prod.sku) : null, dimensions: prod.dimensions ?? null, weightKg: Number(prod.weightKg) > 0 ? Number(prod.weightKg) : null,
@@ -1156,7 +1159,7 @@ export class ProductPassportService {
     };
   }
 
-  private async evaluatePresentation(input: Doc, mode: 'template' | 'instance', session?: ClientSession, previous?: { print: PassportPrintSources; reuseText: boolean; changedCount?: boolean }) {
+  private async evaluatePresentation(input: Doc, mode: 'template' | 'instance', session?: ClientSession, previous?: { print: PassportPrintSources; reuseText: boolean; changedCount?: boolean }, forPreview = false) {
     const db = this.connection.db!;
     const document: Doc = { ...input };
     const brief = isBriefPresentation(document);
@@ -1165,8 +1168,8 @@ export class ProductPassportService {
     const cat = categories.get(category);
     const hasCategory = !!cat || (PASSPORT_CATEGORY_CODES as readonly string[]).includes(category);
     const oldInstall = document.installationTypeId;
-    const defaultFields = hasCategory ? applyCategoryDefaults(document, cat) : [];
-    if (hasCategory && document.warrantyMonths == null) {
+    const defaultFields = hasCategory && !forPreview ? applyCategoryDefaults(document, cat) : [];
+    if (hasCategory && !forPreview && document.warrantyMonths == null) {
       document.warrantyMonths = 12; // действующее умолчание экземпляра
       defaultFields.push('warrantyMonths');
     }
@@ -1188,7 +1191,7 @@ export class ProductPassportService {
         simpleWithoutCategory = await this.resolveSimpleText(document, [], [], session);
       }
     } else if (!savedText) {
-      try { built = await this.buildText(document, undefined, session); }
+      try { built = await this.buildText(document, undefined, session, forPreview); }
       catch (e) {
         if (session) throw e; // драйвер должен иметь возможность повторить прерванную транзакцию
         missing.push(makeIssue('textSnapshot', 'Текст паспорта не собрался', 'Проверьте тексты и правила категории'));
@@ -1454,9 +1457,9 @@ export class ProductPassportService {
   }
 
   /** Текст паспорта по справочникам для `p` (без записи; выбранный способ установки кладёт в `p.installationTypeId`); нет категории — null. */
-  private async buildText(p: Doc, usedFields?: Set<string>, session?: ClientSession) {
+  private async buildText(p: Doc, usedFields?: Set<string>, session?: ClientSession, forPreview = false) {
     if (!p.passportCategory) return null;
-    applyCategoryDefaults(p, (await this.categoryRules(session)).get(String(p.passportCategory))); // C112 А1: умолчание типа — заполнено (в изделие не пишется)
+    if (!forPreview) applyCategoryDefaults(p, (await this.categoryRules(session)).get(String(p.passportCategory))); // C112 А1: умолчание типа — заполнено (в изделие не пишется)
     // v2: общая часть — тексты v2 из кода (шаблон «Для всех» в базе остаётся для PDF v1); версия категории — из базы, иначе из кода
     const cat = String(p.passportCategory);
     const { own: dbOwn } = await this.templatesFor(cat, session);

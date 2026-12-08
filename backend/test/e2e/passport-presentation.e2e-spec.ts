@@ -6,6 +6,7 @@ import { Types } from 'mongoose';
 import sharp from 'sharp';
 import request from 'supertest';
 import { uploadsRoot } from '../../src/common/uploads/safe-path';
+import { ProductPassportService } from '../../src/modules/product-passport/product-passport.service';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
@@ -361,6 +362,36 @@ describe('C155. Шаблон и новые паспорта', () => {
     expect(draft.textSnapshot).toMatchObject({ purpose: 'Назначение экземпляра.', install: { text: 'Монтаж Б.' } });
     const issued = (await http().post(url + '/issue').set(auth()).send({ presentationVersion: 1, variant: 'short' }).expect(200)).body;
     expect(issued.textSnapshot).toMatchObject({ purpose: 'Назначение экземпляра.', install: { text: 'Монтаж Б.' } });
+  });
+
+  it('предпросмотр без номера не выдаёт умолчания за установленные данные поставки', async () => {
+    const p = await makeProduct();
+    const productsBefore = await products().findOne({ _id: p });
+    const before = await passports().countDocuments();
+    const service = app.get(ProductPassportService);
+    const persisted = await service.passportTemplate(String(p), 'full');
+    expect(persisted.document.warrantyMonths).toBe(12);
+    expect(persisted.document.serviceLifeYears).toBe(5);
+    const draft = await service.previewDoc(String(p), 1, 'full');
+    expect(draft.warrantyMonths).toBeUndefined();
+    expect(draft.serviceLifeYears).toBeUndefined();
+    expect(draft.bom).toEqual([{ pos: 1, code: '', name: 'Комплектность поставки требует проверки', unit: '' }]);
+    expect(await products().findOne({ _id: p })).toEqual(productsBefore);
+    const own = await makeProduct({ passportDefaults: { passportCategory: 'BLG', warrantyMonths: 36, serviceLifeYears: 20 } });
+    expect(await service.previewDoc(String(own), 1, 'full')).toMatchObject({ warrantyMonths: 36, serviceLifeYears: 20 });
+    const doc = await http().post('/api/passports/preview').set(auth()).send({ productId: String(p), presentationVersion: 1, variant: 'full', mode: 'pages', pack: 'passport' }).expect('Content-Type', /pdf/).expect(201);
+    expect(doc.body.subarray(0, 5).toString()).toBe('%PDF-');
+    const legacy = await service.previewDoc(String(p));
+    expect(legacy.warrantyMonths).toBeUndefined();
+    expect(legacy.serviceLifeYears).toBeUndefined();
+    expect(legacy.bom).toEqual(draft.bom);
+    const legacyDoc = await http().post('/api/passports/preview').set(auth()).send({ productId: String(p), variant: 'full', mode: 'pages', pack: 'passport' }).expect('Content-Type', /pdf/).expect(201);
+    const evidence = process.env.C173_PREVIEW_TEST_EVIDENCE;
+    if (evidence) {
+      await fs.writeFile(join(evidence, 'preview-versioned.pdf'), doc.body);
+      await fs.writeFile(join(evidence, 'preview-legacy.pdf'), legacyDoc.body);
+    }
+    expect(await passports().countDocuments()).toBe(before);
   });
 
   it('самостоятельный повтор сохраняет один id, повторный выпуск — один номер, печать живёт по снимку', async () => {
