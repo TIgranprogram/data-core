@@ -10,7 +10,7 @@ import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
 import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { askReason } from './admin-override.js';
-import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, writeInvoice, deleteInvoice } from './invoice-workspace-api.js';
+import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
 import { draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
 import { screenCard } from '../ui/kit/screens/card.js';
@@ -355,6 +355,7 @@ export const invoiceCard = {
         return [
           { label: 'Обновить', run: () => ctx.reload() },
           { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) },
+          p.editLine && !foreignInvoice(invoice) && (invoice.requests || []).some(line => !line.deletedAt && line.status !== 'cancelled') ? { label: 'Внести суммы позиций', run: () => ctx.edit({ _operation: 'amounts' }) } : null,
           p.meta ? { label: 'Реквизиты счёта', run: () => ctx.edit({ _operation: 'meta' }) } : null,
           ...steps(invoice, ctx).rest.map((s) => ({ label: s.label, run: s.run })),
           p.confirmUndated ? { label: 'Подтвердить оплату без даты', run: () => ctx.edit({ _operation: 'undated' }) } : null,
@@ -382,6 +383,7 @@ export const invoiceCard = {
     },
     toBody: (values) => values,
     update: async (id, values) => {
+      if (values.operation === 'amounts') return writeInvoiceAmounts(values.invoice, session, values.body);
       await writeInvoice(values.invoice, session, values.operation, values.body, values.lineId);
       try { return await getInvoice(id); }
       catch (error) { return { id, _refreshError: error }; }

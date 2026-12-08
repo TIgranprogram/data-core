@@ -66,7 +66,7 @@ async function modules({ invoice = base(), money = true, call, confirm = true } 
     if (path === '/supply/contracts') return { items: [] };
     return invoice;
   };
-  const kit = { buildForm, h, section: ({ title, body }) => h('details', null, title, body), table: ({ columns, rows, empty, label }) => h('table', { 'aria-label': label }, columns.map((c) => h('th', null, c.label)), rows.length ? rows.map((r) => h('tr', { 'data-id': r.data }, r.cells)) : h('p', null, empty?.title, empty?.hint)), button: ({ label, onClick, disabled }) => h('button', { onclick: onClick, disabled }, label), actions: (...children) => h('div', { class: 'actions' }, children), link: ({ label, href }) => h('a', { href }, label), badge: (map, key) => h('span', { class: typeof map === 'string' ? key : '' }, typeof map === 'string' ? map : key), INVOICE_STATUS: {}, SUPPLY_STATUS: {}, failBlock: (error, retry) => h('fail', { retry }, error.message), confirmDlg: async () => confirm, toast() {}, toastError() {}, photoField: () => ({ el: h('div'), ids: () => [] }) };
+  const kit = { buildForm, h, section: ({ title, body }) => h('details', null, title, body), table: ({ columns, rows, empty, label }) => h('table', { 'aria-label': label }, columns.map((c) => h('th', null, c.label)), rows.length ? rows.map((r) => h('tr', { 'data-id': r.data }, r.cells)) : h('p', null, empty?.title, empty?.hint)), clamp: text => h('span', { title: text }, text), button: ({ label, onClick, disabled }) => h('button', { onclick: onClick, disabled }, label), actions: (...children) => h('div', { class: 'actions' }, children), link: ({ label, href }) => h('a', { href }, label), badge: (map, key) => h('span', { class: typeof map === 'string' ? key : '' }, typeof map === 'string' ? map : key), INVOICE_STATUS: {}, SUPPLY_STATUS: {}, failBlock: (error, retry) => h('fail', { retry }, error.message), confirmDlg: async () => confirm, toast() {}, toastError() {}, photoField: () => ({ el: h('div'), ids: () => [] }) };
   const body = h('body');
   const document = { body, addEventListener() {}, removeEventListener() {}, querySelector: (selector) => body.querySelector(selector), dispatchEvent() {} };
   const context = vm.createContext({ console, Node: Element, window: { innerWidth: 1800, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} }, document, Promise, setTimeout, clearTimeout, URLSearchParams, CustomEvent: class {}, KeyboardEvent: class {}, localStorage: { getItem: () => null, setItem() {} } });
@@ -123,6 +123,53 @@ test('формы используют новый helper: 100/3, qty, unit и rea
   assert.equal(form.payload().lineAmount, 100);
   form.inputs.unitPrice.value = '40'; form.inputs.unitPrice.listeners.input(); assert.equal(form.payload().lineAmount, 160);
   assert.equal(m.calls.length, 0);
+});
+test('суммы нескольких позиций вводятся подряд без открытия карточек; меняются только выбранные строки', async () => {
+  const invoice = base({ requests: [
+    { id: 'a', title: 'Болт', qty: 3, priceHint: 100, status: 'ordered' },
+    { id: 'b', title: 'Гайка', qty: 10, priceHint: 0, status: 'ordered' },
+    { id: 'c', title: 'Принято', qty: 2, priceHint: 20, status: 'received' },
+  ] });
+  const m = await modules({ invoice });
+  const form = m.forms.buildAmountsForm(invoice);
+  const fields = form.el.querySelectorAll('input');
+  assert.equal(fields.length, 3);
+  assert.equal(form.dirty(), false);
+  fields[0].value = '123.45'; fields[1].value = '50';
+  assert.equal(form.dirty(), true);
+  assert.deepEqual(clean(form.payload()), [
+    { lineId: 'a', body: { qty: 3, lineAmount: 123.45 } },
+    { lineId: 'b', body: { qty: 10, lineAmount: 50 } },
+  ]);
+  fields[1].value = '-1'; assert.throws(() => form.payload(), /Сумма/);
+  assert.throws(() => pure.assertOperation(base({ currency: 'USD' }), rights, 'amounts'), /Недостаточно/);
+});
+test('табличное сохранение сверяет версию после каждой записи и не повторяет запись при конфликте', async () => {
+  let version = 8;
+  const m = await modules({ call: async (path, opts) => {
+    if (opts.method === 'PATCH') { assert.equal(opts.body.version, version); version++; return {}; }
+    return base({ version });
+  } });
+  const invoice = base();
+  await m.workspace.invoiceCard.form.update('invoice', { invoice, operation: 'amounts', body: [
+    { lineId: 'line', body: { qty: 3, lineAmount: 120 } },
+    { lineId: 'line', body: { qty: 3, lineAmount: 130 } },
+  ] });
+  assert.deepEqual(m.calls.map(c => c.method), ['PATCH', 'GET', 'PATCH', 'GET']);
+  assert.deepEqual(m.calls.filter(c => c.method === 'PATCH').map(c => c.body.version), [8, 9]);
+});
+test('при ошибке на второй строке нет автоматического повтора, первая явно отмечена частично сохранённой', async () => {
+  let writes = 0;
+  const m = await modules({ call: async (_path, opts) => {
+    if (opts.method === 'PATCH' && ++writes === 2) throw Object.assign(new Error('Версия изменилась'), { status: 409 });
+    return base({ version: 9 });
+  } });
+  await assert.rejects(m.workspace.invoiceCard.form.update('invoice', { invoice: base(), operation: 'amounts', body: [
+    { lineId: 'line', body: { qty: 3, lineAmount: 120 } },
+    { lineId: 'line', body: { qty: 3, lineAmount: 130 } },
+  ] }), error => error.partialAmounts && /после 1 из 2/.test(error.message));
+  assert.equal(writes, 2);
+  assert.deepEqual(m.calls.map(c => c.method), ['PATCH', 'GET', 'PATCH']);
 });
 test('каждая transport-команда делает ровно один write без скрытого GET/перехода', async () => {
   const m = await modules(); const apiModule = await m.load('sections/invoice-workspace-api.js'); await apiModule.evaluate();

@@ -1,7 +1,7 @@
 import { h } from '../core/dom.js';
 import { session } from '../core/api.js';
 import { money, date } from '../core/format.js';
-import { buildForm, section, table, button, actions, link, toast, toastError, autoMore, photoField, badge, SUPPLY_STATUS } from '../ui/kit/index.js';
+import { buildForm, section, table, clamp, button, actions, link, toast, toastError, autoMore, photoField, badge, SUPPLY_STATUS } from '../ui/kit/index.js';
 import { permissions, assertOperation, lineDraft, changeLine, lineBody, addBody, metaBody, foreignInvoice, invoiceCurrency, businessToday, paymentBody, financialMetaBody, needsPaymentDate } from './invoice-workspace-state.js';
 
 import { previewInvoiceMerge } from './invoice-merge-preview.js';
@@ -116,6 +116,39 @@ export function buildLineForm(invoice, line) {
     return body; } };
 }
 
+/** Табличный ввод рублёвых сумм: форма остаётся в той же панели, версия счёта сверяется после каждой строки. */
+export function buildAmountsForm(invoice) {
+  const lines = (invoice.requests || []).filter(line => !line.deletedAt && line.status !== 'cancelled');
+  const inputs = lines.map(line => ({
+    line,
+    input: number('amount-' + line.id, String(line.lineAmount ?? line.priceHint ?? 0), '0.01'),
+  }));
+  for (const { line, input } of inputs) input.setAttribute('aria-label', `Сумма за всю позицию: ${line.title || line.materialName || line.id}`);
+  const reasonForm = invoice.status === 'paid' ? buildForm([{ key: 'reason', label: 'Причина исправления оплаченного счёта *', max: 500 }], { reason: '' }) : null;
+  const reason = reasonForm?.el.querySelector('[name="reason"]');
+  const el = h('div', null,
+    h('p', { class: 'hint' }, 'Введите суммы за всё количество. Tab — следующая строка; сохранение — одной кнопкой. Количество и остальные поля не изменятся.'),
+    table({ label: 'Ввод сумм позиций счёта', columns: [{ label: 'Позиция', wrap: true }, { label: 'Кол-во', num: true }, { label: 'Сумма за строку, ₽', num: true }],
+      rows: inputs.map(({ line, input }) => ({ cells: [clamp(line.title || line.materialName || 'Позиция', { lines: 2 }), `${line.qty} ${line.unit || ''}`, input] })) }),
+    reasonForm?.el);
+  const changes = () => inputs.filter(({ line, input }) => input.value.trim().replace(',', '.') !== String(line.lineAmount ?? line.priceHint ?? 0));
+  return { el, busy: () => false, dirty: () => changes().length > 0 || !!reason?.value.trim(),
+    focus: () => inputs[0]?.input.focus(),
+    read: () => ({ values: {} }),
+    payload: () => {
+      const changed = changes();
+      if (!changed.length) throw new Error('Изменённых сумм нет');
+      if (reason && reason.value.trim().length < 3) throw new Error('Укажите причину исправления оплаченного счёта');
+      return changed.map(({ line, input }) => ({
+        lineId: line.id,
+        body: (() => {
+          if (!/^\d+(?:[.,]\d{1,2})?$/.test(input.value.trim())) throw new Error('Сумма строки: введите число до двух знаков после запятой');
+          return { lineAmount: lineBody(invoice, { ...lineDraft(line), lineAmount: input.value.replace(',', '.'), reason: reason?.value }).lineAmount, qty: Number(line.qty), ...(reason ? { reason: reason.value.trim() } : {}) };
+        })(),
+      }));
+    } };
+}
+
 async function buildMetaForm(invoice, services) {
   const p = permissions(invoice, session);
   const [payers, contracts] = await Promise.all([p.payer ? services.payers() : [], services.contracts(invoice.supplierId)]);
@@ -189,6 +222,7 @@ export async function buildWorkspaceForm(invoice, options, services) {
   const operation = options.operation || 'meta', lineId = options.lineId;
   assertOperation(invoice, session, operation, lineId);
   const form = operation === 'line' ? buildLineForm(invoice, invoice.requests.find((x) => x.id === lineId))
+    : operation === 'amounts' ? buildAmountsForm(invoice)
     : ['undated', 'revokeUndated'].includes(operation) ? buildUndatedForm(invoice, operation === 'revokeUndated') : operation === 'payment' ? await buildPaymentForm(invoice, services) : operation === 'add' ? buildAddForm(invoice, services) : await buildMetaForm(invoice, services);
   const conflict = h('div', { class: 'form-error', hidden: true });
   let bindSave, conflicted = false, duplicate = false, previewing = false, merged = false;
@@ -199,11 +233,11 @@ export async function buildWorkspaceForm(invoice, options, services) {
   });
   const p = permissions(invoice, session);
   const createHref = services.href({ of: 'requests', new: '1', open: undefined });
-  const el = h('div', { 'data-invoice-operation': operation }, actions(
+  const el = h('div', { 'data-invoice-operation': operation }, operation === 'amounts' ? null : actions(
     p.meta ? button({ label: 'Реквизиты счёта', disabled: operation === 'meta', onClick: () => services.edit?.({ _operation: 'meta' }) }) : null,
     p.add ? button({ label: 'Добавить заявки', disabled: operation === 'add', onClick: () => services.edit?.({ _operation: 'add' }) }) : null,
     p.add ? button({ label: 'Создать заявку', onClick: () => { location.hash = createHref; } }) : null), form.el, conflict,
-    section({ title: 'Позиции этого счёта', count: (invoice.requests || []).length, open: true, body: services.overview(invoice) }));
+    operation === 'amounts' ? null : section({ title: 'Позиции этого счёта', count: (invoice.requests || []).length, open: true, body: services.overview(invoice) }));
   const previewDuplicate = async (targetId) => {
     if (previewing || merged) return;
     previewing = true;
@@ -218,15 +252,15 @@ export async function buildWorkspaceForm(invoice, options, services) {
   };
   return { el, busy: form.busy, dirty: () => !merged && form.dirty(),
     focus: form.focus,
-    bindSave: (fn) => { bindSave = fn; if (['payment', 'undated', 'revokeUndated'].includes(operation)) fn(true, operation === 'undated' ? 'Подтвердить без даты' : operation === 'revokeUndated' ? 'Отозвать подтверждение' : 'Сохранить оплату'); },
+    bindSave: (fn) => { bindSave = fn; if (['payment', 'undated', 'revokeUndated', 'amounts'].includes(operation)) fn(true, operation === 'amounts' ? 'Сохранить суммы' : operation === 'undated' ? 'Подтвердить без даты' : operation === 'revokeUndated' ? 'Отозвать подтверждение' : 'Сохранить оплату'); },
     read: () => { const read = form.read(); return read.errors ? read : { values: { invoice, operation, lineId, body: form.payload() } }; },
     onError: (e) => {
       if (['payment', 'undated', 'revokeUndated'].includes(operation)) { if (e?.status === 400) form.rejectSubmission?.(); else setTimeout(() => form.lockSubmission?.(), 0); }
-      if (e?.status !== 409) return;
+      if (e?.status !== 409 && !e?.partialAmounts) return;
       duplicate = operation === 'meta' && !!e?.data?.existingInvoiceId;
       conflicted = true; bindSave?.(false);
       conflict.hidden = false;
-      conflict.replaceChildren(h('p', null, duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
+      conflict.replaceChildren(h('p', null, e?.partialAmounts ? 'Часть сумм могла сохраниться. Сначала обновите счёт и сверьте строки с документом. Повторная отправка этой формы заблокирована.' : duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
         actions(button({ label: 'Обновить счёт', onClick: services.refresh }),
           duplicate ? link({ label: 'Открыть существующий счёт →', href: services.href({ of: 'invoicecard', open: e.data.existingInvoiceId, new: undefined }) }) : null,
           duplicate && p.meta && !p.paid && !p.ledgerLocked && !p.boundary && !foreignInvoice(invoice) && !['paid', 'cancelled'].includes(e.data.existingStatus)

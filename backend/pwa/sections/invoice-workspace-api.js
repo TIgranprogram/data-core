@@ -35,3 +35,22 @@ export function writeInvoice(invoice, rights, operation, body = {}, lineId) {
   if (operation === 'issue') return api(base, { noWait: true, method: 'PATCH', body: { issue: true } });
   return api(`${base}/${operation}`, { noWait: true, method: 'POST', body });
 }
+/** Пакет сохраняется прежним контрактом по одной строке; при неизвестном исходе не повторяем записи. */
+export async function writeInvoiceAmounts(invoice, rights, changes) {
+  let fresh = invoice, saved = 0;
+  try {
+    for (const { lineId, body } of changes) {
+      await writeInvoice(fresh, rights, 'line', { ...body, version: Number(fresh.version ?? 0) }, lineId);
+      saved++;
+      fresh = await getInvoice(invoice.id);
+    }
+    return fresh;
+  } catch (error) {
+    if (saved) {
+      const partial = new Error(`Запись прервалась после ${saved} из ${changes.length} строк. Обновите счёт, чтобы увидеть сохранённые суммы; не повторяйте отправку без сверки.`);
+      partial.partialAmounts = true;
+      throw partial;
+    }
+    throw error;
+  }
+}

@@ -91,6 +91,15 @@ async function fixture(t, theme, { initialRequest, history = [], canMoney = fals
       invoice = { ...invoice, ...body };
       return route.fulfill({ json: invoice });
     }
+    if (method === 'PATCH' && path.startsWith(invoicePath + '/lines/')) {
+      const body = req.postDataJSON(), id = path.slice((invoicePath + '/lines/').length);
+      writes.push({ method, path, body });
+      if (body.version !== (invoice.version ?? 0)) return route.fulfill({ status: 409, json: { message: 'Счёт изменился — обновите карточку' } });
+      invoice = { ...invoice, version: (invoice.version ?? 0) + 1,
+        requests: invoice.requests.map(line => line.id === id ? { ...line, priceHint: body.lineAmount, lineAmount: body.lineAmount } : line) };
+      invoice.amount = invoice.requests.reduce((sum, line) => sum + Number(line.priceHint || 0), 0);
+      return route.fulfill({ json: { invoice } });
+    }
     if (method === 'POST' && path === '/api/client-errors') return route.fulfill({ status: 204 });
     if (method !== 'GET') { declined.push({ method, path }); return route.fulfill({ status: 403, json: {} }); }
     if (path === '/api/auth/me') return route.fulfill({ json: user });
@@ -467,3 +476,54 @@ for (const scenario of [
     assert.deepEqual(errors, []); assert.deepEqual(declined, []);
   });
 }
+
+for (const theme of ['light', 'dark']) test(`рублёвый счёт: суммы 13 строк вводятся в одной форме и повторно открываются (${theme})`, async t => {
+  const rows = Array.from({ length: 13 }, (_, i) => ({ id: 'line-' + i, title: 'Позиция ' + (i + 1), qty: i + 1, unit: 'шт', status: 'ordered', priceHint: 0 }));
+  const { page, writes, currentInvoice, errors, declined } = await fixture(t, theme, { role: 'admin', canMoney: true,
+    initialInvoice: { version: 3, requests: rows, amount: 0 } });
+  await page.goto(origin + '/app/#requests?of=invoicecard&open=c275-invoice');
+  const drawer = page.getByRole('dialog');
+  await drawer.getByRole('button', { name: 'Ещё действия' }).click();
+  await drawer.getByRole('menuitem', { name: 'Внести суммы позиций' }).click();
+  const fields = drawer.getByRole('table', { name: 'Ввод сумм позиций счёта' }).locator('input[type="number"]');
+  await fields.first().waitFor();
+  assert.equal(await fields.count(), 13);
+  await fields.nth(0).fill('123.45');
+  await fields.nth(0).press('Tab');
+  assert.equal(await fields.nth(1).evaluate(node => node === document.activeElement), true);
+  await fields.nth(1).fill('50');
+  await page.screenshot({ path: join('docs', 'crew', 'C296-invoice-amount-grid', `invoice-amounts-13-${theme}.png`) });
+  await drawer.getByRole('button', { name: 'Сохранить суммы' }).click();
+  await drawer.getByText('123,45 ₽').first().waitFor();
+  assert.deepEqual(writes.filter(w => w.path.includes('/lines/')).map(w => ({ id: w.path.split('/').at(-1), ...w.body })), [
+    { id: 'line-0', qty: 1, lineAmount: 123.45, version: 3 },
+    { id: 'line-1', qty: 2, lineAmount: 50, version: 4 },
+  ]);
+  assert.equal(currentInvoice().amount, 173.45);
+  await drawer.getByRole('button', { name: 'Ещё действия' }).click();
+  await drawer.getByRole('menuitem', { name: 'Внести суммы позиций' }).click();
+  const reopened = drawer.getByRole('table', { name: 'Ввод сумм позиций счёта' }).locator('input[type="number"]');
+  await reopened.first().waitFor();
+  assert.equal(await reopened.nth(0).inputValue(), '123.45');
+  assert.equal(await reopened.nth(1).inputValue(), '50');
+  assert.deepEqual(errors, []); assert.deepEqual(declined, []);
+});
+
+test('узкая панель: длинное название не выталкивает сумму и кнопку сохранения', async t => {
+  const { page, errors } = await fixture(t, 'light', { role: 'admin', canMoney: true, width: 1440,
+    initialInvoice: { version: 1, requests: [{ id: 'long', title: 'Перчатки трикотажные хлопчатобумажные с полимерным покрытием, усиленной манжетой и длинным описанием поставщика', qty: 200, unit: 'уп', status: 'ordered', priceHint: 0 }] } });
+  await page.goto(origin + '/app/#requests?of=invoicecard&open=c275-invoice');
+  const drawer = page.getByRole('dialog');
+  await drawer.getByRole('button', { name: 'Ещё действия' }).click();
+  await drawer.getByRole('menuitem', { name: 'Внести суммы позиций' }).click();
+  await drawer.getByRole('table', { name: 'Ввод сумм позиций счёта' }).locator('input[type="number"]').fill('12345.67');
+  await page.screenshot({ path: join('docs', 'crew', 'C296-invoice-amount-grid', 'invoice-amounts-long-narrow.png') });
+  const title = drawer.locator('table[aria-label="Ввод сумм позиций счёта"] .k-clamp').first();
+  assert.match(await title.getAttribute('title'), /усиленной манжетой и длинным описанием/);
+  const box = await drawer.getByRole('button', { name: 'Сохранить суммы' }).boundingBox();
+  const panel = await drawer.boundingBox();
+  assert.ok(panel && panel.width < 700, 'проверяется именно узкая пристыкованная панель');
+  assert.ok(box && box.x >= 0 && box.x + box.width <= 1440);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  assert.deepEqual(errors, []);
+});

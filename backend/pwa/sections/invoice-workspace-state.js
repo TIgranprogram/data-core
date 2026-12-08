@@ -84,7 +84,7 @@ export function metaBody(invoice, draft, rights) {
 }
 export function assertOperation(invoice, rights, operation, lineId) {
   const p = permissions(invoice, rights);
-  const allowed = { delivery: p.delivery, meta: p.meta, line: p.editLine, add: p.add, remove: p.removeLine, issue: p.issue, pay: p.pay, payment: p.pay, undated: p.confirmUndated, revokeUndated: p.revokeUndated, receive: p.receive };
+  const allowed = { delivery: p.delivery, meta: p.meta, line: p.editLine, amounts: p.editLine && !foreignInvoice(invoice), add: p.add, remove: p.removeLine, issue: p.issue, pay: p.pay, payment: p.pay, undated: p.confirmUndated, revokeUndated: p.revokeUndated, receive: p.receive };
   if (!allowed[operation]) throw new Error(p.reason || 'Недостаточно прав для этого действия');
   if ((operation === 'issue' || operation === 'pay') && !invoice.payerCompanyId) {
     throw new Error('Укажите «Нашу компанию» — кто платит (иначе расход не попадёт в «Деньги»)');
