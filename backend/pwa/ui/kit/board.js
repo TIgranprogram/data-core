@@ -60,7 +60,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const col = h('section', { class: 'col tone-' + (c.tone || 'dim'), 'aria-label': c.label, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('span', { class: 'dot' }), h('span', null, c.label), n, sum, tog),
       all ? h('div', { class: 'col-tools' }, all) : null,
-      c.hint ? h('div', { class: 'col-hint' }, c.hint) : null, body);
+      c.hint ? h('div', { class: 'col-hint' }, c.hint) : null, c.before, body);
     el.append(col);
     const me = { c, n, sum, body, col, page: 1, shown: 0, more: null, addLink: null, rows: [], all, tog, gpaints: [] };
     return me;
@@ -135,7 +135,10 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   let gstate = {};
   try { gstate = JSON.parse(getPref(prefKey) || '{}') || {}; } catch { gstate = {}; }
   const gid = (colKey, k) => `${colKey}:${k}`;
-  const isOpen = (colKey, k) => { const id = gid(colKey, k); return id in gstate ? !!gstate[id] : !!board.groupOpen; };
+  const isOpen = (colKey, k) => {
+    const id = gid(colKey, k);
+    return id in gstate ? !!gstate[id] : typeof board.groupOpen === 'function' ? board.groupOpen(colKey, k) : !!board.groupOpen;
+  };
   const setOpen = (colKey, k, on) => {
     gstate[gid(colKey, k)] = on ? 1 : 0;
     try { const ks = Object.keys(gstate); if (ks.length > 200) delete gstate[ks[0]]; setPref(prefKey, JSON.stringify(gstate)); } catch { /* не запомнили */ }
@@ -202,7 +205,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const list = [...by.entries()].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : 0));
     return list.flatMap(([k, { g, rows: rs }]) => {
       // одна позиция — обычная карточка с цветной полосой счёта; внутри карточки счёта полосы нет (цвет уже у счёта)
-      if (!k || (rs.length < 2 && !g?.open)) return rs.map((row) => { const el = cardEl(row, c); if (k) { paintOrder(el, k); el.classList.add('t-grouped'); } return el; });
+      if (!k || (rs.length < 2 && !g?.open && !g?.alwaysGroup)) return rs.map((row) => { const el = cardEl(row, c); if (k) { paintOrder(el, k); el.classList.add('t-grouped'); } return el; });
       col.gkeys.push(k);
       return [groupCard(k, g, rs, () => rs.map((row) => cardEl(row, c)), col)];
     });

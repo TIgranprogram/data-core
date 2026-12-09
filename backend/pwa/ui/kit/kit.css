@@ -215,7 +215,7 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 .db-order.k-gfold > .k-actions { margin-top: var(--s1); padding-left: var(--s2); }
 .db-order.k-gfold > .k-actions .btn { flex: 1 1 auto; justify-content: center; }
 @media (max-width: 720px) { .db-order.k-gfold > .k-actions .btn { min-height: 44px; } }
-.db-order.k-gfold .db-chev { width: var(--tap, 44px); height: var(--tap, 44px); pointer-events: none; display: inline-flex; align-items: center; justify-content: center; }
+.db-order.k-gfold .db-chev { width: var(--tap, 44px); height: var(--tap, 44px); display: inline-flex; align-items: center; justify-content: center; }
 .db-order.k-gfold .db-lines { cursor: default; user-select: auto; }
 .db-order.k-gfold .db-lines .tcard { transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease; }
 /* подъём -1px убран (ДС-1): наведение — рамка и --shadow */
