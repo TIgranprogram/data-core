@@ -72,13 +72,22 @@ export function metaBody(invoice, draft, rights) {
   const p = permissions(invoice, rights);
   if (!p.meta) throw new Error('Этот счёт доступен только для просмотра');
   const body = { no: String(draft.no || '').trim(), date: draft.date || '', fileIds: draft.fileIds || [], contractId: draft.contractId || '' };
+  if (p.finance && draft.supplierId && String(draft.supplierId) !== String(invoice.supplierId || '')) {
+    body.supplierId = String(draft.supplierId);
+    if (String(draft.contractId || '') === String(invoice.contractId || '')) body.contractId = '';
+    if (p.paid) {
+      const reason = String(draft.reason || '').trim();
+      if (reason.length < 3) throw Object.assign(new Error('Укажите причину смены поставщика оплаченного счёта'), { field: 'reason' });
+      body.reason = reason;
+    }
+  }
   if (draft.note !== undefined) body.note = String(draft.note ?? '').trim();
   if (draft.deliveryDate !== undefined) body.deliveryDate = draft.deliveryDate || '';
   if (p.payer && draft.payerCompanyId !== undefined) {
     body.payerCompanyId = draft.payerCompanyId;
   }
   const duplicateReason = String(draft.duplicateReason || '').trim();
-  if (duplicateReason && !p.boundary) body.duplicateReason = duplicateReason;
+  if (duplicateReason && !p.boundary && !body.supplierId) body.duplicateReason = duplicateReason;
   if (p.finance) Object.assign(body, financialMetaBody(draft, invoice));
   return body;
 }

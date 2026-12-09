@@ -2,7 +2,7 @@ import { h } from '../core/dom.js';
 import { session } from '../core/api.js';
 import { money, date } from '../core/format.js';
 import { buildForm, section, table, clamp, button, actions, link, toast, toastError, autoMore, photoField, badge, SUPPLY_STATUS } from '../ui/kit/index.js';
-import { permissions, assertOperation, lineDraft, changeLine, lineBody, addBody, metaBody, foreignInvoice, invoiceCurrency, businessToday, paymentBody, financialMetaBody, needsPaymentDate } from './invoice-workspace-state.js';
+import { permissions, assertOperation, lineDraft, changeLine, lineBody, addBody, metaBody, foreignInvoice, invoiceCurrency, businessToday, paymentBody, needsPaymentDate } from './invoice-workspace-state.js';
 
 import { previewInvoiceMerge } from './invoice-merge-preview.js';
 
@@ -151,7 +151,12 @@ export function buildAmountsForm(invoice) {
 
 async function buildMetaForm(invoice, services) {
   const p = permissions(invoice, session);
-  const [payers, contracts] = await Promise.all([p.payer ? services.payers() : [], services.contracts(invoice.supplierId)]);
+  const [payers, contracts, supplierResponse] = await Promise.all([
+    p.payer ? services.payers() : [], services.contracts(invoice.supplierId),
+    p.finance && services.suppliers ? services.suppliers() : Promise.resolve({ items: [] }),
+  ]);
+  const suppliers = (supplierResponse.items || []).map((s) => ({ value: String(s.id), label: s.name }));
+  if (invoice.supplierId && !suppliers.some((s) => s.value === String(invoice.supplierId))) suppliers.push({ value: String(invoice.supplierId), label: invoice.supplierName || 'Текущий поставщик' });
   if (p.payer && invoice.payerCompanyId && !payers.some((payer) => String(payer.value) === String(invoice.payerCompanyId))) payers.push({ value: String(invoice.payerCompanyId), label: invoice.payerName || 'Текущая компания' });
   const files = photoField(invoice.files || [], { pdf: true });
   const knownIds = (invoice.fileIds || (invoice.files || []).map((f) => f.id)).map(String);
@@ -162,6 +167,9 @@ async function buildMetaForm(invoice, services) {
   if (invoice.contractId && !contracts.some((c) => String(c.id) === String(invoice.contractId))) contractOptions.push({ value: invoice.contractId, label: `№ ${invoice.contractNo || '—'} (текущий)` });
   const form = buildForm([
     { section: 'Реквизиты счёта', fixed: true },
+    p.finance ? { key: 'supplierId', label: 'Поставщик', type: 'select', required: true, options: suppliers, hint: 'Меняется сразу для всех позиций счёта. Договор прежнего поставщика будет снят.' }
+      : { note: 'Поставщик: ' + (invoice.supplierName || 'не указан') + '. После фактической оплаты или приёмки смена поставщика требует сверки платежа и документов.' },
+    p.finance && p.paid ? { key: 'reason', label: 'Причина смены поставщика', max: 500, wide: true, hint: 'Заполните, если меняете поставщика оплаченного счёта.' } : null,
     !p.boundary ? { key: 'duplicateReason', label: 'Причина отдельного счёта с тем же номером', max: 200, wide: true, hint: 'Только если отдельный счёт с тем же номером действительно нужен.' } : null,
     { key: 'no', label: '№ счёта', max: 100 }, { key: 'date', label: 'Дата счёта', type: 'date' },
     p.payer ? { key: 'payerCompanyId', label: 'Наша компания', type: 'select', required: true, options: [{ value: '', label: 'Выберите компанию' }, ...payers], hint: 'Кто платит: без компании расход не попадёт в «Деньги»' } : null,
@@ -171,10 +179,10 @@ async function buildMetaForm(invoice, services) {
     { note: link({ label: 'Создать договор отдельно →', href: services.href({ of: 'contract', new: '1', open: undefined, supplierId: invoice.supplierId }) }) },
     { section: 'Файлы', tone: 'info' }, widget,
     { note: '«Выбрать файл» — отдельная загрузка файла на сервер. К счёту он привяжется только после «Сохранить». Отмена не меняет реквизиты счёта.' },
-  ].filter(Boolean), { no: invoice.no || '', date: String(invoice.date || '').slice(0, 10), payerCompanyId: String(invoice.payerCompanyId || ''), contractId: String(invoice.contractId || ''), fileIds: fileIds(), currency: invoice.currency || 'RUB', currencyName: invoice.currencyName || '', exchangeRate: invoice.exchangeRate ?? '', exchangeRateDate: String(invoice.exchangeRateDate || '').slice(0, 10), exchangeRateSource: invoice.exchangeRateSource || '', confirmedAmountRub: invoice.confirmedAmountRub ?? '', conversionNote: invoice.conversionNote || '', vatMode: invoice.vatMode || '', vatRate: invoice.vatRate ?? '', declaredVatAmount: invoice.declaredVatAmount ?? '' });
+  ].filter(Boolean), { no: invoice.no || '', date: String(invoice.date || '').slice(0, 10), supplierId: String(invoice.supplierId || ''), reason: '', payerCompanyId: String(invoice.payerCompanyId || ''), contractId: String(invoice.contractId || ''), fileIds: fileIds(), currency: invoice.currency || 'RUB', currencyName: invoice.currencyName || '', exchangeRate: invoice.exchangeRate ?? '', exchangeRateDate: String(invoice.exchangeRateDate || '').slice(0, 10), exchangeRateSource: invoice.exchangeRateSource || '', confirmedAmountRub: invoice.confirmedAmountRub ?? '', conversionNote: invoice.conversionNote || '', vatMode: invoice.vatMode || '', vatRate: invoice.vatRate ?? '', declaredVatAmount: invoice.declaredVatAmount ?? '' });
   const read = () => {
     const result = form.read(); if (result.errors || !p.finance) return result;
-    try { financialMetaBody({ ...result.values, fileIds: fileIds() }, invoice); }
+    try { metaBody(invoice, { ...result.values, fileIds: fileIds() }, session); }
     catch (error) { if (!error.field) throw error; const errors = { [error.field]: error.message }; form.markErrors?.([{ key: error.field, message: error.message }]); return { errors }; }
     return result;
   };
@@ -226,10 +234,17 @@ export async function buildWorkspaceForm(invoice, options, services) {
     : ['undated', 'revokeUndated'].includes(operation) ? buildUndatedForm(invoice, operation === 'revokeUndated') : operation === 'payment' ? await buildPaymentForm(invoice, services) : operation === 'add' ? buildAddForm(invoice, services) : await buildMetaForm(invoice, services);
   const conflict = h('div', { class: 'form-error', hidden: true });
   let bindSave, conflicted = false, duplicate = false, previewing = false, merged = false;
+  let duplicateSupplier = '';
   const duplicateInput = form.el.querySelector('[name="duplicateReason"]');
+  const supplierInput = form.el.querySelector('[name="supplierId"]');
   duplicateInput?.addEventListener('input', () => {
-    if (!duplicate) return;
+    if (!duplicate || duplicateSupplier) return;
     conflicted = !duplicateInput.value.trim(); bindSave?.(!conflicted);
+  });
+  supplierInput?.addEventListener('change', () => {
+    if (!duplicateSupplier || supplierInput.value === duplicateSupplier) return;
+    duplicateSupplier = ''; duplicate = false; conflicted = false; conflict.hidden = true;
+    bindSave?.(true);
   });
   const p = permissions(invoice, session);
   const createHref = services.href({ of: 'requests', new: '1', open: undefined });
@@ -258,12 +273,13 @@ export async function buildWorkspaceForm(invoice, options, services) {
       if (['payment', 'undated', 'revokeUndated'].includes(operation)) { if (e?.status === 400) form.rejectSubmission?.(); else setTimeout(() => form.lockSubmission?.(), 0); }
       if (e?.status !== 409 && !e?.partialAmounts) return;
       duplicate = operation === 'meta' && !!e?.data?.existingInvoiceId;
+      duplicateSupplier = duplicate && supplierInput?.value && supplierInput.value !== String(invoice.supplierId || '') ? supplierInput.value : '';
       conflicted = true; bindSave?.(false);
       conflict.hidden = false;
-      conflict.replaceChildren(h('p', null, e?.partialAmounts ? 'Часть сумм могла сохраниться. Сначала обновите счёт и сверьте строки с документом. Повторная отправка этой формы заблокирована.' : duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
+      conflict.replaceChildren(h('p', null, e?.partialAmounts ? 'Часть сумм могла сохраниться. Сначала обновите счёт и сверьте строки с документом. Повторная отправка этой формы заблокирована.' : duplicateSupplier ? 'У выбранного поставщика уже есть счёт с таким номером. Сверьте его с документом или выберите другого поставщика. Изменения не сохранены.' : duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
         actions(button({ label: 'Обновить счёт', onClick: services.refresh }),
           duplicate ? link({ label: 'Открыть существующий счёт →', href: services.href({ of: 'invoicecard', open: e.data.existingInvoiceId, new: undefined }) }) : null,
-          duplicate && p.meta && !p.paid && !p.ledgerLocked && !p.boundary && !foreignInvoice(invoice) && !['paid', 'cancelled'].includes(e.data.existingStatus)
+          duplicate && !duplicateSupplier && p.meta && !p.paid && !p.ledgerLocked && !p.boundary && !foreignInvoice(invoice) && !['paid', 'cancelled'].includes(e.data.existingStatus)
             ? button({ label: 'Посмотреть, что добавится', onClick: () => previewDuplicate(e.data.existingInvoiceId) }) : null));
     },
     get conflicted() { return conflicted; },

@@ -14,6 +14,9 @@ import { MaterialModule } from '../material/material.module';
 import { StockModule } from '../stock/stock.module';
 import { PhotosModule } from '../photos/photos.module';
 import { SupplyController } from './supply.controller';
+import { SupplyBasketController } from './supply-basket.controller';
+import { SupplyBasket, SupplyBasketSchema } from './supply-basket.schema';
+import { SupplyBasketService } from './supply-basket.service';
 import { SupplyStockRequestController } from './supply-stock-request.controller';
 import { SupplyRequest, SupplyRequestSchema } from './supply-request.schema';
 import { SupplierItem, SupplierItemSchema } from './supplier-item.schema';
@@ -46,6 +49,7 @@ import { SupplierCatalogService } from './supplier-catalog.service';
     MaterialModule,
     MongooseModule.forFeature([
       { name: SupplyRequest.name, schema: SupplyRequestSchema },
+      { name: SupplyBasket.name, schema: SupplyBasketSchema },
       { name: SupplyIntakeReview.name, schema: SupplyIntakeReviewSchema },
       { name: SupplierItem.name, schema: SupplierItemSchema },
       { name: SupplyInvoice.name, schema: SupplyInvoiceSchema },
@@ -53,8 +57,8 @@ import { SupplierCatalogService } from './supplier-catalog.service';
       { name: SupplierContract.name, schema: SupplierContractSchema },
     ]),
   ],
-  controllers: [SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
-  providers: [SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
+  controllers: [SupplyBasketController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
+  providers: [SupplyBasketService, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
   exports: [SupplyService],
 })
 export class SupplyModule {}

@@ -481,11 +481,15 @@ export class SupplyInvoiceService {
     if (dto.supplierId !== undefined) {
       const org = await this.connection.db!.collection('organizations').findOne({ _id: oid(dto.supplierId, 'поставщика'), deletedAt: null });
       if (!org) throw new BadRequestException('Поставщик не найден среди организаций');
+      if (inv.status === 'paid' && String(org._id) !== String(inv.supplierId) && (dto.reason?.trim().length ?? 0) < 3) {
+        throw new BadRequestException('Укажите причину смены поставщика оплаченного счёта (не менее 3 символов)');
+      }
       set.supplierId = org._id;
       set.supplierName = String(org.shortName || org.name || '');
     }
     const warnings: string[] = [];
     const supplierNow = set.supplierId ?? inv.supplierId;
+    const supplierChanged = String(supplierNow || '') !== String(inv.supplierId || '');
     if (dto.contractId) set.contractId = await this.checkContract(dto.contractId, supplierNow, inv.contractId);
     else if (dto.contractId === '') set.contractId = undefined;
     else if (set.supplierId && inv.contractId && String(set.supplierId) !== String(inv.supplierId)) {
@@ -493,15 +497,17 @@ export class SupplyInvoiceService {
       warnings.push('Договор снят: он относится к прежнему поставщику. Выберите договор нового поставщика');
     }
     const noNow = 'no' in set ? set.no : inv.no;
-    if ((dto.no !== undefined || set.supplierId) && noNow && supplierNow) {
+    const checkNumber = async (session?: ClientSession) => {
+      if (!(dto.no !== undefined || set.supplierId) || !noNow || !supplierNow) return;
       const key = normInvoiceNo(noNow);
-      const same = await this.model.find({ supplierId: supplierNow, deletedAt: null, status: { $ne: 'cancelled' }, _id: { $ne: inv._id } }).lean().exec() as Lean[];
+      const query = this.model.find({ supplierId: supplierNow, deletedAt: null, status: { $ne: 'cancelled' }, _id: { $ne: inv._id } });
+      const same = await (session ? query.session(session) : query).lean().exec() as Lean[];
       const dup = same.find((x) => normInvoiceNo(x.no) === key);
       if (dup) {
         // Ссылка из конфликта открывает только полностью видимый счёт.
         await this.assertWhole(String(dup._id), scope, true);
         // Автоматической склейки нет: дубль номера — конфликт, пользователь решает явно.
-        if (dto.duplicateReason?.trim()) {
+        if (!supplierChanged && dto.duplicateReason?.trim()) {
           // осознанно оставляем отдельный счёт с тем же номером — причина в карточке и в аудите
           set.duplicateOf = dup._id;
           set.duplicateReason = dto.duplicateReason.trim();
@@ -512,11 +518,13 @@ export class SupplyInvoiceService {
             existingInvoiceId: String(dup._id),
             existingNo: dup.no ?? null,
             existingStatus: dup.status,
-            hint: 'Откройте его, добавьте позиции явным объединением (POST /api/supply/invoices/<id>/merge) или сохраните с причиной (duplicateReason)',
+            hint: supplierChanged ? 'Откройте существующий счёт и сверьте первичные документы' : 'Откройте его, добавьте позиции явным объединением (POST /api/supply/invoices/<id>/merge) или сохраните с причиной (duplicateReason)',
           });
         }
       }
-    }
+    };
+    if (!supplierChanged) await checkNumber();
+    else { set.duplicateOf = undefined; set.duplicateReason = undefined; }
     if (dto.amount !== undefined) {
       // amount — производная от строк; ввод общей суммы не «делит» цены заново (это и «слипало» строки)
       const sum = await this.linesSum(inv);
@@ -538,7 +546,9 @@ export class SupplyInvoiceService {
     const status = (set.status ?? inv.status) as string;
     await this.tx(async (session) => {
       await this.claimRequests({ invoiceId: inv._id }, session);
-      const duplicate = await this.recheckIntakeIdentity(inv, set, dto.duplicateReason, session);
+      const duplicate = await this.recheckIntakeIdentity(inv, set, supplierChanged ? undefined : dto.duplicateReason, session);
+      // Замок реквизитов общий с правкой номера и загрузчиком первички.
+      if (supplierChanged) await checkNumber(session);
       // Дополнительные поля применяются только в успешно зафиксированной транзакции.
       const applied = { ...set, ...duplicate };
       if (financial.length) await this.touchFinancialInvoice(inv._id, session, inv.version);
@@ -560,6 +570,13 @@ export class SupplyInvoiceService {
       } else if (set.supplierId) {
         await this.requests.updateMany({ invoiceId: inv._id, deletedAt: null }, { $set: { supplierId: set.supplierId, editedInApp: true } }, { session }).exec();
       }
+      if (supplierChanged) await this.audit?.log({
+        action: 'supply.invoice.supplier_corrected', entityType: 'SupplyInvoice', entityId: String(inv._id),
+        ...(actorId ? { userId: actorId } : {}),
+        details: { before: { supplierId: String(inv.supplierId || ''), supplierName: String(inv.supplierName || '') },
+          after: { supplierId: String(set.supplierId), supplierName: String(set.supplierName || '') },
+          meta: { reason: dto.reason?.trim() || null } },
+      }, session);
     });
     if (status === 'issued' && inv.status !== 'issued') await this.notifyIssued(next, actorId);
     return warnings.length ? { ...(await this.get(id)), warnings } : this.get(id);

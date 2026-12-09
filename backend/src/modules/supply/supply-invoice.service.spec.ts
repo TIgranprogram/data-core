@@ -16,7 +16,7 @@ const chain = (result: unknown) => {
 
 const connection = () => ({
   startSession: async () => ({ withTransaction: async (fn: () => Promise<void>) => fn(), endSession: async () => undefined }),
-  db: { collection: () => ({ findOne: async () => null, find: () => ({ toArray: async () => [] }), countDocuments: async () => 0, updateOne: async () => ({ matchedCount: 1 }) }) },
+  db: { collection: () => ({ findOne: async (): Promise<Doc | null> => null, find: () => ({ toArray: async () => [] }), countDocuments: async () => 0, updateOne: async () => ({ matchedCount: 1 }) }) },
 });
 
 /** Фейковый model счетов: хранит документы, применяет $set/$unset/$inc/$push. */
@@ -79,16 +79,53 @@ function fakeRequests(lines: Doc[]) {
   return api;
 }
 
-function makeSvc(opts: { invoices: Record<string, Doc>; lines?: Doc[]; prices?: { record: jest.Mock }; audit?: { log: jest.Mock } }) {
+function makeSvc(opts: { invoices: Record<string, Doc>; lines?: Doc[]; prices?: { record: jest.Mock }; audit?: { log: jest.Mock }; connection?: ReturnType<typeof connection> }) {
   const model = fakeModel(opts.invoices);
   const requests = fakeRequests(opts.lines ?? []);
   const prices = opts.prices ?? { record: jest.fn(async () => true) };
   const svc = new SupplyInvoiceService(
-    connection() as never, model as never, requests as never, {} as never, prices as never, { toRoles: async () => undefined } as never, opts.audit as never,
+    (opts.connection ?? connection()) as never, model as never, requests as never, {} as never, prices as never, { toRoles: async () => undefined } as never, opts.audit as never,
   );
   jest.spyOn(svc, 'get').mockImplementation(async (id: string) => ({ id, amount: opts.invoices[id]?.amount }) as never);
   return { svc, model, requests, prices };
 }
+
+describe('Смена поставщика оплаченного счёта', () => {
+  const invoiceId = new Types.ObjectId();
+  const oldSupplier = new Types.ObjectId();
+  const newSupplier = new Types.ObjectId();
+
+  it('требует причину до записи и не меняет ни счёт, ни заявки', async () => {
+    const inv = { _id: invoiceId, version: 0, status: 'paid', supplierId: oldSupplier, no: '17', amount: 100 };
+    const conn = connection();
+    conn.db.collection = () => ({ findOne: async () => ({ _id: newSupplier, name: 'Новый поставщик' }), find: () => ({ toArray: async () => [] }), countDocuments: async () => 0, updateOne: async () => ({ matchedCount: 1 }) });
+    const { svc, model, requests } = makeSvc({ invoices: { [String(invoiceId)]: inv }, connection: conn });
+    await expect(svc.update(String(invoiceId), { supplierId: String(newSupplier) })).rejects.toThrow('причину смены поставщика');
+    expect(model.updateOne).not.toHaveBeenCalled();
+    expect(requests.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('с причиной переносит нового поставщика во все строки, не меняя сумму', async () => {
+    const inv = { _id: invoiceId, version: 0, status: 'paid', supplierId: oldSupplier, amount: 100 };
+    const lines = [
+      { _id: new Types.ObjectId(), invoiceId, status: 'ordered', priceHint: 40, supplierId: oldSupplier },
+      { _id: new Types.ObjectId(), invoiceId, status: 'ordered', priceHint: 60, supplierId: oldSupplier },
+    ];
+    const conn = connection();
+    conn.db.collection = () => ({ findOne: async () => ({ _id: newSupplier, name: 'Новый поставщик' }), find: () => ({ toArray: async () => [] }), countDocuments: async () => 0, updateOne: async () => ({ matchedCount: 1 }) });
+    const audit = { log: jest.fn(async () => undefined) };
+    const { svc } = makeSvc({ invoices: { [String(invoiceId)]: inv }, lines, connection: conn, audit });
+    await svc.update(String(invoiceId), { supplierId: String(newSupplier), reason: 'Исправлена первичка' });
+    expect(String(inv.supplierId)).toBe(String(newSupplier));
+    expect(lines.map((line) => String(line.supplierId))).toEqual([String(newSupplier), String(newSupplier)]);
+    expect(inv.amount).toBe(100);
+    expect(lines.map((line) => line.priceHint)).toEqual([40, 60]);
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'supply.invoice.supplier_corrected',
+      details: expect.objectContaining({ meta: { reason: 'Исправлена первичка' } }),
+    }), expect.anything());
+  });
+});
 
 describe('SupplyInvoiceService: приход по счёту', () => {
   const invId = new Types.ObjectId();

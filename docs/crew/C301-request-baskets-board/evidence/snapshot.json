@@ -1,0 +1,37 @@
+{
+  "head": "7c4f9db79d1dfb07eb261a184733266d946121fb",
+  "candidate": {
+    "backend/pwa/sections/atlas-data.js": "dd3c01076f27f4e9a8b9f08e254946907f59943facca6a62dbdccc1509c215d7",
+    "backend/pwa/sections/c280-request-cart-browser.test.mjs": "f07b5649376fbd57b72d3f141665fb72e88da042fb09ca4de38a0ffb05afb4d7",
+    "backend/pwa/sections/design-board-view.js": "5e961274ed59896c48e43ea836e85c4d1d4fc61b4c7e584f7f163631c7606e21",
+    "backend/pwa/sections/help-guide-data.js": "7375322e9d3e72f30977cd4c5d9234d03d474ba7dbaacd7e2748d3493fbbcc99",
+    "backend/pwa/sections/request-baskets.js": "6c7ee8b761e9b5e40faeae0f4d61d820982f65dc9f1232b8c6f280010ee66276",
+    "backend/pwa/sections/request-cart-section.js": "119d9349085e61c246832475eb56c750f6f961800248645215624b8956072f1d",
+    "backend/pwa/sections/request-cart.js": "e02383378f10adfc7969d0285d6609bca1eafb1c2fd3bf3e6da356b009b27879",
+    "backend/pwa/sections/request-supplier-groups.js": "d85b1a60f44f0c8c1da4690b48484436425f74e9a4a598ba7180b3244f02544e",
+    "backend/pwa/sections/request-supplier-groups.test.mjs": "3951424c1e608c4f87a39e4655c1aaf9d4d54f80ffba8a387a82871faaa661f3",
+    "backend/pwa/sections/requests.js": "d1f0475f4bd47dd5b2c79f7457c8178e5c745c40c3587d23e1f36ee3f29e28da",
+    "backend/pwa/ui/kit/board.js": "4731791a24c0ec0d1a378a095ce6705d216c39afcf6d6729e15962f814037c87",
+    "backend/pwa/ui/kit/kit.css": "c3df5546ce78c0338804f5295e1bac3572a1dbf28b92fedadb2d635beb8b8d04",
+    "backend/src/modules/stock/stock-search.service.ts": "1f1267dc8759a9c9aafe9109add9ce0bf98065b052a27fff3bd54c5b9c769b72",
+    "backend/src/modules/supply/dto-baskets.ts": "13addf20ea1f452612e3fef05b852e51f061ff433d86461a2963eb5cbb5dddc2",
+    "backend/src/modules/supply/supply-basket.controller.ts": "10217679e97295054f35dd4a1a8b6d52effd476dc63ac6d8c387ac7dd5e45ecf",
+    "backend/src/modules/supply/supply-basket.schema.ts": "83eb257c3522f777cebc682d0f132a155be0056a3d898c6f20d2b354cae1c837",
+    "backend/src/modules/supply/supply-basket.service.ts": "9d66d597f7f1136b48a8902de3317099ae9454dfd12c5d66a0eb7df1af17bb83",
+    "backend/src/modules/supply/supply.module.ts": "1f3050ec0c4bc98447aa02fe65d474d4ddb3ce174839f09d07c576ad673730dc",
+    "backend/src/modules/supply/supply.service.ts": "a05ce92829f4cabce831ff9867298ac2e7a9168df2b379394392def1141fa6e5",
+    "backend/test/e2e/c301-request-baskets.e2e-spec.ts": "dc40e4e67b4e9974d9b3089d2062d29f760e84f1abf541692ee3b885020f15ad",
+    "docs/DATA-FIX-USER.md": "e6151ba6d4088ded9dea2683e5809d9306e0f2543e6cbb537206b66a6947a505",
+    "docs/MAP.md": "95ac3cb6a3bc13eba138db243a861edd566d4515d522e4097f921cac6390b2c6",
+    "starozhil/PLAN.md": "267c4271acf10121eac5345c37997390936d57fd2940d2536496e4250718903e"
+  },
+  "evidence": {
+    "01-light-catalog.png": "d407f68d1ee85e0d92f8bdcae9fcecca9852948c1da1edbdae0277ce480cfb86",
+    "02-light-board.png": "cab0c02dce290475eca20baf08c77e8f4134b83a92cc55ef8ade874b248380e1",
+    "03-dark-narrow-editor.png": "d51db7855ac927f0a3391fe6884e0702b3062cc3c2bb7edfe398cb9d82fd83ab",
+    "04-light-stale.png": "1cab4caad3ca4eb21bc984dfd877668bedcaac5e0eb44f4f66bdab3e3c194c68",
+    "05-dark-after-submit.png": "a5f79c888bd8fa22418f4243c82aee20f32dc3fdb621b26360df9df9ae4f9191",
+    "06-light-saved-drawer-remains.png": "5afdf5949ab79210e1dfb0d5ac8792d422ae9fb7fb885a391894e5f973296620",
+    "run.json": "ae0d664dc28ebf57f20cf14ce9ca4bd299d81cfa083b08f9660e2a8d751e43e5"
+  }
+}

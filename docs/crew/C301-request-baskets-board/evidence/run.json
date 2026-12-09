@@ -1,0 +1,606 @@
+[
+  {
+    "event": "mongo",
+    "data": {
+      "version": "4.4.30",
+      "port": "65396",
+      "dbname": "datacore-test-c301uiind",
+      "primary": true
+    }
+  },
+  {
+    "event": "nest",
+    "data": {
+      "origin": "http://127.0.0.1:61942",
+      "dbname": "datacore-test-c301uiind"
+    }
+  },
+  {
+    "event": "identity",
+    "data": {
+      "username": "c301-review-light",
+      "role": "manager",
+      "canMoney": true,
+      "requestCartCreate": true,
+      "sections": null
+    }
+  },
+  {
+    "event": "identity",
+    "data": {
+      "username": "c301-review-dark",
+      "role": "user",
+      "canMoney": false,
+      "requestCartCreate": false,
+      "sections": null
+    }
+  },
+  {
+    "event": "catalog",
+    "data": [
+      {
+        "name": "Кабель C301 контрольный с удлинённым наименованием",
+        "supplierId": "6b195b36590ed67048f7a71f",
+        "supplierName": "Север C301",
+        "unit": "м"
+      },
+      {
+        "name": "Хомут C301 контрольный",
+        "supplierId": "6b195b36590ed67048f7a720",
+        "supplierName": "Юг C301",
+        "unit": "шт"
+      },
+      {
+        "name": "Заглушка C301 без истории",
+        "supplierId": null,
+        "supplierName": "",
+        "unit": "шт"
+      },
+      {
+        "name": "Шайба C301 другая корзина",
+        "supplierId": null,
+        "supplierName": "",
+        "unit": "шт"
+      }
+    ]
+  },
+  {
+    "event": "chromium",
+    "data": "158.0.4370.61"
+  },
+  {
+    "event": "shared-create-navigation",
+    "data": {
+      "result": "FAIL",
+      "hash": "#requests?status=requested&of=requestcart&new=1",
+      "createStillEnabled": true
+    }
+  },
+  {
+    "event": "saved-drawer-repeat",
+    "data": {
+      "sameSnapshotId": "cabd76ac3ec60f3bce95956a",
+      "modifiedSnapshotId": "eb8a235ed6a7221110c0703c",
+      "result": "новая корзина вместо редактирования сохранённой"
+    }
+  },
+  {
+    "event": "after-first",
+    "data": {
+      "hash": "#requests?view=board"
+    }
+  },
+  {
+    "event": "geometry-dark",
+    "data": {
+      "width": 420,
+      "theme": "dark",
+      "tables": [
+        {
+          "client": 371,
+          "scroll": 371,
+          "buttons": [
+            {
+              "text": "Убрать: Кабель C301 контрольный с удлинённым наименованием",
+              "right": 1392.7711181640625,
+              "edge": 1404.7711181640625,
+              "left": 1326.1461181640625,
+              "start": 1033.7711181640625
+            }
+          ]
+        },
+        {
+          "client": 371,
+          "scroll": 371,
+          "buttons": [
+            {
+              "text": "Убрать: Хомут C301 контрольный",
+              "right": 1392.7711181640625,
+              "edge": 1404.7711181640625,
+              "left": 1326.1461181640625,
+              "start": 1033.7711181640625
+            }
+          ]
+        },
+        {
+          "client": 371,
+          "scroll": 371,
+          "buttons": [
+            {
+              "text": "Убрать: Заглушка C301 без истории",
+              "right": 1392.7711181640625,
+              "edge": 1404.7711181640625,
+              "left": 1326.1461181640625,
+              "start": 1033.7711181640625
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "event": "xlsx",
+    "data": {
+      "name": "Заявки из каталога.xlsx",
+      "bytes": 4481
+    }
+  },
+  {
+    "event": "stale",
+    "data": {
+      "status": 409,
+      "message": "Корзина изменилась или уже отправлена — обновите её"
+    }
+  },
+  {
+    "event": "readback",
+    "data": {
+      "first": "cabd76ac3ec60f3bce95956a",
+      "second": "87e1d5a57ac206985a88f060",
+      "revision": 2,
+      "rows": [
+        [
+          "Кабель C301 контрольный с удлинённым наименованием",
+          7.5,
+          "6b195b36590ed67048f7a71f"
+        ],
+        [
+          "Хомут C301 контрольный",
+          4,
+          "6b195b36590ed67048f7a720"
+        ]
+      ]
+    }
+  },
+  {
+    "event": "submission",
+    "data": {
+      "persisted": [
+        {
+          "id": "6b195b3d590ed67048f7a95d",
+          "num": 70003,
+          "qty": 7.5,
+          "supplierId": "6b195b36590ed67048f7a71f",
+          "status": "requested"
+        },
+        {
+          "id": "6b195b3d590ed67048f7a95f",
+          "num": 70004,
+          "qty": 4,
+          "supplierId": "6b195b36590ed67048f7a720",
+          "status": "requested"
+        }
+      ],
+      "otherDraft": "87e1d5a57ac206985a88f060"
+    }
+  },
+  {
+    "event": "scenario",
+    "data": "PASS после обхода дефекта навигации"
+  },
+  {
+    "event": "network",
+    "data": [
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/stock/lookup",
+        200
+      ],
+      [
+        "light",
+        "POST",
+        "/api/supply/baskets",
+        201
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "POST",
+        "/api/supply/baskets",
+        201
+      ],
+      [
+        "light",
+        "POST",
+        "/api/supply/baskets",
+        201
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/stock/lookup",
+        200
+      ],
+      [
+        "light",
+        "POST",
+        "/api/supply/baskets",
+        201
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/baskets/cabd76ac3ec60f3bce95956a",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/stock/lookup",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/baskets/cabd76ac3ec60f3bce95956a",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/stock/lookup",
+        200
+      ],
+      [
+        "dark",
+        "PATCH",
+        "/api/supply/baskets/cabd76ac3ec60f3bce95956a",
+        200
+      ],
+      [
+        "light",
+        "PATCH",
+        "/api/supply/baskets/cabd76ac3ec60f3bce95956a",
+        409
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "light",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/baskets/cabd76ac3ec60f3bce95956a",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "POST",
+        "/api/supply/baskets/cabd76ac3ec60f3bce95956a/submit",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/baskets",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ],
+      [
+        "dark",
+        "GET",
+        "/api/supply/requests",
+        200
+      ]
+    ]
+  },
+  {
+    "event": "pageerrors",
+    "data": []
+  }
+]

@@ -1,16 +1,18 @@
-import { readCart, storeCart, freezeCart, unconfirmedCarts, confirmCart } from './request-cart-drafts.js';
-import { api, canUseRequestCart, session } from '../core/api.js';
+import { readCart, storeCart, freezeCart, unconfirmedCarts } from './request-cart-drafts.js';
+import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { normSearch } from '../core/facets.js';
 import { parseNum } from '../core/format.js';
-import { current, go } from '../core/router.js';
 import { bulkLines, exportCart } from './request-cart-output.js';
+import { groupBySupplier, supplierGroup } from './request-supplier-groups.js';
+import { basketsPath, serializeBasket, toFormation } from './request-baskets.js';
+import { requestCartSection } from './request-cart-section.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
 import { catalogRows, metalArt, opensMetalList, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
 import { canCountPipe, hasPipeOrder, orderLineKey, pipeDescription, pipeInputs, pipeOrder, restorePipeDraft } from './request-cart-pipe-input.js';
 import { groupPipeVariants, pipeFamilyKey, pipeVariantView, uniquePurchaseRows } from './request-cart-pipe-variants.js';
 import { purchaseSignals } from './request-cart-open-orders.js';
-import { actions, badge, button, card, catalogShelves, catArt, empty, field, hint, searchBox, select, stack, table, textInput, tileGrid, toast, typeArt } from '../ui/kit/index.js';
+import { actions, badge, button, card, catalogShelves, catArt, empty, field, hint, searchBox, select, stack, table, textInput, tileGrid, toast, toastError, typeArt } from '../ui/kit/index.js';
 
 const CAP = 200;
 const PAGE = 30;
@@ -39,10 +41,18 @@ const rowButton = (label, row, onClick, disabled = false) => {
   return el;
 };
 
-function makeForm(items, key, draft, catalogError, demo = false) {
+function makeForm(items, key, draft, catalogError, demo = false, basket = null, ctx = null) {
   let catalog = catalogRows(items);
-  restorePipeDraft(draft, catalog, numberOf);
-  let inCart = Boolean(draft.pending || draft.rows.length);
+  if (!basket) restorePipeDraft(draft, catalog, numberOf);
+  const supplierByMaterial = new Map(items.map(item => [String(item.materialId || item.id), {
+    supplierId: item.supplierId || null, supplierName: item.supplierName || '',
+  }]));
+  const supplierFor = row => supplierByMaterial.get(row.materialId) || {};
+  if (!draft.pending) for (const row of draft.rows) {
+    if (!Object.hasOwn(row, 'supplierId')) Object.assign(row, supplierFor(row));
+  }
+  let inCart = Boolean(basket || draft.pending || draft.rows.length);
+  let changed = false, sharing = false;
   let category = demo ? 'Трубы' : '', type = demo ? 'Прямоугольные трубы' : null, query = '', page = 0, bindSave;
   let sort = 'name', filters = {};
   const entered = new Map();
@@ -59,10 +69,10 @@ function makeForm(items, key, draft, catalogError, demo = false) {
   });
   const saveState = () => {
     if (demo) { bindSave?.(false, 'Просмотр примера'); return; }
-    if (inCart) bindSave?.(valid(), draft.pending ? 'Повторить отправку' : 'Создать заявки');
-    else bindSave?.(true, 'Корзина (' + draft.rows.length + ')', toggle);
+    if (inCart) bindSave?.(!sharing && (valid() || (!!basket && !draft.rows.length)), basket ? 'Сохранить корзину' : draft.pending ? 'Повторить отправку' : 'Создать заявки');
+    else bindSave?.(!sharing, 'Корзина (' + draft.rows.length + ')', toggle);
   };
-  const persist = () => storeCart(key, draft);
+  const persist = () => { changed = true; if (!basket) storeCart(key, draft); };
   const toggle = () => {
     if (inCart && draft.pending) draft = readCart(key);
     feedback.replaceChildren(); inCart = !inCart; paint();
@@ -154,7 +164,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
           const qty = pair ? pair.quantity() : numberOf(input.value);
           if (qty == null && pair?.length && !pair.lengthM()) { toast('Укажите длину для пересчёта между штуками и метрами', { error: true }); editLength(); return; }
           if (qty == null) { toast('Укажите положительное количество', { error: true }); (pair?.pieces || input).focus(); return; }
-          const orderRow = pair?.lengthM() && pair.length ? { ...row, orderLengthM: pair.lengthM() } : row;
+          const orderRow = { ...row, ...supplierFor(row), ...(pair?.lengthM() && pair.length ? { orderLengthM: pair.lengthM() } : {}) };
           const same = draft.rows.find(item => orderLineKey(item) === orderLineKey(orderRow));
           if (!same && draft.rows.length >= CAP) { toast('В корзине может быть не больше 200 позиций', { error: true }); return; }
           if (same) {
@@ -167,7 +177,7 @@ function makeForm(items, key, draft, catalogError, demo = false) {
           persist();
           paintBar();
           showSelected();
-          feedback.replaceChildren(hint(`Добавлено: ${row.name} · позиций в корзине: ${draft.rows.length}`));
+          feedback.replaceChildren(hint(`Добавлено: ${row.name} · ${supplierGroup(same || orderRow).label} · позиций в корзине: ${draft.rows.length}`));
         };
         const pair = canCountPipe(row) ? pipeInputs(row, { typed: entered.get(row.materialId),
           onChange: (_qty, _length, typed) => entered.set(row.materialId, typed), onEnter: add }) : null;
@@ -223,16 +233,48 @@ function makeForm(items, key, draft, catalogError, demo = false) {
 
   function paintBar() {
     actionBar.replaceChildren(actions(
-      inCart ? button({ label: 'К каталогу', onClick: toggle }) : null,
+      inCart ? button({ label: 'К каталогу', disabled: sharing, onClick: toggle }) : null,
+      inCart && !draft.pending && !basket && !demo ? button({ label: 'Сохранить на доске', disabled: sharing || !valid(), onClick: saveShared }) : null,
       inCart ? button({ label: 'Скачать Excel', disabled: !valid(), onClick: () => exportCart(draft.rows, numberOf) }) : null,
     ));
-    const waiting = demo ? [] : unconfirmedCarts(key).filter(cart => cart.pending.clientUid !== draft.pending?.clientUid);
+    const waiting = demo || basket ? [] : unconfirmedCarts(key).filter(cart => cart.pending.clientUid !== draft.pending?.clientUid);
     for (const [i, cart] of waiting.entries()) actionBar.append(button({
       label: 'Проверить отправку' + (waiting.length > 1 ? ' №' + (i + 1) : '') + ' (' + cart.pending.items.length + ')',
       onClick: () => { draft = cart; inCart = true; feedback.replaceChildren(); paint(); },
     }));
     actionBar.hidden = !inCart && !waiting.length;
     saveState();
+  }
+
+  async function saveShared() {
+    if (sharing || !valid() || draft.pending || basket) return;
+    sharing = true;
+    const controls = [...body.querySelectorAll('button,input,select')].filter(el => !el.disabled);
+    controls.forEach(el => { el.disabled = true; });
+    paintBar();
+    try {
+      const rows = serializeBasket(draft.rows, numberOf);
+      const snapshot = JSON.stringify(rows);
+      if (draft.shareAttempt?.snapshot !== snapshot) {
+        draft.shareAttempt = { snapshot, clientUid: crypto.randomUUID() };
+        persist();
+      }
+      const saved = await api(basketsPath, { method: 'POST', body: { rows, clientUid: draft.shareAttempt.clientUid } });
+      if (!saved?.id) throw new Error('Сервер не подтвердил сохранение корзины');
+    } catch (e) {
+      sharing = false;
+      paintBar();
+      toastError(e, 'сохранить корзину');
+      return;
+    } finally { sharing = false; controls.forEach(el => { el.disabled = false; }); }
+    // Маршрутизатор не закрывает занятую панель. После подтверждения
+    // сразу очищаем ещё и форму, а не только локальное хранилище.
+    draft = { rows: [], pending: null };
+    storeCart(key, draft);
+    paint();
+    toast('Корзина сохранена в «Формировать»');
+    ctx?.changed();
+    toFormation();
   }
 
   function paint() {
@@ -290,13 +332,14 @@ function makeForm(items, key, draft, catalogError, demo = false) {
     const hasPairs = draft.rows.some(paired);
     const nativeColumn = row => hasPairs && (row.unit === 'шт' || row.unit === 'м') ? row.unit : null;
     const hasOther = draft.rows.some(row => !paired(row) && !nativeColumn(row));
+    const groups = groupBySupplier(draft.rows);
     body.replaceChildren(stack(
       draft.pending ? hint('Отправка ожидает подтверждения. Повторите её с теми же позициями или перейдите в каталог, чтобы собрать новую корзину.') : null,
-      draft.rows.length ? table({
-        label: 'Корзина', cls: 'k-cart-review',
+      ...(groups.length ? groups.map(group => stack(h('h3', null, group.label), table({
+        label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review',
         columns: ['Наименование', ...(hasPairs ? ['Штуки', 'Метры'] : []),
           ...(hasOther ? ['Количество'] : []), ...(draft.pending ? [] : ['Действие'])].map(label => ({ label })),
-        rows: draft.rows.map(row => {
+        rows: group.rows.map(row => {
           const pair = paired(row) ? pipeInputs(row, { quantity: row.qty, disabled: !!draft.pending,
             onChange: (value, length) => { row.qty = value; if (row.orderLengthM || !row.pipe.lengthM) row.orderLengthM = length; persist(); paintBar(); } }) : null;
           const input = pair ? null : textInput({ value: row.qty, short: true, inputmode: 'decimal', disabled: !!draft.pending,
@@ -315,18 +358,19 @@ function makeForm(items, key, draft, catalogError, demo = false) {
               draft.rows = draft.rows.filter(item => item !== row); persist(); paint();
             }))])] };
         }),
-      }) : empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' }),
-      !draft.pending ? hint('После создания заявки появятся в колонке «Заказать».') : null,
+      }))) : [empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' })]),
+      !draft.pending && !basket ? hint('Сохраните общую корзину на доске «Формировать» или создайте заявки сразу.') : null,
     ));
   }
   paint();
 
   return {
-    el, dirty: () => false,
+    el, busy: () => sharing, dirty: () => !!basket && changed,
     bindSave: fn => { bindSave = fn; saveState(); },
     onError: paint,
     read: () => {
-      if (demo || !inCart || !valid()) return { errors: true };
+      if (demo || !inCart || (!valid() && !(basket && !draft.rows.length))) return { errors: true };
+      if (basket) return { values: { rows: serializeBasket(draft.rows, numberOf), revision: basket.revision } };
       if (!draft.pending) {
         const items = bulkLines(draft.rows, numberOf);
         if (items.some(item => item.note?.length > 2000 || !Number.isFinite(item.qty))) {
@@ -344,40 +388,4 @@ function makeForm(items, key, draft, catalogError, demo = false) {
   };
 }
 
-export const requestCart = {
-  id: 'requestcart', title: 'Заявки из каталога', newTitle: 'Заявки из каталога', noun: 'заявки', canEdit: canUseRequestCart,
-  card: { heading: () => 'Заявки из каталога', view: () => [], noHistory: true },
-  form: {
-    saveLabel: 'Создать заявки',
-    build: async () => {
-      if (location.origin === 'http://localhost:3102' && current().params.demo === 'pipe-reserve') {
-        const sample = { id: 'demo-pipe', name: 'Труба 80×40×2', assortment: '80×40×2', metal: 'pipe', unit: 'м',
-          dims: { width: 80, height: 40, thickness: 2, length: 6000 }, quantity: 90, washed: false,
-          reservedQty: 12, openPurchases: [{ status: 'ordered', qty: 24, unit: 'м' }] };
-        return makeForm([sample], '', { rows: [], pending: null }, null, true);
-      }
-      const key = storageKey();
-      let draft = readCart(key);
-      if (draft.pending) freezeCart(key, draft); // Перенос пакета старой версии вместе с исходным ключом повтора.
-      else if (!draft.rows.length) draft = unconfirmedCarts(key)[0] || draft;
-      try { return makeForm((await api('/stock/lookup', { query: { catalog: '1' } })).items || [], key, draft); }
-      catch (error) {
-        if (!draft.rows.length) throw error;
-        return makeForm([], key, draft, error);
-      }
-    },
-    toBody: values => values,
-    async create({ request, key }) {
-      const result = await api('/supply/requests/bulk', { method: 'POST', body: request });
-      if (result?.total !== request.items.length || result?.items?.length !== request.items.length) {
-        throw new Error('Не получено подтверждение всех заявок');
-      }
-      confirmCart(key, request.clientUid);
-      return result;
-    },
-    afterSave() {
-      go('requests', { status: 'requested', view: 'board' }, { replace: true });
-      return true;
-    },
-  },
-};
+export const requestCart = requestCartSection(makeForm, numberOf, storageKey);

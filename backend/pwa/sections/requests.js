@@ -29,6 +29,8 @@ import { adminAction, isAdmin, withReason } from './admin-override.js';
 import { ordersLookup } from '../core/orders-lookup.js';
 import { advance, invoiceBlock, missingFor, nextStep, stageStrip } from './request-step.js';
 import { requestBulk } from './request-bulk.js';
+import { supplierGroup } from './request-supplier-groups.js';
+import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
 /** «+ Новый заказчик «…»» и «Заказчик: X · Объект: Y» под списком поля «Заказчик» (TASKS ЗЧ.2). */
@@ -216,7 +218,10 @@ const fields = async (r) => {
     { section: 'Поставщик и счёт', tone: 'money' },
     // «Получено» — только через «Принять» (приход на склад), в форме его не выбрать
     inv ? fromInvoice('Статус', SUPPLY_STATUS[supplyKey(r)]?.label) : { key: 'status', label: 'Статус', type: 'select', options: statusOptions().filter((o) => !['received', 'ordered', 'paid'].includes(o.value) || (r && supplyKey(r) === o.value)), /* «В работе»/«Оплачено» — кнопками шага (Д 2026-11-06) */ hint: r && supplyKey(r) === 'received' ? undefined : '«Получено» ставится кнопкой «Принять» — тогда товар встанет на склад' },
-    inv ? fromInvoice('Поставщик', r.supplierName) : { key: 'supplierName', label: 'Поставщик', type: 'combo', options: lk.suppliers, max: 200, extra: (t, shown, form) => partnerAction('supplier', t, lk.suppliers, (n) => { form.add(n); form.set('supplierName', n); }) },
+    inv ? { ...fromInvoice('Поставщик', r.supplierName), hint: 'Один поставщик для всех позиций счёта', widget: () => ({
+      el: h('div', null, h('div', null, r.supplierName || '—'), h('a', { class: 'link-btn', href: invoiceHref(r.invoiceId) }, 'Изменить в счёте →')),
+      get value() { return ''; }, set value(_) { /* только переход в счёт */ },
+    }) } : { key: 'supplierName', label: 'Поставщик', type: 'combo', options: lk.suppliers, max: 200, extra: (t, shown, form) => partnerAction('supplier', t, lk.suppliers, (n) => { form.add(n); form.set('supplierName', n); }) },
     { key: 'priceHint', money: true, label: 'Вся сумма с НДС, ₽', type: 'money', min: 0, hint: 'За всю позицию целиком, не цена за штуку. На складе закупка без НДС — не копируйте слепо' }, articleField,
     inv ? fromInvoice('Наша компания', r.companyName) : { key: 'companyName', label: 'Компания', type: 'select', options: lk.companies, hint: 'Нужна для платёжного календаря' },
     { key: 'invoiceType', label: 'Тип счёта', type: 'combo', options: lk.invoiceTypes || [], max: 60 },
@@ -233,24 +238,6 @@ const fields = async (r) => {
     { key: 'requestedBy', label: 'Кто подал', type: 'combo', options: lk.requestedBy, max: 200 },
     await responsibleField(),
   ];
-};
-
-/** Что делать в колонке (одна строка под названием) и что писать, когда колонка пуста. */
-const COLUMN_HINT = {
-  requested: 'Выберите позиции и закажите у поставщика.',
-  ordered: 'Ждём оплату. Оплатили — «Счёт оплачен» на карточке счёта (одна кнопка на весь счёт).',
-  paid: 'Оплачено, ждём поставку. Пришло — «Принять».',
-  received: 'Позиции, полученные на складе или напрямую на объекте.',
-  in_progress: 'Ждут решения: заказывать или отменить.',
-  cancelled: 'Отменённые — в расчёты не идут.',
-};
-const COLUMN_EMPTY = {
-  requested: 'Нет заявок к заказу. Новая — кнопка «+ Заявка».',
-  ordered: 'Ничего не ждёт счёта и оплаты.',
-  paid: 'Ничего не ждёт поставки.',
-  received: 'Принятых заявок пока нет.',
-  in_progress: 'Никто не ждёт решения.',
-  cancelled: 'Отменённых нет.',
 };
 
 /** Низ карточки доски: короткая метка «не хватает» (kit.badge warn) и ОДНА кнопка-глагол в k-actions (kit.card actions). */
@@ -377,15 +364,17 @@ export const requests = {
     },
     board: {
       mount: mountRequestBoard,
+      groupOpen: (_column, key) => key.startsWith('supplier:'),
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
-      group: (r) => (r.invoiceId || r.invoiceNo ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
+      group: (r) => ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
       groupActions: invoiceActions, groupSum: (r) => r.priceHint, // кнопки счёта (C067); сумма счёта на карточке группы
       groupTotal: (r) => r.invoiceAmount, // нет цен у позиций — сумма из записи счёта
       colOf: (r) => supplyKey(r), // колонка доски по записи — для точечного обновления после смены статуса
       cls: 'board-pics',
       default: true, // доска — вид по умолчанию; «Таблица» — переключатель, выбор запоминается (viewKey)
       columns: STATUS_ORDER.map((k) => ({
-        key: k, label: SUPPLY_STATUS[k].label, tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate' },
+        key: k, label: COLUMN_LABEL[k] || SUPPLY_STATUS[k].label,
+        tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate' },
         hint: COLUMN_HINT[k], emptyText: COLUMN_EMPTY[k], money: true,
         get multi() { return k === 'requested' && session.canEdit ? requestBulk : undefined; }, // роль известна после входа
       })),

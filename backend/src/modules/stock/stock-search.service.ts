@@ -19,7 +19,7 @@ import { weightGOf } from './weight';
 import { attentionRank, freeQty } from './stock-rank';
 import { hangingQtyByMaterial } from './stock-hanging';
 import { catalogPurchases } from './catalog-purchases';
-import { foldPurchases, type PurchaseSupplier, type ReceivedRow } from './purchase-history';
+import { foldPurchases, topSupplier, type PurchaseSupplier, type ReceivedRow } from './purchase-history';
 
 /** Коллекции, от которых зависят строки «Остатков» (кэш С9): изменилась любая — расчёт заново. */
 const STOCK_COLLS = ['materials', 'storageitems', 'supplyrequests', 'categories', 'warehouses'] as const;
@@ -125,10 +125,17 @@ export class StockSearchService {
     const visible = rows
       .filter((r) => !scope || inScope(scope, r))
       .filter((r) => !catalog || r.metal !== 'pipe' || (!r.isProfile && !r.offcutOf));
-    const purchases = catalog ? await catalogPurchases(this.connection.db!, visible) : null;
-    const items = visible.map((r) => ({ id: r.id, materialId: r.materialId, name: r.name, article: r.article ?? null, unit: r.unit ?? null, categoryName: r.categoryName, quantity: r.quantity, free: r.free,
+    const [purchases, suppliers] = catalog ? await Promise.all([
+      catalogPurchases(this.connection.db!, visible),
+      this.purchaseSuppliers(visible.map(r => new Types.ObjectId(r.materialId)), true),
+    ]) : [null, null];
+    const items = visible.map((r) => {
+      const supplier = topSupplier(suppliers?.get(r.materialId) ?? []);
+      return { id: r.id, materialId: r.materialId, name: r.name, article: r.article ?? null, unit: r.unit ?? null, categoryName: r.categoryName, quantity: r.quantity, free: r.free,
         ...(catalog ? { reservedQty: r.reservedQty, ...(purchases?.get(r.materialId) ?? { openPurchases: [], lastPurchase: null }), typeName: r.typeName, assortment: r.assortment, materialGrade: r.materialGrade, dims: r.dims, metal: r.metal,
-          ...(r.metal === 'pipe' ? { washed: r.washed, standardRef: r.standardRef } : {}) } : {}) }))
+          supplierId: supplier?.supplierId ? String(supplier.supplierId) : null, supplierName: supplier?.name ?? '',
+          ...(r.metal === 'pipe' ? { washed: r.washed, standardRef: r.standardRef } : {}) } : {}) };
+    })
       .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru'));
     return { items };
   }
@@ -266,7 +273,7 @@ export class StockSearchService {
    * Поставщики по прошлым закупкам сразу для нескольких позиций (заявки пачкой): тот же расчёт, что в `itemOrdered`,
    * но с id поставщика. Ключ — id позиции; нет закупок — пустой список.
    */
-  async purchaseSuppliers(materialIds: Types.ObjectId[]): Promise<Map<string, PurchaseSupplier[]>> {
+  async purchaseSuppliers(materialIds: Types.ObjectId[], activeOnly = false): Promise<Map<string, PurchaseSupplier[]>> {
     const out = new Map<string, PurchaseSupplier[]>(materialIds.map((id) => [String(id), []]));
     if (!materialIds.length) return out;
     const db = this.connection.db!;
@@ -274,10 +281,13 @@ export class StockSearchService {
       { projection: { materialId: 1, qty: 1, priceHint: 1, supplierId: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1 } })
       .sort({ receivedAt: -1, invoiceDate: -1 }).limit(materialIds.length * 200).toArray() as ReceivedRow[];
     const orgIds = [...new Set(got.map((g) => String(g.supplierId ?? '')).filter(Boolean))].map((i) => new Types.ObjectId(i));
-    const orgs = orgIds.length ? await db.collection('organizations').find({ _id: { $in: orgIds } }, { projection: { name: 1, shortName: 1 } }).toArray() : [];
+    const orgs = orgIds.length ? await db.collection('organizations').find({ _id: { $in: orgIds }, ...(activeOnly ? { deletedAt: null } : {}) }, { projection: { name: 1, shortName: 1 } }).toArray() : [];
     const on = new Map(orgs.map((o) => [String(o._id), String(o.shortName || o.name)]));
     const by = new Map<string, ReceivedRow[]>();
-    for (const g of got) { const k = String(g.materialId); (by.get(k) ?? by.set(k, []).get(k)!).push(g); }
+    for (const g of got) {
+      if (activeOnly && !on.has(String(g.supplierId))) continue;
+      const k = String(g.materialId); (by.get(k) ?? by.set(k, []).get(k)!).push(g);
+    }
     for (const [k, rows] of by) out.set(k, foldPurchases(rows.slice(0, 200), (id) => on.get(String(id))));
     return out;
   }

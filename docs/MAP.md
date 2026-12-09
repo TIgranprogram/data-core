@@ -18,6 +18,8 @@
 
 **C275 — предпросмотр объединения счетов.** `PATCH /supply/invoices/:id` возвращает `409 INVOICE_NUMBER_EXISTS` с `existingInvoiceId` и `existingNo` для полностью доступного счёта. `existingStatus` доступен денежным ролям. `GET /supply/invoices/:id/merge-preview` проверяет границы, оплату и приёмку по тем же правилам, что подтверждение. Роль без денежных прав получает состав и разрешённые способы переноса. Действующий интерфейс реквизитов открывает этот предпросмотр и отправляет объединение по отдельному подтверждению.
 
+**C297 — смена поставщика.** `PATCH /supply/invoices/:id` → `supplierId` и `reason` (для статуса `paid`: от 3 до 500 символов). Запрещена при дубле номера у нового поставщика (даже с `duplicateReason`), фактическом платеже, подтверждении без даты и приёмке. Одна транзакция меняет счёт и ID поставщика всех его живых заявок, снимает прежний договор и пишет `supply.invoice.supplier_corrected` со старым/новым поставщиком и причиной. Суммы и исходный `paymentSnapshot` не изменяются простой сменой поставщика.
+
 **C271 — рабочий контекст материала.** `GET /stock/items/:id/requests` (SupplyStockRequestController в SupplyModule) возвращает адресные открытые заявки безопасной проекцией без сумм/финансовых примечаний, с пагинацией и реальным invoiceDeliveryDate; paid нормализован, qty и unit исходной заявки. `POST /stock/items/:id/request` (admin|manager, stock+StockScope) создаёт только supply owner, strict `{qty,clientUid(UUIDv4)}`; флаг C262, активный материал/scope проверяются на каждом повторе. `@OwnerIdempotency` пропускает общий response-cache только у этого метода: stable body UID + deterministic id/fingerprint, один insert-winner audit, HTTP-key игнорируется. `GET /stock/items/:id/reservations` — адресные active брони, `{items,total,page,limit}`, фильтр до limit, назначение/безопасный заказ/hanging; qty уже остаток, issued повторно не вычитать. Оба GET доступны stock-only, mutation supply requests вне этого входа сохраняет прежние права; старые ответы supply/общих броней не менялись. [Контракт](crew/C271-worker-stock-context/ARCH-DELTA.md).
 
 **C244 — фото позиции из связанного изделия.** Общий batchresolver common/product-photos.ts используется common/photos.ts loadLinePhotos и прежним совместимым adapter showcase/showcase-photos.ts: own income→явные catalog photoIds→live passportoverview→legacyoverview→null. Сохраняет safe/live-проверки, без N+1/записи photoIds/новых DTO. Динамические detail/lookup получают тот же источник, что каталог; productionlist намеренно остаётся coverPhoto:null(C017), linesLookup и frozenarchive не менялись. [План/границы](crew/C244-order-product-photo/ARCH-PLAN.md).
@@ -201,6 +203,12 @@ C098: backend/pwa/ui/kit/{list,auto-more}.js — общий scroll-root табл
 
 ### C147 — предпросмотр рисунков и вход в книжку (2026-11-18)
 GET /api/passports/:id дополнен effectiveImages (URL и fromProduct) для предпросмотра. images остаётся собственным списком для записи. Источник — product-passport.service.ts и passport-product-images.ts; потребители — common.js, book-images.js, card-blocks.js. Форма редактирования читает только images. Прямой вход из Inventor — #products?templateFor=<productId>, шаблон изделия (C155/C172).
+
+## C301 — общие корзины снабжения
+
+- `GET /supply/baskets` → `{items,total}`; `GET /supply/baskets/:id` — отдельный черновик. Доступ наследуется от «Заявок» и ограничивается складской областью: корзина вне области не показывается частично.
+- `POST /supply/baskets` (`rows`, необязательный `clientUid` UUID) создаёт черновик без заявок. Создание и отправка требуют штатного разрешения «Создание заявок из каталога», редактирование общей корзины — нет. `PATCH /supply/baskets/:id` (`rows`, `revision`) меняет состав, `DELETE /supply/baskets/:id?revision=…` удаляет только корзину. Устаревшая ревизия → 409, чужие изменения не затираются.
+- `POST /supply/baskets/:id/submit` (`revision`, `items`) создаёт все заявки в `requested` (`Формировать`) в одной транзакции. Повтор той же отправки возвращает прежние ID. `supplybaskets` — отдельная коллекция черновиков и квитанций, `supplyrequests` и счёт/оплата/приёмка сохраняют прежний контракт. `/stock/lookup?catalog=1` добавляет `supplierId` и `supplierName` из истории закупок для группировки до отправки.
 
 ## C158 — платежи и финансовые реквизиты счетов
 

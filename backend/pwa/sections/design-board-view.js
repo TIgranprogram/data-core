@@ -1,6 +1,7 @@
 import { h } from '../core/dom.js';
 import { afterDrag, board as mountBoard, button, layout } from '../ui/kit/index.js';
 import { designSide } from './design-side.js';
+import { mountSharedBaskets } from './request-baskets.js';
 
 export function mountRequestBoard(board, path, query, options) {
   return mountStatusBoard(board, path, query, options, 'requests', ['received', 'in_progress', 'cancelled']);
@@ -18,9 +19,14 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
   const panel = h('section', { class: 'design-status-panel', id: id + '-status-panel', hidden: true });
   let shown;
   const pauseTarget = (target) => shown && (!design || shown.key === 'paused') && target.parentElement === views.get(shown.key)?.el;
-  const active = mountBoard({ ...board, cls: ['design-board', board.cls].filter(Boolean).join(' '), prefKey: board.prefKey || board.cls || (design ? 'design-board' : path), columns: board.columns.filter((col) => !statuses.includes(col.key)), externalDrop: pauseTarget }, path, query, options);
+  const baskets = !design ? mountSharedBaskets() : null;
+  const columns = board.columns.filter((col) => !statuses.includes(col.key))
+    .map(col => col.key === 'requested' && baskets ? { ...col, before: baskets.el } : col);
+  const active = mountBoard({ ...board, cls: ['design-board', board.cls].filter(Boolean).join(' '), prefKey: board.prefKey || board.cls || (design ? 'design-board' : path), columns, externalDrop: pauseTarget }, path, query, options);
+  baskets?.reload();
   const reloadColumns = () => {
     active.reload();
+    baskets?.reload();
     views.get(shown?.key)?.reload();
   };
   const side = design ? designSide({ query, board: active.el, pauseTarget, env: board.env, onBoard: reloadColumns }) : null;
@@ -76,6 +82,7 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
     },
     destroy() {
       active.destroy();
+      baskets?.destroy();
       for (const view of views.values()) view.destroy();
       views.clear();
     },

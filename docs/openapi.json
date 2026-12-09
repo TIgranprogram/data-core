@@ -21444,6 +21444,158 @@
           "Ошибки клиента"
         ]
       }
+    },
+    "/api/supply/baskets": {
+      "get": {
+        "operationId": "SupplyBasketController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "post": {
+        "operationId": "SupplyBasketController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}": {
+      "get": {
+        "operationId": "SupplyBasketController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "patch": {
+        "operationId": "SupplyBasketController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "delete": {
+        "operationId": "SupplyBasketController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}/submit": {
+      "post": {
+        "operationId": "SupplyBasketController_submit",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
     }
   },
   "info": {
@@ -23461,7 +23613,11 @@
           },
           "supplierId": {
             "type": "string",
-            "description": "Поставщик (id организации) — сменить, пока счёт не оплачен; переносится во все заявки счёта"
+            "description": "Поставщик (id организации) — переносится во все заявки; после оплаты нужна причина, после фактического платежа или приёмки заблокирован"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Причина смены поставщика оплаченного счёта, фиксируется в журнале"
           },
           "contractId": {
             "type": "string",
@@ -30058,6 +30214,166 @@
           "expectedRevision",
           "reasonCode",
           "expectedResult"
+        ]
+      },
+      "BasketPipeDto": {
+        "type": "object",
+        "properties": {
+          "unitMode": {
+            "type": "string",
+            "enum": [
+              "pieces",
+              "metres"
+            ],
+            "nullable": true
+          },
+          "lengthM": {
+            "type": "object",
+            "nullable": true
+          },
+          "material": {
+            "type": "object",
+            "nullable": true
+          }
+        }
+      },
+      "BasketRowDto": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "name": {
+            "type": "object",
+            "nullable": true
+          },
+          "article": {
+            "type": "object",
+            "nullable": true
+          },
+          "unit": {
+            "type": "object",
+            "nullable": true
+          },
+          "category": {
+            "type": "object",
+            "nullable": true
+          },
+          "type": {
+            "type": "object",
+            "nullable": true
+          },
+          "grade": {
+            "type": "object",
+            "nullable": true
+          },
+          "supplierId": {
+            "type": "object",
+            "nullable": true
+          },
+          "supplierName": {
+            "type": "object",
+            "nullable": true
+          },
+          "orderLengthM": {
+            "type": "object",
+            "nullable": true
+          },
+          "pipe": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BasketPipeDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "materialId",
+          "qty"
+        ]
+      },
+      "CreateBasketDto": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketRowDto"
+            }
+          },
+          "clientUid": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "rows"
+        ]
+      },
+      "UpdateBasketDto": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketRowDto"
+            }
+          },
+          "revision": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "rows",
+          "revision"
+        ]
+      },
+      "BasketSubmitLineDto": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "supplierId": {
+            "type": "object",
+            "nullable": true
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "materialId",
+          "qty"
+        ]
+      },
+      "SubmitBasketDto": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "number"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketSubmitLineDto"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "items"
         ]
       }
     }

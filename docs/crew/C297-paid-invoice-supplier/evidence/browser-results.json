@@ -1,0 +1,35 @@
+[
+  {
+    "role": "manager",
+    "checks": [
+      "reason:no PATCH",
+      "duplicate:409, no writes",
+      "save:200",
+      "reopen invoice and all requests",
+      "contract removed",
+      "stored amounts and payment snapshot equal",
+      "one audit: before/after/reason"
+    ],
+    "lines": 4,
+    "captures": [
+      {
+        "width": 1920,
+        "theme": "light",
+        "panel": 760,
+        "evidence": "manager-light-1920.png"
+      },
+      {
+        "width": 2560,
+        "theme": "dark",
+        "panel": 560,
+        "evidence": "manager-dark-2560.png"
+      },
+      {
+        "width": 1024,
+        "theme": "light",
+        "panel": 760,
+        "evidence": "manager-light-1024.png"
+      }
+    ]
+  }
+]

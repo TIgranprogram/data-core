@@ -22,7 +22,7 @@ import type { ClientSession } from 'mongoose';
 import { Types } from 'mongoose';
 import { parseSheetDate } from '../../common/date-parse';
 import { dateRange, oid, oids, parseList } from '../../common/list-query';
-import type { StockScope } from '../../common/stock-scope';
+import { inScope, type StockScope } from '../../common/stock-scope';
 import { assertDocInScope, assertNewDocInScope, docScopeMatch } from '../../common/supply-scope';
 import { createHash } from 'crypto';
 import { CategoryResolver } from '../../common/catalog/category-resolver';
@@ -688,34 +688,86 @@ export class SupplyService {
    * Флаг C262 не отдельный: каждая строка идёт через `create()`.
    */
   async createBulk(dto: SupplyBulkInput, scope: StockScope | null, userId?: string) {
+    const planned = await this.prepareBulk(dto.items, scope, true);
+    const items: unknown[] = [];
+    for (const line of planned) items.push(await this.create({ ...line, clientUid: `${dto.clientUid}:${line.materialId}` }, userId));
+    return { items, total: items.length };
+  }
+
+  private async prepareBulk(lines: SupplyBulkInput['items'], scope: StockScope | null, inferSupplier: boolean) {
     const db = this.connection.db!;
-    const ids = dto.items.map((i) => oid(i.materialId, 'позиции'));
+    const ids = lines.map((i) => oid(i.materialId, 'позиции'));
     if (new Set(ids.map(String)).size !== ids.length) throw new BadRequestException('Одна позиция указана дважды — объедините количество в одну строку');
     const found = await db.collection('materials').find({ _id: { $in: ids }, deletedAt: null }, { projection: { _id: 1, unit: 1 } }).toArray();
     if (found.length !== ids.length) throw new BadRequestException('Некоторых позиций нет в каталоге — обновите список и повторите');
     const units = new Map(found.map((m) => [String(m._id), String(m.unit ?? '').trim()]));
-    for (const i of dto.items) await this.assertNew({ materialId: i.materialId }, scope);
-    const given = [...new Set(dto.items.map((i) => i.supplierId).filter(Boolean) as string[])].map((s) => oid(s, 'поставщика'));
+    for (const i of lines) await this.assertNew({ materialId: i.materialId }, scope);
+    const given = [...new Set(lines.map((i) => i.supplierId).filter(Boolean) as string[])].map((s) => oid(s, 'поставщика'));
     if (given.length && (await db.collection('organizations').countDocuments({ _id: { $in: given }, deletedAt: null })) !== given.length) throw new BadRequestException('Поставщик не найден — выберите из списка');
     const history = await this.stock.purchaseSuppliers(ids);
     const prices = await db.collection('supplieritems').find({ materialId: { $in: ids }, deletedAt: null, priceHint: { $gt: 0 } }, { projection: { materialId: 1, supplierId: 1, priceHint: 1 } }).toArray();
-    const items: unknown[] = [];
-    for (const [n, line] of dto.items.entries()) {
+    return lines.map((line, n) => {
       const past = history.get(String(ids[n])) ?? [];
-      const supplierId = line.supplierId ?? (topSupplier(past)?.supplierId ? String(topSupplier(past)!.supplierId) : undefined);
+      const suggested = inferSupplier ? topSupplier(past)?.supplierId : undefined;
+      const supplierId = line.supplierId ?? (suggested ? String(suggested) : undefined);
       const unit = supplierId
         ? past.find((s) => String(s.supplierId) === supplierId)?.lastPrice
           ?? prices.find((p) => String(p.materialId) === String(ids[n]) && String(p.supplierId) === supplierId)?.priceHint
         : undefined;
-      items.push(await this.create({
+      return {
         materialId: line.materialId, qty: line.qty, ...(supplierId ? { supplierId } : {}),
         ...(line.note?.trim() ? { notes: line.note.trim() } : {}),
         unit: units.get(String(ids[n])) || undefined,
         ...(Number(unit) > 0 ? { priceHint: Math.round(Number(unit) * line.qty * 100) / 100 } : {}), // в заявке — сумма, не цена за единицу
-        clientUid: `${dto.clientUid}:${line.materialId}`,
-      }, userId));
+      };
+    });
+  }
+
+  /** C301: резервируем номера до транзакции. При откате номера могут пропускаться, но не повторяются. */
+  async planBasketRequests(lines: SupplyBulkInput['items'], scope: StockScope | null, actor: string) {
+    await this.assertRequestApi();
+    const items = await this.prepareBulk(lines, scope, false);
+    const createdBy = oid(actor, 'сотрудника');
+    const records = [];
+    for (const item of items) {
+      records.push({
+        num: await this.nextRequestNumber(), materialId: oid(item.materialId, 'позиции'), qty: item.qty,
+        ...(item.supplierId ? { supplierId: oid(item.supplierId, 'поставщика') } : {}),
+        priceHint: item.priceHint, notes: item.notes, createdBy,
+      });
     }
-    return { items, total: items.length };
+    return records;
+  }
+
+  async insertBasketRequests(records: Awaited<ReturnType<SupplyService['planBasketRequests']>>, scope: StockScope | null, session: ClientSession) {
+    await this.assertRequestApi();
+    const db = this.connection.db!;
+    const materials = await db.collection<{ _id: Types.ObjectId; name?: string; invoiceName?: string; unit?: string; categoryId?: unknown; deletedAt?: Date | null }>('materials')
+      .find({ _id: { $in: records.map(item => item.materialId) }, deletedAt: null },
+        { session, projection: { name: 1, invoiceName: 1, unit: 1, categoryId: 1 } }).toArray();
+    if (materials.length !== records.length) throw new ConflictException('Каталог изменился — обновите корзину');
+    const byId = new Map(materials.map(material => [String(material._id), material]));
+    const suppliers = oids([...new Set(records.map(item => String(item.supplierId ?? '')))].join(','));
+    if (suppliers.length && await db.collection('organizations').countDocuments({ _id: { $in: suppliers }, deletedAt: null }, { session }) !== suppliers.length) {
+      throw new ConflictException('Поставщик изменился — обновите корзину');
+    }
+    const docs: SupplyRequestDocument[] = [];
+    for (const item of records) {
+      const material = byId.get(String(item.materialId))!;
+      if (!inScope(scope, material)) throw new ConflictException('Складская область позиции изменилась — обновите корзину');
+      const [doc] = await this.model.create([{
+        ...item, title: materialRequestTitle(material), unit: String(material.unit ?? '').trim() || undefined,
+        status: 'requested', priority: 'normal', paid: false, requestDate: todayUtc(),
+      }], { session });
+      docs.push(doc);
+    }
+    return docs;
+  }
+
+  async notifyBasketRequests(docs: SupplyRequestDocument[], actor: string) {
+    for (const doc of docs) {
+      await this.afterCreate(doc as unknown as Record<string, unknown>, actor);
+    }
   }
 
   /** ЗО-3/5: новая заявка — личному ответственному, иначе людям зоны «Снабжение», иначе руководству («Не назначено»). Ошибки не пробрасываются. */

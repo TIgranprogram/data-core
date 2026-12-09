@@ -377,7 +377,7 @@ export const invoiceCard = {
     build: async (base, ctx) => {
       const fresh = await getInvoice(base.id);
       return buildWorkspaceForm(fresh, { operation: base._operation || 'meta', lineId: base._lineId }, {
-        candidates: getCandidates, payers: getPayers, contracts: getContracts, href: workspaceHref, refresh: () => ctx.reload(), edit: (draft) => ctx.edit(draft),
+        candidates: getCandidates, payers: getPayers, contracts: getContracts, suppliers: () => api('/partners', { query: { type: 'supplier', limit: 500 } }), href: workspaceHref, refresh: () => ctx.reload(), edit: (draft) => ctx.edit(draft),
         overview: (invoice) => positions(invoice, ctx, { commands: false, editable: false }),
       });
     },
