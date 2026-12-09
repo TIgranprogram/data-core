@@ -1,8 +1,8 @@
 {
-  "commit": "dc69cbbdca297215c88614045b13b6abe8861a9f",
+  "commit": "875e736b70792d2f77c15c289f1d7a1eb835be88",
   "expectedSuites": 119,
   "passedSuites": 119,
-  "passedTests": 1013,
+  "passedTests": 1014,
   "skippedTests": 0,
   "failedTests": 0,
   "missingSuites": 0,
@@ -10,10 +10,87 @@
   "duplicateSuites": 0,
   "groups": [
     {
-      "name": "a763e02c535ca8c851c7e99b-1-night",
+      "name": "c172-release",
+      "exitCode": 0,
+      "suites": 5,
+      "passed": 108,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c170-passport-source.e2e-spec.ts",
+        "backend/test/e2e/composition-meaning.e2e-spec.ts",
+        "backend/test/e2e/new-endpoints-1101.e2e-spec.ts",
+        "backend/test/e2e/passport-import.e2e-spec.ts",
+        "backend/test/e2e/passports.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1"
+    },
+    {
+      "name": "c188-external",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c188-external-writers.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1"
+    },
+    {
+      "name": "c198-acts",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c198-order-acts.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1"
+    },
+    {
+      "name": "c240-c242",
+      "exitCode": 0,
+      "suites": 2,
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c240-stock-views.e2e-spec.ts",
+        "backend/test/e2e/c242-stock-catalog-http.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1"
+    },
+    {
+      "name": "c244-photo",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c244-order-product-photo.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1"
+    },
+    {
+      "name": "c274-stock",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c274-stock-coordinate.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1"
+    },
+    {
+      "name": "f77a2d11606d34aef9a487d3-1-night",
       "exitCode": 0,
       "suites": 107,
-      "passed": 855,
+      "passed": 856,
       "skipped": 0,
       "failed": 0,
       "files": [
@@ -128,84 +205,7 @@
       "DC_NIGHT_E2E": "1"
     },
     {
-      "name": "c172-release",
-      "exitCode": 0,
-      "suites": 5,
-      "passed": 108,
-      "skipped": 0,
-      "failed": 0,
-      "files": [
-        "backend/test/e2e/c170-passport-source.e2e-spec.ts",
-        "backend/test/e2e/composition-meaning.e2e-spec.ts",
-        "backend/test/e2e/new-endpoints-1101.e2e-spec.ts",
-        "backend/test/e2e/passport-import.e2e-spec.ts",
-        "backend/test/e2e/passports.e2e-spec.ts"
-      ],
-      "DC_NIGHT_E2E": "1"
-    },
-    {
-      "name": "c188-external",
-      "exitCode": 0,
-      "suites": 1,
-      "passed": 6,
-      "skipped": 0,
-      "failed": 0,
-      "files": [
-        "backend/test/e2e/c188-external-writers.e2e-spec.ts"
-      ],
-      "DC_NIGHT_E2E": "1"
-    },
-    {
-      "name": "c198-acts",
-      "exitCode": 0,
-      "suites": 1,
-      "passed": 3,
-      "skipped": 0,
-      "failed": 0,
-      "files": [
-        "backend/test/e2e/c198-order-acts.e2e-spec.ts"
-      ],
-      "DC_NIGHT_E2E": "1"
-    },
-    {
-      "name": "c240-c242",
-      "exitCode": 0,
-      "suites": 2,
-      "passed": 14,
-      "skipped": 0,
-      "failed": 0,
-      "files": [
-        "backend/test/e2e/c240-stock-views.e2e-spec.ts",
-        "backend/test/e2e/c242-stock-catalog-http.e2e-spec.ts"
-      ],
-      "DC_NIGHT_E2E": "1"
-    },
-    {
-      "name": "c244-photo",
-      "exitCode": 0,
-      "suites": 1,
-      "passed": 4,
-      "skipped": 0,
-      "failed": 0,
-      "files": [
-        "backend/test/e2e/c244-order-product-photo.e2e-spec.ts"
-      ],
-      "DC_NIGHT_E2E": "1"
-    },
-    {
-      "name": "c274-stock",
-      "exitCode": 0,
-      "suites": 1,
-      "passed": 7,
-      "skipped": 0,
-      "failed": 0,
-      "files": [
-        "backend/test/e2e/c274-stock-coordinate.e2e-spec.ts"
-      ],
-      "DC_NIGHT_E2E": "1"
-    },
-    {
-      "name": "t26-a763e02c535ca8c851c7e99b",
+      "name": "t26-f77a2d11606d34aef9a487d3",
       "exitCode": 0,
       "suites": 1,
       "passed": 16,
