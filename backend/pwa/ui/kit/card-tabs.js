@@ -1,5 +1,5 @@
 import { h } from '../../core/dom.js';
-import { current } from '../../core/router.js';
+import { current, patch } from '../../core/router.js';
 import { busyBlock, failBlock } from './busy.js';
 import { tabs } from './tabs.js';
 
@@ -19,6 +19,7 @@ export function buildCardTabs({ tabDefs, section, row, actx, setPref, getPref, o
   let cur = null, revision = 0;
   const bar = tabs({ items, value: undefined, label: 'Разделы', fill: !rail, onChange: (k) => select(k) });
   const buttons = rail ? [...bar.el.querySelectorAll('[role=tab]')] : [];
+  const productRail = rail && section.id === 'products';
   const prefKey = 'cardTab:' + secKey + (rail ? ':' + (row?.id || '') : '');
   if (rail) {
     const id = 'k-card-rail-' + ++railId;
@@ -50,7 +51,13 @@ export function buildCardTabs({ tabDefs, section, row, actx, setPref, getPref, o
       pane.setAttribute('aria-labelledby', buttons[tabDefs.findIndex((t) => t.key === k)].id);
       if (change) { const scroller = pane.closest('.drawer-body'); if (scroller) scroller.scrollTop = 0; }
     }
+    const fromPane = rail && pane.contains(document.activeElement);
+    if (productRail && pane.isConnected) {
+      const route = current();
+      if ((route.params.of || route.section) === 'products' && route.params.open === String(row.id)) patch({ productTab: k });
+    }
     pane.replaceChildren(busyBlock('раздел'));
+    if (fromPane) pane.focus({ preventScroll: true });
     try {
       const nodes = await tabDefs.find((t) => t.key === k).blocks(row, actx());
       if (request === revision) pane.replaceChildren(...[].concat(nodes ?? []).filter(Boolean));
@@ -59,10 +66,11 @@ export function buildCardTabs({ tabDefs, section, row, actx, setPref, getPref, o
     }
   }
   onOpenTab(select);
-  const want = current().params?.tab; // старые ссылки #раздел?open=…&tab=… открывают нужную вкладку
+  const params = current().params;
+  const want = productRail ? params.productTab || (current().section === 'products' ? params.tab : undefined) : params.tab;
   const linkKey = secKey + ':' + row?.id + ':' + want;
-  const useLink = valid(want) && !fromLink.has(linkKey);
-  if (useLink) fromLink.add(linkKey);
+  const useLink = valid(want) && (productRail || !fromLink.has(linkKey));
+  if (useLink && !productRail) fromLink.add(linkKey);
   const saved = getPref(prefKey);
   select(useLink ? want : valid(saved) ? saved : tabDefs[0].key);
   return h('div', { class: rail ? 'k-card-rail-layout' : null }, bar.el, pane);
