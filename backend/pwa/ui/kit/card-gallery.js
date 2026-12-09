@@ -2,6 +2,24 @@ import { PREFIX } from '../../core/api.js';
 import { h } from '../../core/dom.js';
 import { openZoom } from './gallery.js';
 
+import { photoDrop } from './photos.js';
+import { confirmDlg } from './dialog.js';
+import { toast, toastError } from './toast.js';
+
+// Общие операции фото работают с той записью, к которой принадлежит эта галерея.
+export function cardPhotos(card, row, { canEdit, onChange }) {
+  const pics = card.gallery?.(row) || [];
+  const canPhoto = canEdit && card.photoAdd;
+  const gal = pics.length ? gallery(pics, canPhoto && card.photoRemove ? async (p) => {
+    if (!(await confirmDlg('Убрать фото?', 'Фото пропадёт из карточки.', { okText: 'Убрать' }))) return;
+    try { onChange(await card.photoRemove(row, p.id)); toast('Фото убрано'); } catch (e) { toastError(e); }
+  } : null, canEdit && card.photoMain ? async (p) => {
+    try { onChange(await card.photoMain(row, p.id)); toast('Главное фото выбрано'); } catch (e) { toastError(e); }
+  } : null) : null;
+  const drop = canPhoto ? photoDrop({ attach: (pid) => card.photoAdd(row, pid), done: (saved) => { onChange(saved); toast('Фото добавлено'); }, searchText: card.photoSearch?.(row) }) : null;
+  return { gallery: gal, drop, remove: gal?.delBtn };
+}
+
 /** Фото записи: большое + миниатюры; клик — на весь экран (Esc / клик — закрыть). pics: [{ url, thumb }] */
 export function gallery(pics, onRemove, onMain) {
   const big = h('img', { class: 'g-big', src: PREFIX + (pics[0].medium || pics[0].url), alt: 'Фото', loading: 'lazy', decoding: 'async', tabindex: 0, title: 'Открыть крупно' });

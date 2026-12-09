@@ -31,6 +31,11 @@ export function infoCard({ facts = [], more = [], max = 6 } = {}) {
   return mark(h('div', { class: 'k-stack' }, ...[main, extra].filter(Boolean)), 'infoCard');
 }
 
+/** Сведения и фото рядом при достаточной ширине самой панели. */
+export function overviewGrid(facts, media) {
+  return h('div', { class: 'k-card-summary' }, facts, media);
+}
+
 /**
  * Функциональная карточка: nextCard({ text, tone = 'neutral', primary: { label, title?, run, disabled? } | null }) → «Что дальше» и единственная главная кнопка.
  * run — async; пока идёт, кнопка занята; сбой — toastError. Нет primary — только фраза.

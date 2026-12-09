@@ -12,7 +12,7 @@ function fixture() {
       ? [...(child.tag === selector ? [child] : []), ...child.querySelectorAll(selector)] : []); },
   });
   const source = readFileSync(new URL('./card-gallery.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '').replace('export function gallery', 'function gallery');
+    .replace(/^import .*;\r?\n/gm, '').replaceAll('export function ', 'function ');
   const context = vm.createContext({ h, PREFIX: '/db', openZoom: (...args) => zooms.push(args) });
   vm.runInContext(source + '\nglobalThis.subject = gallery;', context);
   const pics = [{ id: 'first', url: '/uploads/first.png' }, { id: 'second', url: '/uploads/second.png' }];

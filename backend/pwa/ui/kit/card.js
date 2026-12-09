@@ -9,9 +9,8 @@ import { dateTime } from '../../core/format.js';
 import { actionLabel, cardHistoryActions, changeList, usefulEntry } from '../history.js';
 import { confirmDlg } from './dialog.js';
 import { withConfirm } from '../confirm-password.js';
-import { photoDrop } from './photos.js';
 import { buildForm } from './form.js';
-import { gallery } from './card-gallery.js';
+import { cardPhotos } from './card-gallery.js';
 import { toast, toastError } from './toast.js';
 import { actionText, errText, isFailure } from './errors.js';
 import { busyBlock, busyBtn, failBlock } from './busy.js';
@@ -42,7 +41,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
   let building = false;
   let disposed = false;
   const inlineEdits = new WeakMap(); // счётчик редакторов для конкретной кнопки текущего просмотра
-  let openTab = null; // T9 (C052): card.tabs — переключение вкладок панели (ctx.openTab)
+  let openTab = null, railSelection = null; // вкладки: боковой выбор сохраняется при перерисовке той же записи
   let refreshHistory = null;
   let historyRequest = 0;
   const titleEl = h('h2');
@@ -118,17 +117,14 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
     const put = (el, def) => { if (el) content.push([el, el.dataset?.zone || zones[def] || (def === 'photo' ? 'side' : def === 'history' ? 'wide' : 'main')]); };
     const rare = [];
     if (section.card.top) put(section.card.top(row, actx()), 'top');
-    const pics = section.card.gallery ? section.card.gallery(row) : [];
-    const canPhoto = canEditSection(section) && section.card.photoAdd;
-    const gal = pics.length ? gallery(pics, canPhoto && section.card.photoRemove ? async (p) => {
-      if (!(await confirmDlg('Убрать фото?', 'Фото пропадёт из карточки.', { okText: 'Убрать' }))) return;
-      try { actx().setRow(await section.card.photoRemove(row, p.id)); toast('Фото убрано'); } catch (e) { toastError(e); }
-    } : null, canEditSection(section) && section.card.photoMain ? async (p) => {
-      try { actx().setRow(await section.card.photoMain(row, p.id)); toast('Главное фото выбрано'); } catch (e) { toastError(e); }
-    } : null) : null;
-    // фото и зона загрузки — один блок: «Убрать фото» только при наличии фото, под зоной загрузки
-    const drop = canPhoto ? photoDrop({ attach: (pid) => section.card.photoAdd(row, pid), done: (r) => { actx().setRow(r); toast('Фото добавлено'); }, searchText: section.card.photoSearch?.(row) }) : null;
-    if (gal || drop) put(h('div', { 'data-zone': zones.photo || 'side' }, gal, drop, gal?.delBtn), 'photo');
+    const photoInTabs = section.card.photoInTabs;
+    const photoRow = row;
+    const makePhotos = () => cardPhotos(section.card, photoRow, { canEdit: canEditSection(section),
+      onChange: (saved) => { if (!disposed && row.id === photoRow.id) actx().setRow(saved); } });
+    if (!photoInTabs && (section.card.gallery || section.card.photoAdd)) {
+      const media = makePhotos();
+      if (media.gallery || media.drop) put(h('div', { 'data-zone': zones.photo || 'side' }, media.gallery, media.drop, media.remove), 'photo');
+    }
     if (section.card.stats) put(h('div', { class: 'stats' }, section.card.stats(row).map(([l, v]) => h('div', { class: 'stat' }, h('b', { class: 'num' }, v), h('span', null, l)))), 'stats');
     let headActs = null;
     if (canEditSection(section) && section.card.actions) {
@@ -151,16 +147,20 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
     else put(fieldEl, 'fields');
     if (section.card.extra) put(section.card.extra(row, actx()), 'extra');
     // T9 (C052): card.tabs — вкладки панели. Аддитивно: только если раздел задал section.card.tabs; сведения (view) и кнопки — над вкладками.
-    const tabDefs = section.card.tabs ? (section.card.tabs(row, actx()) || []).filter((t) => !t.when || t.when(row)) : [];
+    const tabDefs = section.card.tabs ? (section.card.tabs(row, actx(), photoInTabs ? makePhotos : undefined) || []).filter((t) => !t.when || t.when(row)) : [];
     const hasTabs = tabDefs.length > 0;
     openTab = null;
     drawer.querySelector(':scope > [role=tablist]')?.remove(); // прежняя полоса вкладок (перезагрузка записи)
     if (hasTabs) {
-      const tb = buildCardTabs({ tabDefs, section, row, actx, setPref, getPref, onOpenTab: (fn) => { openTab = fn; } });
+      const rail = section.card.tabRail;
+      const recordId = row.id;
+      const tb = buildCardTabs({ tabDefs, section, row, actx, rail, onOpenTab: (fn) => { openTab = fn; },
+        setPref: rail ? (_key, tab) => { railSelection = { recordId, tab }; } : setPref,
+        getPref: rail ? () => railSelection?.recordId === recordId ? railSelection.tab : undefined : getPref });
       put(tb, 'main');
       // вкладки — вплотную под шапкой, вне прокрутки: не уезжают и не дрожат (владелец 15.11)
       // только если над вкладками в карточке ничего нет (заказ): иначе «Что дальше» изделия уехало бы под вкладки
-      const bar = tb.querySelector('[role=tablist]');
+      const bar = rail ? null : tb.querySelector('[role=tablist]');
       const nothingAbove = () => [...body.children].every((c) => c.contains(tb) || !c.textContent.trim());
       if (bar && !solo) setTimeout(() => { if (bar.isConnected && nothingAbove()) body.before(bar); }, 0);
     }
