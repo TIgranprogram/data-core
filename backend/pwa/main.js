@@ -400,7 +400,7 @@ function unmountList() { mounted?.list?.destroy?.(); mounted = null; }
 const screenKey = (section, params) => (section === 'passports' ? 'docs' : section) + (section === 'search' ? '?' + (params.q || '') : '') + (section === 'stock' && params.view ? ':' + params.view : '');
 
 /** Параметры адреса, которые принадлежат правой панели (остальное — экрану слева). */
-const CARD_PARAMS = ['open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
+const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
 /**
  * Работа в правой панели не меняет экран слева (решение владельца 2026-11-15): панель открыта, ссылка из неё ведёт
  * к записи другого раздела (#stock?open=…) — экран остаётся, запись открывается справа как of=stock. Выход — ✕ или меню слева.

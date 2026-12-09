@@ -119,7 +119,7 @@ export class SalesOrdersService {
   }
 
   /** КМ1: ?productId= — договоры, у которых есть живая позиция с этим изделием (несколько id через запятую — любое из них). */
-  private async byProduct(filter: Doc, productId: unknown) {
+  async byProduct(filter: Doc, productId: unknown) {
     const pids = oids(productId);
     if (!productId) return;
     if (!pids.length) throw new BadRequestException('Некорректный id изделия');

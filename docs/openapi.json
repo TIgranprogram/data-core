@@ -7553,6 +7553,13 @@
             "schema": {}
           },
           {
+            "name": "productId",
+            "required": false,
+            "in": "query",
+            "description": "ID изделий через запятую: найденный по живой позиции заказ возвращается целиком",
+            "schema": {}
+          },
+          {
             "name": "overdue",
             "required": false,
             "in": "query",

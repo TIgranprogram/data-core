@@ -29,6 +29,7 @@ export class ProductionOrdersController {
   @ApiQuery({ name: 'stage', required: false }) @ApiQuery({ name: 'companyId', required: false }) @ApiQuery({ name: 'priority', required: false })
   @ApiQuery({ name: 'from', required: false }) @ApiQuery({ name: 'to', required: false })
   @ApiQuery({ name: 'overdue', required: false, description: '1 — только просроченные: срок прошёл, этап не «отгружен»/«закрыт»' })
+  @ApiQuery({ name: 'productId', required: false, description: 'ID изделий через запятую: найденный по живой позиции заказ возвращается целиком' })
   @ApiQuery({ name: 'linePreviews', required: false, description: '1 — добавить positionThumbs, до четырёх разных фотографий позиций по порядку заказа' })
   list(@Query() q: Record<string, string>) {
     return this.svc.list(q);

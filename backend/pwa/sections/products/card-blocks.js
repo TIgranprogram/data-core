@@ -234,7 +234,7 @@ export function passportPane(row, ctx) {
 // «Где в заказах» (БЗ-5): позиции заказов с этим изделием (по ссылке или по совпадению названия) — только просмотр
 export function inOrders(r) {
   const items = r.orderLines || [];
-  if (!items.length) return section({ title: 'В заказах', tone: 'money', count: 0, body: none('Изделие ещё не встречается в заказах') });
+  if (!items.length) return section({ title: 'В заказах', tone: 'neutral', open: true, body: none('Изделие ещё не встречается в заказах') });
   const orders = new Map();
   for (const line of items) {
     if (!orders.has(line.orderId)) orders.set(line.orderId, []);
@@ -247,6 +247,7 @@ export function inOrders(r) {
       h('ul', { class: 'timeline' }, ...lines.map((l) => h('li', null,
         h('span', null, l.qty != null ? `${qty(l.qty)} шт.` : 'Количество не указано'),
         h('span', { class: 'muted' }, [l.color, l.size, l.shipDate ? 'Отгрузка ' + date(l.shipDate) : ''].filter(Boolean).join(' · ')),
+        !l.linked ? hint('Совпало название — связь не подтверждена') : null,
         l.linked ? suggestLink(l.id) : null))),
       h('a', { class: 'ref-orders', href: '#salesorders?open=' + encodeURIComponent(first.orderId) }, 'Открыть заказ'),
     ] });

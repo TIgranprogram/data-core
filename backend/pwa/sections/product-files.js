@@ -79,7 +79,7 @@ export function productFilesBlock(r, canEdit) {
   async function paint() {
     let drawings = [];
     try {
-      drawings = await api(`/products/${r.id}/photos?purpose=drawing`).then((x) => x.items || x).catch(() => []);
+      drawings = await api(`/products/${r.id}/photos?purpose=drawing`).then((x) => x.items || x);
     } catch (e) {
       root.replaceChildren(failBlock(e, paint, { text: 'Фото и файлы изделия не загрузились' }));
       return;

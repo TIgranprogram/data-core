@@ -216,6 +216,7 @@ export class ProductionOrdersService {
     // filter=new — «Новые»: этап «Новый», нет задач проектирования (живых) и отгрузок (пользователь 2026-10-28)
     const wantNew = q.filter === 'new';
     const { filter, stages } = this.orders.filters(wantNew ? { ...q, filter: undefined } : q);
+    await this.orders.byProduct(filter, q.productId);
     // 1) договоры, подходящие под поиск/компанию/даты; 2) весь заказ целиком по их №
     const hits = await this.model.find(filter, { productionNo: 1 }).lean().exec() as Doc[];
     const nos = [...new Set(hits.map((h) => String(h.productionNo ?? '').trim()).filter(Boolean))];

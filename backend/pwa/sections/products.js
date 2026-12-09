@@ -168,7 +168,7 @@ export const products = {
         { label: 'Техническое описание', title: 'Части и материалы из справочников, габариты и вес из изделия — в правой панели', run: (row) => openTechSheet(row) },
         session.canEdit && { label: 'Образец + техописание', title: 'Один PDF по шаблону изделия', run: (row) =>
           previewPassport(row.id, { pack: 'combined', variant: 'short', presentationVersion: 1 }) },
-        { sep: true, label: 'Заказы с этим изделием', run: (row) => go('salesorders', { productId: row.id }) },
+        session.sees('salesorders') && { sep: true, label: 'Заказы с этим изделием', run: (row) => go('salesorders', { productId: row.id, filter: 'all' }) },
         session.canEdit && { label: 'Присвоить артикул группы', title: 'Новый артикул по номеру группы изделия (например 34 → 3411)', run: async (row, ctx) => {
           const chk = await data.assignSku(row.id);
           if (!chk.confirmRequired) { toast(chk.changed ? `Артикул: ${chk.sku}` : `Артикул ${chk.sku} уже по номеру группы`); return; }

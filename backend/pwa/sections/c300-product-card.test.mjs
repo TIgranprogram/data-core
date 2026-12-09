@@ -14,7 +14,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function open(t, { theme, width, narrow, noPhoto = false, reader, tab } = {}) {
+async function open(t, { theme, width, narrow, noPhoto = false, reader, tab, emptyOrders, brokenDrawings } = {}) {
   const page = await browser.newPage({ viewport: { width: width || 1920, height: 1000 }, serviceWorkers: 'block' });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -25,7 +25,7 @@ async function open(t, { theme, width, narrow, noPhoto = false, reader, tab } = 
     composition: [{ lineType: 'module', refId: 'm1', name: 'Рама сварная усиленная с площадками под анкерное крепление', article: 'Р-5106', quantity: 1, unit: 'шт.' },
       { kind: 'part', name: 'Подвес', article: 'П-5106', quantity: 2, unit: 'шт.' }, { kind: 'fastener', name: 'Болт М10', quantity: 4, unit: 'шт.' }],
     cost: { total: 22000, missing: 2, lines: [{ lineType: 'module', refId: 'm1', price: 22000, sum: 22000, source: 'composition' }] },
-    orderLines: [{ id: 'l1', orderId: 'o1', orderNo: '21-26', customer: 'Заказчик 1', qty: 2, color: 'Синий' },
+    orderLines: emptyOrders ? [] : [{ id: 'l1', orderId: 'o1', orderNo: '21-26', customer: 'Заказчик 1', qty: 2, color: 'Синий' },
       { id: 'l2', orderId: 'o1', orderNo: '21-26', customer: 'Заказчик 1', qty: 3, size: 'Усиленный' },
       { id: 'l3', orderId: 'o2', orderNo: '25-26', customer: 'Заказчик 2', qty: 1 }],
   });
@@ -47,6 +47,7 @@ async function open(t, { theme, width, narrow, noPhoto = false, reader, tab } = 
     if (p === img) return route.fulfill({ contentType: 'image/svg+xml', body: fixtureImage });
     if (p.startsWith('/api/')) {
       requests.push(`${req.method()} ${p}`);
+      if (brokenDrawings && p === '/api/products/sample/photos') return route.fulfill({ status: 503, json: { message: 'Источник временно недоступен' } });
       if (p === '/api/auth/me') return route.fulfill({ json: user });
       if (p === '/api/photos/upload' && req.method() === 'POST') return route.fulfill({ json: { id: 'new-image', storageUrl: img } });
       if (p === '/api/showcase/sample' && req.method() === 'PATCH') {
@@ -192,6 +193,22 @@ test('1024 px: после перехода в другой раздел вста
   await page.reload();
   await content.locator('.g-big').evaluate(img => img.decode());
   await geometry(panel);
+  assert.deepEqual(errors, []);
+});
+
+test('пустые заказы сразу видны; адрес восстанавливает вкладку; сбой чертежей и фокус паспорта не скрываются', async t => {
+  const { page, panel, content, errors } = await open(t, { emptyOrders: true, brokenDrawings: true });
+  await content.getByText('Что дальше', { exact: true }).waitFor();
+  await panel.getByRole('tab', { name: 'Заказы' }).click();
+  await content.getByText('Изделие ещё не встречается в заказах').waitFor();
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('productTab'), 'orders');
+  await page.reload();
+  await content.getByText('Изделие ещё не встречается в заказах').waitFor();
+  await panel.getByRole('tab', { name: 'Файлы' }).click();
+  await content.getByText('Фото и файлы изделия не загрузились', { exact: true }).waitFor();
+  await content.getByRole('button', { name: 'Выпущенные паспорта' }).click();
+  await content.getByText('Упрощённый шаблон готов').waitFor();
+  assert.equal(await content.evaluate(el => el === document.activeElement), true);
   assert.deepEqual(errors, []);
 });
 

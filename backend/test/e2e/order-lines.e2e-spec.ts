@@ -126,6 +126,26 @@ describe('ORDER-LINES: позиции заказа, заявки на издел
     expect(r2).toMatchObject({ created: 0, skipped: 1 });
   });
 
+  it('C300: заказы фильтруются по точной связи, одноимённое чужое изделие не входит в карточку', async () => {
+    const selected = (await http().post('/api/showcase').set(auth()).send({ sku: 'OL-C300-A', name: 'Скамья C300', type: 'Благоустройство' }).expect(201)).body.id;
+    const foreign = (await http().post('/api/showcase').set(auth()).send({ sku: 'OL-C300-B', name: 'Скамья C300', type: 'Благоустройство' }).expect(201)).body.id;
+    const matching = await order('OL-C300-1', { productionNo: '301-26' });
+    const sibling = await order('OL-C300-2', { productionNo: '301-26' });
+    const other = await order('OL-C300-3', { productionNo: '302-26' });
+    const make = async (orderId: string, productId: string | null) => (await http().post('/api/incomes').set(auth()).send({ orderId, title: 'Скамья C300', qty: 1, unit: 'шт', ...(productId ? { productId } : { matchingMode: 'manual' }) }).expect(201)).body.id;
+    const linked = await make(matching, selected);
+    await make(other, foreign);
+    const tentative = await make(other, null);
+    const [list, product] = await Promise.all([
+      http().get('/api/production-orders').query({ filter: 'all', productId: selected }).set(auth()).expect(200),
+      http().get(`/api/showcase/${selected}`).set(auth()).expect(200),
+    ]);
+    expect({ total: list.body.total, keys: list.body.items.map((g: { key: string }) => g.key), lines: product.body.orderLines.map((l: { id: string; linked: boolean }) => [l.id, l.linked]).sort() }).toEqual({
+      total: 1, keys: ['301-26'], lines: [[linked, true], [tentative, false]].sort(),
+    });
+    expect(list.body.items[0].orderIds).toEqual(expect.arrayContaining([matching, sibling]));
+  });
+
   it('production-orders?overdue=1: только просроченные', async () => {
     await order('OL-LATE', { productionNo: '90-26', shipDate: '2020-01-01' });
     await order('OL-FUT', { productionNo: '91-26', shipDate: '2099-01-01' });
