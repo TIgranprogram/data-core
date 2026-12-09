@@ -377,6 +377,6 @@
 
 | Дата | Коммит | TypeScript и юниты | E2E | Доказательства |
 |--|--|--|--|--|
-| 2026-12-09 | C297/C301, объединённый кандидат `5c8b65f9` | TypeScript 0; unit 4430/4430 в отдельном полном прогоне | E2E 120/120 наборов, 1026/1026 тестов, 0 ошибок и пропусков | Выделенная MongoDB 4.4 rs0. [Полный E2E](crew/C301-request-baskets-board/evidence/full-e2e.json) · [Интерфейс C297](crew/C297-paid-invoice-supplier/UI-REVIEW.md) · [Интерфейс C301](crew/C301-request-baskets-board/UI-REVIEW.md). |
+| 2026-12-09 | C297/C301, финальный кандидат `084e4f04` | TypeScript 0; unit 4430/4430 на тех же серверных входах; браузерный тест после изоляции снимков 19/19 | E2E 120/120 наборов, 1026/1026 тестов, 0 ошибок и пропусков | Выделенная MongoDB 4.4 rs0. Прерванный из-за `EADDRINUSE` прогон не учтён: C178 повторён отдельно 6/6, затем весь E2E заново. [Полный E2E](crew/C301-request-baskets-board/evidence/full-e2e.json) · [Интерфейс C297](crew/C297-paid-invoice-supplier/UI-REVIEW.md) · [Интерфейс C301](crew/C301-request-baskets-board/UI-REVIEW.md). |
 
 Целевая проверка 09.12.2026: [C297](crew/C297-paid-invoice-supplier/REPORT.md) — TypeScript 0; unit 769/769, PWA 68/68, HTTP E2E 19/19 на отдельной MongoDB 4.4.30. Отдельно пройден маршрут менеджера на изолированной копии.
