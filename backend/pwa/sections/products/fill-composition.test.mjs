@@ -26,13 +26,14 @@ for (const tab of ['comp', 'files']) {
     const f = fixture(true);
     const other = { id: 'second', composition: [] };
     let displayed = tab === 'comp' ? f.compositionBlock(f.row) : null;
-    if (displayed) assert.equal(displayed.open, false);
+    if (displayed) assert.equal(displayed.open, true);
     const opened = [];
     f.go({ kind: 'product', key: 'composition' }, f.row, { openTab: (key) => {
       opened.push(key);
       queueMicrotask(() => { displayed = f.compositionBlock(f.row); displayed.isConnected = true; });
     } });
-    assert.equal(f.compositionBlock(other).open, false);
+    assert.equal(f.compositionBlock(other).open, true);
+    assert.equal(f.frames.length, 0); // обычное открытие и другая запись не перехватывают фокус
     await Promise.resolve();
     assert.deepEqual(opened, ['comp']);
     assert.equal(displayed.open, true);
@@ -41,7 +42,8 @@ for (const tab of ['comp', 'files']) {
     assert.deepEqual(f.events, [['focus', 'Изменить состав'], ['scroll', 'Изменить состав']]);
     displayed.body[0].onClick();
     assert.deepEqual(f.events.slice(2), [['editor', '1067'], ['route', 'composition']]);
-    assert.equal(f.compositionBlock(f.row).open, false);
+    f.compositionBlock(f.row);
+    assert.equal(f.frames.length, 0);
   });
 }
 

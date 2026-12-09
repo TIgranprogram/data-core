@@ -17,9 +17,10 @@ function fixture(canEdit = true) {
     patch: (value) => patches.push(value),
   });
   const script = source.replace(/^import .*;\r?\n/gm, '').replace(/^export \{.*;\r?\n/gm, '')
-    .replace('export const products =', 'globalThis.products =');
-  vm.runInContext(script, context);
-  return { card: context.products.card, saves, patches, galleries };
+    .replace('export const products =', 'globalThis.products =')
+    .replace('export function productPhotoFallback', 'function productPhotoFallback');
+  vm.runInContext(script + '\nglobalThis.fallbackPhoto = productPhotoFallback;', context);
+  return { card: context.products.card, photoFallback: context.fallbackPhoto, saves, patches, galleries };
 }
 
 const fallback = () => ({ id: 'product', photos: [], photo: { id: 'overview', url: '/uploads/overview.png' }, photoSource: 'passport' });
@@ -27,7 +28,7 @@ const fallback = () => ({ id: 'product', photos: [], photo: { id: 'overview', ur
 test('общий вид виден крупно только для чтения; показ не сохраняет его и не даёт убрать или переставить', async () => {
   const f = fixture();
   const row = fallback();
-  const body = f.card.body(row);
+  const body = f.photoFallback(row);
   assert.equal(body[0].gallery[0], row.photo);
   assert.equal(f.galleries[0].length, 1); // у carousel нет onAdd/изменяющих обработчиков
   assert.equal(f.card.gallery(row).length, 0); // общая изменяемая галерея не получает резерв
@@ -41,10 +42,10 @@ test('общий вид виден крупно только для чтения
 
 test('читатель видит резерв, но не кнопку принятия; собственные фото не подменяются', () => {
   const f = fixture(false), row = fallback();
-  assert.ok(f.card.body(row)[0].gallery);
-  assert.equal(f.card.body(row).some((el) => el.button), false);
+  assert.ok(f.photoFallback(row)[0].gallery);
+  assert.equal(f.photoFallback(row).some((el) => el.button), false);
   const own = { ...row, photos: [{ id: 'own', url: '/uploads/own.png' }] };
-  assert.equal(f.card.body(own), null);
+  assert.equal(f.photoFallback(own), null);
   assert.equal(f.card.gallery(own), own.photos);
-  assert.equal(f.card.body({ photos: [] }), null);
+  assert.equal(f.photoFallback({ photos: [] }), null);
 });

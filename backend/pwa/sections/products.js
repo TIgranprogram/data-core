@@ -1,5 +1,5 @@
 import { PREFIX, session } from '../core/api.js';
-import { sku as kitSku, button as kitButton, carousel, stack, hint, toast, confirmDlg } from '../ui/kit/index.js';
+import { sku as kitSku, button as kitButton, carousel, stack, section, hint, toast, toastError, confirmDlg } from '../ui/kit/index.js';
 import { h } from '../core/dom.js';
 import { money, qty } from '../core/format.js';
 import { go, patch } from '../core/router.js';
@@ -17,6 +17,7 @@ import { STATUS, dims, editProductComposition, openPassportTemplate } from './pr
 import { openReadyPassport } from './passports/funnel/open.js';
 import { productTabs, productWarns } from './products/tabs.js';
 import { screenCard } from '../ui/kit/screens/card.js';
+import { infoCard, overviewGrid } from '../ui/kit/screens/blocks.js';
 
 /*
  * «Продукция» (TASKS БЗ-4) — витрина изделий компании: разделы плитками, поиск, фото; карточка — правка (артикул,
@@ -30,6 +31,39 @@ export { PD_KEYS, savePd, createProductFor } from './products/data.js';
 
 const thumb = (r) => (r.photo ? h('img', { class: 'thumb', src: PREFIX + (r.photo.thumb || r.photo.url), alt: '', loading: 'lazy', decoding: 'async' }) : null);
 const refreshKpButtons = () => document.querySelectorAll('.kp-open').forEach((b) => { b.textContent = `КП (${kpCount()})`; });
+
+// Резерв не становится собственным фото без явного выбора.
+export function productPhotoFallback(r) {
+  if (r.photoSource !== 'passport' || !r.photo || r.photos?.length) return null;
+  return stack(carousel([r.photo]).el, h('span', { class: 'muted small' }, 'Общий вид из паспорта'),
+    session.canEdit ? kitButton({ label: 'Сделать обложкой изделия', size: 'S', onClick: async () => {
+      try { await data.setPhotoOrder(r, [r.photo.id]); patch({}); } catch (e) { toastError(e); }
+    } }) : null);
+}
+
+function productOverview(r, ctx, makePhotos) {
+  const { gallery, drop, remove } = makePhotos();
+  const facts = [
+    ['Раздел · Группа', [r.type, r.group].filter(Boolean).join(' → ')],
+    ['Серия', r.series],
+    ['Цена', session.canMoney ? (r.price ? h('span', { class: 'kv-qty' }, money(r.price)) : 'Не указана') : null],
+    ['Себестоимость материалов', session.canMoney && r.cost?.total ? `≈ ${money(r.cost.total)}${r.price ? ` · наценка ${Math.round((r.price / r.cost.total - 1) * 100)}%` : ''}` : null],
+    ['Габариты (Д×Ш×В)', dims(r.dimensions)],
+    ['Вес', r.weightKg ? `${qty(r.weightKg)} кг` : null],
+  ];
+  const more = [
+    ['Ед. изм.', r.unit], ['RAL', r.ralCode], ['Цвета', (r.colors || []).join(', ')], ['Размеры', (r.sizes || []).join(', ')],
+    ['Название в договоре', r.orderName && r.orderName !== r.name ? r.orderName : null],
+    ['Кто проектировал', r.designer ? `${r.designer.name}${r.designer.position ? ' · ' + r.designer.position : ''}` : 'Не указано'],
+    ['Примечание', r.notes && !r.notes.startsWith('⚠') ? r.notes : null],
+    ['Назначение', r.purpose], ['Монтаж', r.installation], ['Описание', r.description],
+  ];
+  return stack(overviewGrid(
+    stack(h('h3', null, 'Основные сведения'), infoCard({ facts, more })),
+    stack(h('h3', null, 'Фото изделия'), gallery || productPhotoFallback(r) || hint('Фото пока нет'),
+      drop || remove ? section({ title: gallery ? 'Управление фото' : 'Добавить фото', plain: true, body: [drop, remove] }) : null)),
+    ...productWarns(r, ctx));
+}
 
 export const products = {
   id: 'products',
@@ -118,33 +152,12 @@ export const products = {
     },
   },
 
-  // C118 W5: шаблон «Карточка объекта» — шапка → пометка переноса → «Что дальше» (заполнение) → сведения → вкладки; все кнопки, кроме главной «Заполнить», — в «⋯»
+  // C300: отдельные экраны изделия; сведения и галерея видны только в обзоре.
   card: {
     ...screenCard({
-      title: (r) => [kitSku(r.sku), r.sku ? ' ' : null, r.name],
+      title: (r) => [kitSku(r.sku), r.sku ? ' · ' : null, r.name],
       sub: (r) => STATUS[r.status] || r.status || '',
-      warns: (r, ctx) => productWarns(r, ctx),
-      facts: (r) => [
-        ['Цена', r.price ? h('span', { class: 'kv-qty' }, money(r.price)) : h('span', { class: 'muted' }, 'не указана — изделие ещё не в продаже')],
-        ['Себестоимость материалов', session.canMoney && r.cost?.total ? `≈ ${money(r.cost.total)}${r.price ? ` · наценка ${Math.round((r.price / r.cost.total - 1) * 100)}%` : ''}` : ''],
-        ['Раздел · Группа', [r.type, r.group].filter(Boolean).join(' → ')],
-        ['Габариты (Д×Ш×В)', dims(r.dimensions)],
-        ['Вес', r.weightKg ? `${qty(r.weightKg)} кг` : null],
-      ],
-      more: (r) => [
-        ['Ед. изм.', r.unit], ['RAL', r.ralCode], ['Цвета', (r.colors || []).join(', ')], ['Размеры', (r.sizes || []).join(', ')],
-        ['Название в договоре', r.orderName && r.orderName !== r.name ? r.orderName : null], ['Название серии', r.series],
-        ['Кто проектировал', r.designer ? `${r.designer.name}${r.designer.position ? ' · ' + r.designer.position : ''}` : h('span', { class: 'muted' }, 'не указан — к кому идти, если в паспорте не хватает данных')],
-        ['Примечание', r.notes && !r.notes.startsWith('⚠') ? r.notes : null],
-        ['Назначение', r.purpose], ['Монтаж', r.installation], ['Описание', r.description], // бывшая вкладка «Описание» (C119 шаг 3)
-      ],
-      // Резерв показываем отдельно: он не становится собственным фото без явного выбора.
-      body: (r) => r.photoSource === 'passport' && r.photo && !r.photos?.length ? stack(
-        carousel([r.photo]).el,
-        h('span', { class: 'muted' }, 'Общий вид из паспорта'),
-        session.canEdit ? kitButton({ label: 'Сделать обложкой изделия', size: 'S', title: 'Использовать общий вид как главное фото изделия',
-          onClick: async () => { await data.setPhotoOrder(r, [r.photo.id]); patch({}); } }) : null,
-      ) : null,
+      facts: () => [],
       // C140: меню блоками с sep — правка → документы → связи/копии; Удалить — штатно danger
       menu: (r) => [
         session.canEdit && { label: 'Изменить', title: 'Правка полей изделия', run: (row, ctx) => ctx.edit() },
@@ -177,12 +190,12 @@ export const products = {
           patch({ open: v.id, of: undefined, new: undefined });
         } },
       ].filter(Boolean),
-      // вкладки: Описание · Состав и работы · Техописание · Паспорт · Файлы · Заказы (C055)
-      tabs: (r) => productTabs(r),
     }),
-    editTop: true,
-    editable: () => false, // «Изменить» — в «⋯»: внизу панели одна главная «Заполнить»
-    zones: { fields: 'wide' },
+    top: undefined,
+    tabRail: true,
+    photoInTabs: true,
+    tabs: (r, ctx, makePhotos) => productTabs(r, () => productOverview(r, ctx, makePhotos)),
+    editable: () => false, // «Изменить» — в «⋯» шапки
     gallery: (r) => r.photos || [],
     photoAdd: data.photoAdd, photoSearch: (r) => r.name, // «Найти фото в интернете»
     photoMain: data.photoMain,

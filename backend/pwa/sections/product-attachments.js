@@ -59,9 +59,9 @@ async function download(productId, a) {
   document.body.append(link); link.click(); link.remove();
 }
 
-export function productAttachmentsBlock(r) {
+export function productAttachmentsBlock(r, { open = false } = {}) {
   const inner = h('div', null, busyBlock('вложения изделия', { retry: load }));
-  const root = section({ title: 'Вложения', tone: 'who', count: '…', body: inner });
+  const root = section({ title: 'Вложения', tone: 'who', count: '…', body: inner, open });
   const setCount = (el, n) => { const b = el?.querySelector(':scope > summary .k-sec-n'); if (b) b.textContent = String(n); };
   const up = new Map(); // typeId -> [{ name, pct, abort }] — загрузки в процессе
   const bodies = new Map(); // typeId -> контейнер таблицы
@@ -90,7 +90,7 @@ export function productAttachmentsBlock(r) {
     setCount(root, files.length);
     // пустой вид — одна строка, без большой плашки «Файлов нет» (аудит панелей 2026-11-06)
     box.replaceChildren(rows.length ? table({
-      label: 'Файлы вида', rows,
+      label: 'Файлы вида', cls: open ? 'k-card-rows' : undefined, rows,
       columns: [{ label: 'Файл' }, { label: 'Размер', num: true }, { label: 'Загружен', hide: true }, { label: 'Кто', hide: true }, { label: '' }],
     }) : h('p', { class: 'muted small' }, canUpload() ? 'Файлов нет — перетащите сюда или нажмите «Загрузить файл».' : 'Файлов нет'));
   };

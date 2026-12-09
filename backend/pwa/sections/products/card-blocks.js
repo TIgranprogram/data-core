@@ -64,21 +64,26 @@ export function warnNote(r) {
 // Себестоимость материалов (тем, кто видит деньги): цена — последняя закупка, иначе справочник материалов
 export function compositionBlock(r) {
   const reveal = revealComposition.delete(r);
-  const edit = session.canEdit ? button({ label: 'Изменить состав', size: 'S', onClick: () => editProductComposition(r) }) : null;
   const items = r.composition || [];
+  const edit = session.canEdit && (reveal || !items.length) ? button({ label: 'Изменить состав', size: 'S', onClick: () => editProductComposition(r) }) : null;
   const cost = session.canMoney ? r.cost : null;
   // СИ: строки трёх видов; цена — по виду и ссылке (материал — закупка/справочник, изделие — по его составу)
   const price = new Map((cost?.lines || []).map((x) => [`${x.lineType || 'material'}:${x.refId || x.materialId}`, x]));
   const priceText = (l) => {
     const p = price.get(`${l.lineType || 'material'}:${l.refId || l.materialId}`);
-    if (!cost || l.raw) return '';
-    if (!p || p.price == null) return ' · цены нет';
-    const src = p.source === 'reference' ? ' (справочник)' : p.source === 'composition' ? ` (по составу${p.partial ? ', не всё с ценой' : ''})` : p.date ? ` (закупка ${date(p.date)})` : '';
-    return ` · ${money(p.price)}/${l.unit} = ${money(p.sum)}${src}`;
+    if (!cost || l.raw) return '—';
+    if (!p || p.price == null) return 'Нет цены';
+    const src = p.source === 'reference' ? 'справочник' : p.source === 'composition' ? `по составу${p.partial ? ', не всё с ценой' : ''}` : p.date ? `закупка ${date(p.date)}` : '';
+    return stack(h('span', null, money(p.sum)), hint([`${money(p.price)}/${l.unit}`, src].filter(Boolean).join(' · ')));
   };
-  const line = (l) => kitRow({ title: l.name, meta: `${qty(l.quantity)} ${l.unit}${l.article ? ' · ' + l.article : ''}${priceText(l)}`,
-    below: l.lineType === 'product' && l.children?.length ? h('details', { class: 'comp-nested' }, h('summary', null, `его состав: ${l.children.length}`),
-      h('ul', null, ...l.children.map((c) => h('li', null, `${c.name} · ${qty(c.quantity)} ${c.unit}`)))) : null });
+  const linesTable = (title, list) => table({ label: title, cls: 'k-card-rows', columns: [
+    { label: 'Позиция', wrap: true }, { label: 'Кол-во', num: true }, ...(cost ? [{ label: 'Сумма', num: true, money: true, wrap: true }] : []),
+  ], rows: list.map((l) => ({ cells: [
+    h('div', null, h('b', null, l.name), l.article ? hint(l.article) : null,
+      l.lineType === 'product' && l.children?.length ? h('details', { class: 'comp-nested' }, h('summary', null, `Его состав: ${l.children.length}`),
+        h('ul', null, ...l.children.map((c) => h('li', null, `${c.name} · ${qty(c.quantity)} ${c.unit}`)))) : null),
+    `${qty(l.quantity)} ${l.unit || ''}`.trim(), ...(cost ? [priceText(l)] : []),
+  ] })) });
   // 2026-11-10 (пользователь: «закинул всё в состав пачкой»): разделы по виду строки — модули, детали, метизы, покупные, сырьё
   const KINDS = [
     ['Модули', (l) => l.lineType === 'module' || l.raw], ['Изделия', (l) => l.lineType === 'product'],
@@ -89,11 +94,10 @@ export function compositionBlock(r) {
   const groups = KINDS.map(([title, ok]) => { const list = items.filter((l) => left.has(l) && ok(l)); list.forEach((l) => left.delete(l)); return [title, list]; });
   groups.push(['Материалы', [...left]]);
   const shown = groups.filter(([, l]) => l.length);
-  const block = section({ title: 'Состав', tone: 'gold', count: items.length, open: reveal, body: [
+  const block = section({ title: 'Состав изделия', tone: 'neutral', open: true, body: [
     edit,
-    items.length ? (shown.length === 1 ? h('div', null, ...items.map(line))
-      : stack(...shown.map(([title, list], i) => section({ title, count: list.length, tone: 'neutral', open: i === 0 || list.length <= 10, body: list.map(line) }))))
-      : none('Состав пока пуст.'),
+    items.length ? stack(...shown.map(([title, list], i) => section({ title, count: list.length, plain: true,
+      open: i === 0 || list.length <= 10, body: linesTable(title, list) }))) : none('Состав пока пуст.'),
     cost ? h('p', null, h('b', null, `Себестоимость ≈ ${money(cost.total)}`),
       h('span', { class: 'muted' }, cost.missing ? ` · без цены: ${cost.missing} — в сумму не вошли` : ' · материалы — по последним закупкам, изделия — по их составу')) : null] });
   if (reveal) requestAnimationFrame(() => {
@@ -231,11 +235,22 @@ export function passportPane(row, ctx) {
 export function inOrders(r) {
   const items = r.orderLines || [];
   if (!items.length) return section({ title: 'В заказах', tone: 'money', count: 0, body: none('Изделие ещё не встречается в заказах') });
-  return section({ title: 'В заказах', tone: 'money', count: items.length, body:
-    h('ul', { class: 'timeline' }, ...items.map((l) => h('li', null,
-      h('a', { href: '#salesorders?open=' + l.orderId }, `№ ${l.orderNo || '—'}`),
-      h('span', { class: 'muted clip' }, [l.customer, l.qty != null ? `${qty(l.qty)} шт.` : '', l.color, l.size, l.shipDate ? 'отгрузка ' + date(l.shipDate) : ''].filter(Boolean).join(' · ')),
-      l.linked ? suggestLink(l.id) : null))) });
+  const orders = new Map();
+  for (const line of items) {
+    if (!orders.has(line.orderId)) orders.set(line.orderId, []);
+    orders.get(line.orderId).push(line);
+  }
+  return stack(h('h3', null, 'Заказы с этим изделием'), ...Array.from(orders.values(), (lines, i) => {
+    const first = lines[0];
+    const title = first.orderNo ? `Заказ № ${first.orderNo}` : 'Заказ без номера';
+    return section({ title, sub: first.customer || null, count: lines.length, plain: true, open: i === 0, body: [
+      h('ul', { class: 'timeline' }, ...lines.map((l) => h('li', null,
+        h('span', null, l.qty != null ? `${qty(l.qty)} шт.` : 'Количество не указано'),
+        h('span', { class: 'muted' }, [l.color, l.size, l.shipDate ? 'Отгрузка ' + date(l.shipDate) : ''].filter(Boolean).join(' · ')),
+        l.linked ? suggestLink(l.id) : null))),
+      h('a', { class: 'ref-orders', href: '#salesorders?open=' + encodeURIComponent(first.orderId) }, 'Открыть заказ'),
+    ] });
+  }));
 }
 
 /** Варианты изделия (ВР): основное и другие варианты семейства — размеры, цвет; переход по ссылке. */

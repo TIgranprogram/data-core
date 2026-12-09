@@ -7,12 +7,12 @@ import { srcBox, srcLegend, srcPaint } from '../ui/kit/src.js';
 const SRC_DEMO = { all: 'Общий — для всех изделий', type: 'Для этого типа паспорта', product: 'По этому изделию', manual: 'Вписан вручную' };
 import { pad, hint, catalogShelves, tileGrid, typeArt, typeIconList, landing, miniChart, navList, photoStrip, catArt, stat, searchBox, readonlyGroup, similarBox, posPic, posPicOf, sku, section, stack, button, iconButton, segmented, headbar, link, badge, card, empty, tabs, stats, toolbar, row, actions, boardStatic, layout, mobile, failBlock, autoMore, openPdfPreview, stageBar, headStats, clamp, funnel, planner, qtyInput, folderTile, targetPicker, toast, pick, filter, table, treeTable, textInput, fieldRow, panel, entityPanel, select, fileButton, links, guide, SUPPLY_STATUS } from '../ui/kit/index.js';
 import { buildCardTabs } from '../ui/kit/card-tabs.js';
-import { gallery } from '../ui/kit/card-gallery.js';
+import { gallery, cardPhotos } from '../ui/kit/card-gallery.js';
 import { taskDiscussion } from '../ui/kit/task-discussion.js';
 import { taskPhotos } from '../ui/kit/task-photos.js';
 import { atlasMap } from '../ui/kit/atlas-map.js';
 import { buildAtlasModel, traceAtlas } from './atlas-model.js';
-import { infoCard, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
+import { infoCard, overviewGrid, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
 import { liveBoard } from './kit-board.js'; // Доска с selectionActions и подтверждением withConfirm
 const categoryPreview = name => { const el = h('span'); el.innerHTML = catArt(name); return el; };
 /** Витрина эталонов (#kit, только admin): семейство × варианты × пусто / длинный текст / ошибка. */
@@ -335,6 +335,14 @@ export const kit = {
           });
           return el;
         })()),
+      block('Боковые разделы карточки · C300', 'Слева переключение раздела, справа только выбранный экран. Обзор показывает свойства рядом с фото, на узкой панели — друг под другом.',
+        buildCardTabs({ rail: true, section: { id: 'rail-demo' }, row: { id: 'demo' }, actx: () => ({}),
+          setPref: () => {}, getPref: () => '', onOpenTab: () => {}, tabDefs: [
+            { key: 'overview', label: 'Обзор', blocks: () => overviewGrid(infoCard({ facts: [['Артикул', '5106'], ['Группа', 'Качели']] }),
+              cardPhotos({ gallery: () => [{ url: PIC }] }, {}, { canEdit: false }).gallery) },
+            { key: 'comp', label: 'Состав', count: 2, blocks: () => h('p', null, 'Рама · подвес') },
+            { key: 'files', label: 'Файлы', blocks: () => h('p', { class: 'muted' }, 'Файлов пока нет') },
+          ] })),
       block('Фото в карточке · gallery (C118 W7)', 'Большое фото + миниатюры, ★ — главное. «Убрать фото» — кнопка под зоной загрузки (card.js), только при наличии фото и права правки; в витрине без правки.',
         sample(gallery([{ url: '/x.png' }], null, null))),
       block('Обсуждение и фото задачи · taskDiscussion, taskPhotos', 'Обсуждение показывает текст и приложения. Главное фото задачи отмечено в отдельном блоке.',
