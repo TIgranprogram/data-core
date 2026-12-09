@@ -492,7 +492,7 @@ for (const theme of ['light', 'dark']) test(`рублёвый счёт: сумм
   await fields.nth(0).press('Tab');
   assert.equal(await fields.nth(1).evaluate(node => node === document.activeElement), true);
   await fields.nth(1).fill('50');
-  await page.screenshot({ path: join('docs', 'crew', 'C296-invoice-amount-grid', `invoice-amounts-13-${theme}.png`) });
+  await screenshot(page, `invoice-amounts-13-${theme}`);
   await drawer.getByRole('button', { name: 'Сохранить суммы' }).click();
   await drawer.getByText('123,45 ₽').first().waitFor();
   assert.deepEqual(writes.filter(w => w.path.includes('/lines/')).map(w => ({ id: w.path.split('/').at(-1), ...w.body })), [
@@ -517,7 +517,7 @@ test('узкая панель: длинное название не выталк
   await drawer.getByRole('button', { name: 'Ещё действия' }).click();
   await drawer.getByRole('menuitem', { name: 'Внести суммы позиций' }).click();
   await drawer.getByRole('table', { name: 'Ввод сумм позиций счёта' }).locator('input[type="number"]').fill('12345.67');
-  await page.screenshot({ path: join('docs', 'crew', 'C296-invoice-amount-grid', 'invoice-amounts-long-narrow.png') });
+  await screenshot(page, 'invoice-amounts-long-narrow');
   const title = drawer.locator('table[aria-label="Ввод сумм позиций счёта"] .k-clamp').first();
   assert.match(await title.getAttribute('title'), /усиленной манжетой и длинным описанием/);
   const box = await drawer.getByRole('button', { name: 'Сохранить суммы' }).boundingBox();
