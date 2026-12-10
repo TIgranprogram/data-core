@@ -1,5 +1,5 @@
 import { PREFIX, session } from '../core/api.js';
-import { sku as kitSku, button as kitButton, carousel, stack, section, hint, toast, toastError, confirmDlg } from '../ui/kit/index.js';
+import { sku as kitSku, button as kitButton, carousel, stack, hint, toast, toastError, confirmDlg } from '../ui/kit/index.js';
 import { h } from '../core/dom.js';
 import { money, qty } from '../core/format.js';
 import { go, patch } from '../core/router.js';
@@ -15,9 +15,10 @@ import { productForm, productBulkFields } from './products/form-fields.js';
 import { prodFunnel, catLanding, deepGroup, productPathBar } from './products/landing.js';
 import { STATUS, dims, editProductComposition, openPassportTemplate } from './products/card-blocks.js';
 import { openReadyPassport } from './passports/funnel/open.js';
+import { productBasketBlock } from './product-purchase-baskets.js';
 import { productTabs, productWarns } from './products/tabs.js';
 import { screenCard } from '../ui/kit/screens/card.js';
-import { infoCard, overviewGrid } from '../ui/kit/screens/blocks.js';
+import { cardPhotoPanel, infoCard, overviewGrid } from '../ui/kit/screens/blocks.js';
 
 /*
  * «Продукция» (TASKS БЗ-4) — витрина изделий компании: разделы плитками, поиск, фото; карточка — правка (артикул,
@@ -42,7 +43,6 @@ export function productPhotoFallback(r) {
 }
 
 function productOverview(r, ctx, makePhotos) {
-  const { gallery, drop, remove } = makePhotos();
   const facts = [
     ['Раздел · Группа', [r.type, r.group].filter(Boolean).join(' → ')],
     ['Серия', r.series],
@@ -60,9 +60,8 @@ function productOverview(r, ctx, makePhotos) {
   ];
   return stack(overviewGrid(
     stack(h('h3', null, 'Основные сведения'), infoCard({ facts, more })),
-    stack(h('h3', null, 'Фото изделия'), gallery || productPhotoFallback(r) || hint('Фото пока нет'),
-      drop || remove ? section({ title: gallery ? 'Управление фото' : 'Добавить фото', plain: true, body: [drop, remove] }) : null)),
-    ...productWarns(r, ctx));
+    cardPhotoPanel(makePhotos(), { title: 'Фото изделия', fallback: productPhotoFallback(r) || hint('Фото пока нет') })),
+    productBasketBlock(r), ...productWarns(r, ctx));
 }
 
 export const products = {

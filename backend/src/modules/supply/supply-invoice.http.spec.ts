@@ -36,7 +36,7 @@ describe('Снабжение: HTTP-контракт без Mongo', () => {
 
   beforeAll(async () => {
     invoices = new SupplyInvoiceService(
-      { db: { collection: () => ({ find: () => ({ toArray: async () => [] }) }) } } as never,
+      { db: { collection: () => ({ findOne: async () => null, find: () => ({ toArray: async () => [] }) }) } } as never,
       { findOne: () => chain(invoice) } as never,
       {} as never,
       { byInvoice: async () => lines } as never,

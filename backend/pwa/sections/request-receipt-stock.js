@@ -6,8 +6,21 @@ import { withReason } from './admin-override.js';
 const nameKey = value => String(value ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
 const unitKey = value => nameKey(value).replace(/ё/g, 'е').replace(/[.\s]/g, '');
 
+export const receiptHref = row => '#requests?of=reqreceive&open=' + encodeURIComponent(row.id);
+export const receiptCommandId = () => globalThis.crypto?.randomUUID?.() || String(Date.now()) + '-' + Math.random().toString(36).slice(2);
+
+export function receiptBody(values, row) {
+  const qty = Number(values.qty);
+  if (!(qty > 0)) throw new Error('Укажите количество больше нуля');
+  const toStock = values.toStock === '1';
+  if (toStock && !row.materialId && !values.receiptMaterial) throw new Error('Выберите складскую позицию или подтвердите создание новой.');
+  const costObject = values.costCenter === 'smr' ? String(values.costObject || '').trim() : '';
+  return { qty, toStock, costCenter: values.costCenter, clientUid: values.clientUid,
+    ...(toStock && qty < Number(row.qty) ? { partial: true } : {}), ...(costObject ? { costObject } : {}) };
+}
+
 export function receiptReviewLink(row) {
-  return h('a', { href: '#requests?of=reqreceive&open=' + encodeURIComponent(row.id), target: '_blank', rel: 'noopener' },
+  return h('a', { href: receiptHref(row), target: '_blank', rel: 'noopener' },
     'Проверить позицию: ' + (row.title || 'заявка №' + row.num));
 }
 

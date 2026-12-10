@@ -6,11 +6,15 @@ const has = (v: unknown) => !!String(v ?? '').trim();
 
 export interface GateField { key: string; label: string; ok: (r: Record<string, unknown>) => boolean }
 
+export const ORDERED_LINE_FIELDS: GateField[] = [
+  { key: 'qty', label: 'Количество', ok: (r) => Number(r.qty) > 0 },
+  { key: 'unit', label: 'Единица измерения', ok: (r) => has(r.unit) },
+];
+
 /** Ворота «Заказал у поставщика» — по заявке. */
 export const ORDERED_GATE: GateField[] = [
   { key: 'supplierName', label: 'Поставщик', ok: (r) => !!r.supplierId || has(r.supplierName) },
-  { key: 'qty', label: 'Количество', ok: (r) => Number(r.qty) > 0 },
-  { key: 'unit', label: 'Единица измерения', ok: (r) => has(r.unit) },
+  ...ORDERED_LINE_FIELDS,
 ];
 
 /** Ворота «Счёт выставлен» — по счёту. «Наша компания» нужна уже здесь: иначе расходы некуда отнести в «Деньгах». */

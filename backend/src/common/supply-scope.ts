@@ -11,10 +11,12 @@ import { inScope, scopeMatch, type StockScope } from './stock-scope';
 const both = (ids: Iterable<string>) => [...ids].filter((x) => Types.ObjectId.isValid(x)).flatMap((x) => [new Types.ObjectId(x), x]);
 
 /** Условие для запроса к документам с `materialId` / `categoryId`; `{}` — доступ полный. Объединять через `$and`. */
-export async function docScopeMatch(connection: Connection, scope: StockScope | null | undefined): Promise<Record<string, unknown>> {
+export async function docScopeMatch(connection: Connection, scope: StockScope | null | undefined, session?: ClientSession): Promise<Record<string, unknown>> {
   if (!scope) return {};
   // Раньше без deletedAt: снятая позиция всё ещё держит заявку в своём складе.
-  const mats = await sharedFind(connection.db!.collection('materials'), 'materials', scopeMatch(scope), { projection: { _id: 1 }, includeDeleted: true }).toArray();
+  const mats = await sharedFind(connection.db!.collection('materials'), 'materials', scopeMatch(scope), {
+    projection: { _id: 1 }, includeDeleted: true, ...(session ? { findOptions: { session } } : {}),
+  }).toArray();
   const or: Record<string, unknown>[] = [{ materialId: { $in: mats.map((m) => m._id) } }];
   if (scope.categoryIds.length) or.push({ materialId: null, categoryId: { $in: both(scope.categoryIds) } });
   if (scope.noCategory) or.push({ materialId: null, categoryId: null });

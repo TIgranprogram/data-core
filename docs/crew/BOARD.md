@@ -5,6 +5,12 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C307 | Вид корзины после переноса и возврат в «Формировать» | локальный стенд · [ТЗ](C307-basket-board-return/TZ.md) · [Отчёт](C307-basket-board-return/REPORT.md) · [План](../../starozhil/PLAN.md#task-C307) |
+| C305 | Названная корзина изделия и повторная закупка состава | локальный стенд · [ТЗ](C305-product-purchase-baskets/TZ.md) · [Отчёт](C305-product-purchase-baskets/REPORT.md) · [План](../../starozhil/PLAN.md#task-C305) |
+| C304 | Общая корзина, перенос существующих заявок и меню закупок позиции | локальный стенд · [ТЗ](C304-request-basket-moves/TZ.md) · [Отчёт](C304-request-basket-moves/REPORT.md) · [Проверка интерфейса](C304-request-basket-moves/REPORT-FRONTEND.md) · [План](../../starozhil/PLAN.md#task-C304) |
+| C303 | Компактный каталог и корзина с несколькими поставщиками | локальный стенд · [ТЗ](C303-catalog-cart-layout/TZ.md) · [Проверка интерфейса](C303-catalog-cart-layout/UI-REVIEW.md) · [План](../../starozhil/PLAN.md#task-C303) |
+| C309 | Аудит «Заявок» и зависимых маршрутов | [Матрица](C309-requests-screen-audit/AUDIT.md) · [Результаты](C309-requests-screen-audit/REPORT.md) · [План](../../starozhil/PLAN.md#task-C309) |
+| C308 | Привязка счёта, вид из справочника, доставка и дополнительные поля | [ТЗ](C308-invoice-attachment/TZ.md) · [Проверки](C308-invoice-attachment/REPORT.md) · [План](../../starozhil/PLAN.md#task-C308) |
 | C291 | Сквозной путь снабжения: Excel из закупки, связи заявка↔счёт↔оплата↔приёмка | выложено v2.146 · [Отчёт](C291-supply-workflow/REPORT.md) · [План](../../starozhil/PLAN.md#task-C291) |
 | C288 | Постоянный наблюдатель ноутбука: свежий GitHub main, нужные проверки, очередь находок без автоисправлений | [ТЗ](C288-laptop-project-observer/TZ.md) · [Аудит](C288-laptop-project-observer/AUDIT.md) · [Приёмка](C288-laptop-project-observer/REPORT.md) · [План](../../starozhil/PLAN.md#task-C288) |
 | C285 | Ноутбук ASUS: отдельная Ubuntu VM, тесты из Пульта и по расписанию | [Схема и доказательства](C285-laptop-test-lab/REPORT.md) · [Главный план](../../starozhil/PLAN.md#task-C285) |
@@ -250,3 +256,11 @@
 
 Закрытые C001–C026 — в архиве на сервере: `tools/dc.cmd find C0xx`.
 | C126 | Независимый аналитик — локальная модель AI на ноутбуке: 5 задач (роли, MAP, .env, проглоченные ошибки, большие файлы), отчёт REPORT.md, проверяет координатор | готово, разбор REVIEW.md |
+
+C308/C309 — [визуальная доработка карточки и формы](C309-requests-screen-audit/VISUAL-TZ.md).
+
+C309 — [выпадающие фильтры в каталоге заявок](C309-requests-screen-audit/CATALOG-FILTERS-TZ.md).
+
+C309 — [одна корзина при подборе позиций](C309-requests-screen-audit/ONE-BASKET-TZ.md).
+
+C309 — [поставщик прямо в заявке без счёта](C309-requests-screen-audit/SUPPLIER-PICK-TZ.md).

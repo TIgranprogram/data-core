@@ -89,6 +89,7 @@ export const ORDER_ARCHIVE_COLLECTIONS: ReadonlySet<string> = new Set(['salesord
 export function restrictedCollectionReadReason(name: string) {
   if (ORDER_ARCHIVE_COLLECTIONS.has(name)) return 'Комплект архива доступен из истории договора';
   if (name === 'clientexceptions') return 'Случаи доступны в журнале разбора';
+  if (name === 'supplybasketlinks') return 'Позиции доступны через корзины снабжения';
 }
 
 export interface CollectionMeta {
@@ -109,6 +110,8 @@ export const COLLECTIONS: Record<string, CollectionMeta> = {
   expensearticles: { category: 'operations', doc: 'Единый справочник статей доходов и расходов; изменения только через Справочники', kind: 'core' },
   supplyinvoicepayments: { category: 'operations', doc: 'Фактические оплаты счетов поставщиков и их сторно', kind: 'core' },
   supplyintakereviews: { category: 'system', doc: 'Версии проверок счетов, подтверждения и результаты передачи из Пульта.', kind: 'core' },
+  supplybasketlinks: { category: 'system', doc: 'Служебное членство исходных заявок в корзинах снабжения.', kind: 'link' },
+  supplybaskettemplates: { category: 'system', doc: 'Неизменяемые снимки сохранённых закупочных корзин изделий.', kind: 'core' },
   // ================= Доступ и безопасность =================
   users: { category: 'access', kind: 'core', doc: 'Пользователи: логин, хеш пароля, роль, isActive. Хеш пароля не покидает API.' },
   roles: { category: 'access', kind: 'core', doc: 'Роли доступа (admin / manager / user) и назначенные им права.' },

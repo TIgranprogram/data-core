@@ -1,6 +1,6 @@
 import { filterPanel } from '../ui/kit/filter-panel.js';
 import { recentCardsButton } from '../ui/kit/recent-cards.js';
-import { openCard } from '../ui/kit/card.js';
+import { openCard } from '../ui/kit/card.js'; // В редакторе openCard связывает formSaveControl с общей кнопкой сохранения.
 import { h } from '../core/dom.js';
 import { session } from '../core/api.js';
 import { srcBox, srcLegend, srcPaint } from '../ui/kit/src.js';
@@ -12,7 +12,7 @@ import { taskDiscussion } from '../ui/kit/task-discussion.js';
 import { taskPhotos } from '../ui/kit/task-photos.js';
 import { atlasMap } from '../ui/kit/atlas-map.js';
 import { buildAtlasModel, traceAtlas } from './atlas-model.js';
-import { infoCard, overviewGrid, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
+import { cardPhotoPanel, infoCard, overviewGrid, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
 import { liveBoard } from './kit-board.js'; // Доска с selectionActions и подтверждением withConfirm
 const categoryPreview = name => { const el = h('span'); el.innerHTML = catArt(name); return el; };
 /** Витрина эталонов (#kit, только admin): семейство × варианты × пусто / длинный текст / ошибка. */
@@ -238,7 +238,7 @@ export const kit = {
       block('Доска с боковым списком (layout.split)', 'Слева список (карточки L и S), справа доска; на телефоне список за кнопкой сверху.',
         layout.split({ sideLabel: 'Список заказов', side: h('div', { class: 'k-side-item' }, card({ size: 'L', tone: 'info', title: '№ 20-26', meta: 'Заказчик', badges: badge('в работе 2', 'info') }), card({ size: 'S', title: 'поз. 1 · Изделие', meta: '2 шт' }), card({ size: 'S', title: 'поз. 2 · Длинное изделие', meta: '1 шт' })),
           main: boardStatic({ density: 'pics', columns: [{ key: 'a', label: 'Распределение', tone: 'dim', cards: [card({ size: 'M', title: 'Задача', meta: 'сюда перетаскивают изделие слева', photo: PIC })] }, { key: 'b', label: 'В работе', tone: 'info', cards: [] }] }) })),
-      block('Доска: меню «⋯», группы по заказу, цветная полоса (cardMenu, group, orderKey)', 'Живой пример на данных проектирования (нажмите — загрузятся задачи). Группа по заказу (клик по карточке; в шапке колонки — «раскрыть все»), «⋯» — общее меню, полоса — цвет заказа.',
+      block('Доска: меню «⋯», группы по заказу, цветная полоса (cardMenu, group, orderKey)', 'Живой пример доски на данных проектирования. Перетаскивание использует boardDrag. Группа по заказу (клик по карточке; в шапке колонки — «раскрыть все»), «⋯» — общее меню, полоса — цвет заказа.',
         liveBoard(h('div', { class: 'k-board-demo' }))),
       block('Таблица (table)', 'Контекст списка: columnsFor и sortFor применяются после загрузки зоны; listQuery собирает один снимок фильтров для таблицы и экспорта. list — таблица списка: числа вправо, итог в подвале; money: true у колонки (и у поля panel) — скрыто без галочки «Деньги»; пустая — kit.empty. input — табличный ввод для форм (строки в ячейках, + Строка, Excel). На телефоне компактная строка — table({ cls: \'k-table-stack\' }): шапка скрыта, первая ячейка — название, управление переносится (панель «Состав и работы»).',
         table({ clickable: true, columns: [{ label: 'Название' }, { label: 'Кол-во', num: true }, { label: 'Цена', num: true, money: true }], rows: [{ cells: ['Болт М10', '120', '12,50'], onClick: () => toast('Строка') }, { cells: [LONG, '3', '1 200,00'], selected: true }],
@@ -339,7 +339,7 @@ export const kit = {
         buildCardTabs({ rail: true, section: { id: 'rail-demo' }, row: { id: 'demo' }, actx: () => ({}),
           setPref: () => {}, getPref: () => '', onOpenTab: () => {}, tabDefs: [
             { key: 'overview', label: 'Обзор', blocks: () => overviewGrid(infoCard({ facts: [['Артикул', '5106'], ['Группа', 'Качели']] }),
-              cardPhotos({ gallery: () => [{ url: PIC }] }, {}, { canEdit: false }).gallery) },
+              cardPhotoPanel(cardPhotos({ gallery: () => [{ url: PIC }] }, {}, { canEdit: false }))) },
             { key: 'comp', label: 'Состав', count: 2, blocks: () => h('p', null, 'Рама · подвес') },
             { key: 'files', label: 'Файлы', blocks: () => h('p', { class: 'muted' }, 'Файлов пока нет') },
           ] })),

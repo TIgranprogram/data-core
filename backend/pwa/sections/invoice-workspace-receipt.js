@@ -1,4 +1,5 @@
 import { h } from '../core/dom.js';
+import { qty } from '../core/format.js';
 import { ordersLookup } from '../core/orders-lookup.js';
 import { busyBlock, failBlock, field, modal, select, stack, textInput } from '../ui/kit/index.js';
 import { COST_CENTER } from '../ui/kit/badges.js';
@@ -8,6 +9,14 @@ export const lineOrder = (row) => row.orderLabel || `Заказ № ${row.produc
 export const directReceiptLabel = (line) => [
   Object.hasOwn(DIRECT_LABELS, line.costCenter) ? DIRECT_LABELS[line.costCenter] : 'Получено напрямую', line.costObject,
 ].filter(Boolean).join(' · ');
+
+export function invoiceQuantity(line, receiveLink) {
+  const amount = value => `${qty(value)} ${line.unit || ''}`.trim();
+  const received = Number(line.receivedQty);
+  if (!(received > 0)) return receiveLink ? stack(amount(line.qty), receiveLink) : amount(line.qty);
+  if (line.status === 'received') return amount(received);
+  return stack(h('span', null, 'Осталось ' + amount(line.qty)), h('small', { class: 'muted' }, 'Принято ' + amount(received)), receiveLink);
+}
 
 function orderLabel(row) {
   return [

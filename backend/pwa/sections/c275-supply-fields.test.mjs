@@ -164,7 +164,7 @@ const requestFilters = {
   ],
 };
 
-test('в сохранённой таблице прямой вход считает и сбрасывает статус «Заказать»', async t => {
+test('в сохранённой таблице прямой вход считает и сбрасывает статус «Формировать»', async t => {
   const { page } = await fixture(t, 'light', { ...requestFilters, savedView: 'table' });
   await page.waitForURL(/#requests\?status=requested$/);
   await page.getByRole('button', { name: 'Фильтры · 1', exact: true }).waitFor();
@@ -412,6 +412,14 @@ test('на «Сегодня» менеджер видит поставки по 
   await page.getByRole('button', { name: 'Отменить', exact: true }).click();
   await row.getByText(/26\.11\.2026/).waitFor();
   assert.deepEqual(writes[1], { method: 'PATCH', path: requestCardPath, body: { neededBy: '2026-11-26' } });
+  await row.getByText('Учебная поставка на сегодня', { exact: true }).click();
+  await page.waitForURL(/#home\?.*of=requests.*open=c275-request/);
+  const drawer = page.locator('.drawer').last();
+  await drawer.locator('.drawer-head').getByText(/№275.*Учебная поставка на сегодня/).waitFor();
+  await drawer.locator('.drawer-head').getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await drawer.waitFor({ state: 'hidden' });
+  await row.getByText('Учебная поставка на сегодня', { exact: true }).waitFor();
+  assert.equal(writes.length, 2);
   assert.deepEqual(errors, []); assert.deepEqual(declined, []);
 });
 

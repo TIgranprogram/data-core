@@ -11,6 +11,9 @@ const person = { id: 'person-fixture', name: 'Тигран Учебный', posi
 const request = { id: 'request-fixture', title: 'Учебная заявка Тиграна', status: 'requested', qty: 1, unit: 'шт' };
 const expense = { key: 'exp-cost', area: 'Аналитика расходов', title: 'Не указано, куда пошло', count: 1, section: 'requests', items: [{ id: request.id, title: 'Учебный расход' }] };
 const passport = { key: 'pp-name', area: 'Паспорта', title: 'Паспорт без наименования', count: 1, section: 'passports', items: [{ id: 'passport-fixture', title: 'Учебный паспорт' }] };
+const undatedInvoice = { id: 'invoice-fixture', no: 'C309-ОП', date: '2026-11-24', status: 'issued', amount: 100,
+  supplierName: 'Поставщик учебного счёта', payerCompanyId: 'company-fixture', payerName: 'Учебная компания',
+  paymentState: 'date_required', requiresPaymentDate: true, undatedConfirmedAmountRub: 100, requests: [] };
 const rows = (items = []) => ({ items, total: items.length, page: 1, limit: 25, counts: {}, facets: {} });
 const mime = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -59,6 +62,10 @@ async function fixture(t, { role = 'director', route }) {
       case '/api/dicts/persons': return json(rows([person, { id: 'different-person', name: 'Другой сотрудник', position: 'Замещает Тиграна' }]));
       case '/api/supply/requests': return json(rows(searchParams.has('search') ? [request] : []));
       case '/api/finance/summary': return json({ companies: [], total: {}, months: [], expensesByCostCenter: [{ center: 'Не указано', total: 150 }] });
+      case '/api/finance/needs-fill': return json({ needsPaymentDate: { total: 1, items: [
+        { id: 'not-an-invoice-id', invoiceId: undatedInvoice.id, title: 'Учебная оплата без даты' },
+      ] } });
+      case '/api/supply/invoices/invoice-fixture': return json(undatedInvoice);
       case '/api/fill-audit': {
         const groups = searchParams.has('only') ? [expense] : [expense, passport];
         return json({ groups, total: groups.length });
@@ -106,4 +113,18 @@ test('из сводки денег открывается только выбр�
   await page.goto(origin + '/app/#fill?g=exp-cost');
   await page.getByText('Учебный расход', { exact: true }).waitFor();
   await passportGroup.waitFor();
+});
+
+test('C309: из «Требуют заполнения» открывается датировка оплаты правильного счёта', async t => {
+  const { page, queries } = await fixture(t, { role: 'director', route: 'fill?g=invoicePaymentDate' });
+  await page.getByText('Учебная оплата без даты', { exact: true }).click();
+  const drawer = page.locator('.drawer').last();
+  await drawer.getByText('Заполнить дату подтверждённой оплаты', { exact: true }).waitFor();
+  const route = new URLSearchParams(new URL(page.url()).hash.split('?')[1]);
+  assert.equal(route.get('of'), 'invoicecard');
+  assert.equal(route.get('open'), undatedInvoice.id);
+  assert.ok(queries.some(call => call.pathname === '/api/supply/invoices/' + undatedInvoice.id));
+  await drawer.locator('.drawer-head').getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.waitForURL(url => url.hash === '#fill?g=invoicePaymentDate');
+  await page.getByText('Учебная оплата без даты', { exact: true }).waitFor();
 });

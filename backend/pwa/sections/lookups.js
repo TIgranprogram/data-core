@@ -29,6 +29,22 @@ export function partnerAction(kind, text, names, onDone) {
   } }];
 }
 
+/** «+ Новый заказчик «…»» и «Заказчик: X · Объект: Y» под списком поля «Заказчик» (TASKS ЗЧ.2). */
+export function customerActions(text, shown, form) {
+  if (!text) return [];
+  const known = (lk) => shown.some((o) => String(o.label).toLowerCase() === lk.toLowerCase());
+  const create = async (name) => { if (!known(name)) { await api('/partners', { method: 'POST', body: { kind: 'customer', name } }).catch((e) => { if (e.status !== 409) throw e; }); form.add(name); lookups.reset?.(); } };
+  const acts = [];
+  const i = text.indexOf(',');
+  if (i > 0 && text.slice(i + 1).trim()) {
+    const x = text.slice(0, i).trim(), y = text.slice(i + 1).trim();
+    acts.push({ label: `Заказчик: «${x}» · Объект: «${y}» — разнести по полям`, run: async () => { await create(x); form.set('orderLabel', x); form.set('costObject', y); } });
+  } else if (!known(text)) {
+    acts.push({ label: `Создать «${text}»`, run: async () => { await create(text); form.set('orderLabel', text); toast(`Заказчик «${text}» добавлен в «Контрагенты»`); } });
+  }
+  return acts;
+}
+
 export const UNITS = ['шт', 'м', 'м²', 'м³', 'кг', 'т', 'л', 'уп', 'компл', 'рул', 'лист', 'пог. м'];
 
 /** Единицы для выпадающего списка: из «Справочников» (СП.5), пока он пуст — обычный набор. */

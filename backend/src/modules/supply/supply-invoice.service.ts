@@ -1,3 +1,6 @@
+import { supplyOrderedQty } from '../../common/supply-ordered-qty';
+import { prepareInvoiceExtras, visibleInvoiceExtras } from './invoice-extra-fields';
+import { attachmentFinancialLines, attachmentReceipt, checkAttachment } from './invoice-attachment';
 import { claimStockLinks } from '../../common/order-archive/write';
 import { SupplyUndatedPaymentsService } from './supply-undated-payments.service';
 import { hasUndatedPayment, undatedLocked } from './undated-payment';
@@ -5,7 +8,7 @@ import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-
 import { invoicePaymentSummaries } from './invoice-payment-summary';
 import { expenseArticleMatch } from './expense-article-filter';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
-import { FINANCIAL_META, SOURCE_LINE_KEYS, cents, financials, factDate, legacyReconciliation, type FinancialRecord } from './invoice-financials';
+import { FINANCIAL_META, SOURCE_LINE_KEYS, cents, financials, visibleDelivery, factDate, legacyReconciliation, type FinancialRecord } from './invoice-financials';
 import { CreateInvoicePaymentDto, ReceiveInvoiceDto, VoidInvoicePaymentDto } from './dto-invoice';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -27,8 +30,11 @@ import { guardLegacyInvoiceIdentity, INVOICE_IDENTITY_FIELDS, lockInvoiceIdentit
 import { SupplyInvoice, SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyRequest, SupplyRequestDocument } from './supply-request.schema';
 import { SupplyService } from './supply.service';
+import { type BasketOrderPacket, basketDetachPreview, basketReturnBlocker, readBasketReturnFacts } from './basket-order-origin';
+import type { ReturnBasketDetachInvoiceDto } from './dto-baskets';
 
 type Lean = Record<string, unknown>;
+
 
 /**
  * Счета поставщиков (`supplyinvoices`). Строки счёта — заявки с `invoiceId`; поля счёта в заявках
@@ -71,14 +77,16 @@ export class SupplyInvoiceService {
     return guardLegacyInvoiceIdentity(this.connection, fresh, changes, reason, session);
   }
 
-  private async orgNames(ids: unknown[]) {
+  private async orgNames(ids: unknown[], session?: ClientSession) {
     const list = ids.filter(Boolean).map((i) => new Types.ObjectId(String(i)));
-    const docs = list.length ? await this.connection.db!.collection('organizations').find({ _id: { $in: list } }, { projection: { name: 1, shortName: 1 } }).toArray() : [];
+    const docs = list.length ? await this.connection.db!.collection('organizations').find({ _id: { $in: list } }, { projection: { name: 1, shortName: 1 }, session }).toArray() : [];
     return new Map(docs.map((d) => [String(d._id), String(d.shortName || d.name)]));
   }
 
-  private async load(id: string): Promise<Lean> {
-    const inv = await this.model.findOne({ _id: oid(id, 'счёта'), deletedAt: null }).lean().exec();
+  private async load(id: string, withAttachment = false): Promise<Lean> {
+    const query = this.model.findOne({ _id: oid(id, 'счёта'), deletedAt: null });
+    if (withAttachment) query.select('+attachmentReceipt');
+    const inv = await query.lean().exec();
     if (!inv) throw new NotFoundException('Счёт не найден');
     return inv as Lean;
   }
@@ -87,12 +95,14 @@ export class SupplyInvoiceService {
    * Финансовые правки и добавление строк разрешены до приёмки; хотя бы одна принятая строка
    * фиксирует весь счёт. Оплата сама по себе не блокирует редактирование до приёмки.
    */
-  private async lockReason(inv: Lean): Promise<string | null> {
+  private async lockReason(inv: Lean, session?: ClientSession): Promise<string | null> {
     if (hasUndatedPayment(inv)) return 'Оплата подтверждена без даты — сначала заполните дату или снимите подтверждение';
     if (inv.paymentAccountingVersion === 1 && Number(inv.paidAmount) > 0) return 'По счёту есть фактические платежи — финансовая база зафиксирована';
     if (inv.receiptBoundaryAt) return 'По счёту уже началась приёмка на склад — финансовые поля заблокированы';
     if (typeof this.requests.countDocuments === 'function') {
-      const received = await this.requests.countDocuments({ invoiceId: inv._id, deletedAt: null, status: 'received' }).exec();
+      const query = this.requests.countDocuments({ invoiceId: inv._id, deletedAt: null, status: 'received' });
+      if (session) query.session(session);
+      const received = await query.exec();
       if (Number(received) > 0) return 'По счёту уже есть приёмка на склад — финансовые поля заблокированы';
     }
     return null;
@@ -142,13 +152,14 @@ export class SupplyInvoiceService {
   /** Сумма строк счёта: `priceHint` — сумма строки (не цена за единицу), отменённые строки не считаем. */
   private async linesSum(inv: Lean): Promise<number> {
     const lines = this.requests.find ? await this.requests.find({ invoiceId: inv._id, deletedAt: null, status: { $ne: 'cancelled' } }).lean().exec() as Lean[] : [];
+    if (inv.deliveryAmount) return financials(inv, lines).accountingAmountRub ?? 0;
     return Math.round(lines.reduce((t, l) => t + (Number(l.priceHint) || 0), 0) * 100) / 100;
   }
 
-  /** Инвариант счёта: amount = сумма priceHint всех строк. Пересчёт — только в транзакции. */
+  /** Пересчёт выполняется в транзакции. Услуга доставки входит в итог отдельно от товаров. */
   private async recalcAmount(inv: Lean, session: ClientSession): Promise<number> {
     const lines = await this.requests.find({ invoiceId: inv._id, deletedAt: null, status: { $ne: 'cancelled' } }).session(session).lean().exec() as Lean[];
-    const amount = Math.round(lines.reduce((t, l) => t + (Number(l.priceHint) || 0), 0) * 100) / 100;
+    const amount = inv.deliveryAmount ? financials(inv, lines).accountingAmountRub ?? 0 : Math.round(lines.reduce((t, l) => t + (Number(l.priceHint) || 0), 0) * 100) / 100;
     if (Number(inv.amount ?? -1) !== amount) await this.model.updateOne({ _id: inv._id }, { $set: { amount }, $inc: { version: 1 } }, { session }).exec();
     return amount;
   }
@@ -210,17 +221,22 @@ export class SupplyInvoiceService {
 
   /** Склады (WZ): итог по фильтру считается по видимым строкам (смешанный счёт — только своя часть), как amount в списке. */
   private async scopedSum(f: Lean, scope: StockScope): Promise<number> {
-    const invs = await this.model.find(f).select('amount').lean().exec() as Lean[];
+    const invs = await this.model.find(f).select('amount deliveryAmount currency financialLines exchangeRate confirmedAmountRub vatMode vatRate').lean().exec() as Lean[];
     if (!invs.length) return 0;
     const all = await this.requests.find({ invoiceId: { $in: invs.map((i) => i._id) }, deletedAt: null, status: { $ne: 'cancelled' } }).lean().exec() as Lean[];
     const vis = await this.visibleRequests(all.map((x) => x._id as Types.ObjectId), scope);
-    const by = new Map<string, { all: number; mine: number; sum: number }>();
+    const by = new Map<string, { rows: Lean[]; mine: number; sum: number }>();
     for (const x of all) {
-      const k = String(x.invoiceId); const e = by.get(k) ?? { all: 0, mine: 0, sum: 0 };
-      e.all++; if (!vis || vis.has(String(x._id))) { e.mine++; e.sum += Number(x.priceHint) || 0; }
+      const k = String(x.invoiceId); const e = by.get(k) ?? { rows: [], mine: 0, sum: 0 };
+      e.rows.push(x); if (!vis || vis.has(String(x._id))) { e.mine++; e.sum += Number(x.priceHint) || 0; }
       by.set(k, e);
     }
-    return invs.reduce((t, i) => { const e = by.get(String(i._id)); return t + (e && e.mine < e.all ? e.sum : Number(i.amount) || 0); }, 0);
+    return invs.reduce((total, inv) => {
+      const group = by.get(String(inv._id));
+      if (!vis || !group || group.mine === group.rows.length) return total + (Number(inv.amount) || 0);
+      const service = visibleDelivery(inv, group.rows, vis);
+      return total + group.sum + (service.deliveryAmountRub || 0);
+    }, 0);
   }
 
   async list(q: Record<string, string | undefined>, scope: StockScope | null = null) {
@@ -261,14 +277,16 @@ export class SupplyInvoiceService {
     const reqs = vis ? allReqs.filter((x) => vis.has(String(x._id))) : allReqs; // смешанный счёт: только свои строки, сумма по ним
     const [orders, names, contracts] = await Promise.all([this.orderInfo(reqs), this.orgNames(rows.map((r) => r.payerCompanyId)), this.contractInfo(rows.map((r) => r.contractId))]);
     const summaries = this.ledger ? await invoicePaymentSummaries(this.connection, rows.map((r) => r._id), vis ? reqs.map((r) => r._id) : undefined) : new Map();
-    const byInvoice = new Map<string, Lean[]>(), allCounts = new Map<string, number>();
+    const byInvoice = new Map<string, Lean[]>(), fullByInvoice = new Map<string, Lean[]>();
     for (const row of reqs) { const key = String(row.invoiceId); if (!byInvoice.has(key)) byInvoice.set(key, []); byInvoice.get(key)!.push(row); }
-    for (const row of allReqs) { const key = String(row.invoiceId); allCounts.set(key, (allCounts.get(key) || 0) + 1); }
+    for (const row of allReqs) { const key = String(row.invoiceId); if (!fullByInvoice.has(key)) fullByInvoice.set(key, []); fullByInvoice.get(key)!.push(row); }
     const items = rows.map((r) => {
       const mine = byInvoice.get(String(r._id)) || [];
-      const partial = mine.length < (allCounts.get(String(r._id)) || 0);
+      const full = fullByInvoice.get(String(r._id)) || [];
+      const partial = mine.length < full.length;
       const nos = [...new Set(mine.map((x) => orders.get(String(x.salesOrderId))).filter(Boolean).map((o) => o!.productionNo || o!.orderNo).filter(Boolean))] as string[];
-      return { ...(this.ledger ? { ...this.ledger.summary(r, mine, summaries.get(String(r._id)), partial), requests: undefined } : {}), id: String(r._id), no: r.no ?? null, date: r.date ?? null, partial, amount: partial ? mine.reduce((s, x) => s + (Number(x.priceHint) || 0), 0) : r.amount ?? 0, status: r.status, paidAt: r.paidAt ?? null,
+      const summary = this.ledger?.summary(r, mine, summaries.get(String(r._id)), partial, false, full);
+      return { ...summary, requests: undefined, id: String(r._id), no: r.no ?? null, date: r.date ?? null, partial, amount: partial ? (summary?.deliveryAmountRub || 0) + mine.reduce((s, x) => s + (Number(x.priceHint) || 0), 0) : r.amount ?? 0, status: r.status, paidAt: r.paidAt ?? null,
         supplierId: r.supplierId ? String(r.supplierId) : null, supplierName: r.supplierName ?? null,
         payerName: r.payerCompanyId ? names.get(String(r.payerCompanyId)) ?? null : null,
         contractId: r.contractId ? String(r.contractId) : null, contractNo: contracts.get(String(r.contractId))?.contractNo ?? null, contractDate: contracts.get(String(r.contractId))?.contractDate ?? null, requestsCount: mine.length, orders: nos };
@@ -278,7 +296,7 @@ export class SupplyInvoiceService {
   }
 
   /** Счёт + его заявки (с № заказа/договора), файлы с адресами, цепочка заказы → договоры. */
-  async get(id: string, scope: StockScope | null = null) {
+  async get(id: string, scope: StockScope | null = null, fieldScope?: string) {
     const inv = await this.load(id);
     const [all, names, contracts] = await Promise.all([this.supply.byInvoice(inv._id as Types.ObjectId), this.orgNames([inv.payerCompanyId]), this.contractInfo([inv.contractId])]);
     const vis = await this.visibleRequests((all as Lean[]).map((x) => new Types.ObjectId(String(x._id ?? x.id))), scope);
@@ -289,9 +307,9 @@ export class SupplyInvoiceService {
     const orders = await this.orderInfo(items as Lean[]);
     const requests = (items as Lean[]).map((r) => {
       const o = r.salesOrderId ? orders.get(String(r.salesOrderId)) : undefined;
-      const qty = Number(r.qty) || 0;
+      const planQty = supplyOrderedQty(r);
       const lineAmount = Number(r.priceHint) || 0;
-      return { ...r, unitPrice: qty > 0 ? Math.round((lineAmount / qty) * 100) / 100 : null, lineAmount,
+      return { ...r, ...(partial ? { invoiceAmount: null } : {}), orderedQty: planQty, unitPrice: planQty ? Math.round((lineAmount / planQty) * 100) / 100 : null, lineAmount,
         orderNo: o?.orderNo ?? null, productionNo: o?.productionNo ?? null, contractNo: o?.contractNo ?? null, hasOrder: Boolean(o) };
     });
     const chain = new Map<string, { productionNo: string | null; contracts: string[] }>();
@@ -311,9 +329,11 @@ export class SupplyInvoiceService {
     const files = filesFor(fids);
     const visibleIds = vis ? requests.map((r) => oid(String((r as Lean)._id || (r as Lean).id), 'заявки')) : undefined;
     const [summaries, facts] = this.ledger ? await Promise.all([invoicePaymentSummaries(this.connection, [inv._id], visibleIds), this.ledger.facts([inv._id], 100, visibleIds)]) : [new Map(), []];
-    const financial = this.ledger ? this.ledger.present(inv, requests, facts, partial, summaries.get(String(inv._id))) : {};
+    const financial = this.ledger ? this.ledger.present(inv, requests, facts, partial, summaries.get(String(inv._id)), 100, all as Lean[]) : {};
     if (!partial && financial.undatedPaymentEvidence) financial.undatedPaymentEvidence = { ...financial.undatedPaymentEvidence, files: filesFor(evidenceIds) };
-    return { ...inv, ...financial, version: inv.version ?? 0, partial, ...(partial ? { amount: (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
+    const extras = !partial && fieldScope
+      ? await visibleInvoiceExtras(this.connection, fieldScope, inv._id as Types.ObjectId, inv.status === 'draft') : {};
+    return { ...inv, ...financial, ...extras, version: inv.version ?? 0, partial, ...(partial ? { amount: (financial.deliveryAmountRub || 0) + (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
   }
 
   /** Обычный приход или прямая поставка выбранных строк с явным назначением. */
@@ -362,31 +382,67 @@ export class SupplyInvoiceService {
       if (linked.length === ids.length && linked.every((d) => requested.has(String(d._id)))) return { items: await Promise.all(invoiceIds.map((id) => this.get(id))) };
     }
     const names = await this.orgNames(docs.map((d) => d.supplierId));
+    this.validateDraftRequests(docs);
+    const made = await this.tx(session => this.insertDrafts(docs, names, userId, session));
+    return { items: await Promise.all(made.map((i) => this.get(i))) };
+  }
+
+  /** Для корзины: заявки уже вставлены вызывающей транзакцией. */
+  async createDraftsInSession(ids: Types.ObjectId[], userId: string, session: ClientSession) {
+    const docs = await this.requests.find({ _id: { $in: ids }, deletedAt: null }).session(session).lean().exec() as Lean[];
+    if (docs.length !== ids.length) throw new NotFoundException('Часть заявок не найдена — обновите список');
+    this.validateDraftRequests(docs);
+    const names = await this.orgNames(docs.map((d) => d.supplierId), session);
+    return this.insertDrafts(docs, names, userId, session);
+  }
+
+  private validateDraftRequests(docs: Lean[]) {
     for (const d of docs) {
       const label = `Заявка №${d.num ?? '—'} «${d.title ?? ''}»`;
       if (d.invoiceId) throw new BadRequestException(`${label} уже входит в счёт`);
-      if (!['requested', 'in_progress'].includes(String(d.status ?? 'requested'))) throw new BadRequestException(`${label}: заказать можно только заявку «Ожидает» или «Заказать»`);
+      const readyWithoutInvoice = d.status === 'ordered' && !d.paid && !d.paidAt && !d.invoiceNo && !d.invoiceDate
+        && !(Number(d.receivedQty) > 0) && d.receivedAt == null && d.receivedTo == null;
+      if (!readyWithoutInvoice && !['requested', 'in_progress'].includes(String(d.status ?? 'requested'))) {
+        throw new BadRequestException(`${label}: заказать можно только заявку «Ожидает» или «Заказать»`);
+      }
       const lack = missing(ORDERED_GATE, d);
       if (lack.length) throw new BadRequestException(`${label}: не заполнено — ${lack.join(', ')}`);
     }
+  }
+
+  private async insertDrafts(docs: Lean[], names: Map<string, string>, userId: string | undefined, session: ClientSession) {
     const groups = new Map<string, Lean[]>();
-    for (const d of docs) groups.set(String(d.supplierId), [...(groups.get(String(d.supplierId)) ?? []), d]);
+    for (const d of docs) {
+      const supplier = String(d.supplierId).toLowerCase();
+      groups.set(supplier, [...(groups.get(supplier) ?? []), d]);
+    }
     const createdBy = userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : undefined;
-    const made = await this.tx(async (session) => {
-      await this.claimRequests({ _id: { $in: docs.map(d => d._id) } }, session);
-      const out: string[] = [];
-      for (const [sup, list] of groups) {
-        const [inv] = await this.model.create([{ supplierId: new Types.ObjectId(sup), supplierName: names.get(sup), status: 'draft', fileIds: [], createdBy }], { session });
-        const res = await this.requests.updateMany(
-          { _id: { $in: list.map((d) => d._id) }, deletedAt: null, invoiceId: { $exists: false }, paid: { $ne: true }, $or: list.map(d => ({ _id: d._id, qty: d.qty, status: d.status ?? null })) },
-          { $set: { invoiceId: inv._id, status: 'ordered', paid: false, editedInApp: true } }, { session }).exec();
-        if (res.modifiedCount !== list.length) throw new BadRequestException('Пока вы выбирали, кто-то изменил эти заявки. Обновите список и выберите заново');
-        await this.recalcAmount({ _id: inv._id } as Lean, session);
-        out.push(String(inv._id));
-      }
-      return out;
-    });
-    return { items: await Promise.all(made.map((i) => this.get(i))) };
+    await this.claimRequests({ _id: { $in: docs.map(d => d._id) } }, session);
+    // У исторической заявки факт прихода может сохраниться только в движении склада.
+    const orderedRefs = docs.filter(d => d.status === 'ordered').map(d => `SupplyRequest:${String(d._id)}`);
+    if (orderedRefs.length && await this.connection.db!.collection('stockmovements').findOne({
+      documentRef: { $in: orderedRefs }, type: 'in', cancelledAt: null, deletedAt: null,
+    }, { session, projection: { _id: 1 } })) {
+      throw new BadRequestException('Нельзя выставить счёт по заявке с действующей приёмкой');
+    }
+    const out: string[] = [];
+    for (const [sup, list] of groups) {
+      const [inv] = await this.model.create([{ supplierId: new Types.ObjectId(sup), supplierName: names.get(sup), status: 'draft', fileIds: [], createdBy }], { session });
+      const res = await this.requests.updateMany(
+        { _id: { $in: list.map((d) => d._id) }, deletedAt: null, invoiceId: null, paid: { $ne: true },
+          // Старые заявки могут хранить тот же ID поставщика строкой.
+          $expr: { $eq: [{ $toLower: { $convert: { input: '$supplierId', to: 'string', onError: '', onNull: '' } } }, sup] },
+          $or: list.map(d => ({ _id: d._id, qty: d.qty, status: d.status ?? null,
+            ...(d.status === 'ordered' ? {
+              invoiceNo: d.invoiceNo ?? null, invoiceDate: d.invoiceDate ?? null, paid: d.paid ?? null, paidAt: d.paidAt ?? null,
+              receivedQty: d.receivedQty ?? null, receivedAt: d.receivedAt ?? null, receivedTo: d.receivedTo ?? null,
+            } : {}) })) },
+        { $set: { invoiceId: inv._id, status: 'ordered', paid: false, editedInApp: true } }, { session }).exec();
+      if (res.modifiedCount !== list.length) throw new BadRequestException('Пока вы выбирали, кто-то изменил эти заявки. Обновите список и выберите заново');
+      await this.recalcAmount({ _id: inv._id } as Lean, session);
+      out.push(String(inv._id));
+    }
+    return out;
   }
 
   /** После приёмки выставляем документ по уже зафиксированным ценам. */
@@ -496,12 +552,19 @@ export class SupplyInvoiceService {
   }
 
   /** Правка счёта. Финансовые поля разрешены до первой приёмки, даже после оплаты. */
-  async update(id: string, dto: PatchInvoiceDto, actorId?: string, scope: StockScope | null = null) {
-    const inv = await this.load(id);
+  async update(id: string, dto: PatchInvoiceDto, actorId?: string, scope: StockScope | null = null, fieldScope?: string) {
+    const att = dto.attachment;
+    const receipt = att ? attachmentReceipt(dto, actorId) : undefined;
+    const inv = await this.load(id, !!att);
+    if (att && receipt) {
+      if (dto.issue !== true || dto.amount !== undefined) throw new BadRequestException('Привязка оформляет счёт по суммам его строк');
+      if (checkAttachment(inv, att, receipt)) return this.get(id, scope, fieldScope);
+    }
     if (hasUndatedPayment(inv) && [...FINANCIAL_META, 'amount', 'payerCompanyId', 'supplierId', 'issue'].some(k => k in dto)) throw undatedLocked();
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     if (inv.status === 'paid' && dto.issue) throw new BadRequestException('Оплаченный счёт нельзя повторно выставить');
-    const newFinancial = FINANCIAL_META.some((k) => (dto as Lean)[k] !== undefined) || (!!inv.currency && dto.issue === true);
+    if (att && Number(inv.paidAmount) > 0) throw new ConflictException('По счёту уже зарегистрирована оплата');
+    const newFinancial = !!att || FINANCIAL_META.some((k) => (dto as Lean)[k] !== undefined) || (!!inv.currency && dto.issue === true);
     if (inv.paymentAccountingVersion === 1 && Number(inv.paidAmount) > 0 && [...FINANCIAL_META, 'amount', 'payerCompanyId', 'supplierId'].some((k) => (dto as Lean)[k] !== undefined)) throw new ConflictException('После фактической оплаты финансовые реквизиты зафиксированы');
     const lock = await this.lockReason(inv);
     // «Нашу компанию» неоплаченного счёта можно указать и после приёмки: без неё счёт не оплатить (тупик, аудит 2026-11-06 №2)
@@ -516,10 +579,19 @@ export class SupplyInvoiceService {
     }
     const set: Lean = this.deliveryFields(dto);
     for (const key of FINANCIAL_META) if ((dto as Lean)[key] !== undefined) set[key] = (dto as Lean)[key];
+    if (att?.deliveryAmount !== undefined) {
+      set.deliveryAmount = att.deliveryAmount;
+      if (att.deliveryAmount > 0) {
+        set.paymentAccountingVersion = 1;
+        set.paidAmount = 0;
+        set.currency = dto.currency || inv.currency || 'RUB';
+      }
+    }
     const financeLines = newFinancial ? await this.linesOf(inv) : [];
     let valuation: ReturnType<typeof financials> | undefined;
     if (newFinancial) {
       const changedCurrency = dto.currency !== undefined && dto.currency !== (inv.currency || 'RUB');
+      if (changedCurrency && inv.deliveryAmount && att?.deliveryAmount === undefined) throw new BadRequestException('Уточните стоимость доставки в новой валюте документа');
       if (changedCurrency) {
         // Числа первички принадлежат валюте документа: старые RUB нельзя переименовать в UE/USD.
         set.financialLines = Object.fromEntries(Object.entries((inv.financialLines || {}) as FinancialRecord).map(([id, metadata]) => {
@@ -530,12 +602,14 @@ export class SupplyInvoiceService {
         if (dto.declaredVatAmount === undefined) set.declaredVatAmount = null;
         for (const key of ['confirmedAmountRub', 'exchangeRate', 'exchangeRateDate', 'exchangeRateSource', 'conversionNote']) if ((dto as Lean)[key] === undefined) set[key] = null;
       }
-      const nextFinancial = { ...inv, ...set };
+      const nextFinancial: Lean = { ...inv, ...set, ...(dto.fileIds !== undefined ? { fileIds: dto.fileIds } : {}) };
+      if (att) nextFinancial.financialLines = attachmentFinancialLines(att, nextFinancial, financeLines);
       this.validateFinancialMeta(nextFinancial);
       valuation = financials(nextFinancial, financeLines);
       const stored = { ...((nextFinancial.financialLines || {}) as Lean) };
       for (const row of valuation.requests) if (row.sourceLineAmount !== null) stored[row.id] = { ...(stored[row.id] || {}), sourceLineAmount: row.sourceLineAmount };
-      set.financialLines = stored;
+      // У обычного рублёвого счёта прежнего формата суммы по-прежнему принадлежат priceHint.
+      if (!att || nextFinancial.currency || nextFinancial.vatMode || inv.financialLines) set.financialLines = stored;
       set.amount = valuation.accountingAmountRub ?? 0;
     }
     if (dto.no !== undefined) set.no = dto.no.trim() || undefined;
@@ -547,7 +621,8 @@ export class SupplyInvoiceService {
     if (dto.fileIds !== undefined) set.fileIds = dto.fileIds.map((i) => oid(i, 'файла'));
     if (dto.payerCompanyId !== undefined) {
       if (dto.payerCompanyId) {
-        const org = await this.connection.db!.collection('organizations').findOne({ _id: oid(dto.payerCompanyId, 'плательщика'), deletedAt: null });
+        const org = await this.connection.db!.collection('organizations').findOne({ _id: oid(dto.payerCompanyId, 'плательщика'), deletedAt: null,
+          ...(att && String(inv.payerCompanyId ?? '') !== dto.payerCompanyId ? { isOurCompany: true } : {}) });
         if (!org) throw new BadRequestException('Наша компания не найдена среди организаций');
         set.payerCompanyId = org._id;
       } else set.payerCompanyId = undefined;
@@ -618,7 +693,50 @@ export class SupplyInvoiceService {
       next.status = 'issued';
     }
     const status = (set.status ?? inv.status) as string;
-    await this.tx(async (session) => {
+    const appliedOnce = await this.tx(async (session) => {
+      if (att && receipt) {
+        const fresh = await this.model.findOne({ _id: inv._id, deletedAt: null }).select('+attachmentReceipt +extraFieldScope +extraFields').session(session).lean().exec();
+        if (!fresh) throw new NotFoundException('Счёт не найден');
+        if (checkAttachment(fresh, att, receipt)) return false;
+        const current = await this.linesOf(inv, session);
+        const snapshot = new Map(financeLines.map(line => [String(line._id), line]));
+        if (current.length !== snapshot.size || current.some(line => {
+          const previous = snapshot.get(String(line._id));
+          return !previous || line.qty !== previous.qty || line.priceHint !== previous.priceHint || line.status !== previous.status;
+        })) throw new ConflictException('Позиции счёта изменились — откройте счёт заново');
+        if (current.some(line => line.status === 'received' || Number(line.receivedQty) > 0 || line.paid)) {
+          throw new ConflictException('По позициям уже есть оплата или приёмка');
+        }
+        if (dto.fileIds?.length) {
+          const previousFiles = new Set((fresh.fileIds || []).map(String));
+          const addedFiles = [...new Set(dto.fileIds.filter(fileId => !previousFiles.has(fileId)))].map(fileId => oid(fileId, 'файла'));
+          if (addedFiles.length && await this.connection.db!.collection('photos').countDocuments({
+            _id: { $in: addedFiles }, deletedAt: null,
+          }, { session }) !== addedFiles.length) throw new BadRequestException('Файл счёта не найден — загрузите его повторно');
+        }
+        if (scope) {
+          const criteria = await docScopeMatch(this.connection, scope);
+          const hidden = await this.requests.exists({ invoiceId: inv._id, deletedAt: null, $nor: [criteria] }).session(session);
+          if (hidden) throw new ForbiddenException('Часть позиций счёта находится вне вашего склада');
+        }
+        if (att.invoiceType !== undefined) {
+          const kind = att.invoiceType.trim();
+          if (!kind || !(await this.supply.invoiceTypes(session)).includes(kind)) {
+            throw new BadRequestException('Выберите действующий вид счёта из справочника');
+          }
+          // В старых строках sheetExtra мог быть null. Остальные ключи объекта сохраняются.
+          const filter = { _id: { $in: current.map(line => line._id) }, invoiceId: inv._id, deletedAt: null };
+          await this.requests.updateMany({ ...filter, sheetExtra: { $type: 'null' } }, { $set: { sheetExtra: {} } }, { session }).exec();
+          await this.requests.updateMany(filter, { $set: { 'sheetExtra.invoiceType': kind } }, { session }).exec();
+        }
+        if (att.extraFields !== undefined) {
+          if (!fieldScope) throw new ForbiddenException('Для записи реквизитов нужен сотрудник');
+          if (fresh.extraFieldScope && fresh.extraFieldScope !== fieldScope) throw new ForbiddenException('Реквизиты принадлежат другой организации');
+          set.extraFields = prepareInvoiceExtras(att.extraFields, fresh.extraFields);
+          set.extraFieldScope = fieldScope;
+        }
+        set.attachmentReceipt = receipt;
+      }
       await this.claimRequests({ invoiceId: inv._id }, session);
       const duplicate = await this.recheckIntakeIdentity(inv, set, supplierChanged ? undefined : dto.duplicateReason, session);
       // Замок реквизитов общий с правкой номера и загрузчиком первички.
@@ -653,9 +771,10 @@ export class SupplyInvoiceService {
           after: { supplierId: String(set.supplierId), supplierName: String(set.supplierName || '') },
           meta: { reason: dto.reason?.trim() || null } },
       }, session);
+      return true;
     });
-    if (status === 'issued' && inv.status !== 'issued') await this.notifyIssued(next, actorId);
-    return warnings.length ? { ...(await this.get(id)), warnings } : this.get(id);
+    if (appliedOnce && status === 'issued' && inv.status !== 'issued') await this.notifyIssued(next, actorId);
+    return warnings.length ? { ...(await this.get(id, scope, fieldScope)), warnings } : this.get(id, scope, fieldScope);
   }
 
   /** Добавить заявки до первой приёмки (в том числе в paid); сумма и история цен пересчитываются в транзакции. */
@@ -711,16 +830,17 @@ export class SupplyInvoiceService {
     const [a, b] = await Promise.all([this.linesOf(src), this.linesOf(dst)]);
     const sum = (ls: Lean[]) => Math.round(ls.reduce((t, l) => t + (Number(l.priceHint) || 0), 0) * 100) / 100;
     const dup = a.filter((l) => b.some((d) => this.sameLine(d, l)));
+    const sourceAmount = sum(a) + Number(src.deliveryAmount || 0), targetAmount = sum(b) + Number(dst.deliveryAmount || 0);
     const dupSum = Math.round(dup.reduce((t, l) => t + (Number(l.priceHint) || 0), 0) * 100) / 100;
     return {
-      source: { id: String(src._id), no: src.no ?? null, date: src.date ?? null, status: src.status, lines: a.length, amount: sum(a) },
-      target: { id: String(dst._id), no: dst.no ?? null, date: dst.date ?? null, status: dst.status, lines: b.length, amount: sum(b) },
+      source: { id: String(src._id), no: src.no ?? null, date: src.date ?? null, status: src.status, lines: a.length, amount: sourceAmount },
+      target: { id: String(dst._id), no: dst.no ?? null, date: dst.date ?? null, status: dst.status, lines: b.length, amount: targetAmount },
       duplicates: dup.length,
       strategies: dup.length && !isAdminActor(actor) ? ['append', 'replaceLines'] : ['append', 'mergeSameRequest', 'replaceLines'],
       resultAmount: {
-        append: Math.round((sum(a) + sum(b)) * 100) / 100,
-        mergeSameRequest: Math.round((sum(a) - dupSum + sum(b)) * 100) / 100,
-        replaceLines: sum(a),
+        append: Math.round((sourceAmount + targetAmount) * 100) / 100,
+        mergeSameRequest: Math.round((sourceAmount - dupSum + targetAmount) * 100) / 100,
+        replaceLines: sourceAmount,
       },
     };
   }
@@ -744,6 +864,15 @@ export class SupplyInvoiceService {
       for (const f of [...((dst.fileIds as Types.ObjectId[]) ?? []), ...((src.fileIds as Types.ObjectId[]) ?? [])]) files.set(String(f), f);
       const patch: Lean = { fileIds: [...files.values()] };
       for (const k of ['contractId', 'payerCompanyId', 'date', 'no']) if (!dst[k] && src[k]) patch[k] = src[k];
+      if (src.deliveryAmount || dst.deliveryAmount) {
+        const keepTarget = strategy !== 'replaceLines';
+        patch.deliveryAmount = Math.round((Number(src.deliveryAmount || 0) + (keepTarget ? Number(dst.deliveryAmount || 0) : 0)) * 100) / 100;
+        patch.financialLines = { ...(keepTarget ? dst.financialLines as Lean : {}), ...src.financialLines as Lean };
+        for (const duplicate of duplicates) delete (patch.financialLines as Lean)[String(duplicate._id)];
+        patch.paymentAccountingVersion = 1;
+        patch.paidAmount = 0;
+        patch.currency = 'RUB';
+      }
       const target = { ...dst, ...patch };
       if (strategy === 'replaceLines') {
         for (const d of b) {
@@ -776,6 +905,9 @@ export class SupplyInvoiceService {
     const showMoney = canSeeMoney(actor);
     const unavailable = 'Эти счета нельзя объединить. Откройте существующий счёт или обратитесь к администратору.';
     if (hasUndatedPayment(src) || hasUndatedPayment(dst)) throw showMoney ? undatedLocked() : new ConflictException(unavailable);
+    if ((src.deliveryAmount || dst.deliveryAmount) && (src.vatMode !== dst.vatMode || src.vatRate !== dst.vatRate)) {
+      throw new ConflictException(showMoney ? 'Перед объединением сверьте разные условия НДС документов с доставкой' : unavailable);
+    }
     if ([src, dst].some((i) => i.paymentAccountingVersion === 1 && Number(i.paidAmount) > 0)) throw new ConflictException(showMoney ? 'Нельзя объединить счёт с фактическими платежами' : unavailable);
     if ([src, dst].some((i) => i.currency && i.currency !== 'RUB')) throw new ConflictException(showMoney ? 'Валютные счета объединяются только после отдельной сверки' : unavailable);
     if (String(src._id) === String(dst._id)) throw new BadRequestException('Нельзя объединить счёт с самим собой');
@@ -976,6 +1108,9 @@ export class SupplyInvoiceService {
     const amount = await this.tx(async (session) => {
       await this.claimRequests({ _id: line._id }, session);
       await this.touchFinancialInvoice(inv._id, session, inv.version);
+      if (inv.deliveryAmount && !(await this.requests.exists({ _id: { $ne: line._id }, invoiceId: inv._id, deletedAt: null, status: { $ne: 'cancelled' } }).session(session))) {
+        throw new ConflictException('В счёте останется только доставка. Для возврата всех товаров отмените неоплаченный счёт целиком');
+      }
       await this.requests.updateOne({ _id: line._id },
         // оплата строки — это оплата счёта: вне счёта строка не оплачена (иначе двойной расход в «Деньгах»)
         { $unset: { invoiceId: '', invoiceNo: '', invoiceDate: '', paidAt: '' }, $set: { ...(line.status === 'ordered' ? { status: 'requested' } : {}), paid: false, editedInApp: true } }, { session }).exec();
@@ -1173,5 +1308,40 @@ export class SupplyInvoiceService {
       await this.model.updateOne({ _id: inv._id }, { $set: { deletedAt: new Date() } }, { session }).exec();
     });
     return { id, deleted: true };
+  }
+
+  /** Только проверенная закупочная партия, в транзакции возврата корзины. */
+  async returnBasketDrafts(packet: BasketOrderPacket, requestIds: Types.ObjectId[], session: ClientSession, detachInvoice?: ReturnBasketDetachInvoiceDto) {
+    const facts = await readBasketReturnFacts(this.connection.db!, [packet], session);
+    if (detachInvoice) {
+      const preview = basketDetachPreview(packet, facts);
+      if (!preview || preview.invoiceId !== detachInvoice.id || preview.version !== detachInvoice.version) {
+        throw new ConflictException('Счёт или состав корзины изменился — обновите доску перед отвязкой');
+      }
+    } else {
+      const blocker = basketReturnBlocker(packet, facts);
+      if (blocker) throw new ConflictException(blocker);
+    }
+    await this.claimRequests({ _id: { $in: requestIds } }, session);
+    for (const id of [...packet.invoiceIds].sort()) {
+      const invoice = facts.invoices.get(id)!;
+      const lock = await this.lockReason(invoice, session);
+      if (lock) throw new ConflictException(lock);
+      await this.touchFinancialInvoice(invoice._id, session, invoice.version);
+    }
+
+    const filter = { _id: { $in: requestIds }, deletedAt: null, status: 'ordered', paid: { $ne: true }, paidAt: null,
+      ...(detachInvoice ? {} : { invoiceNo: { $in: [null, ''] }, invoiceDate: null }),
+      receivedQty: { $not: { $gt: 0 } }, receivedAt: null, receivedTo: null,
+      $or: requestIds.map(_id => ({ _id, invoiceId: facts.requests.get(String(_id))?.invoiceId ?? null })) };
+    const restored = await this.requests.updateMany(filter,
+      { $set: { status: 'requested', editedInApp: true }, $unset: { invoiceId: '', ...(detachInvoice ? { invoiceNo: '', invoiceDate: '' } : {}) } },
+      { session }).exec();
+    if (restored.modifiedCount !== requestIds.length) throw new ConflictException('Состав операции изменился — возврат невозможен');
+    if (packet.invoiceIds.length) {
+      const removed = await this.model.updateMany({ _id: { $in: packet.invoiceIds.map(id => oid(id, 'счёта')) },
+        status: 'draft', deletedAt: null, version: detachInvoice ? detachInvoice.version + 1 : 2 }, { $set: { deletedAt: new Date() } }, { session }).exec();
+      if (removed.modifiedCount !== packet.invoiceIds.length) throw new ConflictException('Счёт изменился — возврат невозможен');
+    }
   }
 }

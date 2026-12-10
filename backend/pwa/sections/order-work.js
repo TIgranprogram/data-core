@@ -55,7 +55,7 @@ export function orderWork(orders) {
     for (const id of [...picked]) if (!free.some((l) => String(l.id) === id)) picked.delete(id);
     const can = session.canEdit;
     // запуск — через панель «Запуск в работу»: там видно и выбирается, как делается каждая позиция
-    const send = (lineIds) => openLaunch(all.filter((l) => lineIds.includes(String(l.id))).map((l) => ({ id: String(l.id), name: titleOf(l.id), productId: l.productId || l.product?.id || null })),
+    const send = (lineIds) => openLaunch(all.filter((l) => lineIds.includes(String(l.id))).map((l) => ({ id: String(l.id), name: titleOf(l.id), productId: l.productId || l.product?.id || null, qty: l.qty })),
       (res) => { picked.clear(); if (box.isConnected) load({ created: res.created || 0, refused: res.refused || [], warnings: res.warnings || [] }); }, openSide);
     const rows = all.map((l, i) => {
       const t = byLine.get(String(l.id));

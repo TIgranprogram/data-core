@@ -33,13 +33,16 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
-  const requests = new Map(), posts = [], patches = [], errors = [];
-  const receipts = new Map(), submits = [];
-  const user = { id: userId, role, requestCartCreate, displayName: 'Проверка корзины', sections: ['requests'], canMoney: false };
+  const requests = new Map(initialRequests.map(row => [row.id, row])), posts = [], patches = [], errors = [];
+  const receipts = new Map(), submits = [], orders = [], moves = [], requestPatches = [];
+  const templateSaves = [], templateCommands = [], templateReceipts = new Map();
+  const invoiceWrites = [], basketPatches = [], receiptWrites = [];
+  const returns = [], returnReceipts = new Map(), originsQueries = [];
+  const user = { id: userId, role, requestCartCreate, displayName: 'Проверка корзины', sections, canMoney };
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(({ user, theme }) => {
     localStorage.setItem('dc-theme', theme);
@@ -56,6 +59,18 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream', body: await readFile(new URL(file, assets)) }); }
       catch (error) { if (error.code !== 'ENOENT') throw error; return route.fulfill({ status: 404 }); }
     }
+    const invoiceMatch = /^\/api\/supply\/invoices\/([^/]+)(.*)$/.exec(path);
+    if (invoiceMatch && invoiceMocks.has(invoiceMatch[1])) {
+      const [, id, command] = invoiceMatch;
+      const invoice = invoiceMocks.get(id);
+      if (req.method() === 'GET') return route.fulfill({ json: invoice });
+      const body = req.postDataJSON();
+      invoiceWrites.push({ id, command, method: req.method(), body });
+      if (req.method() === 'PATCH' && !command) Object.assign(invoice, body);
+      return route.fulfill({ json: invoice });
+    }
+    if (path === '/api/incomes/lookups') return route.fulfill({ json: { companies: [{ id: 'payer', name: 'Плательщик' }] } });
+    if (path === '/api/supply/contracts') return route.fulfill({ json: items([]) });
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (path.startsWith('/api/stock/items/') && req.method() === 'PATCH') {
       const id = path.slice('/api/stock/items/'.length), body = req.postDataJSON();
@@ -69,28 +84,172 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       const q = (url.searchParams.get('search') || url.searchParams.get('q') || '').toLowerCase();
       return route.fulfill({ json: items(catalog.filter(row => (row.name + ' ' + row.article).toLowerCase().includes(q))) });
     }
+    if (path === '/api/partners' && url.searchParams.get('type') === 'supplier') return route.fulfill({ json: items(suppliers) });
+    const prices = /^\/api\/materials\/([^/]+)\/prices$/.exec(path);
+    if (prices) return route.fulfill({ json: items(priceHistory[prices[1]] || []) });
     if (path === '/api/supply/lookups') return route.fulfill({ json: { suppliers: [], categories: [], requestedBy: [], companies: [] } });
+    if (path.startsWith('/api/showcase/')) {
+      const row = products.find(product => path === '/api/showcase/' + product.id);
+      if (row) return route.fulfill({ json: row });
+    }
+    const templateList = '/api/supply/basket-templates';
+    if (path === templateList + '/products') {
+      const matches = (url.searchParams.get('search') || '').toLocaleLowerCase('ru');
+      return route.fulfill({ json: items(products.filter(row => (row.sku + ' ' + row.name).toLocaleLowerCase('ru').includes(matches))) });
+    }
+    if (path === templateList) return route.fulfill({ json: items([...templates.values()]
+      .filter(template => template.productId === url.searchParams.get('productId'))) });
+    if (path.startsWith(templateList + '/')) {
+      const [id, action] = path.slice(templateList.length + 1).split('/');
+      const template = templates.get(id);
+      if (!template) return route.fulfill({ status: 404 });
+      if (action === 'preview') {
+        const qty = Number(url.searchParams.get('qty'));
+        return route.fulfill({ json: { qty, templateRevision: template.revision, warnings: ['Сверка рассчитана по текущему остатку'],
+          rows: template.rows.map(row => ({ ...row, qty: row.qty * qty / template.baseQty, shortageQty: 1 })) } });
+      }
+      if (action === 'order') {
+        const command = req.postDataJSON();
+        templateCommands.push(command);
+        if (templateReceipts.has(command.operationId)) return route.fulfill({ json: templateReceipts.get(command.operationId) });
+        const requestIds = template.rows.map((row, i) => {
+          const id = 'template-request-' + templateReceipts.size + '-' + i;
+          requests.set(id, { ...row, id, status: 'ordered', title: row.name, qty: row.qty * command.qty / template.baseQty });
+          return id;
+        });
+        const receipt = { operationId: command.operationId, requestIds, invoiceIds: [], basketId: 'purchase-' + templateReceipts.size };
+        templateReceipts.set(command.operationId, receipt);
+        if (loseTemplateResponse && templateCommands.length === 1) return route.fulfill({ status: 504, json: { message: 'Сервер записал запрос, но ответ потерян' } });
+        return route.fulfill({ json: receipt });
+      }
+    }
     if (path === '/api/supply/baskets') {
       if (req.method() === 'GET') return route.fulfill({ json: items([...shared.values()]) });
-      const { rows, clientUid } = req.postDataJSON();
+      const { rows, clientUid, name, productId } = req.postDataJSON();
       assert.match(clientUid, /^[\da-f-]{36}$/i);
-      const basket = { id: `c301-${shared.size + 1}`, state: 'draft', revision: 1, rows };
+      const product = products.find(item => item.id === productId);
+      const basket = { id: `c301-${shared.size + 1}`, state: 'draft', revision: 1, rows, name, productId,
+        productName: product?.name, productSku: product?.sku };
       shared.set(basket.id, basket);
       return route.fulfill({ status: 201, json: basket });
     }
+    if (path === '/api/supply/baskets/request-move' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      moves.push(body);
+      const source = body.source && shared.get(body.source.id);
+      const target = body.target && shared.get(body.target.id);
+      if ((source && source.revision !== body.source.revision) || (target && target.revision !== body.target.revision)) {
+        return route.fulfill({ status: 409, json: { message: 'Корзина была изменена' } });
+      }
+      const linked = body.requestIds.map(id => requests.get(id));
+      if (source) shared.set(source.id, { ...source, revision: source.revision + 1,
+        linkedRequests: source.linkedRequests.filter(row => !body.requestIds.includes(row.id)) });
+      if (target) shared.set(target.id, { ...target, revision: target.revision + 1,
+        linkedRequests: [...(target.linkedRequests || []), ...linked] });
+      return route.fulfill({ json: { requestIds: body.requestIds } });
+    }
     if (path.startsWith('/api/supply/baskets/')) {
       const [id, action] = path.slice('/api/supply/baskets/'.length).split('/');
+      if (action === 'return-order') {
+        const body = req.postDataJSON();
+        const { operationId, detachInvoice } = body;
+        returns.push({ id, ...body });
+        if (returnReceipts.has(operationId)) return route.fulfill({ json: returnReceipts.get(operationId) });
+        const rows = [...requests.values()].filter(row => row.basketOrder?.id === id && row.basketOrder.operationId === operationId);
+        if (!rows.length || rows.some(row => {
+          const preview = row.basketOrder.returnWithDetach;
+          const confirmed = preview && detachInvoice?.id === preview.invoiceId && detachInvoice.version === preview.version;
+          return row.status !== 'ordered' || (!row.basketOrder.canReturn && !confirmed);
+        })) {
+          return route.fulfill({ status: 409, json: { message: 'Корзина изменилась' } });
+        }
+        const linkedRequests = rows.map(row => ({ ...row, status: 'requested', invoiceId: undefined, invoiceNo: undefined, invoiceDate: undefined, basketOrder: undefined }));
+        linkedRequests.forEach(row => requests.set(row.id, row));
+        shared.set(id, { id, revision: 3, name: rows[0].basketOrder.name, rows: [], linkedRequests });
+        const receipt = { basketId: id, operationId, requestIds: linkedRequests.map(row => row.id) };
+        returnReceipts.set(operationId, receipt);
+        if (loseReturnResponse) return route.fulfill({ status: 504, json: { message: 'Ответ о возврате потерян' } });
+        return route.fulfill({ json: receipt });
+      }
       if (action === 'submit') {
         submits.push(req.postDataJSON());
         if (receipts.has(id)) return route.fulfill({ json: receipts.get(id) });
       }
+      if (action === 'order') {
+        const body = req.postDataJSON();
+        orders.push(body);
+        assert.match(body.operationId, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
+        if (receipts.has(body.operationId)) return route.fulfill({ json: receipts.get(body.operationId) });
+        const saved = shared.get(id);
+        if (!saved || saved.revision !== body.revision) {
+          return route.fulfill({ status: 409, json: { message: 'Корзина была изменена' } });
+        }
+        const selected = row => body.selection === 'all'
+          || (body.selection === 'unassigned' ? !row.supplierId : body.selection === 'supplier' && row.supplierId === body.supplierId);
+        const catalogSelection = (row, index) => body.selection === 'catalog' ? index === body.rowIndex : selected(row);
+        const chosen = saved.rows.filter(catalogSelection);
+        const left = saved.rows.filter((row, index) => !catalogSelection(row, index));
+        const linked = saved.linkedRequests || [];
+        const chosenLinks = linked.filter(row => body.selection === 'requests' ? body.requestIds.includes(row.id) : selected(row));
+        const remainingLinks = linked.filter(row => !chosenLinks.includes(row));
+        assert.deepEqual(body.requestIds || [], chosenLinks.map(row => row.id));
+        assert.deepEqual(body.items, chosen.map(({ materialId, qty, supplierId }) => ({ materialId, qty, ...(supplierId ? { supplierId } : {}) })));
+        const requestIds = body.items.map(line => {
+          const row = saved.rows.find(item => item.materialId === line.materialId);
+          const created = { ...row, id: 'ordered-' + row.materialId, title: row.name, status: 'ordered' };
+          requests.set(created.id, created);
+          return created.id;
+        });
+        for (const row of chosenLinks) {
+          requests.set(row.id, { ...requests.get(row.id), status: 'ordered' });
+          requestIds.push(row.id);
+        }
+        const invoiceIds = [...new Set([...chosen, ...chosenLinks].map(row => row.supplierId).filter(Boolean))].map(id => 'invoice-' + id);
+        const receipt = { operationId: body.operationId, revision: body.revision + 1,
+          remaining: left.length + remainingLinks.length, requestIds, invoiceIds };
+        receipts.set(body.operationId, receipt);
+        if (receipt.remaining) shared.set(id, { ...saved, revision: receipt.revision, rows: left, linkedRequests: remainingLinks });
+        else shared.delete(id);
+        if (body.selection === loseOrderSelection) return route.fulfill({ status: 504, json: { message: 'Ответ потерян после записи' } });
+        return route.fulfill({ json: receipt });
+      }
       const basket = shared.get(id);
       if (!basket) return route.fulfill({ status: 404, json: { message: 'Корзина не найдена' } });
       if (req.method() === 'GET') return route.fulfill({ json: basket });
+      if (req.method() === 'DELETE') {
+        if (Number(url.searchParams.get('revision')) !== basket.revision) return route.fulfill({ status: 409, json: { message: 'Корзина была изменена' } });
+        shared.delete(id);
+        return route.fulfill({ status: 204 });
+      }
       const body = req.postDataJSON();
       if (body.revision !== basket.revision) return route.fulfill({ status: 409, json: { message: 'Корзина была изменена' } });
+      if (action === 'save-template') {
+        templateSaves.push(body);
+        const id = basket.id + '-template-' + basket.revision + '-' + body.baseQty;
+        const product = products.find(item => item.id === basket.productId);
+        if (!templates.has(id)) templates.set(id, { id, revision: 1, productId: basket.productId, name: basket.name || product?.name,
+          baseQty: body.baseQty, rows: structuredClone(basket.rows) });
+        return route.fulfill({ json: templates.get(id) });
+      }
       if (req.method() === 'PATCH') {
-        const next = { ...basket, rows: body.rows, revision: basket.revision + 1 };
+        basketPatches.push(body);
+        const { linkedEdits = [], ...changes } = body;
+        const next = { ...basket, ...changes, revision: basket.revision + 1 };
+        if (linkedEdits.length) next.linkedRequests = (basket.linkedRequests || []).flatMap(row => {
+          const edit = linkedEdits.find(item => item.requestId === row.id);
+          if (!edit) return [row];
+          if (edit.detach) return [];
+          const supplier = suppliers.find(item => item.id === edit.supplierId);
+          const saved = { ...row, ...(edit.qty === undefined ? {} : { qty: edit.qty }),
+            ...(Object.hasOwn(edit, 'supplierId') ? { supplierId: edit.supplierId, supplierName: supplier?.name || '' } : {}) };
+          requests.set(row.id, saved);
+          return [saved];
+        });
+        if (Object.hasOwn(body, 'productId')) {
+          const product = products.find(item => item.id === body.productId);
+          next.productName = product?.name;
+          next.productSku = product?.sku;
+        }
         shared.set(id, next);
         return route.fulfill({ json: next });
       }
@@ -107,6 +266,32 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
         if (loseSharedSubmit) return route.fulfill({ status: 503, json: { message: 'Ответ потерян после подтверждения' } });
         return route.fulfill({ json: items(rows) });
       }
+    }
+    if (receiptMock && path === list + '/' + receiptMock.id) return route.fulfill({ json: receiptMock });
+    if (receiptMock && path === list + '/' + receiptMock.id + '/receive' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      receiptWrites.push(body);
+      if (receiptWrites.length === 1) return route.fulfill({ status: 503, json: { message: 'Тест потери ответа' } });
+      const received = { ...receiptMock, receivedQty: body.qty, qty: receiptMock.qty - body.qty };
+      requests.set(received.id, received);
+      const invoice = invoiceMocks.get(encodeURIComponent(receiptMock.invoiceId));
+      if (invoice) invoice.requests = invoice.requests.map(row => row.id === received.id ? received : row);
+      return route.fulfill({ json: received });
+    }
+    if (path.startsWith(list + '/') && req.method() === 'PATCH') {
+      const id = path.slice(list.length + 1);
+      const body = req.postDataJSON();
+      requestPatches.push({ id, body });
+      const row = requests.get(id);
+      const partner = suppliers.find(supplier => supplier.id === body.supplierId);
+      const saved = { ...row, supplierId: body.supplierId ?? null, supplierName: partner?.name || '' };
+      requests.set(id, saved);
+      for (const [basketId, basket] of shared) {
+        if (basket.linkedRequests?.some(item => item.id === id)) {
+          shared.set(basketId, { ...basket, linkedRequests: basket.linkedRequests.map(item => item.id === id ? saved : item) });
+        }
+      }
+      return route.fulfill({ json: saved });
     }
     if (path === list + '/bulk' && req.method() === 'POST') {
       const body = req.postDataJSON();
@@ -126,13 +311,17 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
     }
     if (path === list) {
       const status = url.searchParams.get('status');
-      const rows = [...requests.values()].filter(row => !status || status.split(',').includes(row.status));
-      return route.fulfill({ json: items(rows) });
+      const origins = url.searchParams.get('basketOrigins') === '1';
+      originsQueries.push({ status, origins });
+      const hidden = url.searchParams.get('excludeBaskets') === '1'
+        ? new Set([...shared.values()].flatMap(basket => (basket.linkedRequests || []).map(row => row.id))) : new Set();
+      const rows = [...requests.values()].filter(row => !hidden.has(row.id) && (!status || status.split(',').includes(row.status)));
+      return route.fulfill({ json: items(origins ? rows : rows.map(row => ({ ...row, basketOrder: undefined }))) });
     }
     return route.fulfill({ json: items([]) });
   });
   await page.goto(origin + '/app/#requests');
-  return { page, requests, posts, patches, errors, submits };
+  return { page, requests, posts, patches, errors, invoiceWrites, basketPatches, receiptWrites, submits, orders, moves, requestPatches, templateSaves, templateCommands, returns, originsQueries };
 }
 
 async function enter(page) {
@@ -143,6 +332,10 @@ async function enter(page) {
 const add = (panel, item) => panel.getByRole('button', { name: 'В корзину: ' + item.name, exact: true }).click();
 const quantity = (panel, item) => panel.getByLabel('Количество: ' + item.name, { exact: true });
 const btn = (panel, name) => panel.getByRole('button', { name, exact: true });
+async function saveBasketToBoard(panel, page) {
+  await btn(panel, 'Сохранить на доске').click();
+  await btn(page.locator('.modal'), 'Сохранить').click();
+}
 async function shot(page, file) {
   const dir = process.env.C280_EVIDENCE;
   if (!dir) return;
@@ -163,6 +356,88 @@ async function sheetFrom(download) {
   }
   assert.fail('Лист XLSX отсутствует');
 }
+
+const buildingProfile = (id, description, quantity, dims = { length: 3000 }) => ({
+  ...material(id, 'Профиль строительный ' + description, 'шт', 'ПР-' + id, 'Металл'),
+  typeName: 'Профиль строительный', quantity, dims,
+});
+
+for (const theme of ['light', 'dark']) test('C309: профили · совместимые фильтры, клавиатура и корзина · ' + theme, async t => {
+  const economy = buildingProfile(21, 'ПН 28х27 эконом · дл=3.0м', 0);
+  const target = buildingProfile(22, 'ПС 50х50 х0,60 · дл=3.0м', 7);
+  const catalog = [economy, target,
+    buildingProfile(23, 'ПН 28 x 27 x 0,45 · дл=3.0м', 4),
+    buildingProfile(24, 'ПС 50×50×0,45 · дл=3.0м', 0),
+    buildingProfile(25, 'ПС 75×50×0,50 · дл=3.0м', 3),
+    buildingProfile(26, 'ПН 100х40 х0,60 · дл=3.0м', 0)];
+  const { page, posts, errors } = await fixture(t, { theme, catalog });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Профили\s/u }).click();
+  const table = panel.getByRole('table', { name: 'Товары каталога' });
+  const by = name => panel.getByRole('combobox', { name, exact: true });
+  const types = by('Тип профиля'), sizes = by('Сечение'), thickness = by('Толщина, мм');
+  const names = control => control.locator('option').allTextContents();
+  assert.deepEqual(await names(types), ['Все', 'ПН', 'ПС']);
+  assert.deepEqual(await names(sizes), ['Все', '28×27', '50×50', '75×50', '100×40']);
+  assert.deepEqual(await names(thickness), ['Все', '0,45', '0,50', '0,60']);
+  assert.equal(await by('Длина, мм').count(), 0);
+  assert.equal(await table.getByText(economy.name, { exact: true }).count(), 1);
+  await types.focus();
+  await page.keyboard.press('End');
+  assert.equal(await types.inputValue(), 'ПС');
+  assert.equal(await types.evaluate(node => document.activeElement === node), true);
+  assert.deepEqual(await names(sizes), ['Все', '50×50', '75×50']);
+  await sizes.selectOption('50×50');
+  assert.deepEqual(await names(thickness), ['Все', '0,45', '0,60']);
+  await thickness.selectOption({ label: '0,60' });
+  await by('Наличие').selectOption('in');
+  await by('Сортировка').selectOption('thickness');
+  assert.equal(await table.locator('tbody tr').count(), 1);
+  await table.getByText(target.name, { exact: true }).waitFor();
+  await panel.getByLabel('Поиск по каталогу', { exact: true }).fill('ПР-22');
+  await table.getByText(target.name, { exact: true }).waitFor();
+  assert.equal(await sizes.inputValue(), '50×50');
+  await shot(page, 'c309-profile-filters-' + theme);
+  await quantity(panel, target).fill('3');
+  await add(panel, target);
+  assert.equal(await table.getByLabel('В корзине: ' + target.name, { exact: true }).inputValue(), '3');
+  await shot(page, 'c309-profile-cart-' + theme);
+  await btn(panel, 'Сбросить фильтры').click();
+  assert.equal(await table.locator('tbody tr').count(), catalog.length);
+  assert.equal(await types.inputValue(), '');
+  assert.equal(await by('Сортировка').inputValue(), 'name');
+  assert.equal(await panel.getByLabel('Поиск по каталогу', { exact: true }).inputValue(), '');
+  await btn(panel, 'Корзина (1)').click();
+  await panel.getByText(target.name, { exact: true }).waitFor();
+  assert.equal(await panel.getByText(economy.name, { exact: true }).count(), 0);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C309: профили · характеристики приоритетны, разные длины и толщины сортируются численно', async t => {
+  const a = buildingProfile(21, 'ПН 100×50×0,2 · дл=12 м', 0, { width: 90, height: 45, thickness: 0.9, length: 12000 });
+  const b = buildingProfile(22, 'ПП 60 x 27 x 0,12 · дл=3 м', 3, {});
+  const c = { ...buildingProfile(23, 'CD 42×26×0,45 (описание)', 1, { length: 950 }),
+    typeName: 'ПП', assortment: '60×27×0,55' };
+  const { page, errors } = await fixture(t, { catalog: [a, b, c] });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Профили\s/u }).click();
+  const by = name => panel.getByRole('combobox', { name, exact: true });
+  assert.deepEqual(await by('Тип профиля').locator('option').allTextContents(), ['Все', 'ПН', 'ПП']);
+  assert.deepEqual(await by('Сечение').locator('option').allTextContents(), ['Все', '60×27', '90×45']);
+  assert.deepEqual(await by('Толщина, мм').locator('option').allTextContents(), ['Все', '0,12', '0,55', '0,90']);
+  assert.deepEqual(await by('Длина, мм').locator('option').allTextContents(), ['Все', '950', '3000', '12000']);
+  const body = panel.getByRole('table', { name: 'Товары каталога' }).locator('tbody');
+  await by('Сортировка').selectOption('length');
+  const rowNames = () => body.locator('tr td:first-child strong').allTextContents();
+  assert.deepEqual(await rowNames(), [c.name, b.name, a.name]);
+  await by('Сортировка').selectOption('thickness');
+  assert.deepEqual(await rowNames(), [b.name, c.name, a.name]);
+  await by('Длина, мм').selectOption('3000');
+  await body.getByText(b.name, { exact: true }).waitFor();
+  assert.equal(await body.locator('tr').count(), 1);
+  assert.deepEqual(errors, []);
+});
 
 test('C280: иллюстрации семейств металлопроката и расположение отрезного круга', async t => {
   const products = [
@@ -223,8 +498,12 @@ for (const role of ['manager', 'director', 'user']) test('C280: каталог, 
   await btn(panel, 'Сбросить фильтры').click();
   await quantity(panel, stock[0]).fill('2');
   await add(panel, stock[0]);
-  await quantity(panel, stock[0]).fill('3');
-  await add(panel, stock[0]);
+  const counter = panel.getByLabel('В корзине: ' + stock[0].name, { exact: true });
+  await counter.fill('5');
+  await counter.press('Enter');
+  const selectedRow = panel.getByRole('row').filter({ hasText: stock[0].name });
+  assert.equal(await selectedRow.getByLabel('В корзине: ' + stock[0].name, { exact: true }).inputValue(), '5');
+  assert.doesNotMatch(await selectedRow.locator('td').first().innerText(), /В корзине:/);
   await add(panel, stock[1]);
   await btn(panel, 'Все категории').click();
   await panel.getByRole('button', { name: /^Крепёж/ }).click();
@@ -236,7 +515,7 @@ for (const role of ['manager', 'director', 'user']) test('C280: каталог, 
   await quantity(panel, stock[0]).fill('4.5');
   await quantity(panel, stock[0]).blur();
   await btn(panel, 'Убрать: ' + stock[1].name).click();
-  await btn(panel, 'К каталогу').click();
+  await btn(panel, 'Добавить позицию').click();
   await btn(panel, 'Корзина (2)').click();
   assert.equal(await quantity(panel, stock[0]).inputValue(), '4.5');
   assert.equal(await quantity(panel, stock[1]).count(), 0);
@@ -254,7 +533,7 @@ for (const role of ['manager', 'director', 'user']) test('C280: каталог, 
   assert.ok(posts[0].clientUid);
   assert.deepEqual(posts[0].items, [{ materialId: stock[0].materialId, qty: 4.5 }, { materialId: stock[2].materialId, qty: 1 }]);
   assert.deepEqual([...requests.values()].map(row => row.status), ['requested', 'requested']);
-  await btn(page, 'Скрыть позиции: Поставщик не выбран').waitFor();
+  await btn(page, 'Скрыть позиции: Без поставщика').waitFor();
   await page.getByText(stock[0].name, { exact: true }).first().waitFor();
   assert.deepEqual(errors, []);
 });
@@ -291,19 +570,19 @@ test('C301: другой сотрудник открывает точную ко
   await add(panel, stock[0]);
   await add(panel, stock[1]);
   await btn(panel, 'Корзина (2)').click();
-  await btn(panel, 'Сохранить на доске').click();
+  await saveBasketToBoard(panel, author.page);
   await panel.waitFor({ state: 'hidden' });
   assert.equal(new URLSearchParams(new URL(author.page.url()).hash.split('?')[1]).has('new'), false);
-  const card = page => page.getByRole('region', { name: 'Формировать' }).locator('article').filter({ hasText: 'Корзина из каталога' });
+  const card = page => page.getByRole('region', { name: 'Формировать' }).locator('[data-supply-basket]');
   await card(author.page).getByText(stock[0].name, { exact: false }).waitFor();
   assert.equal(author.posts.length, 0);
   await partner.page.reload();
-  await btn(card(partner.page), 'Редактировать').click();
+  await btn(card(partner.page), 'Открыть и редактировать корзину').click();
   const editor = partner.page.locator('.drawer').last();
   await quantity(editor, stock[0]).fill('7');
   await btn(editor, 'Убрать: ' + stock[1].name).click();
   await btn(editor, 'Сохранить корзину').click();
-  await editor.getByText('— 7', { exact: false }).waitFor();
+  await editor.getByText('7 м', { exact: true }).waitFor();
   assert.deepEqual([...shared.values()][0].rows.map(row => [row.materialId, row.qty]), [[stock[0].materialId, 7]]);
   await btn(editor, 'Создать заявки').click();
   await btn(partner.page.locator('.modal'), 'Создать заявки').click();
@@ -454,7 +733,7 @@ test('C280: один сортамент, остатки по мойке и за�
   await rows.getByRole('button', { name: /В корзину/ }).click();
   await btn(panel, 'Корзина (1)').click();
   await panel.getByRole('button', { name: /^Убрать:/ }).click();
-  await btn(panel, 'К каталогу').click();
+  await btn(panel, 'Добавить позицию').click();
   await toggle.click();
   const pieces = panel.getByLabel('Штуки: ' + profile, { exact: true });
   const metres = panel.getByLabel('Метры: ' + profile, { exact: true });
@@ -536,7 +815,7 @@ test('C280: длина для заказа и раскрытие строки т
   assert.equal(await expanded(), 'true');
   assert.ok(await length.evaluate(el => el === document.activeElement));
   assert.equal(await pieces.inputValue(), '2');
-  assert.equal(await row.locator('input').count(), 2);
+  assert.equal(await row.locator('input:visible').count(), 2);
   if (process.env.C280_EVIDENCE) await page.getByText('Укажите длину для пересчёта между штуками и метрами').waitFor({ state: 'hidden' });
   await shot(page, 'unknown-length-open');
   await length.fill('3');
@@ -553,7 +832,7 @@ test('C280: длина для заказа и раскрытие строки т
   await btn(panel, 'Корзина (1)').click();
   assert.equal(await pieces.inputValue(), '3');
   assert.equal(await metres.inputValue(), '9');
-  await btn(panel, 'К каталогу').click();
+  await btn(panel, 'Добавить позицию').click();
   await toggle.click();
   await length.fill('4');
   await pieces.fill('2');
@@ -775,3 +1054,1577 @@ for (const legacy of [false, true]) {
     assert.deepEqual(errors, []);
   });
 }
+
+for (const stage of ['активный', 'пакет']) {
+  test(`C303: квота в ключе «${stage}» сохраняет черновик, повтор отправляет только сохранённый UID`, async t => {
+    const { page, posts, requests, errors } = await fixture(t, { loseFirstResponse: true });
+    const key = 'dc-requestcart:c280-user';
+    let panel = await enter(page);
+    await panel.getByRole('button', { name: /^Балки/ }).click();
+    await quantity(panel, stock[0]).fill('6');
+    await quantity(panel, stock[0]).press('Enter');
+    await btn(panel, 'Корзина (1)').click();
+    const saved = await page.evaluate(({ key, stage }) => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (id, value) {
+        const blocked = stage === 'активный' ? id === key && JSON.parse(value)?.pending : id.startsWith(key + ':send:');
+        if (blocked) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+        return original.call(this, id, value);
+      };
+      return localStorage.getItem(key);
+    }, { key, stage });
+    assert.ok(saved);
+    await btn(panel, 'Создать заявки').click();
+    await panel.getByText(/^Не удалось сохранить отправку в браузере/).waitFor();
+    assert.equal(await quantity(panel, stock[0]).inputValue(), '6');
+    assert.equal(await quantity(panel, stock[0]).isEditable(), true);
+    assert.deepEqual(await page.evaluate(key => [localStorage.getItem(key),
+      Object.keys(localStorage).filter(id => id.startsWith(key + ':send:'))], key), [saved, []]);
+    assert.equal(posts.length, 0);
+    assert.equal(requests.size, 0);
+
+    await btn(panel, 'Отмена').click();
+    await page.reload();
+    panel = await enter(page);
+    assert.equal(await quantity(panel, stock[0]).inputValue(), '6');
+    assert.equal(posts.length, 0);
+    await btn(panel, 'Создать заявки').click();
+    await btn(panel, 'Повторить отправку').waitFor();
+    assert.equal(posts.length, 1);
+    const storedId = key + ':send:' + posts[0].clientUid;
+    const stored = await page.evaluate(id => localStorage.getItem(id), storedId);
+    assert.deepEqual(JSON.parse(stored).pending, posts[0]);
+
+    await page.reload();
+    await btn(panel, 'Повторить отправку').waitFor();
+    await page.evaluate(id => localStorage.removeItem(id), storedId);
+    await btn(panel, 'Повторить отправку').click();
+    await panel.getByText(/Не сохранено: Не удалось сохранить отправку в браузере/).waitFor();
+    assert.equal(posts.length, 1);
+    await page.evaluate(({ id, value }) => localStorage.setItem(id, value), { id: storedId, value: stored });
+    await btn(panel, 'Повторить отправку').click();
+    await panel.waitFor({ state: 'hidden' });
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[1], posts[0]);
+    assert.equal(requests.size, 1);
+    assert.equal(await page.evaluate(id => localStorage.getItem(id), storedId), null);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('C303: квота не теряет ожидающий пакет старого формата и повтор очищает только его', async t => {
+  const { page, posts, requests, errors } = await fixture(t);
+  const key = 'dc-requestcart:c280-user';
+  const legacy = { rows: [{ ...stock[0], qty: 6 }], pending: {
+    clientUid: 'ab000000-0000-4000-8000-000000000001', items: [{ materialId: stock[0].materialId, qty: 6 }],
+  } };
+  const sibling = { rows: [{ ...stock[1], qty: 3 }], pending: {
+    clientUid: 'ab000000-0000-4000-8000-000000000002', items: [{ materialId: stock[1].materialId, qty: 3 }],
+  } };
+  const siblingKey = key + ':send:' + sibling.pending.clientUid;
+  await page.evaluate(({ key, legacy, siblingKey, sibling }) => {
+    localStorage.setItem(key, JSON.stringify(legacy));
+    localStorage.setItem(siblingKey, JSON.stringify(sibling));
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (id, value) {
+      if (id === key + ':send:' + legacy.pending.clientUid) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return original.call(this, id, value);
+    };
+  }, { key, legacy, siblingKey, sibling });
+  const panel = await enter(page);
+  await btn(panel, 'Повторить отправку').waitFor();
+  await btn(panel, 'К каталогу').click();
+  await panel.getByText(/^Не удалось сохранить отправку в браузере/).waitFor();
+  assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), key), legacy);
+  assert.equal(posts.length, 0);
+
+  await btn(panel, 'Повторить отправку').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(posts, [legacy.pending]);
+  assert.equal(requests.size, 1);
+  assert.deepEqual(await page.evaluate(({ key, siblingKey }) => [localStorage.getItem(key), JSON.parse(localStorage.getItem(siblingKey))],
+    { key, siblingKey }), [null, sibling]);
+  assert.deepEqual(errors, []);
+});
+
+test('C303: подтверждённый повтор сохранения уже отправленной корзины не создаёт новый черновик', async t => {
+  const { page, posts, requests, errors } = await fixture(t);
+  const attempts = [];
+  await page.route('**/api/supply/baskets', route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const body = route.request().postDataJSON();
+    attempts.push(body);
+    if (attempts.length === 1) return route.fulfill({ status: 500, json: { message: 'Ответ о сохранении потерян' } });
+    return route.fulfill({ status: 200, json: { id: 'existing-basket', state: 'submitted', rows: body.rows } });
+  });
+
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Балки/ }).click();
+  await add(panel, stock[0]);
+  await btn(panel, 'Корзина (1)').click();
+  const failed = page.waitForResponse(response => response.url().endsWith('/api/supply/baskets') && response.status() === 500);
+  await saveBasketToBoard(panel, page);
+  await failed;
+  await panel.locator('button:enabled').getByText('Сохранить на доске', { exact: true }).waitFor();
+  assert.equal(attempts.length, 1);
+  assert.ok(await quantity(panel, stock[0]).isEditable());
+  await saveBasketToBoard(panel, page);
+  await panel.waitFor({ state: 'hidden' });
+  await page.getByText('Из этой корзины уже созданы заявки', { exact: true }).waitFor();
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
+  assert.equal(await page.evaluate(() => localStorage.getItem('dc-requestcart:c280-user')), null);
+  assert.equal(await page.getByText('Общие корзины: 1', { exact: true }).count(), 0);
+  assert.equal(posts.length, 0);
+  assert.equal(requests.size, 0);
+  assert.deepEqual(errors, []);
+});
+
+
+const orderSuppliers = [
+  { supplierId: '5f0000000000000000000001', supplierName: 'Альфа' },
+  { supplierId: '5f0000000000000000000002', supplierName: 'Бета' },
+];
+function boardBasket(rows, id = 'basket-123456') {
+  return { id, revision: 1, rows };
+}
+const boardOrderRow = (item, supplier) => ({
+  ...item, qty: 2, ...(orderSuppliers[supplier] || {}),
+});
+async function openSharedBasket(page, basket) {
+  const opening = page.getByRole('article').filter({ hasText: basket.id.slice(-6).toUpperCase() });
+  const entry = opening.getByRole('button', { name: /^Открыть (?:и редактировать )?корзину$/ });
+  await entry.waitFor();
+  const editable = (await entry.getAttribute('aria-label')) === 'Открыть и редактировать корзину';
+  await entry.click();
+  const panel = page.getByRole('dialog');
+  if (editable) {
+    await btn(panel, 'Действия корзины').click();
+    const positions = page.getByRole('menuitem', { name: 'Действия по поставщикам и позициям', exact: true });
+    if (await positions.count()) await positions.click();
+    else { await page.keyboard.press('Escape'); await btn(panel, 'Отмена').click(); }
+    await btn(panel, 'Редактировать').waitFor();
+  }
+  return panel;
+}
+
+const basketSupplierInput = (panel, group) => panel.getByRole('combobox', { name: 'Поставщик: ' + group, exact: true });
+async function chooseBasketSupplier(panel, group, name) {
+  await basketSupplierInput(panel, group).click();
+  await panel.getByRole('option', { name, exact: true }).click();
+}
+
+test('C303: по поставщику, точный повтор после потери ответа и завершение на доске', async t => {
+  const alpha = boardOrderRow(stock[0], 0);
+  const beta = boardOrderRow(stock[1], 1);
+  const basket = boardBasket([alpha, beta]);
+  const unrelated = boardBasket([boardOrderRow(stock[2], 0)], 'unrelated-654321');
+  const shared = new Map([[basket.id, basket], [unrelated.id, unrelated]]);
+  const { page, orders, requests, errors } = await fixture(t, { shared, loseOrderSelection: 'all' });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'В «Заказать» всю корзину').waitFor();
+  await shot(page, 'basket-order-two-suppliers');
+  await btn(panel, 'В «Заказать»: Альфа').click();
+  await panel.getByText('Бета', { exact: true }).waitFor();
+  await panel.getByText('Альфа', { exact: true }).waitFor({ state: 'hidden' });
+  assert.equal(orders[0].selection, 'supplier');
+  assert.equal(orders[0].supplierId, alpha.supplierId);
+  assert.equal(await btn(panel, 'В «Заказать»: Бета').count(), 0);
+  await btn(panel, 'В «Заказать» всю корзину').click();
+  await btn(panel, 'Проверить перевод в «Заказать»').waitFor();
+  assert.equal(orders[1].revision, 2);
+  assert.equal(shared.has(basket.id), false);
+  await panel.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await panel.waitFor({ state: 'hidden' });
+  await page.reload();
+  const recovery = page.getByRole('region', { name: 'Формировать' }).getByRole('article')
+    .filter({ hasText: basket.id.slice(-6).toUpperCase() });
+  await btn(recovery, 'Проверить перевод в «Заказать»').click();
+  await btn(panel, 'Проверить перевод в «Заказать»').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(orders[1], orders[2]);
+  assert.match(page.url(), /status=ordered/);
+  const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
+  for (const row of [alpha, beta]) await ordered.getByText(row.name, { exact: false }).first().waitFor();
+  assert.equal(requests.size, 2);
+  assert.deepEqual([...shared.values()], [unrelated]);
+  assert.deepEqual(errors, []);
+});
+
+test('C303: новая ревизия после конфликта и отдельный заказ при строке без поставщика', async t => {
+  const alpha = boardOrderRow(stock[0], 0);
+  const withoutSupplier = boardOrderRow(stock[1]);
+  const basket = boardBasket([alpha, withoutSupplier]);
+  const shared = new Map([[basket.id, basket]]);
+  const supplier = orderSuppliers[1];
+  const { page, orders, errors } = await fixture(t, { shared, suppliers: [{ id: supplier.supplierId, name: supplier.supplierName }] });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'В «Заказать»: Без поставщика').waitFor();
+  assert.equal(await btn(panel, 'В «Заказать» всю корзину').isEnabled(), true);
+  shared.set(basket.id, { ...basket, revision: 2, rows: [{ ...alpha, qty: 7 }, withoutSupplier] });
+  await btn(panel, 'В «Заказать»: Альфа').click();
+  await panel.getByText('7 м', { exact: true }).waitFor();
+  await btn(panel, 'В «Заказать»: Альфа').click();
+  await panel.getByText('Альфа', { exact: true }).waitFor({ state: 'hidden' });
+  assert.deepEqual(orders.map(order => order.revision), [1, 2]);
+  assert.notEqual(orders[0].operationId, orders[1].operationId);
+  assert.deepEqual(shared.get(basket.id).rows, [withoutSupplier]);
+  await btn(panel, 'Редактировать').click();
+  await chooseBasketSupplier(panel, 'Без поставщика', supplier.supplierName);
+  await basketSupplierInput(panel, 'Бета').waitFor();
+  await btn(panel, 'Сохранить корзину').click();
+  await btn(panel, 'В «Заказать» всю корзину').waitFor();
+  assert.equal(await btn(panel, 'В «Заказать» всю корзину').isEnabled(), true);
+  assert.deepEqual(shared.get(basket.id).rows.map(row => [row.supplierId, row.supplierName]), [[supplier.supplierId, supplier.supplierName]]);
+  assert.deepEqual(errors, []);
+});
+
+test('C303: доступ к обычному созданию без права перевода в «Заказать»', async t => {
+  const basket = boardBasket(stock.slice(0, 2).map(boardOrderRow));
+  const { page, orders, submits, requests } = await fixture(t, { role: 'user', shared: new Map([[basket.id, basket]]) });
+  const shell = page.locator('[data-supply-basket="' + basket.id + '"]');
+  await btn(shell, 'Открыть и редактировать корзину').click();
+  const panel = page.getByRole('dialog');
+  await btn(panel, 'Действия корзины').click();
+  const menu = page.getByRole('menu');
+  assert.equal(await menu.getByRole('menuitem', {name:/В «Заказать»/}).count(), 0);
+  assert.equal(await menu.getByRole('menuitem', {name:/Действия по поставщикам/}).count(), 0);
+  await menu.getByRole('menuitem', {name:'Создать заявки',exact:true}).click();
+  await btn(page.locator('.modal'), 'Создать заявки').click();
+  await panel.waitFor({state:'hidden'});
+  assert.equal(submits.length, 1);
+  assert.deepEqual([...requests.values()].map(row => row.status), ['requested','requested']);
+  assert.deepEqual(orders, []);
+});
+
+
+test('C303: замена и снятие поставщика действуют на все длины материала', async t => {
+  const suppliers = orderSuppliers.map(({ supplierId, supplierName }) => ({ id: supplierId, name: supplierName }));
+  const material = stockPipe(8, false, 0, null);
+  delete material.dims.length;
+  const catalog = [{ ...material, ...orderSuppliers[0] }];
+  const alpha = { ...boardOrderRow(material, 0), name: profile, orderLengthM: 1, pipe: { unitMode: 'metres' } };
+  const variants = [alpha, { ...alpha, qty: 6, orderLengthM: 3 }];
+  const basket = boardBasket(variants);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, orders, errors } = await fixture(t, { role: 'director', shared, suppliers, catalog });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'В «Заказать» всю корзину').waitFor();
+  await btn(panel, 'Редактировать').click();
+  const picker = basketSupplierInput(panel, 'Альфа');
+  await picker.waitFor();
+  assert.equal(await picker.count(), 1);
+  assert.equal(await picker.inputValue(), suppliers[0].name);
+  await chooseBasketSupplier(panel, 'Альфа', suppliers[1].name);
+  await shot(page, 'basket-order-change-supplier');
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText('Бета', { exact: true }).waitFor();
+  assert.deepEqual(shared.get(basket.id).rows.map(row => row.supplierId), [suppliers[1].id, suppliers[1].id]);
+  await btn(panel, 'Редактировать').click();
+  await chooseBasketSupplier(panel, 'Бета', 'Без поставщика');
+  await btn(panel, 'Добавить позицию').click();
+  await panel.getByRole('button', { name: /^Трубы/ }).click();
+  await panel.getByRole('button', { name: /^Круглые трубы/ }).click();
+  await btn(panel, profile).click();
+  await panel.getByLabel('Длина хлыста для заказа, м: ' + profile, { exact: true }).fill('4');
+  await panel.getByLabel('Штуки: ' + profile, { exact: true }).fill('2');
+  await panel.getByRole('button', { name: /^В корзину:/ }).click();
+  await btn(panel, 'Готово').click();
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.locator('.request-basket-group').getByText('Без поставщика', { exact: true }).waitFor();
+  assert.equal(await btn(panel, 'В «Заказать» всю корзину').isEnabled(), true);
+  assert.deepEqual(shared.get(basket.id).rows.map(row => [row.supplierId, row.qty]), [[null, 2], [null, 6], [null, 8]]);
+  assert.deepEqual(orders, []);
+  assert.deepEqual(errors, []);
+});
+
+
+for (const selection of ['all', 'unassigned']) {
+  test('C303: позиции без поставщика переводятся без счёта — ' + selection, async t => {
+    const alpha = boardOrderRow(stock[0], 0);
+    const unassigned = { ...boardOrderRow(stock[1]), supplierName: 'Старое название без ID' };
+    const basket = boardBasket([alpha, unassigned]);
+    const shared = new Map([[basket.id, basket]]);
+    const { page, orders, requests } = await fixture(t, { shared });
+    const panel = await openSharedBasket(page, basket);
+    await btn(panel, selection === 'all' ? 'В «Заказать» всю корзину' : 'В «Заказать»: Без поставщика').click();
+    if (selection === 'all') await panel.waitFor({ state: 'hidden' });
+    else await panel.locator('.request-basket-group').getByText('Без поставщика', { exact: true }).waitFor({ state: 'hidden' });
+    assert.equal(orders[0].selection, selection);
+    assert.equal('supplierId' in orders[0], false);
+    assert.equal('supplierId' in orders[0].items.at(-1), false);
+    assert.deepEqual(shared.get(basket.id)?.rows ?? [], selection === 'all' ? [] : [alpha]);
+    assert.equal([...requests.values()].filter(row => !row.supplierId && row.status === 'ordered').length, 1);
+  });
+}
+
+
+test('C303: длинный список поставщиков в узкой панели поддерживает поиск, клавиатуру и точный ID', async t => {
+  const name = 'Производственное объединение «Северный металлопрокат и комплексное машиностроение»';
+  const suppliers = Array.from({ length: 85 }, (_, i) => ({
+    id: '300000000000000000' + String(i).padStart(6, '0'),
+    name: i > 82 ? name : 'Снабжение и поставки для металлообработки № ' + i,
+    inn: '770000' + String(i).padStart(4, '0'),
+  }));
+  const row = boardOrderRow(stock[0]);
+  const basket = boardBasket([row]);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, errors } = await fixture(t, { shared, suppliers });
+  await page.setViewportSize({ width: 1024, height: 768 });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  const picker = panel.getByRole('combobox', { name: /^Поставщик: / });
+  await picker.waitFor();
+  await panel.evaluate(drawer => { drawer.style.width = '420px'; });
+  await picker.click();
+  const list = panel.getByRole('listbox');
+  await list.waitFor();
+  const bounds = await list.boundingBox();
+  const anchor = await picker.boundingBox();
+  const drawer = await panel.boundingBox();
+  assert.equal(drawer.width, 420);
+  assert.ok(anchor.width >= 180);
+  assert.ok(bounds.x >= drawer.x && bounds.x + bounds.width <= 1024);
+  assert.ok(Math.abs(bounds.x - anchor.x) < 70);
+  assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 768);
+  assert.ok(await list.evaluate(node => node.scrollHeight > node.clientHeight));
+  await picker.fill('северный металлопрокат');
+  assert.equal(await list.getByRole('option').count(), 2);
+  assert.equal(await list.getByRole('option', { name: /7700000084/ }).count(), 1);
+  await shot(page, 'basket-order-search-supplier-narrow');
+  await picker.press('ArrowDown');
+  await picker.press('ArrowDown');
+  await picker.press('Enter');
+  assert.equal(await picker.inputValue(), name);
+  await picker.fill('несуществующий вариант');
+  await picker.press('Tab');
+  assert.equal(await picker.inputValue(), name);
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText(name, { exact: true }).waitFor();
+  assert.equal(shared.get(basket.id).rows[0].supplierId, suppliers[84].id);
+  await btn(panel, 'Редактировать').click();
+  await picker.click();
+  await picker.fill('северный металлопрокат');
+  assert.equal(await list.getByRole('option', { selected: true }).count(), 1);
+  assert.equal(await list.getByRole('option', { selected: true, name: /7700000084/ }).count(), 1);
+  await picker.press('Escape');
+  await list.waitFor({ state: 'hidden' });
+  assert.equal(await picker.inputValue(), name);
+  await chooseBasketSupplier(panel, name, 'Без поставщика');
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText('Без поставщика', { exact: true }).waitFor();
+  assert.equal(shared.get(basket.id).rows[0].supplierId, null);
+  assert.deepEqual(errors, []);
+});
+
+
+test('C303: поставщик в шапке применяется к группе, действие позиции позволяет разделить её', async t => {
+  const suppliers = orderSuppliers.map(({ supplierId, supplierName }) => ({ id: supplierId, name: supplierName }));
+  const rows = stock.slice(0, 3).map(item => boardOrderRow(item));
+  const basket = boardBasket(rows);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, errors } = await fixture(t, { shared, suppliers });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  const picker = basketSupplierInput(panel, 'Без поставщика');
+  await picker.waitFor();
+  assert.equal(await panel.getByRole('combobox').count(), 1);
+  assert.equal(await picker.evaluate(el => !!el.closest('.k-sec-fhead')), true);
+  assert.ok(await picker.evaluate(el =>
+    el.closest('.k-cart-supplier').querySelector('table').getBoundingClientRect().top - el.getBoundingClientRect().bottom < 48));
+
+  await btn(panel, rows[0].name).click();
+  await page.getByText('Выбрать из справочника', { exact: true }).click();
+  await panel.getByText('Для позиции: ' + rows[0].name, { exact: true }).waitFor();
+  await panel.getByRole('option', { name: 'Альфа', exact: true }).click();
+  await basketSupplierInput(panel, 'Альфа').waitFor();
+  await chooseBasketSupplier(panel, 'Без поставщика', 'Бета');
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText('Бета', { exact: true }).waitFor();
+  assert.deepEqual(shared.get(basket.id).rows.map(row => row.supplierId), [suppliers[0].id, suppliers[1].id, suppliers[1].id]);
+  assert.deepEqual(errors, []);
+});
+
+
+test('C304: корзина переводит исходные номера без дублирования и учитывает каталог отдельно', async t => {
+  const suppliers = orderSuppliers;
+  const linked = [
+    { id: 'existing-451', num: 451, title: 'Винт из заявки', status: 'requested', qty: 7, unit: 'шт', ...suppliers[0] },
+    { id: 'existing-452', num: 452, title: 'Гайка из заявки', status: 'requested', qty: 11, unit: 'шт', ...suppliers[1] },
+    { id: 'existing-456', num: 456, title: 'Крепёж без поставщика', status: 'requested', qty: 4, unit: 'шт' },
+  ];
+  const basket = { ...boardBasket([boardOrderRow(stock[0], 1)]), linkedRequests: linked };
+  const shared = new Map([[basket.id, basket]]);
+  const { page, orders, requests, posts, errors } = await fixture(t, { shared, initialRequests: linked });
+  const panel = await openSharedBasket(page, basket);
+  await panel.getByRole('heading', { name: 'Корзина', exact: true }).waitFor();
+  const position = btn(panel, '№451 · Винт из заявки');
+  await position.click();
+  const menu = page.getByRole('menu');
+  assert.match(await menu.getByRole('menuitem', { name: 'Открыть заявку', exact: true }).getAttribute('href'), /open=existing-451/);
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+  await panel.getByText('7 шт', { exact: true }).waitFor();
+  await shot(page, 'basket-linked-original-requests');
+  await btn(panel, 'В «Заказать»: №451 · Винт из заявки').click();
+  await position.waitFor({ state: 'hidden' });
+  assert.deepEqual([orders[0].selection, orders[0].requestIds, orders[0].items], ['requests', ['existing-451'], []]);
+  assert.equal(requests.get('existing-451').status, 'ordered');
+  assert.equal(requests.get('existing-451').num, 451);
+  await btn(panel, 'В «Заказать»: Бета').click();
+  await panel.getByRole('button', { name: /^№452 ·/ }).waitFor({ state: 'hidden' });
+  assert.deepEqual([orders[1].selection, orders[1].requestIds, orders[1].items.map(item => item.materialId)],
+    ['supplier', ['existing-452'], [stock[0].materialId]]);
+  await btn(panel, 'В «Заказать» всю корзину').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual([orders[2].selection, orders[2].requestIds, orders[2].items], ['all', ['existing-456'], []]);
+  assert.equal(requests.get('existing-452').num, 452);
+  assert.equal(requests.get('existing-456').supplierId, undefined);
+  assert.equal(requests.size, 4);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C304: связанная позиция переносится в другую корзину через «Переместить»', async t => {
+  const row = { id: 'existing-453', num: 453, title: 'Шайба из заявки', status: 'requested', qty: 14, unit: 'шт', ...orderSuppliers[0] };
+  const source = { ...boardBasket([]), linkedRequests: [row] };
+  const target = { ...boardBasket([boardOrderRow(stock[0], 1)], 'basket-654321'), linkedRequests: [] };
+  const shared = new Map([[source.id, source], [target.id, target]]);
+  const { page, posts, moves, requests } = await fixture(t, { shared, initialRequests: [row] });
+  const panel = await openSharedBasket(page, source);
+  await btn(panel, 'В «Заказать» всю корзину').waitFor();
+  assert.equal(await btn(panel, 'Создать заявки').count(), 0);
+  await btn(panel, 'Переместить: №453 · Шайба из заявки').click();
+  const dialog = page.locator('.modal');
+  await dialog.getByLabel('Куда переместить').selectOption(target.id);
+  await btn(dialog, 'Переместить').click();
+  await panel.getByRole('button', { name: /^№453 ·/ }).waitFor({ state: 'hidden' });
+  assert.deepEqual(moves, [{ requestIds: [row.id], source: { id: source.id, revision: 1 }, target: { id: target.id, revision: 1 } }]);
+  assert.deepEqual(shared.get(target.id).linkedRequests, [row]);
+  assert.deepEqual([...requests.values()], [row]);
+  assert.deepEqual(posts, []);
+});
+
+
+async function dragBetween(page, from, to) {
+  await from.waitFor();
+  await to.waitFor();
+  const [start, end] = await Promise.all([from.boundingBox(), to.boundingBox()]);
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + Math.min(end.width / 2, 60), end.y + Math.min(end.height / 2, 40), { steps: 12 });
+  await page.mouse.up();
+}
+
+test('C304: перетаскивание связанной позиции между корзинами и в «Заказать»', async t => {
+  const row = { id: 'existing-454', num: 454, title: 'Прокладка из заявки', status: 'requested', qty: 16, unit: 'шт', ...orderSuppliers[0] };
+  const source = { ...boardBasket([]), linkedRequests: [row] };
+  const target = { ...boardBasket([boardOrderRow(stock[0], 1)], 'basket-654321'), linkedRequests: [] };
+  const shared = new Map([[source.id, source], [target.id, target]]);
+  const { page, orders, moves, requests, errors } = await fixture(t, { shared, initialRequests: [row] });
+  const locate = basket => page.locator('[data-supply-basket="' + basket.id + '"]');
+  await dragBetween(page, locate(source).getByText('16 шт', { exact: true }), locate(target));
+  await locate(target).getByRole('link', { name: /№454/ }).waitFor();
+  assert.deepEqual(moves[0].requestIds, [row.id]);
+  assert.equal(moves[0].target.id, target.id);
+  await dragBetween(page, locate(target).getByText('16 шт', { exact: true }), page.getByRole('region', { name: 'Заказать', exact: true }));
+  assert.equal(await page.locator('.modal').count(), 0);
+  await locate(target).getByRole('link', { name: /№454/ }).waitFor({ state: 'hidden' });
+  assert.equal(orders[0].selection, 'requests');
+  assert.deepEqual(orders[0].requestIds, [row.id]);
+  assert.deepEqual(orders[0].items, []);
+  assert.equal(requests.get(row.id).num, 454);
+  assert.equal(requests.get(row.id).status, 'ordered');
+  assert.deepEqual(errors, []);
+});
+
+test('C303: название позиции открывает историю её поставщиков и меняет только этот материал', async t => {
+  const suppliers = orderSuppliers.map(({ supplierId, supplierName }) => ({ id: supplierId, name: supplierName }));
+  const rows = stock.slice(0, 2).map(item => boardOrderRow(item));
+  const priceHistory = { [rows[0].materialId]: [{ supplierId: suppliers[0].id, supplierName: suppliers[0].name, date: '2026-10-10', price: 200 }] };
+  const basket = boardBasket(rows);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, errors } = await fixture(t, { shared, suppliers, priceHistory });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  const response = page.waitForRequest(req => req.url().includes('/materials/' + rows[0].materialId + '/prices'));
+  await btn(panel, rows[0].name).click();
+  assert.equal((await response).method(), 'GET');
+  const detail = panel.getByRole('region', { name: 'Подробности: ' + rows[0].name, exact: true });
+  await detail.getByText('Альфа', { exact: true }).click();
+  await basketSupplierInput(panel, 'Альфа').waitFor();
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText('Альфа', { exact: true }).waitFor();
+  assert.deepEqual(shared.get(basket.id).rows.map(row => row.supplierId), [suppliers[0].id, null]);
+  assert.deepEqual(errors, []);
+});
+
+
+test('C304: связанная заявка доступна в редакторе корзины без каталожных строк', async t => {
+  const row = { id: 'existing-501', num: 501, title: 'Связанная гайка', status: 'requested', qty: 6, unit: 'шт', materialId: stock[2].materialId };
+  const withoutMaterial = { id: 'existing-502', num: 502, title: 'Ручная позиция', status: 'requested', qty: 2, unit: 'шт' };
+  const basket = { ...boardBasket([]), linkedRequests: [row, withoutMaterial] };
+  const shared = new Map([[basket.id, basket]]);
+  const { page, requestPatches, basketPatches, posts } = await fixture(t, { shared, initialRequests: [row, withoutMaterial] });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, '№501 · Связанная гайка').waitFor();
+  await btn(panel, 'Редактировать').click();
+  await btn(panel, 'Добавить позицию').waitFor();
+  await btn(panel, '№501 · Связанная гайка').waitFor();
+  await btn(panel, '№502 · Ручная позиция').click();
+  const fallback = panel.getByRole('region', {name: /^Подробности:/});
+  await fallback.getByText('Позиция без связи с номенклатурой', { exact: true }).waitFor();
+  assert.match(await fallback.getByRole('link', { name: 'Открыть заявку', exact: true }).getAttribute('href'), /open=existing-502/);
+  assert.equal(await fallback.getByRole('button', { name: 'Выбрать из справочника', exact: true }).count(), 1);
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.getByText('Корзина пуста', { exact: true }).count(), 0);
+  assert.equal(await btn(panel, 'Сохранить корзину').isDisabled(), true);
+  await btn(panel, '№501 · Связанная гайка').click();
+  const menu = panel.getByRole('region', {name: /^Подробности:/});
+  const open = menu.getByRole('link', { name: 'Открыть заявку', exact: true });
+  assert.match(await open.getAttribute('href'), /open=existing-501/);
+  assert.equal(await menu.getByRole('button', { name: 'Выбрать из справочника', exact: true }).count(), 1);
+  await shot(page, 'basket-linked-only-editor');
+  await panel.getByRole('heading', { name: 'Корзина', exact: true }).click();
+  await btn(panel, 'Добавить позицию').click();
+  await btn(panel, 'Готово').click();
+  await quantity(panel, { name: '№501 · Связанная гайка' }).fill('7');
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText('7 шт', { exact: true }).waitFor();
+  assert.equal(Object.hasOwn(basketPatches[0], 'rows'), false);
+  assert.equal(basketPatches[0].linkedEdits[0].qty, 7);
+  assert.deepEqual(requestPatches, []);
+  assert.deepEqual(posts, []);
+});
+
+test('C304: связанная заявка и каталог редактируются в общей таблице и сохраняются одним запросом', async t => {
+  const alpha = orderSuppliers[0];
+  const beta = orderSuppliers[1];
+  const suppliers = [alpha, beta].map(({ supplierId, supplierName }) => ({ id: supplierId, name: supplierName }));
+  const row = { id: 'existing-503', num: 503, title: 'Связанная шайба', status: 'requested', qty: 6, unit: 'шт', materialId: stock[2].materialId, ...alpha };
+  const detached = { ...row, id: 'existing-504', num: 504, title: 'Лишняя шайба' };
+  const raw = boardOrderRow(stock[0], 0);
+  const basket = { ...boardBasket([raw]), linkedRequests: [row, detached] };
+  const shared = new Map([[basket.id, basket]]);
+  const priceHistory = { [row.materialId]: [{ supplierId: beta.supplierId, supplierName: beta.supplierName, date: '2026-10-10', price: 250 }] };
+  const { page, requestPatches, basketPatches, posts, requests, errors } = await fixture(t, { shared, suppliers, initialRequests: [row, detached], priceHistory });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  const linkedName = '№503 · Связанная шайба';
+  const review = panel.getByRole('table', { name: 'Корзина', exact: true });
+  await quantity(review, raw).fill('9');
+  await quantity(review, { name: linkedName }).fill('8');
+  await shot(page, 'basket-linked-mixed-editor');
+  await btn(panel, 'Добавить позицию').click();
+  await btn(panel, 'Готово').click();
+  assert.equal(await quantity(review, raw).inputValue(), '9');
+  assert.equal(await quantity(review, { name: linkedName }).inputValue(), '8');
+  await btn(panel, linkedName).click();
+  await panel.getByRole('region',{ name:/^Подробности:/ }).getByRole('button', { name: /Бета/ }).click();
+  await panel.getByLabel('Поставщик: Бета', { exact: true }).waitFor();
+  await btn(panel, 'Убрать: №504 · Лишняя шайба').click();
+  assert.deepEqual(basketPatches, []);
+  assert.deepEqual(requestPatches, []);
+  assert.equal(requests.get(row.id).qty, row.qty);
+  await btn(panel, 'Сохранить корзину').click();
+  await panel.getByText('9 м', { exact: true }).waitFor();
+  assert.equal(shared.get(basket.id).rows[0].qty, 9);
+  assert.equal(requests.get(row.id).qty, 8);
+  assert.equal(requests.get(row.id).supplierId, beta.supplierId);
+  assert.equal(requests.get(row.id).num, row.num);
+  assert.equal(requests.get(detached.id).num, detached.num);
+  assert.deepEqual(basketPatches[0].linkedEdits, [
+    { requestId: row.id, expectedQty: row.qty, expectedSupplierId: alpha.supplierId, qty: 8, supplierId: beta.supplierId },
+    { requestId: detached.id, expectedQty: detached.qty, expectedSupplierId: alpha.supplierId, detach: true },
+  ]);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+
+test('C309: подбор меняет состав одной корзины с 6 до 7 и сохраняет тот же ID одним PATCH', async t => {
+  const target = buildingProfile(21, 'ПС 50×50×0,60', 5);
+  const other = buildingProfile(22, 'ПН 28×27×0,45', 2);
+  const supplier = orderSuppliers[0];
+  const linked = Array.from({ length: 6 }, (_, index) => ({
+    id: 'existing-one-' + index, num: 570 + index, title: 'Связанная позиция ' + (index + 1), status: 'requested',
+    qty: 2 + index, unit: 'шт', ...supplier,
+  }));
+  const basket = { ...boardBasket([], 'basket-240931'), revision: 4, linkedRequests: linked };
+  const shared = new Map([[basket.id, basket]]);
+  const suppliers = [{ id: supplier.supplierId, name: supplier.supplierName }];
+  const { page, posts, basketPatches, requestPatches, errors } = await fixture(t, {
+    catalog: [target, other], shared, suppliers, initialRequests: linked,
+  });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  const review = panel.getByRole('table', { name: 'Корзина', exact: true });
+  await quantity(review, { name: '№570 · Связанная позиция 1' }).fill('8');
+  await btn(panel, 'Добавить позицию').click();
+  const composition = panel.getByRole('list', { name: 'Позиции в составе', exact: true });
+  const count = panel.getByLabel('Позиций в составе', { exact: true });
+  assert.equal(await composition.locator('li').count(), 6);
+  assert.equal(await count.textContent(), '6');
+  assert.equal(await panel.locator('.drawer-head').getByText('№240931', { exact: true }).count(), 1);
+  assert.equal(await panel.getByRole('heading', { name: 'Корзина', exact: true }).count(), 1);
+  assert.equal(await btn(panel, 'Корзина (6)').count(), 0);
+  assert.equal(await btn(panel, 'Сохранить корзину').count(), 0);
+  await panel.getByRole('heading', { name: 'Подбор позиций', exact: true }).waitFor();
+  await panel.getByRole('button', { name: /^Профили\s/u }).click();
+  await panel.getByRole('combobox', { name: 'Тип профиля', exact: true }).selectOption('ПС');
+  await add(panel, target);
+  const picked = composition.locator('li').filter({ hasText: target.name });
+  assert.match(await picked.innerText(), /1\s*шт/);
+  assert.equal(await composition.locator('li').count(), 7);
+  assert.equal(await count.textContent(), '7');
+  await btn(panel, 'Увеличить: ' + target.name).click();
+  assert.match(await picked.innerText(), /2\s*шт/);
+  assert.equal(await count.textContent(), '7');
+  const minus = btn(panel, 'Уменьшить: ' + target.name);
+  await minus.click();
+  await minus.click();
+  assert.equal(await picked.count(), 0);
+  assert.equal(await count.textContent(), '6');
+  await add(panel, target);
+  assert.match(await picked.innerText(), /1\s*шт/);
+  assert.equal(await count.textContent(), '7');
+  await shot(page, 'c309-one-basket-picker');
+  assert.deepEqual(basketPatches, []);
+  await btn(panel, 'Готово').click();
+  assert.equal(await panel.getByRole('heading', { name: 'Позиции · 7', exact: true }).count(), 1);
+  assert.equal(await quantity(panel, { name: '№570 · Связанная позиция 1' }).inputValue(), '8');
+  assert.equal(await quantity(panel, target).inputValue(), '1');
+  await shot(page, 'c309-one-basket-seven');
+  await btn(panel, 'Сохранить корзину').click();
+  await btn(panel, 'Редактировать').waitFor();
+  assert.equal(shared.size, 1);
+  assert.equal(shared.get(basket.id).revision, 5);
+  assert.deepEqual(shared.get(basket.id).linkedRequests.map(row => [row.id, row.supplierId]), linked.map(row => [row.id, row.supplierId]));
+  assert.equal(shared.get(basket.id).rows.length, 1);
+  assert.equal(shared.get(basket.id).rows[0].materialId, target.materialId);
+  assert.equal(basketPatches.length, 1);
+  assert.equal(basketPatches[0].revision, 4);
+  assert.equal(basketPatches[0].linkedEdits[0].qty, 8);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(requestPatches, []);
+  await page.goto(origin + '/app/#requests?of=requestcart&open=' + basket.id);
+  await panel.getByText(target.name, { exact: true }).waitFor();
+  assert.equal(shared.get(basket.id).rows[0].qty, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('C309: отмена в подборе оставляет исходную корзину, защищённая корзина открывается только для просмотра', async t => {
+  const existing = boardOrderRow(stock[0], 0);
+  const target = stock[1];
+  const basket = boardBasket([existing], 'basket-907611');
+  const shared = new Map([[basket.id, basket]]);
+  const { page, basketPatches, posts, errors } = await fixture(t, { shared });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  await btn(panel, 'Добавить позицию').click();
+  await panel.getByRole('button', { name: /^Балки\s/u }).click();
+  await add(panel, target);
+  await panel.getByRole('list', { name: 'Позиции в составе', exact: true }).getByText(target.name, { exact: true }).waitFor();
+  await btn(panel, 'Отмена').click();
+  await btn(page.locator('.modal'), 'Да, отменить').click();
+  await btn(panel, 'Редактировать').waitFor();
+  assert.equal(await panel.getByText(target.name, { exact: true }).count(), 0);
+  assert.deepEqual(shared.get(basket.id), basket);
+  assert.deepEqual(basketPatches, []);
+  await page.evaluate(basketId => localStorage.setItem('dc-requestcart-order:c280-user:' + basketId,
+    JSON.stringify({ operationId: 'protected-fixture', items: [] })), basket.id);
+  await page.goto(origin + '/app/#requests?of=requestcart&open=' + basket.id + '&fill=edit');
+  await page.reload();
+  await btn(panel, 'Проверить перевод в «Заказать»').waitFor();
+  assert.equal(await btn(panel, 'Добавить позицию').count(), 0);
+  assert.equal(await btn(panel, 'Готово').count(), 0);
+  assert.equal(await btn(panel, 'Редактировать').count(), 0);
+  assert.deepEqual(basketPatches, []);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C304: группа сворачивается, а перетаскивание каталожной строки передаёт её индекс', async t => {
+  const available = boardOrderRow(stock[0], 0);
+  const unassigned = { ...boardOrderRow(stock[1]), qty: 6 };
+  const basket = boardBasket([available, unassigned]);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, orders, requests } = await fixture(t, { shared });
+  const locate = page.locator('[data-supply-basket="' + basket.id + '"]');
+  const group = locate.locator('details').filter({ hasText: 'Без поставщика' });
+  const title = group.locator('summary');
+  const row = group.getByText('6 м', { exact: true });
+  await row.waitFor();
+  await title.click();
+  await row.waitFor({ state: 'hidden' });
+  await title.focus();
+  await title.press('Space');
+  await row.waitFor();
+  const orderColumn = page.getByRole('region', { name: 'Заказать', exact: true });
+  const [start, end] = await Promise.all([row.boundingBox(), orderColumn.boundingBox()]);
+  await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 40, end.y + 75, { steps: 12 });
+  await page.mouse.up();
+  await row.waitFor({ state: 'hidden' });
+  assert.equal(orders[0].selection, 'catalog');
+  assert.equal(orders[0].rowIndex, 1);
+  assert.deepEqual(orders[0].items, [{ materialId: unassigned.materialId, qty: 6 }]);
+  assert.deepEqual(shared.get(basket.id).rows, [available]);
+  assert.equal(requests.size, 1);
+
+  const handle = locate.locator('summary').filter({ hasText: 'Альфа' });
+  await handle.waitFor();
+  const head = await handle.boundingBox();
+  await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 40, end.y + 75, { steps: 12 });
+  await page.mouse.up();
+  await locate.waitFor({ state: 'hidden' });
+  assert.equal(orders[1].selection, 'supplier');
+  assert.equal(orders[1].supplierId, available.supplierId);
+  assert.deepEqual(orders[1].items, [{ materialId: available.materialId, qty: 2, supplierId: available.supplierId }]);
+});
+
+for (const theme of ['light', 'dark']) {
+  test('C304: корзины и заявки прокручиваются в одной колонке — ' + theme, async t => {
+    const baskets = Array.from({ length: 3 }, (_, i) => boardBasket([
+      { ...boardOrderRow(stock[0], i), name: 'Позиция корзины ' + (i + 1) },
+      { ...boardOrderRow(stock[1], i), name: 'Дополнительная позиция корзины ' + (i + 1) },
+    ], 'scroll-00000' + (i + 1)));
+    const loose = { id: 'outside-basket', num: 801, title: 'Отдельная заявка', status: 'requested', qty: 1, unit: 'шт', ...orderSuppliers[0] };
+    const { page, errors } = await fixture(t, { theme, shared: new Map(baskets.map(basket => [basket.id, basket])), initialRequests: [loose] });
+    await page.setViewportSize({ width: 1100, height: 720 });
+    const column = page.locator('.col[data-key="requested"]');
+    const header = column.getByText('Формировать', { exact: true });
+    const body = column.locator('.col-body');
+    const lastBasket = column.locator('[data-supply-basket="scroll-000003"]');
+    const looseCard = column.getByText(/№801 · Отдельная заявка/);
+    await lastBasket.waitFor();
+    await looseCard.waitFor();
+    const styles = await column.locator('.request-basket-group').evaluateAll(groups => groups.map(group => {
+      const groupStyle = getComputedStyle(group);
+      const cardStyle = getComputedStyle(group.querySelector('.tcard'));
+      return { index: group.dataset.oc, color: groupStyle.borderInlineStartColor,
+        accent: groupStyle.borderInlineStartWidth, outline: cardStyle.borderTopWidth };
+    }));
+    assert.equal(styles.length, 3);
+    assert.equal(new Set(styles.map(style => style.color)).size, 3);
+    assert.equal(styles[2].index, '0');
+    assert.ok(styles.every(style => style.accent === '4px' && style.outline === '2px'));
+    const headerY = (await header.boundingBox()).y;
+    assert.ok(await body.evaluate(el => el.scrollHeight > el.clientHeight), 'Корзины должны увеличивать высоту прокручиваемого списка');
+    await column.getByText('Позиция корзины 1', { exact: true }).hover();
+    const lastPosition = lastBasket.getByText('Позиция корзины 3', { exact: true });
+    const wheelDelta = Math.round((await lastPosition.boundingBox()).y - (await body.boundingBox()).y - 24);
+    assert.ok(wheelDelta > 0);
+    await page.mouse.wheel(0, wheelDelta);
+    await page.waitForFunction(el => {
+      const row = el.getBoundingClientRect();
+      const scroller = el.closest('.col-body');
+      const clip = scroller?.getBoundingClientRect();
+      return scroller?.scrollTop > 0 && row.top >= clip.top && row.bottom <= clip.bottom;
+    }, await lastPosition.elementHandle());
+    assert.equal((await header.boundingBox()).y, headerY);
+    await shot(page, 'basket-column-scroll-' + theme);
+    await lastPosition.hover();
+    await page.mouse.wheel(0, 1200);
+    await page.waitForFunction(() => {
+      const el = document.querySelector('.col[data-key="requested"] .col-body');
+      return el.scrollHeight - el.clientHeight - el.scrollTop <= 1;
+    });
+    const viewport = await body.boundingBox();
+    const last = await looseCard.boundingBox();
+    assert.ok(last.y >= viewport.y && last.y + last.height <= viewport.y + viewport.height);
+    await looseCard.hover();
+    await page.mouse.wheel(0, -1200);
+    await page.waitForFunction(() => document.querySelector('.col[data-key="requested"] .col-body').scrollTop === 0);
+    for (const id of ['scroll-000001', 'scroll-000002']) {
+      const group = column.locator('[data-supply-basket="' + id + '"] .request-basket-group');
+      await group.locator('summary').click();
+      assert.equal(await group.getAttribute('open'), null);
+    }
+    await shot(page, 'basket-group-colors-' + theme);
+    assert.deepEqual(errors, []);
+  });
+}
+
+
+const c305Products = [
+  { id: '771111111111111111111111', sku: 'П-013', name: 'Стойка опорная', composition: [] },
+  { id: '772222222222222222222222', sku: 'П-014', name: 'Стойка опорная', composition: [] },
+];
+
+test('C305: в закрытой «Продукции» корзине можно дать название без поиска изделий', async t => {
+  const shared = new Map();
+  const { page, errors } = await fixture(t, { shared, products: c305Products, sections: ['requests'] });
+  const lookups = [];
+  page.on('request', request => {
+    if (new URL(request.url()).pathname === '/api/supply/basket-templates/products') lookups.push(request.method());
+  });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Балки/ }).click();
+  await add(panel, stock[0]);
+  await btn(panel, 'Корзина (1)').click();
+  await btn(panel, 'Сохранить на доске').click();
+  const dialog = page.locator('.modal');
+  await dialog.getByLabel('Название корзины', { exact: true }).fill('Крепёж на склад');
+  assert.equal(await dialog.getByRole('combobox', { name: 'Изделие', exact: true }).count(), 0);
+  await btn(dialog, 'Сохранить').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal([...shared.values()][0].name, 'Крепёж на склад');
+  assert.equal([...shared.values()][0].productId, undefined);
+  assert.deepEqual(lookups, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C305: именованная корзина выбирает точное изделие и сохраняет состав без закупки', async t => {
+  const { page, posts, templateSaves, errors } = await fixture(t, { products: c305Products, sections: ['requests', 'products'] });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Балки/ }).click();
+  await add(panel, stock[0]);
+  await btn(panel, 'Корзина (1)').click();
+  await btn(panel, 'Сохранить на доске').click();
+  const dialog = page.locator('.modal');
+  await dialog.getByLabel('Название корзины', { exact: true }).fill('Подборка крепежа');
+  await dialog.getByRole('combobox', { name: 'Изделие', exact: true }).fill('П-014');
+  await dialog.getByRole('option', { name: 'П-014 — Стойка опорная', exact: true }).click();
+  await shot(page, 'basket-metadata');
+  await btn(dialog, 'Сохранить').click();
+  await panel.waitFor({ state: 'hidden' });
+  const saved = page.locator('[data-supply-basket]').filter({ hasText: 'Подборка крепежа' });
+  await saved.getByText('П-014 — Стойка опорная', { exact: false }).waitFor();
+  await openSharedBasket(page, { id: await saved.getAttribute('data-supply-basket') });
+  await btn(panel, 'Ещё действия').click();
+  await panel.getByRole('menuitem', { name: 'Название и изделие', exact: true }).click();
+  await dialog.getByLabel('Название корзины', { exact: true }).fill('Состав стойки');
+  await btn(dialog, 'Сохранить').click();
+  await panel.getByRole('heading', { name: 'Состав стойки', exact: true }).waitFor();
+  await btn(panel, 'Сохранить для изделия').click();
+  await dialog.getByLabel('Базовое количество изделий', { exact: true }).fill('2');
+  await btn(dialog, 'Сохранить').click();
+  await page.getByText('Состав сохранён в карточке изделия', { exact: true }).waitFor();
+  assert.deepEqual(templateSaves, [{ revision: 2, baseQty: 2 }]);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C305: предпросмотр двух изделий, повтор того же заказа после перезагрузки и новый запуск', async t => {
+  const product = c305Products[0];
+  const rows = [boardOrderRow(stock[0], 0), boardOrderRow(stock[2])];
+  const template = { id: 'template-305', productId: product.id, name: 'Подборка стойки', revision: 1, baseQty: 1, rows };
+  const templates = new Map([[template.id, structuredClone(template)]]);
+  const { page, templateCommands, requests, errors } = await fixture(t, {
+    products: c305Products, templates, sections: ['requests', 'products'], loseTemplateResponse: true,
+  });
+  const panel = page.getByRole('dialog');
+  async function visit() {
+    await page.goto(origin + '/app/#products?open=' + product.id);
+    await panel.getByRole('heading', { name: 'Сохранённые корзины', exact: true }).waitFor();
+  }
+  await visit();
+  await btn(panel, 'Заказать по сохранённой корзине').click();
+  await panel.getByText('Сверка рассчитана по текущему остатку', { exact: true }).waitFor();
+  await panel.getByLabel('Количество изделий', { exact: true }).fill('2');
+  await btn(panel, 'Проверить состав').click();
+  const preview = panel.getByRole('table', { name: 'Состав закупки' });
+  await preview.getByText('4 м', { exact: true }).waitFor();
+  await preview.getByText('4 шт', { exact: true }).waitFor();
+  await preview.getByText('Без поставщика', { exact: true }).waitFor();
+  assert.deepEqual(templateCommands, []);
+  await shot(page, 'product-purchase-preview');
+  await btn(panel, 'Заказать').click();
+  await btn(page.locator('.modal'), 'Перевести').click();
+  await panel.getByText('Сервер ещё не подтвердил заказ. Проверьте прежнюю отправку.', { exact: true }).waitFor();
+  assert.equal(templateCommands.length, 1);
+  assert.equal(templateCommands[0].qty, 2);
+  assert.equal(templateCommands[0].mode, 'all');
+  await page.reload();
+  await btn(panel, 'Проверить заказ').click();
+  await panel.locator('[data-k="section"]').filter({ hasText: 'Проверьте прежнюю отправку' }).last()
+    .getByRole('button', { name: 'Проверить заказ', exact: true }).click();
+  await page.waitForURL(/status=ordered/);
+  assert.deepEqual(templateCommands[0], templateCommands[1]);
+  assert.equal(requests.size, 2);
+  await panel.waitFor({ state: 'hidden' });
+  await visit();
+  await btn(panel, 'Заказать по сохранённой корзине').click();
+  await btn(panel, 'Заказать').click();
+  await btn(page.locator('.modal'), 'Перевести').click();
+  await page.waitForURL(/status=ordered/);
+  assert.notEqual(templateCommands[1].operationId, templateCommands[2].operationId);
+  assert.deepEqual(templates.get(template.id), template);
+  assert.equal(requests.size, 4);
+  assert.deepEqual(errors, []);
+});
+
+
+const c307Op = {
+  split: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000307',
+  active: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000308',
+};
+function purchasedRow(id, count, status, supplier, origin, suffix) {
+  return { id: 'existing-' + id, num: id, title: 'Позиция ' + id, status, qty: count, unit: 'шт',
+    basketOrder: origin, ...orderSuppliers[supplier],
+    ...(suffix ? { invoiceId: 'inv-' + suffix, invoiceNo: suffix } : {}),
+  };
+}
+
+test('C307: партии не сливаются, в «Заказать» и «Оплачено» остаются свои позиции и действия счетов', async t => {
+  const split = { id: 'basket-123456', operationId: c307Op.split, name: 'Уличные опоры', requestCount: 3, canReturn: false };
+  const again = { ...split, operationId: c307Op.active, name: 'Следующая закупка', requestCount: 1, canReturn: true };
+  const rows = [
+    purchasedRow(701, 5, 'ordered', 0, split, 'А-701'),
+    purchasedRow(702, 4, 'ordered', 1, split, 'Б-702'),
+    purchasedRow(703, 8, 'paid', 1, split, 'Б-703'),
+    purchasedRow(704, 3, 'ordered', 0, again, 'А-704'),
+    purchasedRow(705, 2, 'ordered', 1, undefined, 'В-705'),
+  ];
+  const sourceBasket = { ...boardBasket([boardOrderRow(stock[0])]), id: split.id, name: split.name };
+  const shared = new Map([[sourceBasket.id, sourceBasket]]);
+  const { page, originsQueries, returns, errors } = await fixture(t, { canMoney: true, initialRequests: rows, shared });
+  const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
+  const paid = page.getByRole('region', { name: 'Оплачено', exact: true });
+  const first = ordered.locator('[data-basket-order="' + split.operationId + '"]');
+  const second = paid.locator('[data-basket-order="' + split.operationId + '"]');
+  await first.getByText('Уличные опоры', { exact: true }).waitFor();
+  await second.getByRole('link', { name: '№703 · Позиция 703', exact: true }).waitFor();
+  const draft = page.getByRole('region', { name: 'Формировать', exact: true }).locator('[data-supply-basket="' + split.id + '"]');
+  await btn(draft, 'Открыть и редактировать корзину').waitFor();
+  const metrics = await Promise.all([draft, first, second].map(shell => shell.evaluate(card => {
+    const header = card.querySelector(':scope > .k-headbar').getBoundingClientRect();
+    const arrow = card.querySelector('.request-basket-fold').getBoundingClientRect();
+    const meta = card.querySelector(':scope > .t-meta').getBoundingClientRect();
+    return [header.height, header.right - arrow.right, arrow.top - header.top, meta.top - header.top].map(Math.round);
+  })));
+  assert.deepEqual(metrics.slice(1), [metrics[0], metrics[0]]);
+  assert.equal(await first.getByText('Альфа', { exact: true }).count(), 1);
+  assert.equal(await first.getByText('Бета', { exact: true }).count(), 1);
+  assert.equal(await first.getByRole('link', { name: /№703/ }).count(), 0);
+  assert.equal(await second.getByRole('link', { name: /№701|№702/ }).count(), 0);
+  await first.getByText('Позиций: 2 из 3', { exact: false }).waitFor();
+  await second.getByText('Позиций: 1 из 3', { exact: false }).waitFor();
+  assert.equal(await btn(first, 'Добавить оплату').count(), 2);
+  assert.equal(await btn(first, 'Открыть счёт').count(), 2);
+  assert.equal(await btn(second, 'Принять').count(), 1);
+  assert.equal(await btn(first, 'Вернуть в «Формировать»').count(), 0);
+  assert.equal(await btn(second, 'Вернуть в «Формировать»').count(), 0);
+  const next = ordered.locator('[data-basket-order="' + again.operationId + '"]');
+  assert.equal(await btn(next, 'Вернуть в «Формировать»').count(), 0);
+  assert.equal(await next.getAttribute('data-basket-drag'), '1');
+  await ordered.getByText('Счёт № В-705', { exact: true }).waitFor();
+  assert.ok(originsQueries.some(query => query.status === 'ordered' && query.origins));
+  assert.ok(originsQueries.some(query => query.status === 'paid' && query.origins));
+  await shot(page, 'basket-ordered-and-paid');
+  for (const shell of [first, second]) {
+    const fold = btn(shell, 'Свернуть корзину');
+    assert.equal(await fold.getAttribute('aria-expanded'), 'true');
+    const region = page.locator('#' + await fold.getAttribute('aria-controls'));
+    await fold.click();
+    await region.waitFor({ state: 'hidden' });
+    assert.equal(await btn(shell, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
+    await shell.getByText('Уличные опоры', { exact: true }).waitFor();
+  }
+  await page.reload();
+  for (const shell of [first, second]) {
+    await btn(shell, 'Раскрыть корзину').click();
+    assert.equal(await btn(shell, 'Свернуть корзину').getAttribute('aria-expanded'), 'true');
+    await btn(shell, 'Открыть счёт').first().waitFor();
+  }
+  await btn(first.locator('details').filter({ hasText: 'Альфа' }), 'Добавить оплату').click();
+  await page.waitForURL(/open=inv-А-701|open=inv-%D0%90-701/);
+  assert.deepEqual(returns, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C307: черновик счёта привязывается из шапки группы в форме реквизитов', async t => {
+  const operation = { id: 'basket-123456', operationId: c307Op.active, name: 'Поставка', requestCount: 1, canReturn: true };
+  const id = 'draft-attach';
+  const row = { ...purchasedRow(731, 2, 'ordered', 0, operation), invoiceId: id };
+  const invoice = { id, status: 'draft', no: '', supplierId: row.supplierId, supplierName: row.supplierName,
+    payerCompanyId: 'payer', requests: [row], amount: 0 };
+  const suppliers = [{ id: row.supplierId, name: row.supplierName }];
+  const { page, invoiceWrites, errors } = await fixture(t, { canMoney: true, initialRequests: [row], suppliers, invoiceMocks: new Map([[id, invoice]]) });
+  const supplierGroup = page.locator('.request-basket-group');
+  const attach = btn(supplierGroup.locator('summary'), 'Привязать счёт');
+  await attach.waitFor();
+  assert.equal(await btn(supplierGroup, 'Добавить оплату').count(), 0);
+  assert.equal(await btn(supplierGroup, 'Открыть счёт').count(), 0);
+  await shot(page, 'basket-attach-invoice');
+  await attach.click();
+  const panel = page.getByRole('dialog');
+  await panel.getByLabel('№ счёта', { exact: true }).fill('СЧ-731');
+  assert.equal(await panel.getByLabel('Фактическая дата оплаты', { exact: true }).count(), 0);
+  assert.equal(invoiceWrites.length, 0);
+  assert.deepEqual(errors, []);
+});
+
+test('C307: частичная приёмка из выставленного счёта показывает остаток и сохраняет цену за единицу', async t => {
+  const operation = { id: 'basket-123456', operationId: c307Op.active, name: 'Поставка с авансом', requestCount: 1, canReturn: false };
+  const id = 'inv-А-732';
+  const base = { ...purchasedRow(732, 10, 'ordered', 0, operation, 'А-732'), invoiceCanReceive: true,
+    materialId: stock[2].materialId, priceHint: 1000, unitPrice: 100, orderedQty: 10 };
+  const invoice = { id, status: 'issued', no: 'А-732', supplierId: base.supplierId, supplierName: base.supplierName,
+    payerCompanyId: 'payer', requests: [base], amount: 1000, paidAmount: 400, balanceDue: 600, paymentState: 'partial' };
+  const receiptMock = { ...base };
+  const { page, invoiceWrites, receiptWrites, errors } = await fixture(t, { canMoney: true, initialRequests: [base], receiptMock,
+    invoiceMocks: new Map([[encodeURIComponent(id), invoice]]) });
+  const col = page.getByRole('region', { name: 'Заказать', exact: true });
+  await btn(col, 'Принять').click();
+  const panel = page.getByRole('dialog');
+  await btn(panel, 'Принять на склад').waitFor();
+  await panel.getByRole('link', { name: 'Принять часть', exact: true }).click();
+  await page.waitForURL(/of=reqreceive/);
+  await panel.locator('[name="qty"]').fill('4');
+  await btn(panel, 'Принять на склад').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(receiptWrites.length, 2);
+  assert.deepEqual(receiptWrites[0], receiptWrites[1]);
+  assert.match(receiptWrites[0].clientUid, /[-a-z0-9]{10,}/i);
+  assert.equal(receiptWrites[0].partial, true);
+  assert.equal(receiptWrites[0].qty, 4);
+  await btn(col, 'Принять').click();
+  await panel.getByText('Осталось 6 шт', { exact: true }).waitFor();
+  await panel.getByText('Принято 4 шт', { exact: true }).waitFor();
+  await panel.getByText(/^100[,.]00\s*₽ \/ ед\.$/u).waitFor();
+  await shot(page, 'basket-invoice-partial-receipt');
+  await page.goto(origin + '/app/#requests?view=board');
+  invoice.requests = [{ ...base, status: 'received', qty: 6, receivedQty: 10 }];
+  await btn(col, 'Принять').click();
+  const rows = panel.getByRole('table', { name: 'Позиции счёта', exact: true });
+  await rows.getByText('10 шт', { exact: true }).waitFor();
+  await rows.getByText(/^100[,.]00\s*₽ \/ ед\.$/u).waitFor();
+  assert.equal(await btn(panel, 'Принять на склад').count(), 0);
+  assert.equal(await panel.getByRole('link', { name: 'Принять часть', exact: true }).count(), 0);
+  assert.deepEqual(invoiceWrites, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C307: мышь открывает нужный счёт оплаты и приёмки, обратный перенос оплаченной корзины запрещён', async t => {
+  const basketOrigin = { id: 'basket-123456', operationId: c307Op.split, name: 'Поставка', requestCount: 2, canReturn: false };
+  const rows = [purchasedRow(721, 2, 'ordered', 0, basketOrigin, 'А-721'), purchasedRow(722, 4, 'paid', 1, basketOrigin, 'Б-722')];
+  const { page, returns, posts, requests, errors } = await fixture(t, { canMoney: true, initialRequests: rows });
+  const col = name => page.getByRole('region', { name, exact: true });
+  const handle = parent => parent.locator('.request-basket-group > summary .form-sec-t');
+  await dragBetween(page, handle(col('Заказать')), col('Оплачено'));
+  await page.waitForURL(/open=inv-А-721|open=inv-%D0%90-721/);
+  await page.goto(origin + '/app/#requests?view=board');
+  await dragBetween(page, handle(col('Оплачено')), col('Формировать'));
+  assert.equal(await page.locator('.modal').count(), 0);
+  assert.deepEqual(returns, []);
+  await dragBetween(page, handle(col('Оплачено')), btn(page, 'Получено'));
+  await page.waitForURL(/open=inv-Б-722|open=inv-%D0%91-722/);
+  assert.deepEqual(posts, []);
+  assert.equal(requests.get(rows[1].id).status, rows[1].status);
+  assert.deepEqual(errors, []);
+});
+
+test('C307: после потери ответа возврат повторяет UUID и возвращает все исходные номера', async t => {
+  const origin = { id: 'basket-654321', operationId: c307Op.active, name: 'Партия на формирование', requestCount: 2, canReturn: true };
+  const rows = [purchasedRow(711, 2, 'ordered', 0, origin, 'А-711'), purchasedRow(712, 4, 'ordered', 1, origin, 'Б-712')];
+  const { page, returns, posts, requests, errors } = await fixture(t, { canMoney: true, initialRequests: rows, loseReturnResponse: true });
+  const order = page.getByRole('region', { name: 'Заказать', exact: true }).locator('[data-basket-order]');
+  await dragBetween(page, order.locator(':scope > .k-headbar'), page.getByRole('region', { name: 'Формировать', exact: true }));
+  assert.equal(await page.locator('.modal').count(), 0);
+  assert.equal(await page.evaluate(() => getSelection().toString()), '');
+  await page.getByText('Возврат не подтверждён. Перетащите корзину повторно.', { exact: true }).waitFor();
+  await dragBetween(page, order.locator(':scope > .k-headbar .t-title'), page.getByRole('region', { name: 'Формировать', exact: true }));
+  await order.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByText('Возврат не подтверждён. Перетащите корзину повторно.', { exact: true }).count(), 0);
+  assert.deepEqual(returns, [{ id: origin.id, operationId: origin.operationId }, { id: origin.id, operationId: origin.operationId }]);
+  assert.deepEqual([...requests.values()].map(row => [row.num, row.status]), [[711, 'requested'], [712, 'requested']]);
+  assert.deepEqual(posts, []);
+  const basket = page.getByRole('region', { name: 'Формировать', exact: true }).locator('[data-supply-basket="' + origin.id + '"]');
+  await basket.getByRole('link', { name: '№711 · Позиция 711', exact: true }).waitFor();
+  await basket.getByRole('link', { name: '№712 · Позиция 712', exact: true }).waitFor();
+  assert.equal(await btn(basket, 'Открыть').count(), 0);
+  assert.equal(await btn(basket, 'Редактировать').count(), 0);
+  const pencil = btn(basket, 'Открыть и редактировать корзину');
+  assert.equal(await pencil.getAttribute('title'), 'Открыть и редактировать корзину');
+  const pencilSize = await pencil.boundingBox();
+  assert.equal(pencilSize.width, 36);
+  assert.equal(pencilSize.height, 36);
+  const arrow = btn(basket, 'Свернуть корзину');
+  assert.equal(await arrow.locator('.form-sec-chev').innerText(), '›');
+  const arrowSize = await arrow.boundingBox();
+  assert.ok(pencilSize.x + pencilSize.width <= arrowSize.x);
+  assert.ok(Math.abs((arrowSize.y + arrowSize.height / 2) - (pencilSize.y + pencilSize.height / 2)) <= 2);
+  await shot(page, 'basket-returned-formation');
+  await btn(basket, 'Свернуть корзину').click();
+  assert.equal(await btn(basket, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
+  await basket.getByRole('link', { name: '№711 · Позиция 711', exact: true }).waitFor({ state: 'hidden' });
+  await basket.getByText('№654321 · Позиций: 2', { exact: true }).waitFor();
+  await shot(page, 'basket-collapsed-pencil');
+  await basket.locator(':scope > .t-meta').click();
+  await basket.getByRole('link', { name: '№711 · Позиция 711', exact: true }).waitFor();
+  await basket.locator(':scope > .k-headbar .t-title').click();
+  assert.equal(await btn(basket, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
+  await pencil.click();
+  const panel = page.getByRole('dialog');
+  await btn(panel, 'Действия корзины').click();
+  await page.getByRole('menuitem', { name: 'Переместить все связанные заявки', exact: true }).waitFor();
+  await page.getByRole('menuitem', { name: 'В «Заказать» всю корзину', exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+
+test('C307: свёрнутая партия из шести строк переносится в пустую колонку, оформленный счёт объясняет отказ', async t => {
+  const working = { id: 'basket-111111', operationId: c307Op.active, name: 'Шесть на формирование', requestCount: 6, canReturn: true };
+  const numbered = { id: 'basket-D9A910', operationId: c307Op.split, name: 'С номером счёта', requestCount: 6, canReturn: false };
+  const good = Array.from({ length: 6 }, (_value, index) => purchasedRow(801 + index, 1, 'ordered', 0, working));
+  const locked = Array.from({ length: 6 }, (_value, index) => purchasedRow(811 + index, 1, 'ordered', 1, numbered, 'Ф-111'));
+  const { page, returns, requests, errors } = await fixture(t, { canMoney: true, initialRequests: [...good, ...locked] });
+  const forOrder = operation => page.locator('[data-basket-order="' + operation + '"]');
+  const accepted = forOrder(working.operationId);
+  const rejected = forOrder(numbered.operationId);
+  const formation = page.getByRole('region', { name: 'Формировать', exact: true });
+  for (const container of [rejected, accepted]) await btn(container, 'Свернуть корзину').click();
+  await rejected.getByText(/Возврат недоступен после внесения номера счёта/).waitFor();
+  await shot(page, 'basket-collapsed-return-reason');
+  await dragBetween(page, rejected.locator(':scope > .k-headbar'), formation);
+  assert.deepEqual(returns, []);
+  assert.equal(await btn(rejected, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
+  await dragBetween(page, accepted.locator(':scope > .k-headbar'), formation);
+  await accepted.waitFor({ state: 'hidden' });
+  assert.deepEqual(returns, [{ id: working.id, operationId: working.operationId }]);
+  assert.ok(good.every(row => requests.get(row.id).status === 'requested'));
+  assert.ok(locked.every(row => requests.get(row.id).status === 'ordered'));
+  await btn(rejected, 'Открыть счёт').click();
+  await page.waitForURL(/open=inv-Ф-111|open=inv-%D0%A4-111/);
+  assert.deepEqual(errors, []);
+});
+
+test('C307: черновик с номером при возврате свёрнутой корзины можно оставить либо отвязать', async t => {
+  const operation = { id: 'basket-D9A910', operationId: c307Op.active, name: 'Шесть позиций', requestCount: 6, canReturn: false,
+    returnWithDetach: { invoiceId: 'inv-913', version: 7, no: '913', amount: 35750 } };
+  const rows = Array.from({ length: 6 }, (_value, index) => purchasedRow(821 + index, 1, 'ordered', 0, operation, '913'));
+  const { page, returns, posts, requests, errors } = await fixture(t, { canMoney: true, initialRequests: rows, loseReturnResponse: true });
+  const ordered = page.locator('[data-basket-order="' + operation.operationId + '"]');
+  const formation = page.getByRole('region', { name: 'Формировать', exact: true });
+  const dialog = page.locator('.modal');
+  await btn(ordered, 'Свернуть корзину').click();
+  await ordered.getByText(/Перетащите корзину, чтобы отвязать счёт/).waitFor();
+  await dragBetween(page, ordered.locator(':scope > .k-headbar'), formation);
+  await dialog.getByRole('heading', { name: 'Отвязать счёт и переместить?', exact: true }).waitFor();
+  await dialog.getByText(/Счёт № 913.+35\s*750/).waitFor();
+  await shot(page, 'basket-collapsed-detach-confirm');
+  await btn(dialog, 'Отмена').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(returns, []);
+  assert.ok(rows.every(row => requests.get(row.id).status === 'ordered'));
+  await dragBetween(page, ordered.locator(':scope > .k-headbar'), formation);
+  await btn(dialog, 'Отвязать счёт и переместить').click();
+  await page.getByText('Возврат не подтверждён. Перетащите корзину повторно.', { exact: true }).waitFor();
+  await dragBetween(page, ordered.locator(':scope > .k-headbar'), formation);
+  await ordered.waitFor({ state: 'hidden' });
+  assert.equal(await dialog.count(), 0);
+  const command = { id: operation.id, operationId: operation.operationId, detachInvoice: { id: 'inv-913', version: 7 } };
+  assert.deepEqual(returns, [command, command]);
+  assert.ok(rows.every(row => requests.get(row.id).status === 'requested'));
+  assert.ok(rows.every(row => !requests.get(row.id).invoiceId));
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C307: роль просмотра открывает корзину одной иконкой без редактирования', async t => {
+  const basket = boardBasket([boardOrderRow(stock[0], 0)]);
+  const shared = new Map([[basket.id, basket]]);
+  const { page } = await fixture(t, { role: 'user', requestCartCreate: false, shared });
+  const shell = page.locator('[data-supply-basket="' + basket.id + '"]');
+  await btn(shell, 'Открыть корзину').click();
+  const panel = page.getByRole('dialog');
+  await panel.getByRole('heading', { name: 'Корзина', exact: true }).waitFor();
+  assert.equal(await btn(panel, 'Редактировать').count(), 0);
+  assert.equal(await btn(panel, 'Действия корзины').count(), 0);
+});
+
+
+test('C307: действия редактора защищены при несохранённом составе и используют новую ревизию после сохранения', async t => {
+  const row = boardOrderRow(stock[0], 0);
+  const basket = boardBasket([row]);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, orders, moves, errors } = await fixture(t, { shared });
+  const shell = page.locator('[data-supply-basket="' + basket.id + '"]');
+  await btn(shell, 'Открыть и редактировать корзину').click();
+  const panel = page.getByRole('dialog');
+  await quantity(panel, row).fill('9');
+  await btn(panel, 'Действия корзины').click();
+  const menu = page.getByRole('menu');
+  const orderAll = menu.getByRole('menuitem', {name:'В «Заказать» всю корзину'});
+  await orderAll.waitFor();
+  assert.equal(await page.locator('.modal').count(),0);
+  await page.keyboard.press('Escape');
+  assert.equal(await quantity(panel,row).inputValue(),'9');
+  await btn(panel,'Действия корзины').click();
+  await shot(page,'c309-menu-dirty');
+  await orderAll.click();
+  const prompt = page.locator('.modal');
+  await prompt.getByRole('heading', { name: 'Сохранить изменения корзины?', exact: true }).waitFor();
+  await btn(prompt, 'Отмена').click();
+  assert.equal(await quantity(panel, row).inputValue(), '9');
+  assert.equal(shared.get(basket.id).revision,1);
+  assert.deepEqual(orders, []);
+  assert.deepEqual(moves, []);
+  await btn(panel,'Действия корзины').click();
+  await orderAll.click();
+  await btn(prompt,'Сохранить и продолжить').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.equal(orders[0].revision, 2);
+  assert.equal(orders[0].items[0].qty, 9);
+  assert.deepEqual(errors, []);
+});
+
+for (const theme of ['light', 'dark']) test('C309: шапка категории швеллера и выбранные фильтры · ' + theme, async t => {
+  const catalog = Array.from({ length: 5 }, (_, i) => ({ ...material(70 + i, 'Швеллер гнутый ' + (80 + i * 10) + '×40', 'м', 'ШВ-0' + i, 'Швеллер'),
+    metal: 'channel', typeName: i === 4 ? 'Швеллер горячекатаный' : 'Швеллер гнутый', materialGrade: i % 2 ? '09Г2С' : 'Ст3', quantity: i % 2 ? 0 : 6 }));
+  const { page } = await fixture(t, { theme, catalog });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Швеллер/ }).click();
+  const header = panel.locator('.k-cart-toolbar');
+  const grade = panel.getByLabel('Марка', { exact: true });
+  for (const width of [1440, 1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const correct = await panel.locator('.k-cart-filters').evaluate(el => {
+      const fields = [...el.querySelectorAll('select')];
+      return el.scrollWidth <= el.clientWidth + 1 && fields.every(s => s.clientWidth >= 122);
+    });
+    assert.ok(correct, 'Геометрия фильтров ' + width);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const baseColor = await grade.evaluate(el => getComputedStyle(el).backgroundColor);
+  const sort = panel.getByLabel('Сортировка', { exact: true });
+  await grade.selectOption('Ст3');
+  assert.notEqual(await grade.evaluate(el => getComputedStyle(el).backgroundColor), baseColor);
+  assert.equal(await sort.evaluate(el => getComputedStyle(el).backgroundColor), baseColor);
+  const before = await header.boundingBox();
+  await quantity(panel, catalog[0]).fill('2');
+  await add(panel, catalog[0]);
+  const after = await header.boundingBox();
+  assert.ok(Math.abs(before.y - after.y) < 1);
+  await shot(page, 'catalog-header-' + theme);
+  await btn(panel, 'Сбросить фильтры').click();
+  assert.equal(await grade.evaluate(el => getComputedStyle(el).backgroundColor), baseColor);
+});
+
+for (const theme of ['light', 'dark']) test('C309: степпер выбранного товара, возврат к кнопке · ' + theme, async t => {
+  const item = { ...material(80, 'ПН «эконом» 50×40', 'шт', 'ПН-80', 'Профили'), typeName: 'Профиль направляющий' };
+  const { page, posts } = await fixture(t, { theme, catalog: [item] });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Профили/ }).click();
+  const plus = btn(panel, 'Увеличить: ' + item.name);
+  const minus = btn(panel, 'Уменьшить: ' + item.name);
+  const count = panel.getByLabel('В корзине: ' + item.name, { exact: true });
+  const addButton = btn(panel, 'В корзину: ' + item.name);
+  await addButton.click();
+  assert.equal(await count.inputValue(), '1');
+  await plus.click();
+  assert.equal(await count.inputValue(), '2');
+  await shot(page, 'catalog-stepper-' + theme);
+  for (let i = 0; i < 3; i++) await plus.click();
+  assert.equal(await count.inputValue(), '5');
+  for (let i = 0; i < 4; i++) await minus.click();
+  assert.equal(await count.inputValue(), '1');
+  await minus.click();
+  assert.ok(await addButton.evaluate(el => el === document.activeElement));
+  assert.equal(await count.isVisible(), false);
+  await btn(panel, 'Корзина (0)').waitFor();
+  await quantity(panel, item).fill('500');
+  await addButton.click();
+  assert.equal(await count.inputValue(), '500');
+  await btn(panel, 'Корзина (1)').click();
+  assert.equal(await panel.getByLabel('Количество: ' + item.name, { exact: true }).inputValue(), '500');
+  assert.deepEqual(posts, []);
+});
+
+test('C309: общая корзина, выбор конкретной строки для изменения и удаления', async t => {
+  const item = { ...stock[0], materialId: stock[0].id };
+  const basket = boardBasket([boardOrderRow(item, 0), { ...boardOrderRow(item, 1), qty: 6 }]);
+  const shared = new Map([[basket.id, basket]]);
+  const { page } = await fixture(t, { role: 'director', shared, catalog: [item] });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  await btn(panel, 'Добавить позицию').click();
+  await panel.getByRole('button', {name: /^Балки/}).click();
+  const picker = panel.getByLabel('Позиция в корзине: ' + item.name);
+  await picker.selectOption('0');
+  const current = panel.getByLabel('В корзине: ' + item.name, { exact: true });
+  assert.equal(await current.inputValue(), '2');
+  await btn(panel, 'Уменьшить: ' + item.name).click();
+  await btn(panel, 'Уменьшить: ' + item.name).click();
+  assert.equal(await current.inputValue(), '6');
+  assert.equal(await picker.isVisible(), false);
+  assert.deepEqual(shared.get(basket.id).rows.map(r => r.qty), [2, 6]);
+  await btn(panel, 'Уменьшить: ' + item.name).click();
+  await btn(panel, 'Готово').click();
+  await btn(panel, 'Сохранить корзину').click();
+  await page.waitForFunction(() => !document.querySelector('.k-cart-counter'));
+  assert.deepEqual(shared.get(basket.id).rows.map(r => [r.supplierId,r.qty]), [[orderSuppliers[1].supplierId,5]]);
+});
+
+for (const theme of ['light', 'dark']) test('C309: компактный состав, ввод партии и выбор строк для удаления — ' + theme, async t => {
+  const names = ['Шайба увеличенная М10', 'Болт М10×80', 'Гайка самоконтрящаяся М10', 'Анкер клиновой М12×150', 'Швеллер 10П, 12 м', 'Диск отрезной 125 мм'];
+  const catalog = names.map((name, i) => material(i + 1, name, i === 4 ? 'м' : 'шт', 'АРТ-' + (100 + i), 'Металл'));
+  const originals = catalog.map((item, i) => boardOrderRow(item, i % 2));
+  originals[4].qty = 2.5;
+  const linked = { id: 'existing-review-7', num: 570, title: 'Профиль из заявки', status: 'requested', qty: 6, unit: 'шт', ...orderSuppliers[0] };
+  const basket = { ...boardBasket(originals, 'basket-130507'), linkedRequests: [linked] };
+  const shared = new Map([[basket.id, basket]]);
+  const { page, basketPatches, requests, errors } = await fixture(t, { theme, catalog, shared, initialRequests: [linked] });
+  await page.setViewportSize({ width: theme === 'dark' ? 1280 : 1440, height: 900 });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  const checks = panel.getByRole('checkbox', { name: /^Выбрать:/ });
+  await checks.first().waitFor();
+  assert.equal(await checks.count(), 7);
+  const channelAmount = quantity(panel, catalog[4]);
+  await btn(panel, 'Увеличить количество: ' + catalog[4].name).click();
+  assert.equal(await channelAmount.inputValue(), '3.5');
+  await btn(panel, 'Уменьшить количество: ' + catalog[4].name).click();
+  assert.equal(await channelAmount.inputValue(), '2.5');
+  await quantity(panel, catalog[0]).fill('500');
+  await panel.getByRole('checkbox', { name: 'Выбрать: ' + names[0], exact: true }).check();
+  await panel.getByRole('checkbox', { name: /Выбрать: №570/ }).check();
+  const selectAll = panel.getByRole('checkbox', { name: 'Выбрать все', exact: true });
+  assert.ok(await selectAll.evaluate(el => el.indeterminate));
+  const measures = await panel.locator('.k-cart-review tbody tr').evaluateAll(nodes => nodes.map(node => {
+    const table = node.closest('table');
+    return { height:node.getBoundingClientRect().height, overflow:table.scrollWidth-table.parentElement.clientWidth };
+  }));
+  assert.ok(measures.every(row => row.height < 95 && row.overflow <= 2), JSON.stringify(measures));
+  await shot(page, 'c309-compact-review-' + theme);
+  await btn(panel, 'Убрать выбранные (2)').click();
+  assert.equal(await checks.count(), 5);
+  assert.equal(await quantity(panel, catalog[0]).count(), 0);
+  assert.equal(await requests.has(linked.id), true);
+  await btn(panel, 'Убрать: ' + names[2]).click();
+  assert.equal(await checks.count(), 4);
+  await selectAll.check();
+  await btn(panel, 'Убрать выбранные (4)').click();
+  await panel.getByText('Корзина пуста', { exact: true }).waitFor();
+  assert.equal(basketPatches.length, 0);
+  await btn(panel, 'Сохранить корзину').click();
+  await btn(panel, 'Редактировать').waitFor();
+  assert.equal(basketPatches.length, 1);
+  assert.ok(basketPatches[0].linkedEdits.some(edit => edit.requestId === linked.id && edit.detach));
+  assert.ok(requests.has(linked.id));
+  assert.deepEqual(errors, []);
+});
+
+test('C309: минус отвязывает существующую заявку при сохранении общей корзины', async t => {
+  const item = { ...stock[0], materialId: stock[0].id };
+  const existing = { id: 'existing-stepper', num: 741, materialId: item.id, title: item.name, qty: 1, unit: item.unit, status: 'requested' };
+  const basket = { ...boardBasket([]), linkedRequests: [existing] };
+  const shared = new Map([[basket.id, basket]]);
+  const { page, basketPatches } = await fixture(t, { role: 'director', shared, catalog: [item], initialRequests: [existing] });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel, 'Редактировать').click();
+  await btn(panel, 'Добавить позицию').click();
+  await panel.getByRole('button', {name: /^Балки/}).click();
+  assert.equal(await panel.getByLabel('В корзине: ' + item.name, { exact:true }).inputValue(), '1');
+  await btn(panel, 'Уменьшить: ' + item.name).click();
+  assert.deepEqual(basketPatches, []);
+  assert.equal(shared.get(basket.id).linkedRequests.length, 1);
+  await btn(panel, 'Готово').click();
+  await btn(panel, 'Сохранить корзину').click();
+  await page.waitForFunction(() => !document.querySelector('.k-cart-counter'));
+  await btn(panel, 'Редактировать').waitFor();
+  assert.deepEqual(basketPatches[0].linkedEdits, [{ requestId: existing.id, expectedQty: 1, expectedSupplierId: null, detach: true }]);
+  assert.equal(shared.get(basket.id).linkedRequests.length, 0);
+});
+
+test('C309: дробная единица в каталоге сохраняет дробную часть при изменении', async t => {
+  const item = { ...stock[0], unit: 'м' };
+  const { page } = await fixture(t, { catalog: [item] });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Балки/ }).click();
+  await quantity(panel, item).fill('0,35');
+  await add(panel, item);
+  const c = panel.getByLabel('В корзине: ' + item.name, { exact: true });
+  assert.equal(await c.inputValue(), '0.35');
+  await btn(panel, 'Увеличить: ' + item.name).click();
+  assert.equal(await c.inputValue(), '1.35');
+  await btn(panel, 'Уменьшить: ' + item.name).click();
+  assert.equal(await c.inputValue(), '0.35');
+  await btn(panel, 'Уменьшить: ' + item.name).click();
+  await btn(panel, 'В корзину: ' + item.name).waitFor();
+});
+
+for (const theme of ['light', 'dark']) test('C309: раскрытие товарной строки внутри таблицы — ' + theme, async t => {
+  const suppliers = orderSuppliers.map(({ supplierId, supplierName }) => ({ id: supplierId, name: supplierName }));
+  const rows = stock.map(item => boardOrderRow(item, 0));
+  const history = { supplierId: suppliers[1].id, supplierName: suppliers[1].name, date: '2026-10-10', price: 250 };
+  const basket = boardBasket(rows);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, basketPatches } = await fixture(t, { theme, shared, suppliers, sections:['stock','requests'], canMoney: theme === 'light',
+    priceHistory: { [rows[0].materialId]: [history] } });
+  const panel = await openSharedBasket(page, basket);
+  await btn(panel,'Редактировать').click();
+  const first = btn(panel,rows[0].name);
+  await first.waitFor();
+  const second=btn(panel,rows[1].name);
+  const before=await second.boundingBox();
+  await panel.getByText('Арт. ' + rows[0].article,{exact:true}).click();
+  const region = panel.getByRole('region', { name:'Подробности: ' + rows[0].name, exact:true });
+  await region.getByRole('button',{name:/Бета/}).waitFor();
+  assert.equal(await first.getAttribute('aria-expanded'),'true');
+  assert.match(await region.getByRole('link',{name:'Открыть карточку позиции'}).getAttribute('href'), /#stock\?open=/);
+  assert.equal(await region.getByText(/без НДС/).count(),theme === 'light' ? 1 : 0);
+  assert.ok((await second.boundingBox()).y > before.y + 20);
+  assert.equal(await panel.locator('.cart-review-detail').count(),1);
+  assert.equal(await page.getByRole('menu').count(),0);
+  await shot(page,'c309-cart-revealed-'+theme);
+  await btn(panel,'Увеличить количество: '+rows[0].name).click();
+  await panel.getByRole('checkbox',{name:'Выбрать: '+rows[0].name,exact:true}).check();
+  assert.equal(await first.getAttribute('aria-expanded'),'true');
+  await second.click();
+  assert.equal(await first.getAttribute('aria-expanded'),'false');
+  assert.equal(await second.getAttribute('aria-expanded'),'true');
+  await second.press('Escape');
+  assert.equal(await panel.locator('.cart-review-detail').count(),0);
+  assert.ok(await second.evaluate(el=>el===document.activeElement));
+  await first.click();await first.click();
+  assert.equal(await panel.locator('.cart-review-detail').count(),0);
+  assert.equal(basketPatches.length,0);
+});
+
+test('C309: в новой корзине карточка материала доступна и при ошибке истории', async t => {
+  const { page, posts } = await fixture(t, { sections:['stock','requests'] });
+  const panel = await enter(page);
+  await panel.getByRole('button',{name:/^Балки/}).click();
+  await add(panel,stock[0]);
+  await btn(panel,'Корзина (1)').click();
+  await page.route('**/api/materials/*/{prices,summary}*', route => route.fulfill({ status:503, json:{message:'Загрузка недоступна'} }));
+  await btn(panel,stock[0].name).click();
+  const region=panel.getByRole('region',{name:'Подробности: '+stock[0].name});
+  await region.getByText('История закупок не загрузилась',{exact:true}).waitFor();
+  assert.match(await region.getByRole('link',{name:'Открыть карточку позиции'}).getAttribute('href'),/#stock\?open=/);
+  assert.equal(await region.getByRole('button',{name:'Выбрать из справочника'}).count(),0);
+  assert.equal(posts.length,0);
+});
+
+for (const entry of ['board', 'card']) test('C309: поставщик одной строки №1157 из ' + entry, async t => {
+  const suppliers = [{ id: '5f0000000000000000000071', name: 'Поставщик Севера', inn: '7700001234' }];
+  const row = { id: '5f0000000000000000001157', num: 1157, title: 'Профиль №1157', status: 'ordered', statusLabel: 'Заказать', qty: 10, unit: 'м' };
+  const sibling = { ...row, id: '5f0000000000000000001158', num: 1158, title: 'Соседняя позиция' };
+  const { page, requestPatches, requests, errors } = await fixture(t, { suppliers, initialRequests: [row,sibling] });
+  await page.route('**/api/supply/requests/' + row.id, route => route.request().method() === 'GET'
+    ? route.fulfill({ json: requests.get(row.id) }) : route.fallback());
+  const button = () => entry === 'card' ? btn(page.locator('.drawer'), 'Выбрать поставщика') :
+    btn(page.locator('.col[data-key="ordered"] article').filter({ hasText: row.title }).last(), 'Выбрать поставщика');
+  if (entry === 'card') await page.goto(origin + '/app/#requests?open=' + row.id);
+  else {
+    const group = page.locator('.col[data-key="ordered"] details:not([open]) > summary').filter({ hasText: 'Без поставщика' });
+    if (await group.count()) await group.first().click();
+  }
+  await button().click();
+  const dialog = page.locator('form.modal');
+  await dialog.getByRole('combobox').fill('770000');
+  await dialog.getByText('Поставщик Севера', { exact: true }).click();
+  await btn(dialog,'Отмена').click();
+  assert.deepEqual(requestPatches, []);
+  await button().click();
+  await dialog.getByRole('combobox').fill('север');
+  await dialog.getByText('Поставщик Севера', { exact: true }).waitFor();
+  if (entry === 'card') await shot(page, 'request-supplier-picker');
+  await dialog.getByText('Поставщик Севера', { exact: true }).click();
+  await btn(dialog,'Назначить').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.deepEqual(requestPatches, [{ id: row.id, body: { supplierId: suppliers[0].id } }]);
+  assert.equal(requests.get(sibling.id).supplierId, undefined);
+  await page.goto(origin + '/app/#requests?open=' + row.id);
+  await page.locator('.drawer').getByText(suppliers[0].name, { exact:true }).first().waitFor();
+  assert.equal(await btn(page.locator('.drawer'), 'Выбрать поставщика').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('C309: назначение поставщика недоступно для чтения', async t => {
+  const row = { id:'5f0000000000000000001157', num:1157, title:'Товар', status:'ordered', qty:10, unit:'м' };
+  const { page, requestPatches } = await fixture(t, { role:'user', initialRequests:[row] });
+  await page.route('**/api/supply/requests/' + row.id, route => route.fulfill({ json:row }));
+  await page.goto(origin + '/app/#requests?open=' + row.id);
+  await page.locator('.drawer h2').waitFor();
+  assert.equal(await btn(page.locator('.drawer'),'Выбрать поставщика').count(),0);
+  assert.deepEqual(requestPatches,[]);
+});
+
+test('C309: новый поставщик, ошибка назначения и повтор без дубликата', async t => {
+  const suppliers = [], id = '5f0000000000000000000073';
+  const row = { id:'5f0000000000000000001157', num:1157, title:'Профиль', status:'ordered', qty:10, unit:'м' };
+  const { page, requests, requestPatches } = await fixture(t, { suppliers, initialRequests:[row] });
+  let creates = 0, rejected = false;
+  await page.route('**/api/partners', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    creates++;
+    const data = route.request().postDataJSON();
+    assert.deepEqual(data, { kind:'supplier', name:'Завод Урала' });
+    suppliers.push({ id, name:data.name });
+    return route.fulfill({ json:suppliers[0] });
+  });
+  await page.route('**/api/supply/requests/' + row.id, route => {
+    if (route.request().method() === 'GET') return route.fulfill({ json:requests.get(row.id) });
+    if (!rejected) { rejected=true; return route.fulfill({ status:409, json:{message:'Заявка была изменена'} }); }
+    return route.fallback();
+  });
+  await page.goto(origin + '/app/#requests?open=' + row.id);
+  await btn(page.locator('.drawer'), 'Выбрать поставщика').click();
+  const dialog = page.locator('form.modal');
+  await dialog.getByRole('combobox').fill('Завод Урала');
+  await dialog.getByText('Создать «Завод Урала»', {exact:true}).click();
+  await page.waitForFunction(() => document.querySelector('.modal [role=combobox]').getAttribute('aria-expanded') === 'false');
+  await btn(dialog,'Назначить').click();
+  await dialog.getByText('Заявка была изменена', {exact:true}).waitFor();
+  assert.equal(creates,1);
+  assert.deepEqual(requestPatches,[]);
+  await btn(dialog,'Назначить').click();
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(creates,1);
+  assert.deepEqual(requestPatches,[{ id:row.id, body:{ supplierId:id } }]);
+});
+
+
+test('C309: пустая корзина — только название и подтверждённое удаление', async t => {
+  const basket = boardBasket([]);
+  const shared = new Map([[basket.id, basket]]);
+  const { page, errors } = await fixture(t, { shared });
+  const shell = page.locator('[data-supply-basket="' + basket.id + '"]');
+  await btn(shell, 'Открыть и редактировать корзину').click();
+  const panel = page.getByRole('dialog');
+  const menu = page.getByRole('menu');
+  const prompt = page.locator('.modal');
+  await btn(panel, 'Действия корзины').click();
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Название корзины', 'Удалить корзину']);
+  await menu.getByText('Удалить корзину').click();
+  await btn(prompt, 'Отмена').click();
+  assert.ok(shared.has(basket.id));
+  await btn(panel, 'Действия корзины').click();
+  await menu.getByText('Удалить корзину').click();
+  await btn(prompt, 'Удалить').click();
+  await shell.waitFor({state:'hidden'});
+  assert.equal(shared.has(basket.id), false);
+  assert.deepEqual(errors, []);
+});
+
+test('C309: перенос всех связанных заявок не зависит от флажков удаления', async t => {
+  const rows = [453,454].map(num => ({id:'existing-'+num, num, title:'Шайба '+num, status:'requested', qty:2, unit:'шт'}));
+  const source = { ...boardBasket([]), linkedRequests: rows };
+  const target = boardBasket([], 'basket-654321');
+  const shared = new Map([[source.id, source], [target.id,target]]);
+  const {page, moves, errors} = await fixture(t, {shared, initialRequests:rows});
+  await btn(page.locator('[data-supply-basket="' + source.id + '"]'), 'Открыть и редактировать корзину').click();
+  const panel = page.getByRole('dialog');
+  const selected = panel.getByRole('checkbox', {name:/Выбрать: №453/});
+  await selected.check();
+  const move = page.getByRole('menuitem', {name:'Переместить все связанные заявки',exact:true});
+  const prompt = page.locator('.modal');
+  await btn(panel,'Действия корзины').click(); await move.click();
+  await btn(prompt,'Отмена').click();
+  assert.ok(await selected.isChecked());
+  assert.deepEqual(moves, []);
+  await btn(panel,'Действия корзины').click(); await move.click();
+  await prompt.getByLabel('Куда переместить').selectOption(target.id);
+  await btn(prompt,'Переместить').click();
+  await prompt.waitFor({state:'hidden'});
+  assert.deepEqual(moves, [{requestIds:rows.map(row=>row.id),source:{id:source.id,revision:1},target:{id:target.id,revision:1}}]);
+  assert.deepEqual(shared.get(target.id).linkedRequests, rows);
+  assert.deepEqual(errors, []);
+});

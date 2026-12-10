@@ -1,6 +1,6 @@
 # Карта роли backend
 
-коммит: 36bdd4dc · опорная ревизия для поиска, 23.11.2026. Приёмка конкретного изменения фиксируется отдельно.
+коммит: 747b91b8 · опорная ревизия для поиска, 10.12.2026. Приёмка конкретного изменения фиксируется отдельно.
 
 Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --staged`.
 Границы и проверяющие заданы в [реестре](../ownership.json). Читай назначенный diff и только нужные функции или разделы по ссылкам ниже.
@@ -51,3 +51,11 @@
 - C264: бронь и `reservedQty` — `stock-reservations.service.ts:34`, список `:45`, снятие `:156`, группа `:192`, выдача `:209`, правка `:285`, по заказу `:375`; спецификация `stock-spec.service.ts:100`. reserve/unreserve на move — `:73`. `c264.stock.reserve.api` выкл. [Отчёт](../../crew/C264-reservation-api-slice/REPORT.md). Коммит: нет, карта обновлена.
 - C265: приход и откат — `supply.service.ts:129`, receive `:749`, rollback `:831`, внутренний move `:944` (`via: 'receipt'`). Карточка остаётся C262. `c265.supply.receive.api` выкл. [Отчёт](../../crew/C265-receipt-api-slice/REPORT.md). Коммит: нет, карта обновлена.
 - C284, выставление после приёмки — `backend/src/modules/supply/supply-invoice.service.ts:393`, регрессии по сумме, блокировкам и повтору — `supply-invoice.service.spec.ts:502`. База коммита: 2fd215fb. Карта обновлена.
+
+- C303, прямой bulk: `backend/src/modules/supply/supply.service.ts:696` — защита повтора по сотруднику, ключу и позиции с сохранением старого clientUid. HTTP `backend/test/e2e/supply-catalog-bulk.e2e-spec.ts:63` — параллельный повтор, старый UID и восстановление после сбоя. 26/26 E2E на локальной MongoDB 4.4.30, 115/115 unit, tsc0. Карта обновлена.
+- C303, перевод сохранённой корзины — `backend/src/modules/supply/supply-basket.controller.ts:60`, транзакция и квитанция `supply-basket.service.ts:231`, заявки без поставщика `supply.service.ts:773`, общий писатель черновика счёта `supply-invoice.service.ts:371`, защита частичной приёмки `supply-invoice.service.ts:383` и `:399`. HTTP `backend/test/e2e/c303-basket-order.e2e-spec.ts:12`, 33/33 с прежними маршрутами на MongoDB 4.4.30. Коммит: ожидает координатора, карта обновлена.
+- C304, исходные заявки в корзинах — `backend/src/modules/supply/supply-basket.service.ts:203` перенос, `:303` заказ; `supply-basket-links.service.ts:83` общая выборка видимости и `supply.service.ts:307` исключение до подсчёта. Совместимость старых заявок в `supply-invoice.service.ts:414`. HTTP `backend/test/e2e/c304-request-basket-moves.e2e-spec.ts:13`, 39/39 на MongoDB 4.4.30, включая строковый ID поставщика и заказ одной строки по индексу. Коммит: ожидает координатора, карта обновлена.
+- C305, сохранённый состав изделия — `backend/src/modules/supply/supply-basket-template.service.ts:124` снимок, `:195` предпросмотр, `:229` позиция заказа, `:271` идемпотентный запуск. Общий писатель — `supply-basket-order.writer.ts:22`, раскрой — `template-cutting.ts:14` и `:28`, область корзины — `supply-basket-links.service.ts:12`. HTTP `backend/test/e2e/c305-product-purchase-baskets.e2e-spec.ts:12` на MongoDB 4.4.30, unit продукта и снабжения 340/340. Коммит: ожидает координатора, карта обновлена.
+- C307, происхождение и возврат партии — `backend/src/modules/supply/supply-basket-links.service.ts:110` доска и `:170` проверка источника; `supply-basket.service.ts:415` транзакция, `supply-invoice.service.ts:1218` финансовые и складские блокировки. HTTP `backend/test/e2e/c307-basket-board-return.e2e-spec.ts:13` 7/7 на MongoDB 4.4.30, unit 302/302. Коммит: ожидает координатора, карта обновлена.
+
+- C307-D9A910: единая проверка изменённого черновика — `backend/src/modules/supply/basket-order-origin.ts:103`, проекция доски — `supply-basket-links.service.ts:128`, атомарный возврат и квитанция — `supply-basket.service.ts:443`, версия и мягкое удаление счёта — `supply-invoice.service.ts:1229`. [ТЗ](../../crew/C307-basket-board-return/DRAG-TZ.md). Коммит не создан. Карта обновлена.

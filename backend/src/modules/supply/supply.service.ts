@@ -41,6 +41,10 @@ import { SupplyRequest, SupplyRequestDocument } from './supply-request.schema';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service';
 import { SUPPLY_RECEIVE_API_FLAG, SUPPLY_RECEIVE_API_OFF } from './supply-receive-flag';
 import { SUPPLY_REQUEST_API_FLAG } from './supply-request-flag';
+import { missing, ORDERED_LINE_FIELDS } from './supply-invoice-rules';
+import { ACTIVE_BASKET_REQUEST, type LinkedRequest, SupplyBasketLinksService } from './supply-basket-links.service';
+import type { BasketLinkedEditDto } from './dto-baskets';
+import { hasStoredCutting } from './template-cutting';
 
 /** Заявки пачкой: тело `POST /supply/requests/bulk`. */
 export interface SupplyBulkInput {
@@ -93,6 +97,13 @@ export interface SupplyInput {
   reason?: string;
 }
 
+const uniq = (a: unknown[]) => [...new Map(a.filter(Boolean).map((v) => [String(v).trim().toLowerCase().replace(/\s+/g, ' '), String(v).trim()])).values()].sort((x, y) => x.localeCompare(y, 'ru'));
+
+function isDuplicateRequestId(error: unknown, id: Types.ObjectId) {
+  const duplicate = error as { code?: number; keyPattern?: Record<string, number>; keyValue?: Record<string, unknown> };
+  return duplicate?.code === 11000 && (duplicate.keyPattern?._id === 1 || String(duplicate.keyValue?._id ?? '') === String(id));
+}
+
 /** Сегодня, 00:00 UTC — как даты из таблицы и из формы (иначе сортировка «по дате» путает заявки одного дня). */
 const todayUtc = () => { const d = new Date(); return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate())); };
 
@@ -118,6 +129,7 @@ export class SupplyService {
     @Optional() private readonly audit?: AuditService,
     @Optional() private readonly financialArticles?: ExpenseArticlesService,
     @Optional() private readonly flags?: FeatureFlagService,
+    @Optional() private readonly basketLinks?: SupplyBasketLinksService,
   ) {}
 
   /** C262: выкл — CRM снова может писать Mongo. Маршрут при этом остаётся и отвечает 409. Приход и откат флаг не смотрит. */
@@ -126,6 +138,12 @@ export class SupplyService {
     if (!on) {
       throw new ConflictException('Флаг c262.supply.requests.api выключен: заявку снова пишет CRM в Mongo. Маршруты API не сняты.');
     }
+  }
+
+  assertBasketReturnAllowed() { return this.assertRequestApi(); }
+
+  invalidateBasketReturn() {
+    this.versions?.invalidate(['supplyrequests', 'supplyinvoices', 'supplybaskets', 'supplybasketlinks']);
   }
 
   /** C265: выкл — CRM снова проводит приход. Карточка заявки и голое движение свои флаги не трогают. */
@@ -159,6 +177,31 @@ export class SupplyService {
     });
   }
 
+  /** Та же блокировка заказа и заявки, что при правке карточки. Только живые строки в «Формировать». */
+  async editBasketRequest(row: LinkedRequest, edit: BasketLinkedEditDto, session: ClientSession) {
+    const set: Record<string, unknown> = {};
+    const unset: Record<string, ''> = {};
+    if (edit.qty != null && edit.qty !== row.qty) {
+      if (hasStoredCutting(row.notes)) throw new ConflictException('Количество связано с раскроем хлыстов — откройте заявку');
+      set.qty = edit.qty;
+    }
+    if (edit.supplierId !== undefined) {
+      if (edit.supplierId) {
+        const id = oid(edit.supplierId, 'поставщика');
+        const supplier = await this.connection.db!.collection('organizations').findOne({ _id: id, deletedAt: null },
+          { session, projection: { _id: 1 } });
+        if (!supplier) throw new BadRequestException('Поставщик не найден');
+        set.supplierId = id;
+      } else unset.supplierId = '';
+      unset.supplierName = '';
+    }
+    if (!Object.keys(set).length && !Object.keys(unset).length) return;
+    await this.claimRequest(row._id, session);
+    const result = await this.model.updateOne({ _id: row._id, ...ACTIVE_BASKET_REQUEST },
+      { $set: { ...set, editedInApp: true }, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session }).exec();
+    if (!result.matchedCount) throw new ConflictException('Заявка изменилась — обновите корзину');
+  }
+
   private async markInvoiceReceiptBoundary(invoiceId: unknown, session: ClientSession) {
     const invoices = this.connection.db!.collection('supplyinvoices');
     const id = typeof invoiceId === 'string' ? oid(invoiceId, 'счёта') : invoiceId as Types.ObjectId;
@@ -180,12 +223,22 @@ export class SupplyService {
     return new Map(docs.map((d) => [String(d._id), String(d.shortName || d.name)]));
   }
 
-  /** Сумма записи счёта: invoiceId → amount (карточка счёта на доске, когда у позиций нет цены). */
+  /** Реквизиты счёта для доски — одна выборка по всем счетам страницы. */
   private async invoiceInfo(ids: unknown[]) {
+    type Header = { amount?: number; note?: string; deliveryDate?: Date; status?: string; receiptBoundaryAt?: Date; paidAmount?: number; undatedPaymentEvidence?: { state?: string } };
     const oids = [...new Set(ids.filter(Boolean).map(String))].filter((i) => Types.ObjectId.isValid(i)).map((i) => new Types.ObjectId(i));
-    if (!oids.length) return new Map<string, { amount?: number; note?: string; deliveryDate?: Date; undatedPaymentEvidence?: { state?: string } }>();
-    const docs = await this.connection.db!.collection<{ amount?: number; note?: string; deliveryDate?: Date; undatedPaymentEvidence?: { state?: string } }>('supplyinvoices').find({ _id: { $in: oids }, deletedAt: null }, { projection: { amount: 1, note: 1, deliveryDate: 1, 'undatedPaymentEvidence.state': 1 } }).toArray();
+    if (!oids.length) return new Map<string, Header>();
+    const docs = await this.connection.db!.collection<Header>('supplyinvoices').find({ _id: { $in: oids }, deletedAt: null },
+      { projection: { amount: 1, note: 1, deliveryDate: 1, status: 1, receiptBoundaryAt: 1, paidAmount: 1, 'undatedPaymentEvidence.state': 1 } }).toArray();
     return new Map(docs.map((d) => [String(d._id), d]));
+  }
+
+  private async scopedOutInvoices(ids: unknown[], scopeCriteria?: Record<string, unknown> | null) {
+    if (!scopeCriteria) return new Set<string>();
+    const oids = [...new Set(ids.filter(Boolean).map(String))].filter(id => Types.ObjectId.isValid(id)).map(id => new Types.ObjectId(id));
+    if (!oids.length) return new Set<string>();
+    const hidden = await this.model.distinct('invoiceId', { invoiceId: { $in: oids }, deletedAt: null, $nor: [scopeCriteria] }).exec();
+    return new Set(hidden.map(String));
   }
 
   /** Позиции склада одним запросом: materialId → название и главное фото { url, thumb }. */
@@ -216,18 +269,28 @@ export class SupplyService {
   }
 
   /** Вид для клиента: ObjectId → названия, статус и приоритет — подписями. */
-  private async present(docs: Array<Record<string, unknown>>) {
+  private async present(docs: Array<Record<string, unknown>>, boardReceipt?: { allowAttach: boolean }, scopeCriteria?: Record<string, unknown> | null) {
     // Свои фото заявки (загружены в приложении или из «Справочника») — photoIds, вне схемы CRM
     const ownIds = (d: Record<string, unknown>) => (d.photoIds as Types.ObjectId[] | undefined) ?? [];
     // позиции склада читаются один раз (названия + главное фото); все чтения независимы — разом
-    const [sup, cat, art, { names: mat, photos: photo }, inv, own] = await Promise.all([
+    const [sup, cat, art, { names: mat, photos: photo }, inv, own, hiddenInvoices] = await Promise.all([
       this.names('organizations', docs.flatMap((d) => [d.supplierId, d.companyId])),
       this.names('categories', docs.map((d) => d.categoryId)),
       this.names('expensearticles', docs.map((d) => d.articleId)),
       this.materialInfo(docs.map((d) => d.materialId)),
       this.invoiceInfo(docs.map((d) => d.invoiceId)),
       this.photoUrls(new Map(docs.flatMap((d) => ownIds(d)).map((p) => [String(p), p] as [string, Types.ObjectId]))),
+      this.scopedOutInvoices(docs.map((d) => d.invoiceId), scopeCriteria),
     ]);
+    const drafts = new Set(boardReceipt?.allowAttach ? [...inv].filter(([id, header]) =>
+      header.status === 'draft' && !hiddenInvoices.has(id) && !header.receiptBoundaryAt && !Number(header.paidAmount)
+      && header.undatedPaymentEvidence?.state !== 'pending').map(([id]) => id) : []);
+    if (drafts.size) {
+      // Старые строки могли получить оплату/приёмку без отметки на самом счёте.
+      const blocked = await this.model.distinct('invoiceId', { invoiceId: { $in: [...drafts].map(id => new Types.ObjectId(id)) },
+        deletedAt: null, status: { $ne: 'cancelled' }, $or: [{ paid: true }, { status: 'received' }, { receivedQty: { $gt: 0 } }] }).exec();
+      for (const id of blocked) drafts.delete(String(id));
+    }
     return docs.map((d) => ({
       ...d,
       id: String(d._id), _id: String(d._id),
@@ -239,11 +302,16 @@ export class SupplyService {
       materialName: d.materialId ? mat.get(String(d.materialId)) ?? null : null,
       statusLabel: labelFromStatus(d.status as string, d.paid as boolean),
       priorityLabel: labelFromPriority(d.priority as string),
-      invoiceAmount: inv.get(String(d.invoiceId))?.amount ?? null,
+      invoiceAmount: hiddenInvoices.has(String(d.invoiceId)) ? null : inv.get(String(d.invoiceId))?.amount ?? null,
       invoiceRequiresPaymentDate: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending',
-      invoicePaymentState: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required' : undefined,
+      invoicePaymentState: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required'
+        : inv.get(String(d.invoiceId))?.status === 'issued' && Number(inv.get(String(d.invoiceId))?.paidAmount) > 0 ? 'partial' : undefined,
+      invoiceStatus: inv.get(String(d.invoiceId))?.status,
       invoiceNote: inv.get(String(d.invoiceId))?.note ?? null,
       invoiceDeliveryDate: inv.get(String(d.invoiceId))?.deliveryDate ?? null,
+      ...(boardReceipt && d.invoiceId ? { invoiceCanAttach: d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
+        invoiceCanReceive: d.deletedAt == null && d.status === 'ordered'
+        && !hiddenInvoices.has(String(d.invoiceId)) && ['issued', 'paid'].includes(inv.get(String(d.invoiceId))?.status ?? '') } : {}),
       invoiceType: (d.sheetExtra as { invoiceType?: string } | undefined)?.invoiceType ?? null,
       /** Свои фото заявки: [{ id, url, thumb }] — их можно добавлять и убирать. */
       photos: ownIds(d).filter((p) => own.has(String(p))).map((p) => ({ id: String(p), ...own.get(String(p))! })),
@@ -293,9 +361,15 @@ export class SupplyService {
    * Список (CANON §4): страницы, поиск, сортировка, фильтры; `sum` — сумма «Цены с НДС» по всему фильтру.
    * status — через запятую; `paid` — подпись «Оплачено» (status=ordered + paid). deleted=1 — корзина.
    */
-  async list(q: Record<string, unknown> = {}, scope: StockScope | null = null) {
+  async list(q: Record<string, unknown> = {}, scope: StockScope | null = null, organizationId?: string | null, allowBasketReturn = false, allowAttach = false) {
     const p = parseList(q, { sortable: SUPPLY_SORT, defaultSort: '-requestDate', defaultLimit: 1000 });
     const filter: Record<string, unknown> = { deletedAt: p.deleted ? { $ne: null } : null };
+    const excludeBaskets = !p.deleted && q.excludeBaskets === '1' && q.status === 'requested';
+    if (excludeBaskets && this.basketLinks) {
+      const { baskets, byBasket } = await this.basketLinks.visible(scope, organizationId);
+      const ids = baskets.flatMap(basket => (byBasket.get(String(basket._id)) ?? []).map(row => row._id));
+      if (ids.length) filter._id = { $nin: ids };
+    }
     const and: Record<string, unknown>[] = [];
     let statusCond: Record<string, unknown> | undefined;
     if (q.status) {
@@ -360,7 +434,7 @@ export class SupplyService {
     const [docs, total, [agg, byStatus]] = await Promise.all([
       this.model.find(filter).setOptions({ includeSoftDeleted: true }).sort(sort).allowDiskUse(true).skip(p.skip).limit(p.limit).lean().exec(), // без индекса под сортировку Mongo 4.4 упирается в 32 МБ памяти («Sort operation used more than…») — разрешаем диск
       this.model.countDocuments(filter).setOptions({ includeSoftDeleted: true }).exec(),
-      this.versions ? this.versions.cached('supply.totals', ['supplyrequests', 'organizations'], JSON.stringify(pure), totals) : totals(),
+      this.versions && !excludeBaskets ? this.versions.cached('supply.totals', ['supplyrequests', 'organizations'], JSON.stringify(pure), totals) : totals(),
     ]);
     const counts: Record<string, number> = { all: 0 };
     for (const g of byStatus as Array<{ _id: { s: string; p: boolean }; n: number }>) {
@@ -368,7 +442,16 @@ export class SupplyService {
       counts[k] = (counts[k] ?? 0) + g.n;
       counts.all += g.n;
     }
-    const out = { items: await this.present(docs as Array<Record<string, unknown>>), total, page: p.page, limit: p.limit, sum: agg[0]?.sum ?? 0, counts };
+    const withOrigins = !p.deleted && q.basketOrigins === '1' && String(q.status || '').split(',').some(status => ['ordered', 'paid'].includes(status.trim()));
+    const [items, origins] = await Promise.all([
+      this.present(docs as Array<Record<string, unknown>>, withOrigins ? { allowAttach } : undefined, scope ? sc : null),
+      withOrigins ? this.basketLinks?.orderOrigins(docs, scope, organizationId,
+        allowBasketReturn && await this.flags?.isEnabled(SUPPLY_REQUEST_API_FLAG)) : undefined,
+    ]);
+    const out = { items: origins?.size ? items.map(item => {
+      const basketOrder = origins.get(item.id);
+      return basketOrder ? { ...item, basketOrder } : item;
+    }) : items, total, page: p.page, limit: p.limit, sum: agg[0]?.sum ?? 0, counts };
     if (q.facets !== '1' && q.facets !== 1) return out;
     // Б4 (воронка): поставщик / категория / кто подал — с числом заявок при остальных выбранных фильтрах; поле дополнительное
     const tally = async (field: string) => {
@@ -403,11 +486,13 @@ export class SupplyService {
     return assertNewDocInScope(this.connection, scope, dto.materialId || dto.categoryId || dto.categoryName ? dto : {});
   }
 
-  async get(id: string, scope?: StockScope | null) {
+  async get(id: string, scope?: StockScope | null, allowAttach = false) {
     const doc = await this.model.findOne({ _id: oid(id, 'заявки'), deletedAt: null }).lean().exec();
     if (!doc) throw new NotFoundException('Заявка не найдена');
     await assertDocInScope(this.connection, scope, doc);
-    const presented = (await this.present([doc as Record<string, unknown>]))[0] as Record<string, unknown>;
+    const documentActions = allowAttach && doc.invoiceId ? { allowAttach } : undefined;
+    const criteria = scope && doc.invoiceId ? await docScopeMatch(this.connection, scope) : null;
+    const presented = (await this.present([doc as Record<string, unknown>], documentActions, criteria))[0] as Record<string, unknown>;
     // СКЕ-4/5: текущая цена и история цен из каталога (supplieritems по supplierId+article+color)
     if (doc.supplierId && doc.article) {
       const item = await this.connection.db!.collection('supplieritems').findOne(
@@ -599,8 +684,7 @@ export class SupplyService {
     try {
       return present(await this.create(input, actorId, scope, { id: _id, auditActor }));
     } catch (error) {
-      const duplicate = error as { code?: number; keyPattern?: Record<string, number>; keyValue?: Record<string, unknown> };
-      if (duplicate.code !== 11000 || !(duplicate.keyPattern?._id === 1 || String(duplicate.keyValue?._id ?? '') === String(_id))) throw error;
+      if (!isDuplicateRequestId(error, _id)) throw error;
       const winner = await previous();
       if (!winner) throw error;
       return present(winner as unknown as Record<string, unknown>);
@@ -622,9 +706,9 @@ export class SupplyService {
   }
 
   async create(dto: SupplyInput, userId?: string, scope?: StockScope | null,
-    stockRequest?: { id: Types.ObjectId; auditActor: Pick<LogEntry, 'userName' | 'ipAddress'> }) {
+    reserved?: { id: Types.ObjectId; auditActor?: Pick<LogEntry, 'userName' | 'ipAddress'> }) {
     await this.assertRequestApi();
-    if (dto.clientUid && !stockRequest) {
+    if (dto.clientUid && !reserved) {
       const dup = await this.model.findOne({ clientUid: dto.clientUid }).lean().exec();
       if (dup) return this.get(String(dup._id), scope);
     }
@@ -642,7 +726,7 @@ export class SupplyService {
       fields.num = await this.nextRequestNumber();
     }
     const document = {
-      ...(stockRequest ? { _id: stockRequest.id } : {}),
+      ...(reserved ? { _id: reserved.id } : {}),
       status: 'requested', priority: 'normal', qty: 1, paid: false, requestDate: todayUtc(),
       ...Object.fromEntries(Object.entries(fields).filter(([k, v]) => v !== undefined && k !== 'sheetExtra.invoiceType')),
       ...(fields['sheetExtra.invoiceType'] ? { sheetExtra: { invoiceType: fields['sheetExtra.invoiceType'] } } : {}),
@@ -671,9 +755,9 @@ export class SupplyService {
         if (fields.articleId) await this.financialArticles!.assertSelectable(String(fields.articleId), 'expense', { session });
         return persist(session, materialId);
       });
-    if (stockRequest) {
+    if (reserved?.auditActor) {
       await this.audit?.log({
-        ...stockRequest.auditActor, userId, action: 'supply.request.created', entityType: 'SupplyRequest', entityId: doc._id,
+        ...reserved.auditActor, userId, action: 'supply.request.created', entityType: 'SupplyRequest', entityId: doc._id,
         details: { after: { id: String(doc._id), num: doc.num, materialId: String(doc.materialId), qty: doc.qty, unit: doc.unit, status: doc.status } },
       });
     }
@@ -688,18 +772,45 @@ export class SupplyService {
    * Флаг C262 не отдельный: каждая строка идёт через `create()`.
    */
   async createBulk(dto: SupplyBulkInput, scope: StockScope | null, userId?: string) {
+    await this.assertRequestApi();
     const planned = await this.prepareBulk(dto.items, scope, true);
+    const createdBy = userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : null;
     const items: unknown[] = [];
-    for (const line of planned) items.push(await this.create({ ...line, clientUid: `${dto.clientUid}:${line.materialId}` }, userId));
+    for (const line of planned) {
+      const materialId = line.materialId.toLowerCase();
+      const clientUid = `${dto.clientUid}:${line.materialId}`;
+      // Уникальный _id, как в C271. Ранее созданные заявки продолжаем находить по прежнему clientUid.
+      const key = createHash('sha256').update(JSON.stringify(['C303:direct-bulk', createdBy, dto.clientUid, materialId])).digest('hex');
+      const id = new Types.ObjectId(key.slice(0, 24));
+      const previous = () => this.model.findOne({ createdBy, $or: [{ _id: id }, { clientUid }] })
+        .setOptions({ includeSoftDeleted: true }).lean().exec();
+      let existing = await previous();
+      if (!existing) {
+        try {
+          items.push(await this.create({ ...line, clientUid }, userId, scope, { id }));
+          continue;
+        } catch (error) {
+          if (!isDuplicateRequestId(error, id)) throw error;
+          existing = await previous();
+          if (!existing) throw error;
+        }
+      }
+      const foundUid = existing.clientUid ?? '';
+      if (foundUid.slice(0, -24) !== dto.clientUid + ':' || foundUid.slice(-24).toLowerCase() !== materialId) {
+        throw new ConflictException('Этот ключ отправки уже использован для другой заявки');
+      }
+      items.push(await this.get(String(existing._id), scope));
+    }
     return { items, total: items.length };
   }
 
-  private async prepareBulk(lines: SupplyBulkInput['items'], scope: StockScope | null, inferSupplier: boolean) {
+  private async prepareBulk(lines: SupplyBulkInput['items'], scope: StockScope | null, inferSupplier: boolean, splitSuppliers = false) {
     const db = this.connection.db!;
     const ids = lines.map((i) => oid(i.materialId, 'позиции'));
-    if (new Set(ids.map(String)).size !== ids.length) throw new BadRequestException('Одна позиция указана дважды — объедините количество в одну строку');
+    const uniqueIds = [...new Set(ids.map(String))];
+    if (!splitSuppliers && uniqueIds.length !== ids.length) throw new BadRequestException('Одна позиция указана дважды — объедините количество в одну строку');
     const found = await db.collection('materials').find({ _id: { $in: ids }, deletedAt: null }, { projection: { _id: 1, unit: 1 } }).toArray();
-    if (found.length !== ids.length) throw new BadRequestException('Некоторых позиций нет в каталоге — обновите список и повторите');
+    if (found.length !== uniqueIds.length) throw new BadRequestException('Некоторых позиций нет в каталоге — обновите список и повторите');
     const units = new Map(found.map((m) => [String(m._id), String(m.unit ?? '').trim()]));
     for (const i of lines) await this.assertNew({ materialId: i.materialId }, scope);
     const given = [...new Set(lines.map((i) => i.supplierId).filter(Boolean) as string[])].map((s) => oid(s, 'поставщика'));
@@ -724,9 +835,10 @@ export class SupplyService {
   }
 
   /** C301: резервируем номера до транзакции. При откате номера могут пропускаться, но не повторяются. */
-  async planBasketRequests(lines: SupplyBulkInput['items'], scope: StockScope | null, actor: string) {
+  async planBasketRequests(lines: SupplyBulkInput['items'], scope: StockScope | null, actor: string, splitSuppliers = false) {
     await this.assertRequestApi();
-    const items = await this.prepareBulk(lines, scope, false);
+    if (!lines.length) return [];
+    const items = await this.prepareBulk(lines, scope, false, splitSuppliers);
     const createdBy = oid(actor, 'сотрудника');
     const records = [];
     for (const item of items) {
@@ -739,13 +851,15 @@ export class SupplyService {
     return records;
   }
 
-  async insertBasketRequests(records: Awaited<ReturnType<SupplyService['planBasketRequests']>>, scope: StockScope | null, session: ClientSession) {
+  async insertBasketRequests(records: Awaited<ReturnType<SupplyService['planBasketRequests']>>, scope: StockScope | null, session: ClientSession,
+    options: { orderWithoutSupplier?: boolean; salesContext?: { salesOrderId: Types.ObjectId; salesOrderLineId: Types.ObjectId } } = {}) {
     await this.assertRequestApi();
+    if (!records.length) return [];
     const db = this.connection.db!;
     const materials = await db.collection<{ _id: Types.ObjectId; name?: string; invoiceName?: string; unit?: string; categoryId?: unknown; deletedAt?: Date | null }>('materials')
       .find({ _id: { $in: records.map(item => item.materialId) }, deletedAt: null },
         { session, projection: { name: 1, invoiceName: 1, unit: 1, categoryId: 1 } }).toArray();
-    if (materials.length !== records.length) throw new ConflictException('Каталог изменился — обновите корзину');
+    if (materials.length !== new Set(records.map(item => String(item.materialId))).size) throw new ConflictException('Каталог изменился — обновите корзину');
     const byId = new Map(materials.map(material => [String(material._id), material]));
     const suppliers = oids([...new Set(records.map(item => String(item.supplierId ?? '')))].join(','));
     if (suppliers.length && await db.collection('organizations').countDocuments({ _id: { $in: suppliers }, deletedAt: null }, { session }) !== suppliers.length) {
@@ -755,9 +869,15 @@ export class SupplyService {
     for (const item of records) {
       const material = byId.get(String(item.materialId))!;
       if (!inScope(scope, material)) throw new ConflictException('Складская область позиции изменилась — обновите корзину');
+      const title = materialRequestTitle(material);
+      const unit = String(material.unit ?? '').trim() || undefined;
+      const ordered = options.orderWithoutSupplier && !item.supplierId;
+      if (ordered) {
+        const lack = missing(ORDERED_LINE_FIELDS, { qty: item.qty, unit });
+        if (lack.length) throw new BadRequestException(`«${title}»: не заполнено — ${lack.join(', ')}`);
+      }
       const [doc] = await this.model.create([{
-        ...item, title: materialRequestTitle(material), unit: String(material.unit ?? '').trim() || undefined,
-        status: 'requested', priority: 'normal', paid: false, requestDate: todayUtc(),
+        ...item, ...options.salesContext, title, unit, status: ordered ? 'ordered' : 'requested', priority: 'normal', paid: false, requestDate: todayUtc(),
       }], { session });
       docs.push(doc);
     }
@@ -768,6 +888,19 @@ export class SupplyService {
     for (const doc of docs) {
       await this.afterCreate(doc as unknown as Record<string, unknown>, actor);
     }
+  }
+
+  async orderLinkedRequestsWithoutSupplier(rows: LinkedRequest[], session: ClientSession) {
+    if (!rows.length) return;
+    await this.assertRequestApi();
+    for (const row of rows) {
+      const lack = missing(ORDERED_LINE_FIELDS, { qty: row.qty, unit: row.unit });
+      if (lack.length) throw new BadRequestException(`Заявка №${row.num ?? '—'}: не заполнено — ${lack.join(', ')}`);
+    }
+    const changed = await this.model.updateMany({ ...ACTIVE_BASKET_REQUEST, supplierId: null,
+      $or: rows.map(row => ({ _id: row._id, qty: row.qty, unit: row.unit })) },
+    { $set: { status: 'ordered', editedInApp: true } }, { session }).exec();
+    if (changed.modifiedCount !== rows.length) throw new ConflictException('Состав заявок изменился — обновите корзину');
   }
 
   /** ЗО-3/5: новая заявка — личному ответственному, иначе людям зоны «Снабжение», иначе руководству («Не назначено»). Ошибки не пробрасываются. */
@@ -896,7 +1029,7 @@ export class SupplyService {
     const set: Record<string, unknown> = {}, unset: Record<string, ''> = {};
     for (const [k, v] of Object.entries(fields)) (v === undefined ? (unset[k] = '') : (set[k] = v));
     set.editedInApp = true;
-    if (resetReceipt) Object.assign(unset, { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', receiptSupplier: '' });
+    if (resetReceipt) Object.assign(unset, { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', receiptSupplier: '', receiptOrderedQty: '' });
     if (fields.paid === false) unset.paidAt = '';
     const analyticsWrite = analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined;
     const guardedSourceWrite = analyticsWrite || financial || dto.statusLabel !== undefined;
@@ -1055,15 +1188,20 @@ export class SupplyService {
     const reason = overrideConfirm(dto);
     if (blockers.length) throw new ConflictException(blockers[0]);
     const status = doc.invoiceId || doc.paid ? 'ordered' : 'requested';
+    const plannedQty = Number(doc.receiptOrderedQty);
     await this.writeRequest(id, async session => {
-    for (const m of moves) await this.stock.cancelMovement(String(m._id), actor.id, session);
-    const change = await this.model.updateOne({ _id: id, deletedAt: null, status: 'received' }, { $set: { status, editedInApp: true }, $unset: { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', receiptSupplier: '' } }, { session }).exec();
-    if (!change.matchedCount) throw new ConflictException('Приёмка уже изменилась');
-    if (doc.invoiceId) {
-      // принятых строк в счёте не осталось — снимаем границу приёмки (счёт снова можно править)
-      const left = await this.model.countDocuments({ invoiceId: doc.invoiceId, deletedAt: null, status: 'received' }).session(session).exec();
-      if (!(left > 0)) await this.connection.db!.collection('supplyinvoices').updateOne({ _id: doc.invoiceId }, { $unset: { receiptBoundaryAt: '' }, $inc: { version: 1 } }, { session });
-    }
+      for (const m of moves) await this.stock.cancelMovement(String(m._id), actor.id, session);
+      const change = await this.model.updateOne({ _id: id, deletedAt: null, status: 'received' }, {
+        $set: { status, editedInApp: true, ...(Number.isFinite(plannedQty) && plannedQty > 0 ? { qty: plannedQty } : {}) },
+        $unset: { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', receiptSupplier: '', receiptOrderedQty: '' },
+      }, { session }).exec();
+      if (!change.matchedCount) throw new ConflictException('Приёмка уже изменилась');
+      if (doc.invoiceId) {
+        const left = await this.model.countDocuments({ invoiceId: doc.invoiceId, deletedAt: null,
+          $or: [{ status: 'received' }, { receivedQty: { $gt: 0 } }] }).session(session).exec();
+        if (!(left > 0)) await this.connection.db!.collection('supplyinvoices').updateOne({ _id: doc.invoiceId },
+          { $unset: { receiptBoundaryAt: '' }, $inc: { version: 1 } }, { session });
+      }
     });
     await adminOverride(this.audit, {
       rule: 'supply.receipt_rollback', entityType: 'SupplyRequest', entityId: id,
@@ -1119,6 +1257,9 @@ export class SupplyService {
       if (dto.partial && dto.clientUid && fresh.receiveUid === dto.clientUid) throw new ConflictException('Эта часть уже принята — обновите карточку');
       const header = fresh.invoiceId ? await this.connection.db!.collection('supplyinvoices').findOne({ _id: fresh.invoiceId, deletedAt: null }, { session }) : null;
       if (fresh.invoiceId && !header) throw new BadRequestException('Связанный счёт не найден — приёмка отменена');
+      if (header && dto.toStock === false && Number(fresh.receivedQty) > 0) {
+        throw new ConflictException('Позиция уже частично принята на склад. Для прямой поставки остатка нужна отдельная позиция');
+      }
       if (header) {
         assertPendingBasis(header, fresh);
         await this.markInvoiceReceiptBoundary(fresh.invoiceId, session);
@@ -1134,6 +1275,7 @@ export class SupplyService {
         ...(!header || !hasUndatedPayment(header) ? { costCenter, ...(costObject ? { costObject } : {}) } : {}),
         ...(materialId ? { materialId } : {}),
         receivedQty,
+        ...(header ? { receiptOrderedQty: fresh.receiptOrderedQty ?? Number((Number(fresh.qty) + previouslyReceived).toPrecision(15)) } : {}),
         ...(partial ? { qty: Math.round((Number(fresh.qty) - qty) * 1000) / 1000 } : { status: 'received', receivedAt: new Date(), receivedTo: dto.toStock === false ? 'direct' : 'stock' }),
         editedInApp: true, ...(dto.clientUid ? { receiveUid: dto.clientUid } : {}),
       };
@@ -1205,6 +1347,17 @@ export class SupplyService {
     return { items, total: items.length };
   }
 
+  /** Общий источник видов счёта для списка и проверки выбора при сохранении привязки. */
+  async invoiceTypes(session?: ClientSession, sheetTypes?: string[]) {
+    const db = this.connection.db!;
+    const definition = DICT.get('invoiceTypes')!;
+    const rows = await db.collection(definition.coll).find(definition.match, { session }).toArray();
+    const names = definition.options!(rows as Doc[]).filter(Boolean);
+    if (names.length) return uniq(names);
+    const imported = sheetTypes ?? (await db.collection('settings').findOne({ key: 'supply.sheetLists' }, { session }))?.value?.invoiceTypes;
+    return uniq(['Счет на оплату', 'Счет-договор', 'Счет', 'УПД', ...(Array.isArray(imported) ? imported : [])]);
+  }
+
   /** Названия поставщиков и «наших компаний» — для подсказок в форме. */
   async lookups(scope: StockScope | null = null) {
     const orgs = await this.connection.db!.collection('organizations')
@@ -1213,14 +1366,15 @@ export class SupplyService {
     const own = scope ? { _id: { $in: scope.categoryIds.filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x)) } } : {};
     const cats = await this.connection.db!.collection('categories').find({ deletedAt: null, type: 'material', ...own }, { projection: { name: 1 } }).sort({ name: 1 }).toArray();
     const lists = ((await this.connection.db!.collection('settings').findOne({ key: 'supply.sheetLists' }))?.value ?? {}) as Record<string, string[] | undefined>;
-    const uniq = (a: unknown[]) => [...new Map(a.filter(Boolean).map((v) => [String(v).trim().toLowerCase().replace(/\s+/g, ' '), String(v).trim()])).values()].sort((x, y) => x.localeCompare(y, 'ru'));
     const people = uniq([...(await this.model.distinct('requestedBy', { deletedAt: null }).exec()), ...(lists.people ?? [])]);
     // ЗЧ.1: заказчики — один источник (контрагенты + заказы), не «всё, что когда-то вписали» и не список таблицы
     const customers = await customerNames(this.connection.db!);
     const sup = orgs.filter((o) => (o.type as string[] | undefined)?.includes('supplier'));
     // «Справочники» (СП.5): заполненный справочник — единственный источник списка; пустой — старые источники
     const dict = async (k: string) => { const d = DICT.get(k)!; return d.options!((await this.connection.db!.collection(d.coll).find(d.match).toArray()) as Doc[]).filter(Boolean); };
-    const [dUnits, dPeople, dInvoice, dServices] = await Promise.all(['units', 'persons', 'invoiceTypes', 'services'].map(dict));
+    const [dUnits, dPeople, dInvoice, dServices] = await Promise.all([
+      dict('units'), dict('persons'), this.invoiceTypes(undefined, lists.invoiceTypes ?? []), dict('services'),
+    ]);
     const or = (d: string[], fallback: string[]) => (d.length ? uniq(d) : fallback);
     return {
       suppliers: sup.map((o) => String(o.shortName || o.name)),
@@ -1231,7 +1385,7 @@ export class SupplyService {
       requestedBy: or(dPeople, people),
       /** Заказчики — контрагенты-заказчики и заказчики заказов (ЗЧ.1, `partners/customer-names.ts`). */
       customers,
-      invoiceTypes: or(dInvoice, uniq(['Счет на оплату', 'Счет-договор', 'Счет', 'УПД', ...(lists.invoiceTypes ?? [])])),
+      invoiceTypes: dInvoice,
       services: or(dServices, lists.services ?? []),
       units: or(dUnits, uniq(lists.units ?? [])),
     };

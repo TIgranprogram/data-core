@@ -390,6 +390,21 @@ export class ProductService {
   insertFromPdm(docs: Record<string, unknown>[], session: ClientSession) { return insertPdmProducts(this.model, docs, session); }
   attachPdmPhoto(id: unknown, photoId: unknown, makeMain: boolean) { return attachPdmProductPhoto(this.model, id, photoId, makeMain); }
 
+  purchaseProducts(ids: Types.ObjectId[], organizationId?: string | null, session?: ClientSession) {
+    return this.model.find({ _id: { $in: ids }, deletedAt: null, isActive: { $ne: false }, status: { $ne: 'archived' },
+      ...this.organizationFilter(organizationId) }, { name: 1, sku: 1, organizationId: 1 }).session(session ?? null).lean().exec();
+  }
+
+  async findPurchaseProducts(search: RegExp, page: number, limit: number, organizationId?: string | null) {
+    const filter = { deletedAt: null, isActive: { $ne: false }, status: { $ne: 'archived' },
+      $and: [this.organizationFilter(organizationId), { $or: [{ sku: search }, { name: search }] }] };
+    const [docs, total] = await Promise.all([
+      this.model.find(filter, { name: 1, sku: 1 }).sort({ name: 1, sku: 1, _id: 1 }).skip((page - 1) * limit).limit(limit).lean().exec(),
+      this.model.countDocuments(filter).exec(),
+    ]);
+    return { items: docs.map(({ _id, name, sku }) => ({ id: String(_id), name, sku })), total, page, limit };
+  }
+
   private async findActive(id: string, organizationId?: string | null): Promise<ProductDocument> { if (!Types.ObjectId.isValid(id)) throw new NotFoundException(`Product ${id} not found`); const doc = await this.model.findOne({ _id: new Types.ObjectId(id), deletedAt: null, ...this.organizationFilter(organizationId) }).exec(); if (!doc) throw new NotFoundException(`Product ${id} not found`); return doc; }
   private normalizeRequiredCode(value: string | undefined, label: string): string {
     const code = value?.trim() ?? '';

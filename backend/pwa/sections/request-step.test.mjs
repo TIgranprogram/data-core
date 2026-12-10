@@ -15,7 +15,7 @@ const text = (node) => node == null ? '' : typeof node !== 'object' ? String(nod
 const find = (node, predicate) => { if (!node || typeof node !== 'object') return null; if (predicate(node)) return node; for (const x of node.children) { const got = find(x, predicate); if (got) return got; } return null; };
 const tick = () => new Promise((r) => setImmediate(r));
 
-async function component({ failPost = false, canMoney = true, paid = false, received = false, failLoad = false, normalSave = false, adminOnlyDuplicates = false } = {}) {
+async function component({ failPost = false, canMoney = true, paid = false, received = false, failLoad = false, normalSave = false, adminOnlyDuplicates = false, requestRow } = {}) {
   const data = invoiceMergeData(), calls = [], dialogs = [], routes = [], failures = [];
   if (adminOnlyDuplicates) data.preview.strategies = ['append', 'replaceLines'];
   if (paid) { data.source.status = 'paid'; data.source.paymentSnapshot = { amount: 250, paidAt: '2026-10-30' }; data.source.paymentAdjustments = [{ at: '2026-11-01', reason: 'Уточнение цены', delta: 50 }]; }
@@ -29,13 +29,15 @@ async function component({ failPost = false, canMoney = true, paid = false, rece
     }
     if (opts.method === 'POST') { if (failPost) throw Object.assign(new Error('Нет связи с сервером'), { status: 0 }); return { targetInvoiceId: 'target' }; }
     if (failLoad) throw Object.assign(new Error('Нет связи с сервером'), { status: 0 });
-    if (path === '/supply/requests/a') return data.source.requests[0];
+    if (path === '/supply/requests/a') return requestRow || data.source.requests[0];
     if (path.endsWith('/merge-preview')) return data.preview;
     return path.endsWith('/source') ? data.source : data.target;
   };
   const lk = () => Promise.resolve({}); lk.reset = () => {};
+  const modal = cfg => new Promise(resolve => dialogs.push({ cfg, resolve }));
   const kit = {
-    attachCombo() {}, modal: (cfg) => new Promise((resolve) => dialogs.push({ cfg, resolve })), toast() {}, toastError(e) { failures.push(e); },
+    attachCombo() {}, modal, confirmDlg: (title, body, { okText }) => modal({ title, body, okText }),
+    toast() {}, toastError(e) { failures.push(e); },
     button: ({ label, onClick }) => h('button', { onclick: onClick }, label), actions: (...kids) => h('actions', {}, ...kids),
     row: ({ title, meta, side }) => h('row', {}, title, meta, side), section: ({ title, count, body }) => h('section', {}, title, count, body), stack: (...kids) => h('stack', {}, ...kids),
     select: ({ label, value, options }) => h('select', { 'aria-label': label, value }, options.map(([key, text]) => h('option', { value: key }, text))),
@@ -51,7 +53,7 @@ async function component({ failPost = false, canMoney = true, paid = false, rece
   };
   const root = new SourceTextModule(readFileSync(new URL('./request-step.js', import.meta.url), 'utf8'));
   await root.link(async (specifier) => {
-    if (['../core/invoice-merge.js', './invoice-merge-preview.js'].includes(specifier)) return new SourceTextModule(readFileSync(new URL(specifier, import.meta.url), 'utf8'));
+    if (['../core/invoice-merge.js', './invoice-merge-preview.js', './request-supplier-groups.js'].includes(specifier)) return new SourceTextModule(readFileSync(new URL(specifier, import.meta.url), 'utf8'));
     const exports = mocks[specifier]; assert.ok(exports, `Неизвестный импорт: ${specifier}`);
     return new SyntheticModule(Object.keys(exports), function () { for (const [key, value] of Object.entries(exports)) this.setExport(key, value); });
   });
@@ -161,4 +163,48 @@ test('групповой заказ сохраняет выбор строк, к
   dialog.resolve('Металлснаб');
   assert.deepEqual([...(await run).succeededIds], ['a']);
   assert.deepEqual(c.posts().map(({ path, body }) => [path, [...body.requestIds]]), [['/supply/invoices', ['a']]]);
+});
+
+test('C303: заявка в «Заказать» без счёта сначала просит поставщика, затем оформляет черновик', async () => {
+  const request = { id: 'a', title: 'Профиль без поставщика', qty: 6, unit: 'м', status: 'ordered' };
+  const c = await component({ normalSave: true, requestRow: request });
+  const next = c.ui.nextStep(request);
+  assert.equal(next.verb, 'Оформить счёт');
+  assert.equal(next.to, 'ordered');
+  assert.equal(c.ui.nextStep({ ...request, invoiceId: 'old-invoice' }), null);
+  assert.equal(c.ui.linkedInvoiceNext({ ...request, invoiceId: 'old-invoice' }).primary.label, 'Открыть счёт');
+  assert.equal(c.ui.nextStep({ ...request, invoiceNo: 'Старый №10' }).verb, 'Счёт оплачен');
+  assert.equal(c.ui.nextStep({ ...request, invoiceDate: '2026-10-10' }).verb, 'Счёт оплачен');
+  assert.equal(c.ui.nextStep({ ...request, paidAt: '2026-10-12' }).verb, 'Счёт оплачен');
+  assert.equal(c.ui.nextStep({ ...request, receivedQty: 1 }), null);
+  assert.equal(c.ui.nextStep({ ...request, receivedAt: '2026-10-12' }), null);
+  assert.equal(c.ui.nextStep({ ...request, receivedTo: 'stock' }), null);
+
+  assert.equal(await c.ui.advance(request, next.to, () => assert.fail('Статус изменился до выбора поставщика')), false);
+  assert.deepEqual(c.routes, [{ of: 'reqstep', open: 'a', new: undefined }]);
+  assert.deepEqual(c.calls, []);
+  const step = await c.ui.reqStep.get('a');
+  const fields = await c.ui.reqStep.form.fields(step);
+  assert.deepEqual(Array.from(fields, field => field.key), ['_next', 'supplierName']);
+  assert.equal(fields[1].required, true);
+  assert.match(c.ui.reqStep.card.editTitle(step), /Оформить счёт/);
+  assert.equal(c.posts().length, 0);
+
+  const body = c.ui.reqStep.form.toBody({ supplierName: 'Выбранный поставщик' }, step);
+  await c.ui.reqStep.form.update('a', body);
+  assert.deepEqual(c.calls.filter(call => call.method !== 'GET').map(call => [call.method, call.path, JSON.parse(JSON.stringify(call.body))]), [
+    ['PATCH', '/supply/requests/a', { supplierName: 'Выбранный поставщик' }],
+    ['POST', '/supply/invoices', { requestIds: ['a'] }],
+  ]);
+});
+
+test('C303: оформляет счёт для готовой заказанной заявки с поставщиком без PATCH', async () => {
+  const request = { id: 'a', title: 'Профиль', qty: 6, unit: 'м', status: 'ordered', supplierId: 'supplier-a' };
+  const c = await component();
+  assert.equal(c.ui.nextStep(request).verb, 'Оформить счёт');
+  assert.equal(await c.ui.advance(request, 'ordered', () => assert.fail('Изменение статуса не требуется')), true);
+  assert.deepEqual(c.calls.map(call => [call.method, call.path, JSON.parse(JSON.stringify(call.body))]), [
+    ['POST', '/supply/invoices', { requestIds: ['a'] }],
+  ]);
+  assert.deepEqual(c.routes, []);
 });

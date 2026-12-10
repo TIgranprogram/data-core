@@ -1,3 +1,4 @@
+import { supplyOrderedQty } from '../../common/supply-ordered-qty';
 import { archiveOrderConflict, claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
 import { confirmOrderLineProduct, restoreLinesDeletedWithOrder, softDeleteLinesWithOrder, syncOrderHeaderCache } from '../incomes/income-writes';
 import { advanceContractStage, applyShipmentStage, assignContractsToProduction, moveContractProduction, renameOrderCustomers, renameOrderPaymentForm } from './salesorder-writes';
@@ -172,7 +173,7 @@ export class SalesOrdersService {
     const db = this.connection.db!;
     const [lines, supplyRequests, stockMovements, reservations] = await Promise.all([
       this.incomes().find({ orderId: _id, deletedAt: null }).sort({ lineNo: 1, createdAt: 1, _id: 1 }).toArray(),
-      seeReq ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { salesOrderId: _id, deletedAt: null }, { projection: { num: 1, title: 1, qty: 1, unit: 1, status: 1, paid: 1, requestDate: 1, salesOrderLineId: 1, supplierId: 1 } }).sort({ requestDate: -1 }).toArray() : Promise.resolve([] as Doc[]),
+      seeReq ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { salesOrderId: _id, deletedAt: null }, { projection: { num: 1, title: 1, qty: 1, receiptOrderedQty: 1, receivedQty: 1, unit: 1, status: 1, paid: 1, requestDate: 1, salesOrderLineId: 1, supplierId: 1 } }).sort({ requestDate: -1 }).toArray() : Promise.resolve([] as Doc[]),
       seeStock ? sharedFind(db.collection('stockmovements'), 'stockmovements', { salesOrderId: _id, deletedAt: null, cancelledAt: null }, { projection: { type: 1, date: 1, materialId: 1, qty: 1, notes: 1, salesOrderLineId: 1, issuedToPersonId: 1, issuedTo: 1, reservationId: 1, reason: 1, isReturn: 1, cancelOf: 1 } }).sort({ date: -1 }).toArray() : Promise.resolve([] as Doc[]),
       // брони под заказ (TASKS Б.3): активные и выданные, снятые — нет
       sharedFind(db.collection('reservations'), 'reservations', { salesOrderId: _id, deletedAt: null, status: { $in: ['active', 'fulfilled'] } }, { projection: { batchId: 1, groupName: 1, orderId: 1, materialId: 1, qty: 1, issuedQty: 1, status: 1, createdAt: 1 } }).sort({ createdAt: -1 }).toArray(),
@@ -200,7 +201,10 @@ export class SalesOrdersService {
       resGroups.set(key, g);
     }
     const ST: Record<string, string> = { in_progress: 'Ожидает', requested: 'Заказать', ordered: 'В работе', received: 'Получено', cancelled: 'Отменено' };
-    for (const s of supplyRequests as Doc[]) s.statusLabel = s.status === 'ordered' && s.paid ? 'Оплачено' : ST[String(s.status)] ?? s.status;
+    for (const s of supplyRequests as Doc[]) {
+      s.orderedQty = supplyOrderedQty(s);
+      s.statusLabel = s.status === 'ordered' && s.paid ? 'Оплачено' : ST[String(s.status)] ?? s.status;
+    }
     // Фото позиции: своё (из Excel «Вид» или загруженное), иначе главное фото изделия, иначе null — превью в карточке заказа
     const linePh = await loadLinePhotos(db, lines);
     for (const l of lines as Doc[]) l.photo = linePh.get(String(l._id)) ?? null;

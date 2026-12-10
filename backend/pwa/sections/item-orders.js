@@ -7,6 +7,7 @@ import { resetStock, stockLookup } from '../core/stock-list.js';
 import { modal } from '../ui/kit/dialog.js';
 import { enhanceSelect, button, qtyInput, select, section, stack } from '../ui/kit/index.js';
 import { toast } from '../ui/kit/toast.js';
+import { receiptBody, receiptCommandId } from './request-receipt-stock.js';
 
 /*
  * «Уже заказано» по позиции склада (TASKS ЗП): блок «Заказано» и «Поставщики и цены» в карточке (ЗП.1, ЗП.5),
@@ -20,16 +21,17 @@ export function orderedBlock(r) {
 
   async function acceptReq(x) {
     const qtyInp = h('input', { inputmode: 'decimal', value: String(x.qty || ''), class: 'field-inp' });
+    const clientUid = receiptCommandId();
     const saved = await modal({
       title: `Принять на склад: №${x.num ?? '—'}`,
       body: h('div', null,
         h('label', { class: 'field' }, h('span', null, `Количество${x.unit ? ', ' + x.unit : ''}`), qtyInp),
-        h('p', { class: 'hint' }, 'Позиция поступит на склад, заявка станет «Получено».')),
+        h('p', { class: 'hint' }, 'При частичной поставке заявка останется открытой на остаток.')),
       okText: 'Принять на склад',
       onOk: async () => {
         const n = Number(String(qtyInp.value).replace(',', '.').replace(/\s/g, ''));
-        if (!(n > 0)) throw new Error('Укажите количество больше нуля');
-        return api(`/supply/requests/${x.id}/receive`, { method: 'POST', body: { qty: n, toStock: true, costCenter: 'workshop' } });
+        const body = receiptBody({ qty: n, toStock: '1', costCenter: 'workshop', clientUid }, { ...x, materialId: r.id });
+        return api(`/supply/requests/${x.id}/receive`, { method: 'POST', body });
       },
     });
     if (saved) { toast('Принято на склад'); window.dispatchEvent(new CustomEvent('data-changed')); load(); }

@@ -5,4 +5,5 @@
  */
 export { ProductModule } from './product.module';
 export { ProductService } from './product.service';
+export { PurchaseNeedsService } from './purchase-needs.service';
 export * from './product-writes';

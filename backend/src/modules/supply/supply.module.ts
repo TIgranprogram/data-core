@@ -17,6 +17,8 @@ import { SupplyController } from './supply.controller';
 import { SupplyBasketController } from './supply-basket.controller';
 import { SupplyBasket, SupplyBasketSchema } from './supply-basket.schema';
 import { SupplyBasketService } from './supply-basket.service';
+import { SupplyBasketLink, SupplyBasketLinkSchema } from './supply-basket-link.schema';
+import { SupplyBasketLinksService } from './supply-basket-links.service';
 import { SupplyStockRequestController } from './supply-stock-request.controller';
 import { SupplyRequest, SupplyRequestSchema } from './supply-request.schema';
 import { SupplierItem, SupplierItemSchema } from './supplier-item.schema';
@@ -33,6 +35,11 @@ import { SupplyInvoiceIntakeService } from './supply-invoice-intake.service';
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
+import { ProductModule } from '../product';
+import { SupplyBasketTemplate, SupplyBasketTemplateSchema } from './supply-basket-template.schema';
+import { SupplyBasketTemplateService } from './supply-basket-template.service';
+import { SupplyBasketTemplateController } from './supply-basket-template.controller';
+import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
 
 /** /api/supply — заявки снабжения на общей коллекции CRM kppdf (docs/UNIFY-SUPPLY-WAREHOUSE.md). */
 @Module({
@@ -47,9 +54,12 @@ import { SupplierCatalogService } from './supplier-catalog.service';
     ZonesModule,
     SalesOrdersModule,
     MaterialModule,
+    ProductModule,
     MongooseModule.forFeature([
       { name: SupplyRequest.name, schema: SupplyRequestSchema },
       { name: SupplyBasket.name, schema: SupplyBasketSchema },
+      { name: SupplyBasketLink.name, schema: SupplyBasketLinkSchema },
+      { name: SupplyBasketTemplate.name, schema: SupplyBasketTemplateSchema },
       { name: SupplyIntakeReview.name, schema: SupplyIntakeReviewSchema },
       { name: SupplierItem.name, schema: SupplierItemSchema },
       { name: SupplyInvoice.name, schema: SupplyInvoiceSchema },
@@ -57,8 +67,8 @@ import { SupplierCatalogService } from './supplier-catalog.service';
       { name: SupplierContract.name, schema: SupplierContractSchema },
     ]),
   ],
-  controllers: [SupplyBasketController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
-  providers: [SupplyBasketService, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
+  controllers: [SupplyBasketController, SupplyBasketTemplateController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
+  providers: [SupplyBasketService, SupplyBasketLinksService, SupplyBasketTemplateService, SupplyBasketOrderWriter, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
   exports: [SupplyService],
 })
 export class SupplyModule {}

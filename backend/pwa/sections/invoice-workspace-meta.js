@@ -1,8 +1,9 @@
+import { extraFieldRows } from './invoice-attachment-extra.js';
 import { h } from '../core/dom.js';
 import { PREFIX, session } from '../core/api.js';
 import { date, money } from '../core/format.js';
 import { readonlyGroup, section, actions, link, button, buildForm, stack, toast, toastError } from '../ui/kit/index.js';
-import { sourceMoney, invoiceCurrency, foreignInvoice, permissions } from './invoice-workspace-state.js';
+import { sourceMoney, invoiceCurrency, foreignInvoice, invoiceTypeSummary, permissions } from './invoice-workspace-state.js';
 import { writeInvoice } from './invoice-workspace-api.js';
 
 export function deliveryBlock(invoice, refresh) {
@@ -49,10 +50,14 @@ export function deliveryBlock(invoice, refresh) {
 
 /** Карточка показывает реквизиты; изменение — общая правая форма из меню шапки. */
 export function metaBlock(invoice) {
+  const type = invoiceTypeSummary(invoice);
   const tax = invoice.vatMode === 'none' ? 'Без НДС' : invoice.vatMode === 'mixed' ? 'Разные ставки по строкам' : invoice.vatRate == null ? 'Не указан' : `${invoice.vatRate}% · ${invoice.vatMode === 'excluded' ? 'сверху' : 'включён'}`;
   return section({ title: 'Реквизиты', side: h('small', { class: 'hint' }, invoice.contractNo ? `Договор № ${invoice.contractNo}` : 'Без договора'), body: readonlyGroup({ rows: [
     ['№ счёта', invoice.no || 'Без номера'], ['Дата счёта', invoice.date ? date(invoice.date) : 'Не указана'],
+    ...(type.mixed || type.value ? [['Вид счёта', type.mixed ? 'Разные по позициям' : type.value]] : []),
     ['Наша компания', invoice.payerName || 'Не указана'], ['Договор', invoice.contractNo ? `№ ${invoice.contractNo}` : 'Без договора'],
+    ...extraFieldRows(invoice),
+    ...(session.canMoney && Number(invoice.deliveryAmount) > 0 ? [['Стоимость доставки', sourceMoney(invoice.deliveryAmount, invoice)]] : []),
     ...(session.canMoney ? [['Валюта первички', invoiceCurrency(invoice)], ['Итог первички', sourceMoney(invoice.sourceAmount ?? (foreignInvoice(invoice) ? null : invoice.amount), invoice)], ['НДС', tax],
       ['НДС по документу', invoice.declaredVatAmount == null ? 'Не указан' : sourceMoney(invoice.declaredVatAmount, invoice)],
       ['НДС расчётный', invoice.calculatedVatAmount == null ? 'Не указан' : sourceMoney(invoice.calculatedVatAmount, invoice)],

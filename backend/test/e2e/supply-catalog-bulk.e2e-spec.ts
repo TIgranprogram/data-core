@@ -1,6 +1,7 @@
 import request from 'supertest';
 import type { INestApplication } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { SupplyService } from '../../src/modules/supply/supply.service';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin, type AuthTokens } from '../setup/admin.fixture';
 
@@ -58,6 +59,60 @@ describe('Supply catalog view=all + requests/bulk', () => {
     if (again.status < 300) expect(again.body.items.map((i: { id: string }) => i.id).sort()).toEqual(r.body.items.map((i: { id: string }) => i.id).sort());
   });
 
+  it('C303: две одновременные отправки с одинаковым ключом возвращают одни и те же заявки', async () => {
+    const body = { clientUid: 'c303-concurrent', items: [{ materialId: String(mFree), qty: 2 }, { materialId: String(mFree2), qty: 5 }] };
+    const supply = ctx!.module.get(SupplyService) as unknown as { nextRequestNumber(): Promise<number> };
+    const next = supply.nextRequestNumber.bind(supply);
+    let arrivals = 0;
+    let release!: () => void;
+    const both = new Promise<void>(resolve => { release = resolve; });
+    // Оба вызова прошли поиск старой записи, но ещё не начали вставку первой строки.
+    const gate = jest.spyOn(supply, 'nextRequestNumber').mockImplementation(async () => {
+      if (++arrivals === 2) release();
+      await both;
+      return next();
+    });
+    try {
+      const post = () => http().post('/api/supply/requests/bulk').set(auth()).send(body).expect(201);
+      const [a, b] = await Promise.all([post(), post()]);
+      expect(arrivals).toBeGreaterThanOrEqual(2);
+      expect(await db().collection('supplyrequests').countDocuments({ clientUid: /^c303-concurrent:/ })).toBe(2);
+      const ids = (response: typeof a) => response.body.items.map((row: { id: string }) => row.id);
+      expect(ids(a)).toHaveLength(2);
+      expect(ids(b)).toEqual(ids(a));
+    } finally {
+      gate.mockRestore();
+    }
+  });
+
+  it('C303: повтор сохраняет старую заявку и достраивает пачку после частичного сбоя', async () => {
+    const clientUid = 'c303-partial';
+    const legacy = new Types.ObjectId();
+    await db().collection('supplyrequests').insertOne({ _id: legacy, clientUid: `${clientUid}:${mOffer}`,
+      materialId: mOffer, createdBy: new Types.ObjectId(token.user.id), title: 'Старая заявка', qty: 1, status: 'requested', deletedAt: null });
+    const body = { clientUid, items: [mOffer, mFree, mFree2].map(materialId => ({ materialId: String(materialId), qty: 1 })) };
+    const supply = ctx!.module.get(SupplyService);
+    const create = supply.create.bind(supply);
+    const failure = jest.spyOn(supply, 'create').mockImplementation(async (...args) => {
+      if (args[0].materialId === String(mFree2)) throw new Error('Проверочный сбой записи последней строки');
+      return create(...args);
+    });
+    const post = () => http().post('/api/supply/requests/bulk').set(auth()).send(body);
+    try {
+      await post().expect(500);
+    } finally {
+      failure.mockRestore();
+    }
+    const requests = db().collection('supplyrequests');
+    const written = { clientUid: /^c303-partial:/ };
+    expect(await requests.countDocuments(written)).toBe(2);
+    const middle = await requests.findOne({ clientUid: `${clientUid}:${mFree}` });
+    expect(middle).toBeTruthy();
+    const { body: resumed } = await post().expect(201);
+    expect(resumed.items.map((row: { id: string }) => row.id).slice(0, 2)).toEqual([String(legacy), String(middle!._id)]);
+    expect(await requests.countDocuments(written)).toBe(3);
+  });
+
   it('requests/bulk: дубль позиции в пачке и пустой список — 400', async () => {
     const line = { materialId: String(mFree), qty: 1 };
     await http().post('/api/supply/requests/bulk').set(auth()).send({ clientUid: 'c036-dup', items: [line, line] }).expect(400);
@@ -77,6 +132,10 @@ describe('Supply catalog view=all + requests/bulk', () => {
     const result = await http().post(endpoint).set(director).send(body).expect(201);
     expect(result.body.items).toHaveLength(1);
     expect(result.body.items[0]).toMatchObject({ status: 'requested', qty: 2 });
+    const differentActor = await http().post(endpoint).set(auth()).send(body).expect(201);
+    expect(differentActor.body.items[0].id).not.toBe(result.body.items[0].id);
+    const directorReplay = await http().post(endpoint).set(director).send(body).expect(201);
+    expect(directorReplay.body.items[0].id).toBe(result.body.items[0].id);
     const blocked = { ...body, clientUid: 'bulk-blocked' };
     await http().post(endpoint).set(await login('observer', 'user')).send(blocked).expect(403);
     for (const [name, limits] of [

@@ -15,7 +15,7 @@ import { CreateInvoicePaymentDto, VoidInvoicePaymentDto } from './dto-invoice';
 import { SupplyInvoice, type SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyRequest, type SupplyRequestDocument } from './supply-request.schema';
 import { SupplyInvoicePayment, type SupplyInvoicePaymentDocument } from './supply-invoice-payment.schema';
-import { allocate, cents, factDate, financials, moscowToday, moneyValue, paymentTotals, roundMoney, type FinancialRecord as Row } from './invoice-financials';
+import { allocate, cents, factDate, financials, obligationWeights, visibleDelivery, moscowToday, moneyValue, paymentTotals, roundMoney, type FinancialRecord as Row } from './invoice-financials';
 
 const conflict = (message: string, code: string) => new ConflictException({ message, code });
 const versionFilter = (inv: Row) => ({ _id: inv._id, deletedAt: null, ...(inv.version === undefined ? { version: { $exists: false } } : { version: inv.version }) });
@@ -56,9 +56,16 @@ export class SupplyInvoicePaymentsService {
     return rows.map((p) => ({ ...p, files: (p.fileIds || []).map((id: unknown) => byId.get(String(id))).filter(Boolean) }));
   }
   /** Итоги для списка и карточки: ни истории, ни файлов в этом пути нет. */
-  summary(inv: Row, lines: Row[], aggregate?: Row, partial = false, includeHistory = false): Row {
-    const scopedInv = this.scopedInvoice(inv, lines, partial), f = financials(scopedInv, lines);
-    if (partial && f.currency !== 'RUB' && inv.confirmedAmountRub != null) {
+  summary(inv: Row, lines: Row[], aggregate?: Row, partial = false, includeHistory = false, allLines = lines): Row {
+    const scopedInv = this.scopedInvoice(inv, lines, partial);
+    const delivery = partial && inv.deliveryAmount ? visibleDelivery(inv, allLines, new Set(lines.map(x => String(x._id || x.id)))) : null;
+    if (delivery) {
+      scopedInv.deliveryAmount = delivery.deliveryAmount;
+      scopedInv.amount = roundMoney(scopedInv.amount + (delivery.deliveryAmountRub || 0));
+    }
+    const f = financials(scopedInv, lines);
+    if (delivery) f.deliveryAmountRub = delivery.deliveryAmountRub;
+    if (partial && f.currency !== 'RUB' && (inv.confirmedAmountRub != null || (delivery && delivery.deliveryAmountRub !== null))) {
       f.accountingAmountRub = scopedInv.amount; f.accountingState = 'resolved';
       f.requests = f.requests.map((x) => ({ ...x, accountingLineAmountRub: Number((x as Row).priceHint) || 0 }));
     }
@@ -66,14 +73,14 @@ export class SupplyInvoicePaymentsService {
     return { ...f, ...totals, undatedPaymentCommands: undefined, undatedPaymentEvidence: partial ? undefined : inv.undatedPaymentEvidence ? Object.fromEntries(Object.entries(inv.undatedPaymentEvidence).filter(([k]) => ['state', 'amountRub', 'sourceAmount', 'currency', 'payerCompanyId', 'reason', 'fileIds', 'confirmedAt', 'resolvedAt', 'resolvedPaymentId', 'revokedAt', 'revokeReason'].includes(k))) : undefined, ...(partial && hasUndatedPayment(inv) ? { requiresPaymentDate: true, paymentState: 'date_required', undatedConfirmedAmountRub: null, paidAmount: null, sourcePaidAmount: null, sourceBalance: null, balanceDue: null } : {}), warnings: totals.reconciliationRequired ? [...f.warnings, totals.reconciliationReason!] : f.warnings, ...(partial ? { confirmedAmountRub: null, declaredVatAmount: null, ...(includeHistory ? { financialLines: scopedInv.financialLines, legacyClassifications: scopedInv.legacyClassifications, paymentSnapshot: scopedInv.paymentSnapshot, paymentAdjustments: scopedInv.paymentAdjustments } : {}) } : {}), paymentsTotal: aggregate?.paymentsTotal || 0, paymentAccountingVersion: inv.paymentAccountingVersion ?? null, financialLocked: hasUndatedPayment(inv) || (inv.paymentAccountingVersion === 1 && Number(totals.paidAmount) > 0), financialLockReason: hasUndatedPayment(inv) ? 'Оплата подтверждена без даты — сначала заполните дату или снимите подтверждение' : inv.paymentAccountingVersion === 1 && Number(totals.paidAmount) > 0 ? 'Фактические платежи зафиксировали финансовую базу' : null };
   }
   /** Для частичного складского доступа возвращаются только суммы видимых allocations. */
-  present(inv: Row, lines: Row[], facts: Row[], partial = false, aggregate?: Row, take = 100): Row {
+  present(inv: Row, lines: Row[], facts: Row[], partial = false, aggregate?: Row, take = 100, allLines = lines): Row {
     const visible = new Set(lines.map((x) => String(x._id || x.id)));
     const shown: Row[] = partial ? facts.map((p) => {
       const allocations = p.allocations.filter((a: Row) => visible.has(String(a.requestId)));
       return { ...p, amount: roundMoney(allocations.reduce((sum: number, a: Row) => sum + Number(a.amountRub), 0)), sourceAmount: roundMoney(allocations.reduce((sum: number, a: Row) => sum + Number(a.sourceAmount), 0)), allocations, partial: true };
     }).filter((p) => p.allocations.length) : facts;
     const totals = aggregate || { paidAmount: roundMoney(shown.filter((x) => x.state === 'active').reduce((sum, x) => sum + x.amount, 0)), sourcePaidAmount: roundMoney(shown.filter((x) => x.state === 'active').reduce((sum, x) => sum + x.sourceAmount, 0)), paymentsTotal: shown.length };
-    const result = this.summary(inv, lines, totals, partial, true);
+    const result = this.summary(inv, lines, totals, partial, true, allLines);
     result.warnings = [...new Set([...(result.warnings || []), ...shown.flatMap(p => p.allocations.flatMap((a: Row) => a.warnings || []))])];
     return { ...result, payments: shown.slice(0, take).map((p) => ({ ...p, id: String(p._id), effectiveRate: p.sourceAmount ? p.amount / p.sourceAmount : null, files: p.files || [] })) };
   }
@@ -82,14 +89,14 @@ export class SupplyInvoicePaymentsService {
     const page = Math.max(1, Number(q.page) || 1), limit = Math.min(200, Math.max(1, Number(q.limit) || 50));
     const ids = visible ? scoped.map((x) => x._id) : undefined;
     const [summaries, facts] = await Promise.all([invoicePaymentSummaries(this.connection, [inv._id], ids), this.facts([inv._id], limit, ids, (page - 1) * limit)]);
-    const data = this.present(inv, scoped, facts, scoped.length < lines.length, summaries.get(String(inv._id)), limit);
+    const data = this.present(inv, scoped, facts, scoped.length < lines.length, summaries.get(String(inv._id)), limit, lines);
     return { items: data.payments, total: data.paymentsTotal, page, limit, partial: scoped.length < lines.length, paymentState: data.paymentState };
   }
   private async allocations(inv: Row, lines: Row[], amount: number, sourceAmount: number, payer: Types.ObjectId, session: ClientSession) {
     const articles = await this.connection.db!.collection('expensearticles').find({ deletedAt: null }, { session }).toArray();
     const articleTree = buildTree(articles as unknown as ArticleDoc[]);
     const f = financials(inv, lines);
-    const weights = f.requests.map((x) => ({ id: x.id, weight: x.sourceGrossAmount || 0 }));
+    const weights = obligationWeights(f);
     const rub = allocate(amount, weights), source = allocate(sourceAmount, weights);
     const result: Row[] = [];
     for (const line of lines) { const id = String(line._id);

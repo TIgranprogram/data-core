@@ -1,5 +1,7 @@
+import { invoiceFieldScope } from './invoice-extra-fields';
 import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-invoice';
-import { canSeeMoney } from '../../common/roles-hierarchy';
+import { canCreateRequestCart, canSeeMoney, effectiveRoles } from '../../common/roles-hierarchy';
+import { openSectionsFor, sectionOpen } from '../../common/app-sections';
 import { RequestCartCreateGuard } from './request-cart-create.guard';
 import { CreateInvoicePaymentDto, VoidInvoicePaymentDto, LegacyPayInvoiceDto } from './dto-invoice';
 import { AppSection, AppSectionFree } from '../../common/decorators/app-section.decorator';
@@ -68,8 +70,8 @@ export class SupplyController {
 
   @Get('invoices/:id')
   @Roles('admin', 'director', 'manager', 'user')
-  getInvoice(@Param('id') id: string, @StockScoped() scope: StockScope | null) {
-    return this.invoices.get(id, scope);
+  getInvoice(@Param('id') id: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.invoices.get(id, scope, invoiceFieldScope(user));
   }
 
   @Patch('invoices/:id')
@@ -77,7 +79,8 @@ export class SupplyController {
   @AuditAction({ action: 'supply.invoice.updated', entityType: 'SupplyInvoice', idParam: 'id' })
   async updateInvoice(@Param('id') id: string, @Body() dto: PatchInvoiceDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     await this.invoices.assertWhole(id, scope);
-    return this.invoices.update(id, dto, user?.id, scope);
+    if (dto.attachment && !canSeeMoney(user)) throw new ForbiddenException('Для ввода сумм нужен доступ к деньгам');
+    return this.invoices.update(id, dto, user?.id, scope, invoiceFieldScope(user));
   }
 
   @Post('invoices/:id/correct-supplier')
@@ -362,12 +365,19 @@ export class SupplyController {
   @ApiQuery({ name: 'search', required: false, description: 'наименование, артикул, заказчик, примечание, кто подал, № счёта, № заявки, поставщик' })
   @ApiQuery({ name: 'sort', required: false, description: 'num | requestDate | title | qty | priceHint | status | requestedBy | createdAt | updatedAt | deletedAt; «-» — по убыванию (умолч. -requestDate)' })
   @ApiQuery({ name: 'status', required: false, description: 'через запятую: in_progress, requested, ordered, paid, received, cancelled' })
+  @ApiQuery({ name: 'excludeBaskets', required: false, description: '1 — для status=requested исключить заявки видимых корзин' })
+  @ApiQuery({ name: 'basketOrigins', required: false, description: '1 — добавить basketOrder для заявок из переводов корзин в «Заказать» и «Оплачено»' })
   @ApiQuery({ name: 'supplierId', required: false }) @ApiQuery({ name: 'categoryId', required: false }) @ApiQuery({ name: 'materialId', required: false })
   @ApiQuery({ name: 'requestedBy', required: false }) @ApiQuery({ name: 'priority', required: false })
   @ApiQuery({ name: 'from', required: false, description: 'ГГГГ-ММ-ДД' }) @ApiQuery({ name: 'to', required: false, description: 'ГГГГ-ММ-ДД' })
   @ApiQuery({ name: 'deleted', required: false, description: '1 — только удалённые (корзина)' })
-  list(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null) {
-    return this.supply.list(q, scope);
+  list(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    if (!sectionOpen(openSectionsFor(user), 'requests')) {
+      return this.supply.list({ ...q, excludeBaskets: undefined, basketOrigins: undefined }, scope, user?.organizationId);
+    }
+    const canReturn = canCreateRequestCart(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
+    const allowAttach = canSeeMoney(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
+    return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach);
   }
 
   /** «Как называется у поставщика» (МВ.2): найти наши позиции для строк из таблицы поставщика. */
@@ -418,8 +428,9 @@ export class SupplyController {
 
   @Get('requests/:id')
   @Roles('admin', 'director', 'manager', 'user')
-  get(@Param('id') id: string, @StockScoped() scope: StockScope | null) {
-    return this.supply.get(id, scope);
+  get(@Param('id') id: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    const allowAttach = canSeeMoney(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
+    return this.supply.get(id, scope, allowAttach);
   }
 
   /** C262: новая заявка. Флаг `c262.supply.requests.api` выключен — 409, маршрут остаётся. */

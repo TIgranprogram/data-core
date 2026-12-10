@@ -1,0 +1,158 @@
+import { h } from '../core/dom.js';
+import { paintOrder } from '../core/order-color.js';
+import { actions, attachCombo, button, empty, headbar, hint, section, stack, table, textInput } from '../ui/kit/index.js';
+import { qty } from '../core/format.js';
+import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
+import { pic } from '../ui/kit/stock-pic.js';
+import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
+import { reviewDisclosure } from './request-cart-review-disclosure.js';
+import { requestHref } from './request-basket-lines.js';
+import { basketGroups } from './request-supplier-groups.js';
+
+export const quantityWithUnit = (input, unit) => input ? actions(input, h('span', { 'aria-hidden': 'true' }, unit)) : '—';
+
+export function cartToolbar(title, navigation, side) {
+  const heading = actions(navigation, h('h2', null, title));
+  heading.classList.add('k-cart-heading');
+  const toolbar = headbar(heading, side);
+  toolbar.classList.add('k-cart-toolbar');
+  return toolbar;
+}
+
+export function cartPickerSummary() {
+  const count = h('span', { class: 'num', role: 'status', 'aria-label': 'Позиций в составе' });
+  const list = h('ul', { 'aria-label': 'Позиции в составе', tabindex: 0 });
+  const blank = hint('Пока нет позиций');
+  const el = section({ title: 'Состав', side: count, plain: true, open: true,
+    cls: 'k-cart-picker-summary', body: [list, blank] });
+  return (container, rows) => {
+    count.textContent = String(rows.length);
+    list.hidden = !rows.length;
+    blank.hidden = !!rows.length;
+    const scroll = list.scrollTop;
+    list.replaceChildren(...rows.map(row => h('li', null,
+      h('span', null, row.name), h('span', { class: 'num' }, [qty(row.qty), row.unit].filter(Boolean).join(' ')))));
+    list.scrollTop = scroll;
+    if (container.firstChild !== el) container.replaceChildren(el);
+    container.hidden = false;
+  };
+}
+
+export function cartPosition(row, selected, title = h('strong', null, row.name)) {
+  const secondary = actions(row.pipe ? pipeDescription(row) : row.article ? h('small', { class: 'muted' }, 'Арт. ' + row.article) : null, selected);
+  secondary.classList.add('k-cart-row-meta');
+  const label = stack(title, secondary);
+  const photo = row.photo?.thumb || row.photo?.url ? pic(row.photo) : null;
+  if (!photo) return label;
+  const item = actions(photo, label);
+  item.classList.add('k-cart-position');
+  return item;
+}
+
+export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, assignSupplier, canEditLinked = false }) {
+  if (!rows.length) return empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' });
+  const removable = pending ? [] : rows.filter(row => !row.linked || canEditLinked);
+  const selection = removable.length && removeMany ? reviewSelection(removable, removeMany) : null;
+  const paired = row => !row.linked && canCountPipe(row) && (!pending || hasPipeOrder(row));
+  const hasPairs = rows.some(paired);
+  const nativeColumn = row => hasPairs && ['шт', 'м'].includes(row.unit) ? row.unit : null;
+  const hasOther = rows.some(row => !paired(row) && !nativeColumn(row));
+  const columns = ['Наименование', ...(hasPairs ? ['Штуки', 'Метры'] : []), ...(hasOther ? ['Количество'] : []),
+    ...(pending ? [] : ['Действие'])].map(label => ({ label }));
+  const disclosure = reviewDisclosure(columns.length);
+  const groups = basketGroups(rows);
+  const options = new Map();
+  const names = new Map();
+  for (const partner of suppliers || []) {
+    const label = partner.shortName || partner.name;
+    if (!partner.id || !label || options.has(partner.id)) continue;
+    const sub = [partner.inn ? 'ИНН ' + partner.inn : null, partner.name !== label ? partner.name : null].filter(Boolean).join(' · ');
+    options.set(partner.id, { value: partner.id, label, sub });
+    names.set(label, 1 + (names.get(label) || 0));
+  }
+  for (const option of options.values()) {
+    if (!option.sub && names.get(option.label) > 1) option.sub = 'ID ' + option.value;
+  }
+  function supplierPicker(group) {
+    if (suppliers === undefined) return null;
+    const id = group.rows[0].supplierId || '';
+    const unassigned = { value: '', label: 'Без поставщика' };
+    const previous = id
+      ? options.get(id) || { value: id, label: group.label }
+      : unassigned;
+    const list = [unassigned, ...(id && !options.has(id) ? [previous] : []), ...options.values()];
+    const picker = textInput({ value: previous.label, cls: 'k-cart-supplier-input',
+      hint: suppliers === null ? 'Список поставщиков не загрузился' : null });
+    picker.input.id = 'cart-supplier-' + (id || 'unassigned');
+    picker.input.setAttribute('aria-label', 'Поставщик: ' + group.label);
+    const editable = group.rows.filter(row => !row.linked || canEditLinked);
+    if (!editable.length) return null;
+    let target = null;
+    const caption = hint('');
+    const context = actions(caption, button({ label: 'Вся группа', kind: 'ghost', size: 'S', onClick: () => setTarget(null) }));
+    context.hidden = true;
+    function setTarget(row) {
+      target = row;
+      caption.textContent = row ? 'Для позиции: ' + row.name : '';
+      context.hidden = !row;
+      picker.focus();
+      picker.input.click();
+    }
+    const restore = () => { picker.value = previous.label; picker.input.title = previous.label; };
+    restore();
+    attachCombo(picker.input, {
+      options: list, selectedValue: () => id, overlay: true, empty: 'Поставщики не найдены',
+      onPick: choice => {
+        if (choice.value !== id) {
+          assignSupplier(target ? [target] : editable, choice.value ? { id: choice.value, label: choice.label } : null);
+        }
+      },
+    });
+    picker.el.addEventListener('focusout', event => { if (!picker.el.contains(event.relatedTarget)) restore(); });
+    picker.input.addEventListener('keydown', event => { if (event.key === 'Escape') restore(); });
+    const position = row => disclosure.control(row, {
+      suppliers,
+      chooseOther: editable.includes(row) ? () => setTarget(editable.length > 1 ? row : null) : undefined,
+      setSupplier: editable.includes(row) ? supplier => assignSupplier([row], supplier) : undefined,
+      extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],
+    });
+    return { el: stack(picker.el, context), position };
+  }
+  return disclosure.bind(stack(selection?.bar, ...groups.map(group => {
+    const supplier = supplierPicker(group);
+    const panel = section({ title: supplier ? null : group.label, lead: supplier?.el, fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
+    label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review', columns,
+    rows: group.rows.map(row => {
+      const locked = !!pending || row.linked && (!canEditLinked || row.cuttingLocked);
+      const pair = paired(row) ? pipeInputs(row, { quantity: row.qty, disabled: !!pending,
+        onChange: (value, length) => { row.qty = value; if (row.orderLengthM || !row.pipe.lengthM) row.orderLengthM = length; persist(); } }) : null;
+      const input = pair ? null : textInput({ value: row.qty, short: true, inputmode: 'decimal', disabled: locked,
+        onInput: value => { row.qty = value; persist(); } });
+      input?.input.setAttribute('aria-label', 'Количество: ' + row.name);
+      const confirm = hasPipeOrder(row) && pair && !pending && pair.quantity() !== numberOf(row.qty)
+        ? button({ label: 'Округлить до целых труб', size: 'S', onClick: () => {
+          const qty = pair.quantity();
+          if (qty != null) { row.qty = qty; persist(); repaint(); }
+        } }) : null;
+      const removeButton = pending || row.linked && !canEditLinked ? null : button({ label: 'Убрать', title: row.linked ? 'Убрать из корзины, сохранив заявку' : 'Убрать: ' + row.name, kind: 'ghost', size: 'S', onClick: () => remove(row) });
+      removeButton?.setAttribute('aria-label', 'Убрать: ' + row.name);
+      const title = supplier?.position(row) || disclosure.control(row, {
+        extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],
+      });
+      const note = row.cuttingLocked ? h('small', { class: 'muted' }, 'Количество задано раскроем в заявке') : null;
+      const position = cartPosition(row, note, title);
+      const length = pending ? null : pair?.length?.el;
+      const item = length ? stack(position, length) : position;
+      const amount = input ? reviewQuantity(input, row, numberOf, remove, nativeColumn(row) ? null : row.unit) : null;
+      const pieces = pair && (!pending && (pair.lengthM() || row.pipe.unitMode === 'pieces'))
+        ? reviewQuantity(pair.pieces, row, numberOf, remove) : pair?.pieces.el;
+      return { cells: [selection ? selection.cell(row, item) : item,
+        ...(hasPairs ? [pieces ?? (nativeColumn(row) === 'шт' ? amount : ''),
+          pair?.metres.el ?? (nativeColumn(row) === 'м' ? amount : '')] : []),
+        ...(hasOther ? [input && !nativeColumn(row) ? (locked ? quantityWithUnit(amount, row.unit || '') : amount) : ''] : []),
+        ...(pending ? [] : [actions(confirm, removeButton)])] };
+    }),
+  }) });
+    return paintOrder(panel, group.sortLast ? null : group.key);
+  })));
+}

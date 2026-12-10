@@ -1,7 +1,7 @@
 import { grp, enhanceSelect } from '../ui/kit/index.js';
 import { mountRequestBoard } from './design-board-view.js';
 import { paintOrder } from '../core/order-color.js';
-import { api, canUseRequestCart, PREFIX, session } from '../core/api.js';
+import { api, canUseRequestCart, session } from '../core/api.js';
 import { normSearch } from '../core/facets.js';
 import { h } from '../core/dom.js';
 import { responsibleField, handoffLine } from '../ui/responsible.js';
@@ -10,16 +10,16 @@ import { date, isoDay, money, qty } from '../core/format.js';
 import { current, go, patch } from '../core/router.js';
 const invoiceHref = (id) => { const route = current(); return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries({ ...route.params, of: 'invoicecard', open: id, new: undefined, fill: undefined }).filter(([, value]) => value !== undefined && value !== '')).toString(); };
 import { stockLookup } from '../core/stock-list.js';
-import { receiptStockField } from './request-receipt-stock.js';
+import { receiptBody, receiptCommandId, receiptStockField } from './request-receipt-stock.js';
 import { badge, COST_CENTER, PRIORITY, SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
-import { boardCard } from '../ui/kit/screens/blocks.js';
+import { requestHeading, requestPositionBody } from './request-position-card.js';
 import { FACTS, requestPairs } from './request-facts.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { modal, confirmDlg } from '../ui/kit/dialog.js';
 import { quickAdd } from '../ui/quick.js';
 import { openSide, sideForm } from '../ui/kit/side-form.js';
 import { toast, toastError } from '../ui/kit/toast.js';
-import { lookups, UNITS, unitList, partnerAction } from './lookups.js';
+import { lookups, UNITS, unitList, partnerAction, customerActions } from './lookups.js';
 import { pic } from '../ui/kit/stock-pic.js';
 import { dictNames } from '../ui/dict-options.js';
 import { joinRef, orderLabel, orderOptions } from './order-options.js';
@@ -27,34 +27,24 @@ import { requestBody, requestPatch, toInitial } from './request-form-payload.js'
 import { wireFill } from './request-fill.js';
 import { adminAction, isAdmin, withReason } from './admin-override.js';
 import { ordersLookup } from '../core/orders-lookup.js';
-import { advance, invoiceBlock, missingFor, nextStep, stageStrip } from './request-step.js';
+import { needsRequestSupplier, pickRequestSupplier } from './request-supplier-pick.js';
+import { advance, bulkOrder, linkedInvoiceNext, missingFor, nextStep } from './request-step.js';
 import { requestBulk } from './request-bulk.js';
 import { supplierGroup } from './request-supplier-groups.js';
+import { basketDropSelector, basketDropTarget, canMoveBasketRequests, chooseRequestBasket, moveBasketRequests } from './request-basket-moves.js';
 import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
+import { basketOrderGroup } from './request-basket-order-card.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
-/** «+ Новый заказчик «…»» и «Заказчик: X · Объект: Y» под списком поля «Заказчик» (TASKS ЗЧ.2). */
-function customerActions(text, shown, form) {
-  if (!text) return [];
-  const known = (lk) => shown.some((o) => String(o.label).toLowerCase() === lk.toLowerCase());
-  const create = async (name) => { if (!known(name)) { await api('/partners', { method: 'POST', body: { kind: 'customer', name } }).catch((e) => { if (e.status !== 409) throw e; }); form.add(name); lookups.reset?.(); } };
-  const acts = [];
-  const i = text.indexOf(',');
-  if (i > 0 && text.slice(i + 1).trim()) {
-    const x = text.slice(0, i).trim(), y = text.slice(i + 1).trim();
-    acts.push({ label: `Заказчик: «${x}» · Объект: «${y}» — разнести по полям`, run: async () => { await create(x); form.set('orderLabel', x); form.set('costObject', y); } });
-  } else if (!known(text)) {
-    acts.push({ label: `Создать «${text}»`, run: async () => { await create(text); form.set('orderLabel', text); toast(`Заказчик «${text}» добавлен в «Контрагенты»`); } });
-  }
-  return acts;
-}
-
-export const STATUS_ORDER = ['requested', 'ordered', 'paid', 'received', 'in_progress', 'cancelled']; // «Заказать» первой, «Ожидает» — перед «Отменено» (пользователь 2026-10-27)
-const statusOptions = () => STATUS_ORDER.map((k) => ({ value: k, label: SUPPLY_STATUS[k].label }));
+export const STATUS_ORDER = ['requested', 'ordered', 'paid', 'received', 'in_progress', 'cancelled'];
+const requestStages = Object.fromEntries(STATUS_ORDER.map(key => [
+  key, { ...SUPPLY_STATUS[key], label: COLUMN_LABEL[key] || SUPPLY_STATUS[key].label },
+]));
+const statusOptions = () => STATUS_ORDER.map((key) => ({ value: key, label: requestStages[key].label }));
 export const NEXT = { in_progress: 'requested', requested: 'ordered', ordered: 'paid' };
 
 export const name = (r) => r.title || r.materialName || '—';
-export const heading = (r) => (r.num ? `№${r.num} · ` : '') + name(r);
+export const heading = requestHeading;
 
 /** Сменить статус (без окна). Возвращает обновлённую заявку. */
 export function patchStatus(r, key) {
@@ -62,7 +52,7 @@ export function patchStatus(r, key) {
 }
 async function setStatus(r, key, ctx) {
   const saved = await patchStatus(r, key);
-  toast(`Статус: ${SUPPLY_STATUS[key].label}`, { undo: async () => ctx.setRow(await patchStatus(saved, supplyKey(r))) });
+  toast(`Статус: ${requestStages[key].label}`, { undo: async () => ctx.setRow(await patchStatus(saved, supplyKey(r))) });
   ctx.setRow(saved);
 }
 
@@ -77,6 +67,7 @@ export const reqReceive = sideForm({
   saveLabel: 'Принять на склад',
   fields: (r) => [
     { key: 'qty', label: `Количество${r.unit ? ', ' + r.unit : ''}`, type: 'number', min: 0, required: true, span: 1 },
+    { key: 'clientUid', type: 'hidden' },
     { key: 'costCenter', label: 'Куда пошло', type: 'segment', wide: true, options: Object.entries(COST_CENTER).map(([value, label]) => ({ value, label })),
       mount: (fapi) => {
         const sync = (auto) => {
@@ -92,16 +83,14 @@ export const reqReceive = sideForm({
       hint: 'Остаток на складе увеличится.' },
     receiptStockField(r),
   ],
-  toInitial: (r) => { const cc = r.costCenter || (r.salesOrderId ? 'order' : 'workshop'); return { qty: r.qty ?? null, costCenter: cc, costObject: r.costObject || '', toStock: cc === 'workshop' || cc === 'order' ? '1' : '0' }; },
-  toBody: (v, r) => {
-    const n = Number(v.qty);
-    if (!(n > 0)) throw new Error('Укажите количество больше нуля');
-    const toStock = v.toStock === '1';
-    if (toStock && !r.materialId && !v.receiptMaterial) throw new Error('Выберите складскую позицию или подтвердите создание новой.');
-    return { qty: n, toStock, costCenter: v.costCenter,
-      ...(v.costCenter === 'smr' && String(v.costObject || '').trim() ? { costObject: String(v.costObject).trim() } : {}) };
+  toInitial: (r) => { const cc = r.costCenter || (r.salesOrderId ? 'order' : 'workshop'); return { qty: r.qty ?? null, clientUid: receiptCommandId(), costCenter: cc, costObject: r.costObject || '', toStock: cc === 'workshop' || cc === 'order' ? '1' : '0' }; },
+  toBody: receiptBody,
+  save: async (body, row) => {
+    const saved = await api(`/supply/requests/${row.id}/receive`, { method: 'POST', body });
+    toast(saved.receivedTo === 'direct' ? `Получено — ${COST_CENTER[body.costCenter]}, без склада`
+      : saved.status === 'received' ? 'Принято на склад' : 'Часть принята на склад');
+    return saved;
   },
-  save: async (body, r) => { const saved = await api(`/supply/requests/${r.id}/receive`, { method: 'POST', body }); toast(saved.receivedTo === 'direct' ? `Получено — ${COST_CENTER[body.costCenter]}, без склада` : 'Принято на склад'); return saved; },
 });
 /** Администратор: вернуть приход и статус заявки (сервер сам убирает товар со склада; не хватает остатка — скажет). */
 export async function rollbackReceipt(r, ctx) {
@@ -217,7 +206,7 @@ const fields = async (r) => {
     { key: 'photos', label: 'Фото', type: 'photos', hint: 'Своё фото заявки показывается вместо фото позиции склада' },
     { section: 'Поставщик и счёт', tone: 'money' },
     // «Получено» — только через «Принять» (приход на склад), в форме его не выбрать
-    inv ? fromInvoice('Статус', SUPPLY_STATUS[supplyKey(r)]?.label) : { key: 'status', label: 'Статус', type: 'select', options: statusOptions().filter((o) => !['received', 'ordered', 'paid'].includes(o.value) || (r && supplyKey(r) === o.value)), /* «В работе»/«Оплачено» — кнопками шага (Д 2026-11-06) */ hint: r && supplyKey(r) === 'received' ? undefined : '«Получено» ставится кнопкой «Принять» — тогда товар встанет на склад' },
+    inv ? fromInvoice('Статус', requestStages[supplyKey(r)]?.label) : { key: 'status', label: 'Статус', type: 'select', options: statusOptions().filter((o) => !['received', 'ordered', 'paid'].includes(o.value) || (r && supplyKey(r) === o.value)), /* «В работе»/«Оплачено» — кнопками шага (Д 2026-11-06) */ hint: r && supplyKey(r) === 'received' ? undefined : '«Получено» ставится после завершения приёмки' },
     inv ? { ...fromInvoice('Поставщик', r.supplierName), hint: 'Один поставщик для всех позиций счёта', widget: () => ({
       el: h('div', null, h('div', null, r.supplierName || '—'), h('a', { class: 'link-btn', href: invoiceHref(r.invoiceId) }, 'Изменить в счёте →')),
       get value() { return ''; }, set value(_) { /* только переход в счёт */ },
@@ -242,14 +231,17 @@ const fields = async (r) => {
 
 /** Низ карточки доски: короткая метка «не хватает» (kit.badge warn) и ОДНА кнопка-глагол в k-actions (kit.card actions). */
 function stepFoot(r, ctx) {
+  if (needsRequestSupplier(r)) return actions(button({ label: 'Выбрать поставщика', kind: 'primary', size: 'S', onClick: async () => {
+    if (await pickRequestSupplier(r)) ctx.changed();
+  } }));
   const st = nextStep(r);
-  if (!st || (r.invoiceId && st.to === 'paid')) return null; // позиция в счёте: «Счёт оплачен» — одна кнопка на карточке счёта (C067)
+  if (!st) return null;
   const miss = st.kind === 'receive' ? [] : missingFor(r, st.to);
-  const btn = button({ label: st.verb, size: 'S', kind: st.kind === 'receive' ? 'primary' : 'secondary', title: st.kind === 'receive' ? 'Принять на склад' : 'Статус → «' + SUPPLY_STATUS[st.to].label + '»', onClick: async () => {
+  const btn = button({ label: st.verb, size: 'S', kind: st.kind === 'receive' ? 'primary' : 'secondary', title: st.kind === 'receive' ? 'Принять на склад' : 'Статус → «' + requestStages[st.to].label + '»', onClick: async () => {
     btn.disabled = true; btn.classList.add('is-busy');
     try {
       if (st.kind === 'receive') { if (await receiveDialog(r)) ctx.changed(); }
-      else if (await advance(r, st.to, patchStatus)) { toast(`${heading(r)} → ${SUPPLY_STATUS[st.to].label}`); ctx.changed(); }
+      else if (await advance(r, st.to, patchStatus)) { toast(`${heading(r)} → ${requestStages[st.to].label}`); ctx.changed(); }
     } catch (e) { toastError(e); } finally { btn.disabled = false; btn.classList.remove('is-busy'); }
   } });
   // Полный список — в title; на карточке коротко, иначе текст вылезает за край (как на скрине).
@@ -264,7 +256,7 @@ function stepFoot(r, ctx) {
 function stepAct(r) {
   const st = nextStep(r);
   if (!st || st.kind === 'receive') return null;
-  return { label: st.verb, run: async (row, ctx) => { const done = await advance(row, st.to, patchStatus); if (done) { toast(`Статус: ${SUPPLY_STATUS[st.to].label}`); ctx.setRow(done === true ? await api(`/supply/requests/${row.id}`) : done); } } };
+  return { label: st.verb, run: async (row, ctx) => { const done = await advance(row, st.to, patchStatus); if (done) { toast(`Статус: ${requestStages[st.to].label}`); ctx.setRow(done === true ? await api(`/supply/requests/${row.id}`) : done); } } };
 }
 
 /** З5: метка заказа на карточке и в списке — «Заказ № N» (номер берётся из подписи заявки). */
@@ -272,7 +264,6 @@ export const orderTag = (r) => (r.salesOrderId ? 'Заказ № ' + (/№\s*([^
 
 export const requests = {
   id: 'requests',
-  kind: 'Заявка снабжения',
   title: 'Заявки',
   newTitle: 'Новая заявка',
   entityType: 'SupplyRequest',
@@ -284,7 +275,7 @@ export const requests = {
     export: 'admin',
     sortDefault: '-requestDate',
     viewKey: 'requests', // выбор «Доска / Таблица» запоминается в браузере
-    defaults: { status: 'requested' }, // таблица: вход сразу в «Заказать»; чип «Все» снимает
+    defaults: { status: 'requested' }, // таблица: начинает с «Формировать»; чип «Все» сбрасывает статус
     createLabel: 'Заявка',
     // «+ Счёт» — внести уже оплаченный/полученный счёт с позициями одним окном (TASKS В.3)
     // П2: один главный вход «+ Заявка», каталог — вторичный способ создания.
@@ -328,25 +319,25 @@ export const requests = {
       { key: 'title', label: 'Название', sort: 'title', cls: 'clip', render: (r) => h('span', { title: name(r) }, name(r)) },
       { key: 'qty', label: 'Кол.', sort: 'qty', cls: 'num right', render: (r) => `${qty(r.qty)} ${r.unit || ''}`.trim() },
       { key: 'supplierName', label: 'Поставщик', cls: 'md-hide', render: (r) => r.supplierName || '' },
-      { key: 'invoiceNo', label: 'Счёт', sort: 'invoiceNo', cls: 'nowrap md-hide', render: (r) => (r.invoiceId ? h('a', { class: 'link-btn', href: invoiceHref(r.invoiceId), onclick: (e) => e.stopPropagation() }, r.invoiceNo ? '№ ' + r.invoiceNo : 'Без номера') : r.invoiceNo ? paintOrder(h('span', { class: 'db-chip' }, h('i', { class: 'db-dot' }), '№ ' + r.invoiceNo), 'n:' + r.invoiceNo) : '') },
+      { key: 'invoiceNo', label: 'Счёт', sort: 'invoiceNo', cls: 'nowrap md-hide', render: (r) => (r.invoiceId ? h('a', { class: 'link-btn', href: invoiceHref(r.invoiceId), onclick: (e) => e.stopPropagation() }, r.invoiceNo ? '№ ' + r.invoiceNo : r.invoiceStatus === 'draft' ? 'Черновик' : 'Без номера') : r.invoiceNo ? paintOrder(h('span', { class: 'db-chip' }, h('i', { class: 'db-dot' }), '№ ' + r.invoiceNo), 'n:' + r.invoiceNo) : '') },
       { key: 'orderTag', label: 'Заказ', cls: 'nowrap md-hide', render: (r) => (r.salesOrderId ? h('a', { href: '#salesorders?open=' + r.salesOrderId, title: r.orderLabel || '' }, orderTag(r)) : '') },
       { key: 'requestedBy', label: 'Кто подал', sort: 'requestedBy', cls: 'nowrap md-hide', render: (r) => r.requestedBy || '' },
       { key: 'priceHint', money: true, label: 'Сумма с НДС', sort: 'priceHint', cls: 'num right', render: (r) => money(r.priceHint) },
-      { key: 'status', label: 'Статус', sort: 'status', cls: 'nowrap', render: (r) => h('span', null, badge(SUPPLY_STATUS, supplyKey(r)), r.priority === 'urgent' ? h('span', null, ' ', badge(PRIORITY, 'urgent')) : null) },
+      { key: 'status', label: 'Статус', sort: 'status', cls: 'nowrap', render: (r) => h('span', null, badge(requestStages, supplyKey(r)), r.priority === 'urgent' ? h('span', null, ' ', badge(PRIORITY, 'urgent')) : null) },
     ],
     card: {
       title: heading,
       sub: (r) => [`${qty(r.qty)} ${r.unit || ''}`.trim(), r.supplierName, r.requestedBy, date(r.requestDate)].filter(Boolean).join(' · '),
-      side: (r) => [badge(SUPPLY_STATUS, supplyKey(r)), r.priceHint && session.canMoney ? h('span', { class: 'num small' }, money(r.priceHint)) : null],
+      side: (r) => [badge(requestStages, supplyKey(r)), r.priceHint && session.canMoney ? h('span', { class: 'num small' }, money(r.priceHint)) : null],
     },
     footer: (resp) => (session.canMoney ? h('span', { class: 'sum-line', title: 'Сумма всех заявок в списке — с учётом вкладки, поиска и фильтров, по всем страницам' }, `Итого по списку: ${money(resp.sum || 0)} · ${qty(resp.total)} заявок`) : null),
     // Завершённое копится — сворачивается по месяцам получения/отмены (TASKS фаза М)
     periods: (P) => (['received', 'cancelled'].includes(P.status) ? { date: (r) => r.receivedAt || r.requestDate || r.updatedAt, total: session.canMoney ? (rs) => money(rs.reduce((s, r) => s + (Number(r.priceHint) || 0), 0)) : undefined } : null),
     hints: {
-      '': 'Все заявки. Кнопка в строке — следующий шаг: «Заказал у поставщика» → «Счёт оплачен» → «Принять» на склад.',
+      '': 'Все заявки и их текущие статусы.',
       in_progress: 'Ждут решения: заказывать («Заказать») или отменить в карточке.',
       requested: 'Нужно заказать у поставщика. Заказали — «Заказал у поставщика».',
-      ordered: 'Заказано, ждём счёт и оплату. Оплатили — «Счёт оплачен» на карточке счёта (нужны № и дата счёта).',
+      ordered: COLUMN_HINT.ordered,
       paid: 'Оплачено, ждём поставку. Пришло — «Принять»: товар встанет на склад.',
       received: 'Получено на складе или напрямую на объекте.',
       cancelled: 'Отменённые заявки — в расчёты не идут.',
@@ -354,51 +345,55 @@ export const requests = {
     bulk: requestBulk,
     rowAction: (r) => {
       const k = supplyKey(r);
+      if (needsRequestSupplier(r)) return session.canEdit ? { label: 'Выбрать поставщика', run: async row => !!(await pickRequestSupplier(row)) } : null;
       const st = nextStep(r);
       if (!st) return null;
       if (st.kind === 'receive') return { label: st.verb, title: 'Принять на склад', run: async (row) => !!(await receiveDialog(row)) };
-      return { label: st.verb, title: 'Статус → «' + SUPPLY_STATUS[st.to].label + '»', run: async (row) => {
+      return { label: st.verb, title: 'Статус → «' + requestStages[st.to].label + '»', run: async (row) => {
         if (!(await advance(row, st.to, patchStatus))) return false; // не хватает данных — открылась панель «Следующий шаг»
-        toast(`${heading(row)} → ${SUPPLY_STATUS[st.to].label}`, { undo: async () => { await patchStatus(row, k); window.dispatchEvent(new Event('data-changed')); } });
+        toast(`${heading(row)} → ${requestStages[st.to].label}`, { undo: async () => { await patchStatus(row, k); window.dispatchEvent(new Event('data-changed')); } });
       } };
     },
     board: {
       mount: mountRequestBoard,
       groupOpen: (_column, key) => key.startsWith('supplier:'),
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
-      group: (r) => ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
-      groupActions: invoiceActions, groupSum: (r) => r.priceHint, // кнопки счёта (C067); сумма счёта на карточке группы
+      group: (r) => basketOrderGroup(r, stepFoot) || ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
+      groupActions: invoiceActions, groupSum: (r) => r.priceHint,
+      cardMenu: (r) => canMoveBasketRequests([r])
+        ? [{ label: 'Поместить в корзину', run: () => chooseRequestBasket([r]) }] : null,
+      extraDrag: (rows, from, group) => {
+        if (from !== 'requested' || !canMoveBasketRequests(rows)) return null;
+        return {
+          selector: group ? basketDropSelector + ', .col[data-key="ordered"]' : basketDropSelector,
+          canDrop: (target) => target.dataset.key === 'ordered' || !!basketDropTarget(target),
+          run: async (target) => {
+            if (target.dataset.key !== 'ordered') return moveBasketRequests(rows, undefined, basketDropTarget(target));
+            const result = await bulkOrder(rows);
+            if (result?.succeededIds?.length) window.dispatchEvent(new Event('data-changed'));
+            return result;
+          },
+        };
+      }, // кнопки счёта (C067); сумма счёта на карточке группы
       groupTotal: (r) => r.invoiceAmount, // нет цен у позиций — сумма из записи счёта
       colOf: (r) => supplyKey(r), // колонка доски по записи — для точечного обновления после смены статуса
       cls: 'board-pics',
       default: true, // доска — вид по умолчанию; «Таблица» — переключатель, выбор запоминается (viewKey)
       columns: STATUS_ORDER.map((k) => ({
-        key: k, label: COLUMN_LABEL[k] || SUPPLY_STATUS[k].label,
-        tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate' },
-        hint: COLUMN_HINT[k], emptyText: COLUMN_EMPTY[k], money: true,
+        key: k, label: requestStages[k].label,
+        tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate', ...(k === 'requested' ? { excludeBaskets: 1 } : ['ordered', 'paid'].includes(k) ? { basketOrigins: 1 } : {}) },
+        hint: COLUMN_HINT[k], emptyText: COLUMN_EMPTY[k], money: true, freshRead: ['requested', 'ordered', 'paid'].includes(k),
         get multi() { return k === 'requested' && session.canEdit ? requestBulk : undefined; }, // роль известна после входа
       })),
       card: (r, c, ctx) => ({
-        body: boardCard({
-          pic: r.photo ? h('img', { class: 't-pic', src: PREFIX + (typeof r.photo === 'string' ? r.photo : r.photo.thumb || r.photo.url), alt: '', loading: 'lazy', draggable: 'false', onerror: (e) => e.target.remove() }) : null,
-          title: heading(r),
-          sub: [
-            `${qty(r.qty)} ${r.unit || ''}`.trim(),
-            r.supplierName,
-            r.salesOrderId ? orderTag(r) : '',
-            r.invoiceNo ? 'Счёт № ' + r.invoiceNo : (['ordered', 'paid'].includes(supplyKey(r)) ? 'Нет № счёта' : ''),
-            r.invoiceDate ? date(r.invoiceDate) : '',
-            r.priceHint && session.canMoney ? money(r.priceHint) : '',
-          ].filter(Boolean).join(' · '),
-          flags: [r.priority === 'urgent' ? badge(PRIORITY, 'urgent') : null],
-        }),
+        body: requestPositionBody(r, { order: orderTag(r) }),
         foot: session.canEdit ? stepFoot(r, ctx) : null,
       }),
       /** Перетаскивание в колонку: «Получено» — через приём на склад, не хватает данных — панель «Следующий шаг», остальное — смена статуса. */
       move: async (r, to) => {
         if (to === 'received') return !!(await receiveDialog(r));
         if (!(await advance(r, to, patchStatus))) return false;
-        toast(`«${name(r)}» → ${SUPPLY_STATUS[to].label}`);
+        toast(`«${name(r)}» → ${requestStages[to].label}`);
         return true;
       },
     },
@@ -407,6 +402,7 @@ export const requests = {
   card: {
     // Свои фото заявки; нет своих — фото позиции склада (его меняют в карточке склада)
     gallery: (r) => (r.photos?.length ? r.photos : r.materialPhoto ? [r.materialPhoto] : []),
+    photoOwn: (r) => Boolean(r.photos?.length),
     photoAdd: (r, photoId) => api(`/supply/requests/${r.id}/photos`, { method: 'POST', body: { photoId } }),
     photoMain: (r, photoId) => (photoId && r.photos?.length ? api(`/supply/requests/${r.id}/photos/${photoId}/main`, { method: 'PUT' }) : r),
     photoRemove: (r, photoId) => {
@@ -421,9 +417,17 @@ export const requests = {
     },
     ...screenCard({
       title: heading,
-      sub: (r) => [date(r.requestDate || r.createdAt), r.requestedBy && `подал(а): ${r.requestedBy}`].filter(Boolean).join(' · '),
-      stage: (r) => h('div', null, stageStrip(r) || badge(SUPPLY_STATUS, supplyKey(r)), r.priority && r.priority !== 'normal' ? badge(PRIORITY, r.priority) : ''),
+      sub: (r) => ['Заявка', date(r.requestDate || r.createdAt), r.requestedBy].filter(Boolean).join(' · '),
+      stage: (r) => h('span', null, badge(requestStages, supplyKey(r)),
+        r.priority && r.priority !== 'normal' ? badge(PRIORITY, r.priority) : null),
+      stageInSub: true,
+      photoInOverview: true,
       next: (r, ctx) => {
+        if (r.invoiceId) return linkedInvoiceNext(r);
+        if (needsRequestSupplier(r)) return session.canEdit ? { primary: { label: 'Выбрать поставщика', run: async () => {
+          const saved = await pickRequestSupplier(r);
+          if (saved) await ctx.setRow(saved);
+        } } } : null;
         const st = nextStep(r);
         const miss = st && st.kind !== 'receive' ? missingFor(r, st.to) : [];
         const text = !st ? (supplyKey(r) === 'received' ? 'Принято. Делать ничего не нужно.' : supplyKey(r) === 'cancelled' ? 'Заявка отменена — в расчёты не идёт.' : '')
@@ -434,7 +438,7 @@ export const requests = {
         return primary ? { text, tone: miss.length ? 'warn' : 'neutral', primary } : null; // нет кнопки шага — «Что дальше» не показываем
       },
       facts: (r) => FACTS.map((k) => requestPairs(r).find((p) => p[0] === k)).filter(Boolean),
-      more: (r) => requestPairs(r).filter((p) => typeof p[0] === 'string' && !FACTS.includes(p[0]) && p[0] !== 'Статус'),
+      more: (r) => requestPairs(r).filter(([label, value]) => typeof label === 'string' && value != null && value !== '' && !FACTS.includes(label) && label !== 'Статус'),
       menu: (r) => [
         { label: 'Изменить', run: (row, ctx) => ctx.edit() }, // правка — в «⋯»: одна главная кнопка этапа
         !r.invoiceId && !['received', 'cancelled'].includes(supplyKey(r)) ? { label: 'Сменить статус…', run: changeStatus } : null, // в счёте статус ведёт счёт
@@ -443,7 +447,7 @@ export const requests = {
       ],
     }),
     editable: () => false,
-    extra: (r, ctx) => stack(handoffLine('supplyrequest', r.id), r.invoiceId ? invoiceBlock(r, ctx) : null), // заявка в счёте — блок «Счёт»; без счёта — как раньше
+    extra: (r) => handoffLine('supplyrequest', r.id),
   },
 
   form: {
@@ -468,7 +472,7 @@ export const requests = {
     placeholder: 'Быстрая заявка: что нужно заказать?  (Enter — добавить)',
     unitOptions: UNITS,
     create: (v) => api('/supply/requests', { method: 'POST', body: { title: v.title, qty: v.qty, unit: v.unit, statusLabel: SUPPLY_STATUS.requested.label, requestedBy: session.name } }),
-    after: (row) => { lookups.reset(); toast(`Заявка №${row.num} добавлена в «Заказать»`); after?.(row); },
+    after: (row) => { lookups.reset(); toast(`Заявка №${row.num} добавлена в «Формировать»`); after?.(row); },
   }),
 
   duplicate: (r) => ({ ...toInitial(r), status: 'requested', requestDate: isoDay(), requestedBy: session.name, invoiceNo: '', invoiceDate: '', num: undefined }),
@@ -480,6 +484,6 @@ export const requests = {
   },
 
   /** Для поиска по всему и корзины. */
-  searchRow: (r) => ({ title: heading(r), sub: [r.supplierName, date(r.requestDate)].filter(Boolean).join(' · '), side: badge(SUPPLY_STATUS, supplyKey(r)) }),
+  searchRow: (r) => ({ title: heading(r), sub: [r.supplierName, date(r.requestDate)].filter(Boolean).join(' · '), side: badge(requestStages, supplyKey(r)) }),
   open: (id) => go('requests', { open: id }),
 };

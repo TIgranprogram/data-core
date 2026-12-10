@@ -1,6 +1,7 @@
 import { normSearch } from '../core/facets.js';
 import { addPurchasePipe } from './request-cart-pipes.js';
 import { requestCatalogType } from './request-cart-types.js';
+import { catalogProfile } from './request-cart-profile.js';
 
 export const UNCATEGORIZED = 'Без категории';
 
@@ -62,7 +63,8 @@ export function catalogRows(items) {
       group = familyByNoun.get(normSearch(type).split(' ')[0]) || familyByNoun.get(normSearch(name).split(' ')[0]) || otherMetal;
     }
     const row = { materialId, name, article: item.article, unit: item.unit, category: group, type,
-      lastPurchase: item.lastPurchase, openPurchases: item.openPurchases || [], grade: item.materialGrade, size: item.assortment, thickness: item.dims?.thickness, quantity: item.quantity };
+      lastPurchase: item.lastPurchase, openPurchases: item.openPurchases || [], grade: item.materialGrade, size: item.assortment, thickness: item.dims?.thickness, quantity: item.quantity,
+      ...(group === 'Профили' ? catalogProfile(item, name) : {}) };
     if (group === 'Трубы') addPurchasePipe(pipes, item, row);
     else rows.push(row);
   }

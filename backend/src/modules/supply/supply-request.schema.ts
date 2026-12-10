@@ -96,6 +96,10 @@ export class SupplyRequest {
   @Prop({ min: 0 })
   receivedQty?: number;
 
+  /** Плановое количество до первого прихода по счёту, даже если qty теперь хранит остаток. */
+  @Prop({ min: 0 })
+  receiptOrderedQty?: number;
+
   @Prop({ trim: true })
   unit?: string;
 

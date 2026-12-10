@@ -31,3 +31,9 @@ test('C291: Excel для поставщика — 12 строк ПРОММЕТИ
   assert.equal(flat.includes('Отменённая'), false);
   assert.equal(flat.includes('Удалённая'), false);
 });
+
+test('C308: исходное количество поставщика после двух приёмок, исторически неизвестное пусто', () => {
+  const base = { title: 'Болт', unit: 'шт', qty: 6, status: 'received' };
+  const rows = supplierRequestRows([{ ...base, orderedQty: 10 }, { ...base, orderedQty: null }]);
+  assert.deepEqual(rows.slice(1), [['Болт', 'шт', 10], ['Болт', 'шт', '']]);
+});

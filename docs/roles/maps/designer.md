@@ -1,6 +1,6 @@
 # Карта роли designer
 
-коммит: 5dcb625c · опорная ревизия для поиска, 25.11.2026. Приёмка конкретного изменения фиксируется отдельно.
+коммит: 747b91b8 · опорная ревизия для поиска, 10.12.2026. Приёмка конкретного изменения фиксируется отдельно.
 
 Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --staged`.
 Границы и проверяющие заданы в [реестре](../ownership.json). Читай назначенный diff и только нужные функции или разделы по ссылкам ниже.
@@ -15,6 +15,8 @@
 
 История карты до сокращения: `git show 3929ea33:docs/roles/maps/designer.md | rg -n 'слово|Cxxx'`. Подробные результаты остаются в отчётах задач.
 
+- C309 · Визуальный обзор заявки: `ui/kit/screens/card.js` (`stageInSub`, `photoInOverview`), `ui/kit/screens/blocks.js` (`cardPhotoPanel`), `sections/requests.js` (подпись этапа и первые сведения). Снимки заполненного сценария 1280/1440 в обеих темах, раскрытие и 404 — [доказательства](../../crew/C309-requests-screen-audit/visual-evidence/). Проверка общего стенда фиксируется в отчёте задачи.
+
 - C268: `UI-REVIEW.md` — PARTIAL без стенда. Цепочка ≥721 до `.col-body` есть у заявок, `.wk-wrap` и `design-board-layout`; замок `100vh/overflow:hidden` не снят. Якоря: `ui/base.css` `.col-body`, `ui/panels.css` блок досок после `.resizer`, `ui/kit/design-board.css` `@media (min-width:721px)`. После выкладки: колесо колонки, левая очередь, панель статусов, таблица тех же разделов.
 - C266: `AUDIT-RECHECK.md` — PASS P0 заявки/долги, регрессия остатков, P1 заказы/контрагенты/продукция. Светлая 1440, стенд :3102. Якоря: `ui/panels.css` блок `.list-screen`, `ui/kit/list.js` число/подсказка/сброс, `ui/kit/filter-panel.js` ручка. Первая `.ls-reset` на заказах спрятана в свёрнутом блоке.
 - C266 FINAL: `UI-REVIEW.md` — PASS фильтров desktop по `evidence-final/metrics.json` (101/101), light/soft/dark, панель240px, 1024/1920 и низкое окно1440×640; общий searchBox, дроби целиком, сброс слева, скролл тела. Якоря: `ui/kit/filter.js` tileLabel/inlineFilter, `ui/kit/kit.css` .ff-nums, `ui/panels.css` top:auto. Мобильный/#kit не заявляются проверенными.
@@ -24,3 +26,5 @@
 - C236: UI-REVIEW — PASS после secondary recheck light/dark; PDF-блок ранее проверен на42страницах, use/rules сохранены. 1069 draft; весь стандарт не принят.
 - C242: UI-REVIEW — scoped PASS таблиц/новых W/H/D/readonly по19PNG, light/dark; отдельного edit PNG нет, serverintegration не подтверждена fixture. Общий старый dark-neutral finding отдельно.
 - C291: `UI-REVIEW.md` — PARTIAL без стенда; код-находки закрыты, снимки после выпуска. Под выключенной Excel — hint «Пока нет позиций…» и title. Якоря: `sections/invoice-workspace.js` hasLines/hint, `ui/kit/badges.js` INVOICE_STATUS, `ui/base.css` `.btn-primary` / `.link-btn`.
+
+- C303–C309 · корзина и счёт. [Независимая визуальная приёмка](../../crew/C309-requests-screen-audit/RELEASE-DESIGN-REVIEW.md). Раскрытие строки, состав и форма привязки проверены на настольных экранах в обеих темах.

@@ -1,8 +1,11 @@
-import { api, canUseRequestCart, session } from '../core/api.js';
+import { api, canUseRequestCart } from '../core/api.js';
+import { h } from '../core/dom.js';
 import { current } from '../core/router.js';
-import { confirmDlg, toast, toastError } from '../ui/kit/index.js';
-import { basketActions, basketLines, basketPath, basketTitle, toFormation } from './request-baskets.js';
-import { confirmCart, discardCart, freezeCart, readCart, unconfirmedCarts } from './request-cart-drafts.js';
+import { button, confirmDlg, openPopMenu, toast, toastError } from '../ui/kit/index.js';
+import { basketActions, basketLines, basketPath, basketSubtitle, basketTitle, canEditBasket, canOrderBasket, hasPendingBasketOrder, loadSharedBasket, toFormation } from './request-baskets.js';
+import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
+import { requestHeading } from './request-position-card.js';
+import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
 
 export async function discardPendingFromBrowser(key, uid) {
   if (!(await confirmDlg('Убрать отправку из списка?',
@@ -14,19 +17,77 @@ export async function discardPendingFromBrowser(key, uid) {
   return true;
 }
 
+export function basketEditorActions(basket, ctx, numberOf, dirty, editedBasket) {
+  function commands(source) {
+    const linked = (source.linkedRequests || []).map(row => ({ ...row, status: 'requested' }));
+    const movable = canMoveBasketRequests(linked);
+    const perPosition = linked.some(row => canMoveBasketRequests([row])) ||
+      (canOrderBasket() && (source.rows?.length || linked.length));
+    return [
+      perPosition && { label: 'Действия по поставщикам и позициям', run: () => ctx.reload() },
+      movable && { label: 'Переместить все связанные заявки', run: async () => {
+        if (await chooseRequestBasket(linked, source, ctx.reload)) await ctx.reload();
+      } },
+      ...basketActions(source, numberOf).filter(action => action && !action.disabled)
+        .map(action => ({ label: action.label, danger: action.label === 'Удалить корзину', run: () => action.run(source, ctx) })),
+    ].filter(Boolean);
+  }
+  async function perform(label) {
+    try {
+      let source = basket;
+      if (dirty()) {
+        const save = await confirmDlg('Сохранить изменения корзины?', 'Чтобы выполнить «' + label + '», сохраните текущий состав.', { okText: 'Сохранить и продолжить' });
+        if (!save) return;
+        source = await ctx.saveForm();
+        if (!source) return;
+      }
+      const selected = commands(source).find(command => command.label === label);
+      if (selected) await selected.run();
+      else toast('Действие больше недоступно для этого состава', { tone: 'warn' });
+    } catch (error) { toastError(error, label); }
+  }
+  const control = button({ label: 'Действия корзины', size: 'S', kind: 'ghost', onClick: event => {
+    const items = commands(dirty() ? editedBasket() : basket).map(({ label, danger }) => ({ label, danger, onSelect: () => perform(label) }));
+    openPopMenu({ anchor: event.currentTarget, align: 'start', side: 'down', groups: [{ items }] });
+  } });
+  control.setAttribute('aria-haspopup', 'menu');
+  return control;
+}
+
+export function linkedBasketDraft(basket, numberOf) {
+  const originals = basket?.linkedRequests || [];
+  const rows = new Map(originals.map(row => [row.id, { ...row, linked: true, name: requestHeading(row) }]));
+  function collect() {
+    return originals.flatMap(row => {
+      const current = rows.get(row.id);
+      const expected = { requestId: row.id, expectedQty: row.qty ?? null, expectedSupplierId: row.supplierId || null };
+      if (!current) return [{ ...expected, detach: true }];
+      const qty = numberOf(current.qty);
+      const supplierId = current.supplierId || null;
+      const fields = { ...(qty !== expected.expectedQty ? { qty } : {}),
+        ...(supplierId !== expected.expectedSupplierId ? { supplierId } : {}) };
+      return Object.keys(fields).length ? [{ ...expected, ...fields }] : [];
+    });
+  }
+  return { rows, collect };
+}
+
 export function requestCartSection(makeForm, numberOf, storageKey) {
   const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' } })).items || [];
+  const editableBasket = basket => !!basket && !hasPendingBasketOrder(basket);
   return {
     id: 'requestcart', title: 'Корзина', newTitle: 'Заявки из каталога', noun: 'заявки',
-    canEdit: () => current().params.open ? session.sees('requests') : canUseRequestCart(),
-    get: id => api(basketPath(id)),
+    canEdit: () => current().params.open ? canEditBasket() : canUseRequestCart(),
+    get: loadSharedBasket,
     card: {
-      heading: basketTitle, editTitle: basketTitle, view: () => [], noHistory: true,
-      editLabel: 'Редактировать', extra: basket => basketLines(basket),
+      heading: basketTitle, subheading: basketSubtitle, editTitle: basketTitle, editSub: basketSubtitle, view: () => [], noHistory: true,
+      editLabel: 'Редактировать', editable: editableBasket,
+      extra: (basket, ctx) => basketLines(basket, Infinity, ctx, numberOf),
       actions: basket => basketActions(basket, numberOf),
     },
     form: {
       saveLabel: 'Создать заявки',
+      editable: editableBasket,
       build: async (base, ctx) => {
         if (location.origin === 'http://localhost:3102' && current().params.demo === 'pipe-reserve') {
           const sample = { id: 'demo-pipe', name: 'Труба 80×40×2', assortment: '80×40×2', metal: 'pipe', unit: 'м',
@@ -35,15 +96,19 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
           return makeForm([sample], '', { rows: [], pending: null }, null, true);
         }
         if (base?.id) {
-
           const shared = { rows: structuredClone(base.rows || []), pending: null };
-          try { return makeForm(await loadCatalog(), '', shared, null, false, base, ctx); }
-          catch (error) { return makeForm([], '', shared, error, false, base, ctx); }
+          const supplierLookup = api('/partners', { query: { type: 'supplier', limit: 500 } })
+            .then(({ items }) => items || [], () => null);
+          const [catalog, suppliers] = await Promise.all([loadCatalog().catch(error => error), supplierLookup]);
+          return makeForm(Array.isArray(catalog) ? catalog : [], '', shared,
+            Array.isArray(catalog) ? null : catalog, false, base, ctx, suppliers);
         }
         const key = storageKey();
         let draft = readCart(key);
-        if (draft.pending) freezeCart(key, draft);
-        else if (!draft.rows.length) draft = unconfirmedCarts(key)[0] || draft;
+        if (draft.pending) {
+          try { freezeCart(key, draft); }
+          catch { /* Старая команда остаётся доступной из активного ключа. */ }
+        } else if (!draft.rows.length) draft = unconfirmedCarts(key)[0] || draft;
         try { return makeForm(await loadCatalog(), key, draft, null, false, null, ctx); }
         catch (error) {
           if (!draft.rows.length) throw error;
@@ -51,9 +116,11 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
         }
       },
       toBody: values => values,
-      update: (id, body) => api(basketPath(id), { method: 'PATCH', body }),
+      update: (id, body) => api(basketPath(id), { method: 'PATCH', body, noWait: true }),
       async create({ request, key }) {
-        const result = await api('/supply/requests/bulk', { method: 'POST', body: request });
+        const persisted = storedRequest(key, request.clientUid);
+        if (!persisted || JSON.stringify(persisted.items) !== JSON.stringify(request.items)) throw new Error(storageUnavailable);
+        const result = await api('/supply/requests/bulk', { method: 'POST', body: persisted });
         if (result?.total !== request.items.length || result?.items?.length !== request.items.length) {
           throw new Error('Не получено подтверждение всех заявок');
         }

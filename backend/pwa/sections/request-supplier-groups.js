@@ -2,13 +2,13 @@
 export function supplierGroup(row) {
   const name = String(row.supplierName || '').trim();
   const key = row.supplierId ? `supplier:id:${row.supplierId}` : name ? `supplier:name:${name.toLocaleLowerCase('ru')}` : 'supplier:none';
-  return { key, label: name || (row.supplierId ? 'Поставщик без названия' : 'Поставщик не выбран'), alwaysGroup: true };
+  return { key, label: name || (row.supplierId ? 'Поставщик без названия' : 'Без поставщика'), alwaysGroup: true, ...(key === 'supplier:none' ? { sortLast: true } : {}) };
 }
 
-export function groupBySupplier(rows) {
+export function groupBySupplier(rows, groupOf = supplierGroup) {
   const groups = new Map();
   for (const row of rows) {
-    const group = supplierGroup(row);
+    const group = groupOf(row);
     if (!groups.has(group.key)) groups.set(group.key, { ...group, rows: [] });
     groups.get(group.key).rows.push(row);
   }
@@ -16,3 +16,6 @@ export function groupBySupplier(rows) {
   groups.delete('supplier:none');
   return [...groups.values(), ...(unassigned ? [unassigned] : [])];
 }
+
+// В общей корзине группа определяется только сохранённым идентификатором.
+export const basketGroups = rows => groupBySupplier(rows, row => supplierGroup(row.supplierId ? row : {}));

@@ -7,7 +7,7 @@ import { canReadFact, excludedFinanceSources, financeVisibility, supplyFact, vis
 import { docScopeMatch } from '../../common/supply-scope';
 import { classifiedOperation } from './financial-operations';
 import { temporaryIncomeOperationId } from '../incomes/income-payment-identities';
-import { financials, paymentTotals, allocate, legacyReconciliation, FOREIGN_INVOICE_CURRENCIES, type FinancialRecord } from '../../common/invoice-amounts';
+import { obligationWeights, financials, paymentTotals, allocate, legacyReconciliation, FOREIGN_INVOICE_CURRENCIES, type FinancialRecord } from '../../common/invoice-amounts';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { costCenterLabel } from '../../common/cost-center-label';
 import { SupplyService } from '../supply/supply.service';
@@ -103,7 +103,7 @@ export class FinanceService {
   private async invoiceObligations(from: string, to: string, companyIds: Types.ObjectId[], overdueBefore = false, today = iso(new Date()), scope: StockScope | null = null) {
     const db = this.connection.db!, lower = overdueBefore && invoiceStaleSince(today) < from ? invoiceStaleSince(today) : from;
     const invoices = await db.collection('supplyinvoices').find({ deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' }, payerCompanyId: { $in: companyIds }, status: { $in: ['issued', 'paid'] }, date: { $gte: new Date(lower + 'T00:00:00Z'), $lt: new Date(Date.parse(to + 'T00:00:00Z') + 86400000) }, $or: [{ paymentAccountingVersion: 1 }, { currency: { $in: FOREIGN_INVOICE_CURRENCIES } }] },
-      { projection: { no: 1, date: 1, status: 1, payerCompanyId: 1, amount: 1, currency: 1, currencyName: 1, financialLines: 1, exchangeRate: 1, confirmedAmountRub: 1, vatMode: 1, vatRate: 1, declaredVatAmount: 1, paymentAccountingVersion: 1, paymentSnapshot: 1 } }).toArray();
+      { projection: { no: 1, date: 1, status: 1, payerCompanyId: 1, amount: 1, currency: 1, currencyName: 1, deliveryAmount: 1, financialLines: 1, exchangeRate: 1, confirmedAmountRub: 1, vatMode: 1, vatRate: 1, declaredVatAmount: 1, paymentAccountingVersion: 1, paymentSnapshot: 1 } }).toArray();
     const ids = invoices.map((x) => x._id);
     const [rows, summaries, companies] = await Promise.all([
       ids.length ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { invoiceId: { $in: ids }, deletedAt: null, status: { $ne: 'cancelled' } }, { projection: { invoiceId: 1, title: 1, qty: 1, priceHint: 1, articleId: 1, categoryId: 1, salesOrderId: 1, costCenter: 1 } }).toArray() : [],
@@ -125,8 +125,8 @@ export class FinanceService {
         continue;
       }
       if (!(totals.balanceDue > 0)) continue;
-      const distribution = allocate(totals.balanceDue, f.requests.map((x) => ({ id: x.id, weight: x.sourceGrossAmount || 0 })));
-      const source = allocate(totals.sourceBalance, f.requests.map((x) => ({ id: x.id, weight: x.sourceGrossAmount || 0 })));
+      const distribution = allocate(totals.balanceDue, obligationWeights(f));
+      const source = allocate(totals.sourceBalance, obligationWeights(f));
       for (const row of lines) {
         if (visible && !visible.has(String(row._id))) continue;
         const amount = distribution.get(String(row._id)) || 0;

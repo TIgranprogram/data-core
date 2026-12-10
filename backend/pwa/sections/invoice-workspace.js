@@ -3,12 +3,12 @@ import { deliveryBlock, invoiceFilesBlock, metaBlock } from './invoice-workspace
 import { h } from '../core/dom.js';
 import { api, PREFIX, session } from '../core/api.js';
 import { current } from '../core/router.js';
-import { chooseDirectReceipt, directReceiptLabel, lineOrder } from './invoice-workspace-receipt.js';
+import { chooseDirectReceipt, directReceiptLabel, invoiceQuantity, lineOrder } from './invoice-workspace-receipt.js';
 import { receiptReviewLink } from './request-receipt-stock.js';
 import { modal } from '../ui/kit/dialog.js';
 import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
-import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
+import { permissions, canStartInvoiceEdit, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { askReason } from './admin-override.js';
 import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
@@ -24,7 +24,6 @@ export function workspaceHref(changes) {
 }
 const fileUrl = (url) => /^https?:\/\//.test(url || '') ? url : PREFIX + (url || '');
 const lineTitle = (r) => (r.num ? `№${r.num} · ` : '') + (r.title || r.materialName || 'Позиция');
-
 async function refreshInvoice(invoice, ctx) {
   try { await ctx.setRow(await getInvoice(invoice.id)); }
   catch (error) { await ctx.setRow({ id: invoice.id, _refreshError: error }); }
@@ -41,8 +40,8 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
     const mutable = !line.deletedAt && !['received', 'cancelled'].includes(line.status);
     // принятую позицию администратор переоценивает (цена, сумма), количество — уже на складе
     const sum = lineAmount(line);
-    const qtyCell = `${qty(line.qty)} ${line.unit || ''}`.trim();
-    const priceCell = !session.canMoney ? null : foreignInvoice(invoice) ? sourceMoney(line.sourceUnitPrice, invoice) : Number(line.qty) > 0 ? money(sum / Number(line.qty)) : '—';
+    const unitPrice = line.unitPrice ?? (line.unitPrice === undefined && !line.receivedQty && Number(line.qty) > 0 ? sum / Number(line.qty) : null);
+    const priceCell = !session.canMoney ? null : foreignInvoice(invoice) ? sourceMoney(line.sourceUnitPrice, invoice) : unitPrice === null ? '—' : money(unitPrice);
     const sumCell = !session.canMoney ? null : foreignInvoice(invoice) ? sourceMoney(line.sourceGrossAmount ?? line.sourceLineAmount, invoice) : money(sum);
     // таблица — только чтение: «Убрать» / «Отменить приёмку» — в раскрытии строки (эталон заказа, C119)
     const controls = editable && commands && p.editLine && mutable
@@ -61,7 +60,8 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
       : h('span', { title: lineTitle(line) }, lineTitle(line));
     const cells = [stack(titleLink, receipt,
       line.salesOrderId ? link({ label: lineOrder(line), href: '#salesorders?open=' + line.salesOrderId }) : null),
-      qtyCell, ...(session.canMoney ? [stack(sumCell, h('span', { class: 'muted small' }, priceCell === '—' ? priceCell : `${priceCell} / ед.`))] : [])];
+      invoiceQuantity(line, editable && commands && p.receive && mutable ? link({ label: 'Принять часть', href: workspaceHref({ of: 'reqreceive', open: line.id }) }) : null),
+      ...(session.canMoney ? [stack(sumCell, h('span', { class: 'muted small' }, priceCell === '—' ? priceCell : `${priceCell} / ед.`))] : [])];
     if (receiveChecks) {
       const cb = mutable ? h('input', { type: 'checkbox', checked: true, 'aria-label': 'Принять ' + lineTitle(line) }) : null;
       if (cb) receiveChecks.set(line.id, cb);
@@ -369,9 +369,9 @@ export const invoiceCard = {
     }),
     // Штатный wrap kit.actions сохраняет статус и полную сумму при длинном номере и в форме.
     headStats: invoice => invoice._refreshError ? null : actions(invoiceStage(invoice), invoiceAmount(invoice)),
-    editTitle: invoiceCardTitle,
+    editTitle: invoice => invoice._operation === 'attach' ? 'Привязка счёта' : invoiceCardTitle(invoice),
     // Реквизиты и позиции — на одном экране в body; нижняя «Реквизиты счёта» не нужна.
-    startEdit: invoice => invoice._operation === 'payment' && permissions(invoice, session).pay,
+    startEdit: invoice => canStartInvoiceEdit(invoice, session),
     editable: () => false,
     editLabel: 'Реквизиты счёта',
   },
@@ -391,7 +391,7 @@ export const invoiceCard = {
     update: async (id, values) => {
       if (values.operation === 'amounts') return writeInvoiceAmounts(values.invoice, session, values.body);
       const saved = await writeInvoice(values.invoice, session, values.operation, values.body, values.lineId);
-      if (values.operation === 'correctSupplier') return saved;
+      if (['attach', 'correctSupplier'].includes(values.operation)) return saved;
       try { return await getInvoice(id); }
       catch (error) { return { id, _refreshError: error }; }
     },

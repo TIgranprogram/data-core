@@ -33,7 +33,7 @@ export const SHARED_READ_FIELDS: Record<SharedCollection, readonly string[]> = {
   supplyrequests: [
     'article', 'articleId', 'categoryId', 'companyId', 'costCenter', 'costObject', 'createdAt',
     'deletedAt', 'invoiceDate', 'invoiceId', 'invoiceNo', 'lineTotal', 'materialId', 'neededBy',
-    'num', 'paid', 'paidAt', 'photoIds', 'priceHint', 'qty', 'receivedAt', 'receivedQty',
+    'num', 'paid', 'paidAt', 'photoIds', 'priceHint', 'qty', 'receiptOrderedQty', 'receivedAt', 'receivedQty',
     'requestDate', 'requestedBy', 'responsibleId', 'salesOrderId', 'salesOrderLineId', 'status',
     'supplierId', 'legacyPaymentSupplier', 'title', 'unit',
   ],

@@ -4,10 +4,11 @@ import { h } from '../core/dom.js';
 import { isoDay, money, date } from '../core/format.js';
 import { current, patch } from '../core/router.js';
 import { SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
-import { attachCombo, modal, toast, toastError, button, actions, row, section, stack, badge, INVOICE_STATUS } from '../ui/kit/index.js';
+import { attachCombo, confirmDlg, modal, toast, toastError, button, actions, row, section, stack, badge, INVOICE_STATUS } from '../ui/kit/index.js';
 import { previewInvoiceMerge } from './invoice-merge-preview.js';
 export { previewInvoiceMerge };
 import { lookups, unitList } from './lookups.js';
+import { groupBySupplier } from './request-supplier-groups.js';
 
 
 /**
@@ -38,27 +39,49 @@ export const GATES = [
     { key: 'priceHint', label: 'Вся сумма по заявке', ok: (r) => Number(r.priceHint) > 0 }] },
 ];
 const STAGE = { ordered: 0, paid: 1 };
+const hasReceipt = (r) => Number(r.receivedQty) > 0 || r.receivedAt != null || r.receivedTo != null;
+const canDraftAtOrder = (r) => supplyKey(r) === 'ordered' && !r.invoiceId && !r.paidAt
+  && !text(r.invoiceNo) && !r.invoiceDate && !hasReceipt(r);
 
 /** Чего не хватает заявке, чтобы встать на этап `to` (учитываются только этапы впереди текущего). */
 export function missingFor(r, to) {
   if (!(to in STAGE)) return [];
   if (to === 'paid' && r.invoiceId) return []; // №/дата/сумма лежат в счёте — проверяет сервер, панель покажет все поля
   const k = supplyKey(r);
-  const cur = k in STAGE ? STAGE[k] : -1;
+  const cur = to === 'ordered' && canDraftAtOrder(r) ? -1 : (k in STAGE ? STAGE[k] : -1);
   return GATES.filter((g) => STAGE[g.to] > cur && STAGE[g.to] <= STAGE[to]).flatMap((g) => g.fields.filter((f) => !f.ok(r)));
 }
 
 /** Следующий шаг заявки: одна кнопка-глагол. kind 'receive' — окно приёма. */
 export function nextStep(r) {
+  if (r.invoiceId) return null;
   const k = supplyKey(r);
   if (k === 'in_progress') return { to: 'requested', verb: 'Заказать' };
   if (k === 'requested') return { to: 'ordered', verb: 'Заказал у поставщика' };
-  if (k === 'ordered') return { to: 'paid', verb: 'Счёт оплачен' };
+  if (canDraftAtOrder(r)) return { to: 'ordered', verb: 'Оформить счёт' };
+  if (k === 'ordered' && !hasReceipt(r)) return { to: 'paid', verb: 'Счёт оплачен' };
   if (k === 'paid') return { to: 'received', verb: 'Принять на склад', kind: 'receive' };
   return null;
 }
 
 let pending = null; // { id, to } — куда ведёт открытая панель (после обновления страницы — следующий этап)
+export function linkedInvoiceNext(r) {
+  const canWrite = session.canEdit && session.canMoney;
+  const pendingDate = canWrite && (r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required');
+  const attach = canWrite && r.invoiceCanAttach === true && r.invoiceStatus === 'draft';
+  const operation = pendingDate ? 'payment' : attach ? 'attach' : null;
+  const label = pendingDate ? 'Заполнить дату' : attach ? 'Привязать счёт' : 'Открыть счёт';
+  const status = pendingDate ? 'Оплата подтверждена без даты'
+    : session.canMoney && r.invoicePaymentState === 'partial' ? 'Внесён аванс'
+    : session.canMoney && r.invoiceStatus === 'paid' ? 'Оплата внесена'
+    : ({ draft: 'Черновик счёта', issued: 'Счёт выставлен', cancelled: 'Счёт отменён' })[r.invoiceStatus] || 'Счёт';
+  return { text: [status, r.invoiceNo ? '№ ' + r.invoiceNo : ''].filter(Boolean).join(' · '),
+    primary: { label, run: () => {
+      if (operation) requestInvoiceOperation(r.invoiceId, operation);
+      patch({ of: 'invoicecard', open: r.invoiceId, new: undefined, fill: undefined });
+    } } };
+}
+
 export function openStep(r, to) {
   if (r.invoiceId && to === 'paid') { requestInvoiceOperation(r.invoiceId, 'payment'); patch({ of: 'invoicecard', open: r.invoiceId, new: undefined }); return; }
   pending = { id: r.id, to };
@@ -91,7 +114,8 @@ function supplierChips(fapi, r) {
   });
 }
 const heading = (r) => (r.num ? `№${r.num} · ` : '') + (r.title || r.materialName || '—');
-const verbOf = (to) => ({ ordered: 'Заказал у поставщика', paid: 'Счёт оплачен' }[to] || SUPPLY_STATUS[to]?.label || '');
+const verbOf = (to, r) => to === 'ordered' && canDraftAtOrder(r) ? 'Оформить счёт'
+  : ({ ordered: 'Заказал у поставщика', paid: 'Счёт оплачен' }[to] || SUPPLY_STATUS[to]?.label || '');
 
 /** 409 — явный выбор; duplicateReason и открытие счёта остаются доступны без merge. */
 export async function patchInvoiceWithDuplicate(inv, payload) {
@@ -142,8 +166,8 @@ export const reqStep = {
   },
   card: {
     heading,
-    editTitle: (r) => `${verbOf(r._to) || 'Следующий шаг'} — ${r.title || r.materialName || '—'}`,
-    subheading: (r) => (r._to ? `Следующий шаг: «${verbOf(r._to)}»` : ''),
+    editTitle: (r) => `${verbOf(r._to, r) || 'Следующий шаг'} — ${r.title || r.materialName || '—'}`,
+    subheading: (r) => (r._to ? `Следующий шаг: «${verbOf(r._to, r)}»` : ''),
     noHistory: true,
     startEdit: (r) => !r.invoiceId && (r._to === 'paid' || (r._miss || []).length > 0),
     editable: (r) => !r.invoiceId,
@@ -151,7 +175,7 @@ export const reqStep = {
     extra: (r, ctx) => r.invoiceId ? stack(invoiceBlock(r)) : stack(
       stageStrip(r),
       h('p', { class: 'hint' }, (r._miss || []).length ? 'Заполните поля и нажмите «Сохранить и перевести».' : 'Всё заполнено — можно переводить.'),
-      (r._miss || []).length || !r._to ? null : button({ label: verbOf(r._to), kind: 'primary', onClick: async () => {
+      (r._miss || []).length || !r._to ? null : button({ label: verbOf(r._to, r), kind: 'primary', onClick: async () => {
         if (r._to === 'ordered') await api('/supply/invoices', { method: 'POST', body: { requestIds: [r.id] } });
         else await api(`/supply/requests/${r.id}`, { method: 'PATCH', body: { statusLabel: SUPPLY_STATUS[r._to].label } });
         toast(`${heading(r)} → ${SUPPLY_STATUS[r._to].label}`); ctx.changed(); ctx.close();
@@ -164,9 +188,9 @@ export const reqStep = {
       const defs = fieldDefs(await lookups());
       const paid = r._to === 'paid';
       const tail = ' и заявка станет оплаченной.';
-      const note = h('div', { class: 'fill-note' }, h('b', null, `Следующий шаг: «${verbOf(r._to)}»`),
+      const note = h('div', { class: 'fill-note' }, h('b', null, `Следующий шаг: «${verbOf(r._to, r)}»`),
         h('div', null, paid ? 'Проверьте данные счёта, при необходимости поправьте. После «Сохранить и перевести» счёт будет выставлен' + tail
-          : `Чтобы перевести заявку в «${SUPPLY_STATUS[r._to].label}», нужно: ${r._miss.map((f) => f.label.toLowerCase()).join(', ')}.`));
+          : `Заполните для оформления: ${r._miss.map((f) => f.label.toLowerCase()).join(', ')}.`));
       const head = { key: '_next', type: 'widget', label: '', wide: true, widget: () => ({ el: note, get value() { return ''; }, set value(_) { /* только показ */ } }) };
       if (!paid) return [head, ...r._miss.map((f) => defs[f.key])];
       // «Счёт оплачен»: всегда одни и те же поля; уже заполненные показываем заполненными
@@ -221,6 +245,21 @@ export async function advance(r, to, patchStatus) {
 
 /** «Заказал у поставщика» для нескольких заявок: поставщика спрашиваем один раз. Возвращает идентификаторы заявок, вошедших в счёт. */
 export async function bulkOrder(rows) {
+  const suppliers = groupBySupplier(rows);
+  if (suppliers.length > 1) {
+    if (rows.some(row => !row.supplierId || missingFor(row, 'ordered').length)) {
+      toast('Заполните поставщика, количество и единицу у всех выбранных заявок', { error: true });
+      return;
+    }
+    const confirmed = await confirmDlg('Перевести в «Заказать»?',
+      `Заявок: ${rows.length}. По каждому из ${suppliers.length} поставщиков появится свой черновик счёта.`,
+      { okText: 'В «Заказать»' });
+    if (!confirmed) return;
+    const requestIds = rows.map(row => row.id);
+    await api('/supply/invoices', { method: 'POST', body: { requestIds } });
+    toast('Переведено в «Заказать»: ' + requestIds.length);
+    return { succeededIds: requestIds };
+  }
   const lk = await lookups();
   const names = [...new Set(rows.map((r) => String(r.supplierName || '').trim()).filter(Boolean))];
   const input = h('input', { name: 'supplier', maxlength: 200, value: names.length === 1 ? names[0] : '', placeholder: 'Выберите или впишите' });

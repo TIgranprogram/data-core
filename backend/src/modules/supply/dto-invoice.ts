@@ -1,7 +1,8 @@
 import { DIRECT_COST_CENTERS, type DirectCostCenter } from './cost-center';
 import { INVOICE_CURRENCIES } from './invoice-financials';
+import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsPositive, IsString, Length, Min, Matches } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsMongoId, IsNumber, IsOptional, IsPositive, IsString, Length, Min, Matches, IsUUID, IsObject, ValidateNested, ValidateIf } from 'class-validator';
 
 export class CreateInvoicesDto {
   @ApiPropertyOptional({ description: 'Заявки, которые заказываем (id); делятся на счета по поставщику', type: [String] })
@@ -67,7 +68,34 @@ export class VoidInvoicePaymentDto extends AdminOverrideDto {
 /** Совместимый pay без тела; неизвестное непустое тело запрещено whitelist. */
 export class LegacyPayInvoiceDto {}
 
+export class AttachmentLineDto {
+  @ApiProperty() @IsMongoId() id!: string;
+  @ApiPropertyOptional({ description: 'Сумма строки в валюте документа; отсутствие сохраняет прежнюю' })
+  @ValidateIf((_object, value) => value !== undefined) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) amount?: number;
+}
+
+export class InvoiceExtraFieldDto {
+  @ApiProperty({ maxLength: 80 }) @IsString() @Length(1, 80) name!: string;
+  @ApiProperty({ maxLength: 1000 }) @IsString() @Length(1, 1000) value!: string;
+}
+
+export class InvoiceAttachmentDto {
+  @ApiPropertyOptional({ type: [InvoiceExtraFieldDto], maxItems: 20, description: 'Дополнительные реквизиты организации. При отсутствии поля прежние значения сохраняются' })
+  @ValidateIf((_object, value) => value !== undefined) @IsArray() @ArrayMaxSize(20)
+  @ValidateNested({ each: true }) @Type(() => InvoiceExtraFieldDto) extraFields?: InvoiceExtraFieldDto[];
+  @ApiPropertyOptional({ description: 'Итог услуги доставки в валюте документа, включая НДС при наличии' })
+  @ValidateIf((_object, value) => value !== undefined) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) deliveryAmount?: number;
+  @ApiPropertyOptional({ description: 'Явно выбранный вид счёта из справочника invoiceTypes. Отсутствие сохраняет значения всех позиций' })
+  @ValidateIf((_object, value) => value !== undefined) @IsString() @Length(1, 60) invoiceType?: string;
+  @ApiProperty() @IsInt() @Min(0) version!: number;
+  @ApiProperty() @IsUUID() clientUid!: string;
+  @ApiProperty({ type: [AttachmentLineDto] }) @IsArray() @ArrayMinSize(1)
+  @ValidateNested({ each: true }) @Type(() => AttachmentLineDto) lines!: AttachmentLineDto[];
+}
+
 export class PatchInvoiceDto extends InvoiceTaxDto {
+  @ApiPropertyOptional({ type: InvoiceAttachmentDto, description: 'С issue=true привязывает исходный черновик с суммами строк одной операцией' })
+  @ValidateIf((_object, value) => value !== undefined) @IsObject() @ValidateNested() @Type(() => InvoiceAttachmentDto) attachment?: InvoiceAttachmentDto;
   @ApiPropertyOptional({ enum: INVOICE_CURRENCIES }) @IsOptional() @IsIn(INVOICE_CURRENCIES) currency?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(0, 100) currencyName?: string;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsNumber({ maxDecimalPlaces: 8 }) @IsPositive() exchangeRate?: number | null;

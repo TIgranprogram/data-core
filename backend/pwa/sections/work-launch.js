@@ -1,4 +1,4 @@
-import { api, session } from '../core/api.js';
+import { api, canUseRequestCart, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { badge, toast, sideForm, sideNote } from '../ui/kit/index.js';
 import { patch } from '../core/router.js';
@@ -20,7 +20,7 @@ export function openLaunch(lines, done, openSide) {
 }
 
 /** Итог плана позиции: части, работы, сколько проверено; ссылка в «Состав и работы». Запуск не запрещён и при непроверенном. */
-function planSummary(line, plan) {
+function planSummary(line, plan, productBasketBlock) {
   const el = h('div', { class: 'field' });
   const show = { el, get value() { return ''; }, set value(_) { /* только показ */ } };
   if (!line.productId && !plan) {
@@ -34,6 +34,16 @@ function planSummary(line, plan) {
     !plan ? null : !plan.steps.length ? h('div', { class: 'muted' }, 'Работ нет — будет одна работа «Изготовление».') : badge(ok === rows.length ? 'всё проверено' : `проверено ${ok} из ${rows.length}`, ok === rows.length ? 'ok' : 'warn'),
     plan && ok < rows.length ? h('div', { class: 'muted' }, 'Не всё проверено — запустить можно, сервер напомнит.') : null,
     planLink(line.id, { title: line.name }));
+  if (line.productId && productBasketBlock) {
+    const qty = Number(line.qty);
+    // Закупка из панели оставляет пользователя в текущем запуске производства.
+    const purchase = productBasketBlock(line.productId, {
+      initialQty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+      salesOrderLineId: line.id,
+      afterOrder: () => {},
+    });
+    if (purchase) el.append(purchase);
+  }
   return show;
 }
 
@@ -49,11 +59,18 @@ export const workLaunch = sideForm({
   },
   heading: () => 'Запуск в работу',
   subheading: (r) => `позиций: ${r.lines.length}`,
-  fields: async (r) => [
-    { section: 'Маршрут изготовления каждой позиции', tone: 'main', fixed: true },
-    { key: '_note', type: 'widget', label: '', wide: true, widget: () => ({ el: sideNote('Запуск берёт части и работы из плана позиции. Правка плана — по ссылке «Состав и работы»; в изделие она не пишется без вашего «И в продукцию».'), value: '' }) },
-    ...r.lines.map((l) => ({ key: 'r_' + l.id, type: 'widget', label: '', wide: true, summary: () => '', widget: () => planSummary(l, r.plans.get(l.id) || null) })),
-  ],
+  fields: async (r) => {
+    const canPurchase = session.canEdit && session.sees('requests') && session.sees('products') && canUseRequestCart() && r.lines.some(line => line.productId);
+    const productBasketBlock = canPurchase ? (await import('./product-purchase-baskets.js')).productBasketBlock : null;
+    return [
+      { section: 'Маршрут изготовления каждой позиции', tone: 'main', fixed: true },
+      { key: '_note', type: 'widget', label: '', wide: true, widget: () => ({ el: sideNote('Запуск берёт части и работы из плана позиции. Правка плана — по ссылке «Состав и работы»; в изделие она не пишется без вашего «И в продукцию».'), value: '' }) },
+      ...r.lines.map(l => ({
+        key: 'r_' + l.id, type: 'widget', label: '', wide: true, summary: () => '',
+        widget: () => planSummary(l, r.plans.get(l.id) || null, productBasketBlock),
+      })),
+    ];
+  },
   toInitial: () => ({}),
   save: async (v, row) => {
     const p = pending.get(row.key);

@@ -2,7 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 import { moscowToday } from '../../common/moscow-today';
 
 export {
-  INVOICE_CURRENCIES, FOREIGN_INVOICE_CURRENCIES, roundMoney, cents, moneyValue, allocate, financials, legacyReconciliation, paymentTotals,
+  INVOICE_CURRENCIES, FOREIGN_INVOICE_CURRENCIES, roundMoney, cents, moneyValue, allocate, financials, obligationWeights, visibleDelivery, legacyReconciliation, paymentTotals,
 } from '../../common/invoice-amounts';
 export type { FinancialRecord } from '../../common/invoice-amounts';
 export { moscowToday };

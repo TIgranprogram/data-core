@@ -99,3 +99,95 @@ test('доска и таблица заявок: частичная ошибка
   assert.equal(await btn('Удалить в корзину').count(), 0);
   assert.equal(await btn('Сменить приоритет').count(), 0);
 });
+
+test('C303: готовые заявки разных поставщиков переходят в «Заказать» одним запросом', async t => {
+  const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, serviceWorkers: 'block' });
+  page.setDefaultTimeout(8000);
+  const user = { id: 'demo', role: 'manager', displayName: 'Проверка заказа' };
+  const make = (id, title, supplierId, extra = {}) => ({
+    id, title, supplierId, supplierName: 'Одноимённый поставщик', qty: 6, unit: 'шт', status: 'requested', requestDate: '2026-11-30', ...extra,
+  });
+  const a = '000000000000000000000011', b = '000000000000000000000012';
+  const rows = [
+    make('1', 'Готовая заявка Альфа', a),
+    make('2', 'Готовая заявка Бета', b),
+    make('3', 'Без организации', null, { supplierName: '' }),
+    make('4', 'Без количества', b, { qty: 0 }),
+    make('5', 'Без единицы', b, { unit: '' }),
+    make('6', 'Соседняя ручная заявка', a),
+  ];
+  const writes = [];
+  let refuse = true;
+  await page.addInitScript(u => {
+    localStorage.setItem('dca_user', JSON.stringify(u));
+    localStorage.setItem('dca_access', 'demo');
+    localStorage.setItem('dca_refresh', 'demo');
+  }, user);
+  await page.route('**/*', async route => {
+    const req = route.request(), url = new URL(req.url()), path = url.pathname;
+    if (url.origin !== origin) return route.abort();
+    if (path.startsWith('/app/')) {
+      const file = path.slice(5) || 'index.html';
+      try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream', body: await readFile(new URL(file, assets)) }); }
+      catch { return route.fulfill({ status: 404 }); }
+    }
+    if (path === '/api/auth/me') return route.fulfill({ json: user });
+    if (path === '/api/supply/requests' && req.method() === 'GET') {
+      const status = url.searchParams.get('status');
+      return route.fulfill({ json: pageData(rows.filter(row => !status || row.status === status)) });
+    }
+    if (path.startsWith('/api/supply/') && req.method() !== 'GET') {
+      const body = req.postDataJSON();
+      writes.push({ path, method: req.method(), body });
+      if (path !== '/api/supply/invoices' || req.method() !== 'POST') return route.fulfill({ status: 400 });
+      if (refuse) return route.fulfill({ status: 409, json: { message: 'Состав заявок изменился' } });
+      const selected = rows.filter(row => body.requestIds.includes(row.id));
+      for (const row of selected) row.status = 'ordered';
+      return route.fulfill({ status: 201, json: { items: selected.map(row => ({ id: 'invoice-' + row.id, supplierId: row.supplierId, status: 'draft' })) } });
+    }
+    return route.fulfill({ json: pageData([]) });
+  });
+  await page.goto(origin + '/app/#requests?view=board');
+  const select = id => page.locator('input[type=checkbox][data-id="' + id + '"]:visible');
+  const action = page.getByRole('toolbar', { name: 'Выбранные заявки' }).getByRole('button', { name: 'Заказал у поставщика', exact: true });
+  const dialog = page.getByRole('dialog').filter({ hasText: 'Перевести в «Заказать»?' });
+  const confirm = dialog.getByRole('button', { name: 'В «Заказать»', exact: true });
+  await select('1').check();
+  for (const [notice, incomplete] of ['3', '4', '5'].entries()) {
+    await select(incomplete).check();
+    await action.click();
+    await page.locator('.toasts').getByText('Заполните поставщика, количество и единицу у всех выбранных заявок', { exact: true }).nth(notice).waitFor();
+    assert.equal(await dialog.count(), 0);
+    assert.deepEqual(writes, []);
+    assert.ok(await select(incomplete).isChecked());
+    await select(incomplete).uncheck();
+  }
+  await select('2').check();
+  await action.click();
+  await dialog.getByText('По каждому из 2 поставщиков', { exact: false }).waitFor();
+  await dialog.getByRole('button', { name: 'Отмена', exact: true }).click();
+  assert.deepEqual(writes, []);
+  assert.ok(await select('1').isChecked());
+  assert.ok(await select('2').isChecked());
+
+  const expected = { path: '/api/supply/invoices', method: 'POST', body: { requestIds: ['1', '2'] } };
+  await action.click();
+  await confirm.click();
+  await page.getByText('Состав заявок изменился', { exact: true }).waitFor();
+  assert.deepEqual(writes, [expected]);
+  assert.ok(await select('1').isChecked());
+  assert.ok(await select('2').isChecked());
+  assert.ok(rows.every(row => row.status === 'requested'));
+
+  refuse = false;
+  await action.click();
+  await confirm.click();
+  const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
+  for (const row of rows.slice(0, 2)) await ordered.getByText(row.title, { exact: true }).waitFor();
+  const forming = page.getByRole('region', { name: 'Формировать', exact: true });
+  for (const row of rows.slice(2)) await forming.getByText(row.title, { exact: true }).waitFor();
+  assert.deepEqual(writes, [expected, expected]);
+  assert.deepEqual(rows.slice(0, 2).map(row => row.supplierId), [a, b]);
+});

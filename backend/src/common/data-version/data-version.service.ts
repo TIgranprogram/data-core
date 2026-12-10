@@ -71,6 +71,11 @@ export class DataVersionService implements OnApplicationBootstrap, OnModuleDestr
     return this.live ? `${this.epoch}:${colls.map((c) => this.ver.get(c) ?? 0).join('.')}` : null;
   }
 
+  /** Локальный commit известен сразу, до доставки события change stream. */
+  invalidate(colls: readonly string[]) {
+    for (const coll of colls) this.ver.set(coll, (this.ver.get(coll) ?? 0) + 1);
+  }
+
   /**
    * Расчёт `fn` один раз на версию данных `colls` и параметры `extra`; одновременные запросы ждут один расчёт.
    * Результат общий — вызывающий его не меняет (копирует перед сортировкой/правкой). До 40 записей, старые вытесняются.

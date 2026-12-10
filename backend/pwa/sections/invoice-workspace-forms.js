@@ -4,6 +4,7 @@ import { money, date } from '../core/format.js';
 import { buildForm, section, table, clamp, button, actions, link, toast, toastError, autoMore, photoField, badge, SUPPLY_STATUS } from '../ui/kit/index.js';
 import { permissions, assertOperation, lineDraft, changeLine, lineBody, addBody, metaBody, foreignInvoice, invoiceCurrency, businessToday, paymentBody, needsPaymentDate } from './invoice-workspace-state.js';
 
+import { buildAttachmentForm } from './invoice-attachment-form.js';
 import { previewInvoiceMerge } from './invoice-merge-preview.js';
 
 const field = (key, label, input) => ({ key, label, type: 'widget', wide: true, widget: () => ({ el: input, get value() { return JSON.stringify(input.value); }, set value(_) { /* начальное значение уже установлено */ } }) });
@@ -229,6 +230,7 @@ function buildAddForm(invoice, services) {
 export async function buildWorkspaceForm(invoice, options, services) {
   const operation = options.operation || 'meta', lineId = options.lineId;
   assertOperation(invoice, session, operation, lineId);
+  if (operation === 'attach') return buildAttachmentForm(invoice, services, financialFields(invoice), session);
   const form = operation === 'line' ? buildLineForm(invoice, invoice.requests.find((x) => x.id === lineId))
     : operation === 'amounts' ? buildAmountsForm(invoice)
     : ['undated', 'revokeUndated'].includes(operation) ? buildUndatedForm(invoice, operation === 'revokeUndated') : operation === 'payment' ? await buildPaymentForm(invoice, services) : operation === 'add' ? buildAddForm(invoice, services) : await buildMetaForm(invoice, services);

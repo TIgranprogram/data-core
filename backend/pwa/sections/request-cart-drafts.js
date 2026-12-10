@@ -20,10 +20,46 @@ export function storeCart(key, draft) {
   } catch { /* Память сеанса доступна при блокировке хранилища. */ }
 }
 
+export const storageUnavailable = 'Не удалось сохранить отправку в браузере. Освободите место в хранилище сайта или разрешите запись и попробуйте снова.';
+
 export function freezeCart(key, draft) {
-  const id = packetKey(key, draft.pending.clientUid);
-  storeCart(id, draft);
-  storeCart(key, empty());
+  const uid = draft.pending.clientUid;
+  const id = packetKey(key, uid);
+  const previous = localStorage.getItem(key);
+  const oldUid = JSON.parse(previous)?.pending?.clientUid;
+  if (oldUid && oldUid !== uid) throw new Error(storageUnavailable);
+  const serialized = JSON.stringify(draft);
+
+  // Активный ключ — точка атомарной фиксации: при перерыве до переноса
+  // после перезагрузки видна одна команда с прежним UID, а не новый черновик.
+  if (!oldUid) localStorage.setItem(key, serialized);
+  try {
+    localStorage.setItem(id, serialized);
+  } catch (error) {
+    if (!oldUid) {
+      try {
+        if (previous === null) localStorage.removeItem(key);
+        else localStorage.setItem(key, previous);
+      } catch {
+        // При невозможности отката на диске осталась команда старого формата.
+        retained.delete(key);
+      }
+    }
+    throw error;
+  }
+  retained.delete(id);
+  retained.delete(key);
+  localStorage.removeItem(key);
+}
+
+export function storedRequest(key, uid) {
+  for (const id of [packetKey(key, uid), key]) {
+    try {
+      const request = JSON.parse(localStorage.getItem(id))?.pending;
+      if (request?.clientUid === uid && Array.isArray(request.items)) return request;
+    } catch { /* Память сеанса не подтверждает сохранность команды. */ }
+  }
+  return null;
 }
 
 export function unconfirmedCarts(key) {
@@ -37,6 +73,7 @@ export function unconfirmedCarts(key) {
 
 export function confirmCart(key, uid) {
   storeCart(packetKey(key, uid), empty());
+  if (readCart(key).pending?.clientUid === uid) storeCart(key, empty());
 }
 
 /** Убирает только выбранную отправку, включая черновик старого формата. */

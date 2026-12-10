@@ -4229,6 +4229,463 @@
         ]
       }
     },
+    "/api/supply/baskets": {
+      "get": {
+        "operationId": "SupplyBasketController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "post": {
+        "operationId": "SupplyBasketController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}": {
+      "get": {
+        "operationId": "SupplyBasketController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "patch": {
+        "operationId": "SupplyBasketController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      },
+      "delete": {
+        "operationId": "SupplyBasketController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "revision",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/request-move": {
+      "post": {
+        "operationId": "SupplyBasketController_moveRequests",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BasketRequestMoveDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketRequestMoveResultDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}/save-template": {
+      "post": {
+        "operationId": "SupplyBasketController_saveTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveBasketTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}/submit": {
+      "post": {
+        "operationId": "SupplyBasketController_submit",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}/order": {
+      "post": {
+        "operationId": "SupplyBasketController_order",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrderBasketResultDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/baskets/{id}/return-order": {
+      "post": {
+        "operationId": "SupplyBasketController_returnOrder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnBasketOrderDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReturnBasketOrderResultDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Партия, документы или фактические данные изменились"
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/basket-templates": {
+      "get": {
+        "operationId": "SupplyBasketTemplateController_list",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "productId",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/basket-templates/products": {
+      "get": {
+        "operationId": "SupplyBasketTemplateController_products",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/basket-templates/{id}/preview": {
+      "get": {
+        "operationId": "SupplyBasketTemplateController_preview",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "qty",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/basket-templates/{id}": {
+      "get": {
+        "operationId": "SupplyBasketTemplateController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/basket-templates/{id}/order": {
+      "post": {
+        "operationId": "SupplyBasketTemplateController_order",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrderBasketTemplateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BasketTemplateOrderResultDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/stock/items/{id}/requests": {
       "get": {
         "operationId": "SupplyStockRequestController_list",
@@ -5641,6 +6098,20 @@
             "name": "supplierId",
             "required": false,
             "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "basketOrigins",
+            "required": false,
+            "in": "query",
+            "description": "1 — добавить basketOrder для заявок из переводов корзин в «Заказать» и «Оплачено»",
+            "schema": {}
+          },
+          {
+            "name": "excludeBaskets",
+            "required": false,
+            "in": "query",
+            "description": "1 — для status=requested исключить заявки видимых корзин",
             "schema": {}
           },
           {
@@ -9559,6 +10030,513 @@
         },
         "tags": [
           "Справочники — Материалы"
+        ]
+      }
+    },
+    "/api/products": {
+      "get": {
+        "operationId": "ProductController_list",
+        "summary": "List all products with pagination and filters",
+        "parameters": [
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "categoryId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "isActive",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "isComplex",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sortBy",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sortOrder",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Paginated list of products"
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      },
+      "post": {
+        "operationId": "ProductController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateProductDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/bulk": {
+      "get": {
+        "operationId": "ProductController_findByIds",
+        "summary": "Get multiple products by IDs",
+        "parameters": [
+          {
+            "name": "ids",
+            "required": true,
+            "in": "query",
+            "description": "Comma-separated list of product IDs",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}/where-used": {
+      "get": {
+        "operationId": "ProductController_getWhereUsed",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}/duplicate": {
+      "post": {
+        "operationId": "ProductController_duplicate",
+        "summary": "Создать безопасную копию изделия",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DuplicateProductDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Новая копия Product в scope организации"
+          },
+          "409": {
+            "description": "Заданный артикул уже занят"
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}/composition": {
+      "get": {
+        "operationId": "ProductController_getComposition",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      },
+      "post": {
+        "operationId": "ProductController_addComposition",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateCompositionLineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}/composition/{lineId}": {
+      "patch": {
+        "operationId": "ProductController_updateComposition",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lineId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCompositionLineDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      },
+      "delete": {
+        "operationId": "ProductController_removeComposition",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lineId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}/tree": {
+      "get": {
+        "operationId": "ProductController_getTree",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "maxDepth",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}/purchase-needs": {
+      "get": {
+        "operationId": "ProductController_purchaseNeedsOf",
+        "summary": "Что купить на N изделий: сырьё по сортаментам, метизы, покупные",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "qty",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{id}": {
+      "get": {
+        "operationId": "ProductController_findOne",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      },
+      "patch": {
+        "operationId": "ProductController_update",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProductDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      },
+      "delete": {
+        "operationId": "ProductController_remove",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "409": {
+            "description": "Product is referenced by history"
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{productId}/modules": {
+      "post": {
+        "operationId": "ProductController_attachModule",
+        "parameters": [
+          {
+            "name": "productId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
+        ]
+      }
+    },
+    "/api/products/{productId}/modules/{moduleId}": {
+      "delete": {
+        "operationId": "ProductController_detachModule",
+        "parameters": [
+          {
+            "name": "productId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "moduleId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Справочники — Продукты"
         ]
       }
     },
@@ -15914,6 +16892,123 @@
         ]
       }
     },
+    "/api/client-errors/exceptions": {
+      "get": {
+        "operationId": "ExceptionJournalController_list",
+        "summary": "Случаи, переданные на разбор, от новых к старым",
+        "parameters": [
+          {
+            "name": "source",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "web",
+                "pult",
+                "handler",
+                "model"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "open",
+                "resolved"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Доступ менеджера ограничен его случаями.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExceptionListDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Ошибки клиента"
+        ]
+      }
+    },
+    "/api/client-errors/exceptions/{id}/resolve": {
+      "post": {
+        "operationId": "ExceptionJournalController_resolve",
+        "summary": "Сохранить решение и ожидаемый результат по версии открытого случая",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveExceptionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Точный повтор той же операции возвращает сохранённую карточку.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExceptionItemDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Версия устарела или сохранено другое решение."
+          }
+        },
+        "tags": [
+          "Ошибки клиента"
+        ]
+      }
+    },
     "/api/meta/schema": {
       "get": {
         "operationId": "MetaController_schema",
@@ -17673,513 +18768,6 @@
         },
         "tags": [
           "Справочники — Подписи"
-        ]
-      }
-    },
-    "/api/products": {
-      "get": {
-        "operationId": "ProductController_list",
-        "summary": "List all products with pagination and filters",
-        "parameters": [
-          {
-            "name": "search",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "categoryId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "isActive",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "isComplex",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sortBy",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "sortOrder",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "limit",
-            "required": false,
-            "in": "query",
-            "schema": {}
-          },
-          {
-            "name": "page",
-            "required": false,
-            "in": "query",
-            "schema": {}
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Paginated list of products"
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      },
-      "post": {
-        "operationId": "ProductController_create",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateProductDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/bulk": {
-      "get": {
-        "operationId": "ProductController_findByIds",
-        "summary": "Get multiple products by IDs",
-        "parameters": [
-          {
-            "name": "ids",
-            "required": true,
-            "in": "query",
-            "description": "Comma-separated list of product IDs",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}/where-used": {
-      "get": {
-        "operationId": "ProductController_getWhereUsed",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}/duplicate": {
-      "post": {
-        "operationId": "ProductController_duplicate",
-        "summary": "Создать безопасную копию изделия",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DuplicateProductDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Новая копия Product в scope организации"
-          },
-          "409": {
-            "description": "Заданный артикул уже занят"
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}/composition": {
-      "get": {
-        "operationId": "ProductController_getComposition",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      },
-      "post": {
-        "operationId": "ProductController_addComposition",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateCompositionLineDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}/composition/{lineId}": {
-      "patch": {
-        "operationId": "ProductController_updateComposition",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "lineId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateCompositionLineDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      },
-      "delete": {
-        "operationId": "ProductController_removeComposition",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "lineId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}/tree": {
-      "get": {
-        "operationId": "ProductController_getTree",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "maxDepth",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}/purchase-needs": {
-      "get": {
-        "operationId": "ProductController_purchaseNeedsOf",
-        "summary": "Что купить на N изделий: сырьё по сортаментам, метизы, покупные",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "qty",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{id}": {
-      "get": {
-        "operationId": "ProductController_findOne",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      },
-      "patch": {
-        "operationId": "ProductController_update",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateProductDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      },
-      "delete": {
-        "operationId": "ProductController_remove",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "409": {
-            "description": "Product is referenced by history"
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{productId}/modules": {
-      "post": {
-        "operationId": "ProductController_attachModule",
-        "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
-        ]
-      }
-    },
-    "/api/products/{productId}/modules/{moduleId}": {
-      "delete": {
-        "operationId": "ProductController_detachModule",
-        "parameters": [
-          {
-            "name": "productId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "moduleId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Справочники — Продукты"
         ]
       }
     },
@@ -21374,275 +21962,6 @@
           }
         }
       }
-    },
-    "/api/client-errors/exceptions": {
-      "get": {
-        "operationId": "ExceptionJournalController_list",
-        "summary": "Случаи, переданные на разбор, от новых к старым",
-        "parameters": [
-          {
-            "name": "source",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "enum": [
-                "web",
-                "pult",
-                "handler",
-                "model"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "name": "status",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "enum": [
-                "open",
-                "resolved"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "name": "before",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "host",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Доступ менеджера ограничен его случаями.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExceptionListDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Ошибки клиента"
-        ]
-      }
-    },
-    "/api/client-errors/exceptions/{id}/resolve": {
-      "post": {
-        "operationId": "ExceptionJournalController_resolve",
-        "summary": "Сохранить решение и ожидаемый результат по версии открытого случая",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "host",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ResolveExceptionDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Точный повтор той же операции возвращает сохранённую карточку.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ExceptionItemDto"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Версия устарела или сохранено другое решение."
-          }
-        },
-        "tags": [
-          "Ошибки клиента"
-        ]
-      }
-    },
-    "/api/supply/baskets": {
-      "get": {
-        "operationId": "SupplyBasketController_list",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Снабжение"
-        ]
-      },
-      "post": {
-        "operationId": "SupplyBasketController_create",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateBasketDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Снабжение"
-        ]
-      }
-    },
-    "/api/supply/baskets/{id}": {
-      "get": {
-        "operationId": "SupplyBasketController_get",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Снабжение"
-        ]
-      },
-      "patch": {
-        "operationId": "SupplyBasketController_update",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateBasketDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Снабжение"
-        ]
-      },
-      "delete": {
-        "operationId": "SupplyBasketController_remove",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "revision",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "number"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Снабжение"
-        ]
-      }
-    },
-    "/api/supply/baskets/{id}/submit": {
-      "post": {
-        "operationId": "SupplyBasketController_submit",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SubmitBasketDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Снабжение"
-        ]
-      }
     }
   },
   "info": {
@@ -23244,6 +23563,498 @@
         "type": "object",
         "properties": {}
       },
+      "BasketPipeDto": {
+        "type": "object",
+        "properties": {
+          "unitMode": {
+            "type": "string",
+            "enum": [
+              "pieces",
+              "metres"
+            ],
+            "nullable": true
+          },
+          "lengthM": {
+            "type": "object",
+            "nullable": true
+          },
+          "material": {
+            "type": "object",
+            "nullable": true
+          }
+        }
+      },
+      "BasketRowDto": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "name": {
+            "type": "object",
+            "nullable": true
+          },
+          "article": {
+            "type": "object",
+            "nullable": true
+          },
+          "unit": {
+            "type": "object",
+            "nullable": true
+          },
+          "category": {
+            "type": "object",
+            "nullable": true
+          },
+          "type": {
+            "type": "object",
+            "nullable": true
+          },
+          "grade": {
+            "type": "object",
+            "nullable": true
+          },
+          "supplierId": {
+            "type": "object",
+            "nullable": true
+          },
+          "supplierName": {
+            "type": "object",
+            "nullable": true
+          },
+          "orderLengthM": {
+            "type": "object",
+            "nullable": true
+          },
+          "pipe": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BasketPipeDto"
+              }
+            ]
+          },
+          "note": {
+            "type": "object",
+            "nullable": true
+          }
+        },
+        "required": [
+          "materialId",
+          "qty"
+        ]
+      },
+      "CreateBasketDto": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketRowDto"
+            }
+          },
+          "name": {
+            "type": "object",
+            "nullable": true
+          },
+          "productId": {
+            "type": "object",
+            "nullable": true
+          },
+          "clientUid": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "rows"
+        ]
+      },
+      "BasketMoveEndpointDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "revision"
+        ]
+      },
+      "BasketRequestMoveDto": {
+        "type": "object",
+        "properties": {
+          "requestIds": {
+            "minItems": 1,
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "$ref": "#/components/schemas/BasketMoveEndpointDto"
+          },
+          "target": {
+            "$ref": "#/components/schemas/BasketMoveEndpointDto"
+          },
+          "newBasketUid": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "requestIds"
+        ]
+      },
+      "BasketRequestMoveResultDto": {
+        "type": "object",
+        "properties": {
+          "sourceId": {
+            "type": "string"
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "requestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "requestIds"
+        ]
+      },
+      "BasketLinkedEditDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "expectedQty": {
+            "type": "number",
+            "nullable": true
+          },
+          "expectedSupplierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "qty": {
+            "type": "number"
+          },
+          "supplierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "detach": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requestId"
+        ]
+      },
+      "UpdateBasketDto": {
+        "type": "object",
+        "properties": {
+          "rows": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketRowDto"
+            }
+          },
+          "name": {
+            "type": "object",
+            "nullable": true
+          },
+          "productId": {
+            "type": "object",
+            "nullable": true
+          },
+          "linkedEdits": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketLinkedEditDto"
+            }
+          },
+          "revision": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "revision"
+        ]
+      },
+      "SaveBasketTemplateDto": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "number"
+          },
+          "baseQty": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "revision",
+          "baseQty"
+        ]
+      },
+      "BasketSubmitLineDto": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "supplierId": {
+            "type": "object",
+            "nullable": true
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "materialId",
+          "qty"
+        ]
+      },
+      "SubmitBasketDto": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "number"
+          },
+          "items": {
+            "minItems": 1,
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketSubmitLineDto"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "items"
+        ]
+      },
+      "OrderBasketDto": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "number"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "selection": {
+            "type": "string",
+            "enum": [
+              "all",
+              "supplier",
+              "unassigned",
+              "requests",
+              "catalog"
+            ]
+          },
+          "supplierId": {
+            "type": "string",
+            "description": "Обязателен при выборе одного поставщика"
+          },
+          "items": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BasketSubmitLineDto"
+            }
+          },
+          "requestIds": {
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rowIndex": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 199,
+            "description": "Индекс сохранённой строки при selection=catalog"
+          }
+        },
+        "required": [
+          "revision",
+          "operationId",
+          "selection",
+          "items"
+        ]
+      },
+      "OrderBasketResultDto": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "revision": {
+            "type": "number"
+          },
+          "remaining": {
+            "type": "number",
+            "description": "Число оставшихся строк сохранённой корзины"
+          },
+          "requestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "invoiceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "operationId",
+          "revision",
+          "remaining",
+          "requestIds",
+          "invoiceIds"
+        ]
+      },
+      "ReturnBasketDetachInvoiceDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "id",
+          "version"
+        ]
+      },
+      "ReturnBasketOrderDto": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "detachInvoice": {
+            "$ref": "#/components/schemas/ReturnBasketDetachInvoiceDto"
+          }
+        },
+        "required": [
+          "operationId"
+        ]
+      },
+      "ReturnBasketOrderResultDto": {
+        "type": "object",
+        "properties": {
+          "basketId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "requestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "basketId",
+          "operationId",
+          "requestIds"
+        ]
+      },
+      "OrderBasketTemplateDto": {
+        "type": "object",
+        "properties": {
+          "templateRevision": {
+            "type": "number"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "all",
+              "shortage"
+            ]
+          },
+          "salesOrderLineId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "templateRevision",
+          "qty",
+          "operationId",
+          "mode"
+        ]
+      },
+      "BasketTemplateOrderResultDto": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "basketId": {
+            "type": "string"
+          },
+          "requestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "invoiceIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "operationId",
+          "basketId",
+          "requestIds",
+          "invoiceIds"
+        ]
+      },
       "SupplyStockRequestDto": {
         "type": "object",
         "properties": {}
@@ -23584,6 +24395,76 @@
           }
         }
       },
+      "InvoiceExtraFieldDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ]
+      },
+      "AttachmentLineDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number",
+            "description": "Сумма строки в валюте документа; отсутствие сохраняет прежнюю"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "InvoiceAttachmentDto": {
+        "type": "object",
+        "properties": {
+          "extraFields": {
+            "maxItems": 20,
+            "description": "Дополнительные реквизиты организации. При отсутствии поля прежние значения сохраняются",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/InvoiceExtraFieldDto"
+            }
+          },
+          "deliveryAmount": {
+            "type": "number",
+            "description": "Итог услуги доставки в валюте документа, включая НДС при наличии"
+          },
+          "invoiceType": {
+            "type": "string",
+            "description": "Явно выбранный вид счёта из справочника invoiceTypes. Отсутствие сохраняет значения всех позиций"
+          },
+          "version": {
+            "type": "number"
+          },
+          "clientUid": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttachmentLineDto"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "clientUid",
+          "lines"
+        ]
+      },
       "PatchInvoiceDto": {
         "type": "object",
         "properties": {
@@ -23603,6 +24484,14 @@
           "declaredVatAmount": {
             "type": "object",
             "nullable": true
+          },
+          "attachment": {
+            "description": "С issue=true привязывает исходный черновик с суммами строк одной операцией",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/InvoiceAttachmentDto"
+              }
+            ]
           },
           "currency": {
             "type": "string",
@@ -25911,6 +26800,200 @@
             "items": {
               "$ref": "#/components/schemas/PartWorkTypeDto"
             }
+          }
+        }
+      },
+      "DuplicateProductDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Новое название копии"
+          },
+          "description": {
+            "type": "string",
+            "description": "Новое описание копии"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Новая единица измерения копии"
+          },
+          "sku": {
+            "type": "string",
+            "description": "Явно заданный свободный артикул копии"
+          }
+        }
+      },
+      "ProductDimensionsDto": {
+        "type": "object",
+        "properties": {
+          "length": {
+            "type": "number",
+            "description": "Длина"
+          },
+          "width": {
+            "type": "number",
+            "description": "Ширина"
+          },
+          "height": {
+            "type": "number",
+            "description": "Высота"
+          },
+          "unit": {
+            "type": "string",
+            "description": "Единица измерения"
+          }
+        }
+      },
+      "CreateProductDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Окно ПВХ 1200x1400",
+            "description": "Название продукта"
+          },
+          "sku": {
+            "type": "string",
+            "example": "WIN-PVH-1214",
+            "description": "Артикул изделия"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "good",
+              "service",
+              "work"
+            ],
+            "description": "Тип: товар/услуга/работа"
+          },
+          "unit": {
+            "type": "string",
+            "example": "шт",
+            "description": "Единица измерения"
+          },
+          "categoryId": {
+            "type": "object",
+            "description": "ID категории (null = без категории)"
+          },
+          "subcategory": {
+            "type": "string",
+            "description": "Подкатегория"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "active",
+              "archived",
+              "draft"
+            ],
+            "description": "Статус"
+          },
+          "listPrice": {
+            "type": "number",
+            "description": "Цена по прайсу"
+          },
+          "basePrice": {
+            "type": "number",
+            "description": "Базовая цена"
+          },
+          "costPrice": {
+            "type": "number",
+            "description": "Себестоимость"
+          },
+          "defaultMarkupPercent": {
+            "type": "number",
+            "description": "Наценка по умолчанию (%)"
+          },
+          "stockQty": {
+            "type": "number",
+            "description": "Количество на складе"
+          },
+          "description": {
+            "type": "string",
+            "description": "Описание продукта"
+          },
+          "notes": {
+            "type": "string",
+            "description": "Заметки"
+          },
+          "photoIds": {
+            "description": "ID фотографий",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "mainPhotoId": {
+            "type": "object",
+            "description": "Главное фото (ID из photoIds; null = авто)"
+          },
+          "dimensions": {
+            "description": "Размеры продукта",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ProductDimensionsDto"
+              }
+            ]
+          },
+          "weightKg": {
+            "type": "number",
+            "description": "Вес (кг)"
+          },
+          "ralCode": {
+            "type": "object",
+            "description": "Код RAL (null = без цвета)"
+          },
+          "hasPassport": {
+            "type": "boolean",
+            "description": "Есть ли паспорт"
+          },
+          "hasDrawing": {
+            "type": "boolean",
+            "description": "Есть ли чертёж"
+          },
+          "isActive": {
+            "type": "boolean",
+            "description": "Активен ли продукт"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Назначение"
+          },
+          "installation": {
+            "type": "string",
+            "description": "Установка"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "EAV: { attributeName: value }"
+          },
+          "pdm": {
+            "description": "Откуда загружено из PDM и версия",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PdmMetaDto"
+              }
+            ]
+          },
+          "needsName": {
+            "type": "boolean",
+            "description": "Название не вписано — нужно заполнить"
+          }
+        },
+        "required": [
+          "sku",
+          "kind",
+          "unit"
+        ]
+      },
+      "UpdateProductDto": {
+        "type": "object",
+        "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "description": "Ожидаемая версия Product для conflict-safe update"
           }
         }
       },
@@ -28246,6 +29329,86 @@
           "kind"
         ]
       },
+      "ExceptionContextDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "pult",
+              "handler",
+              "model"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "ui",
+              "intake",
+              "extract",
+              "classify",
+              "match",
+              "validate",
+              "publish",
+              "model"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "WEB_ACTION_FAILED",
+              "INTAKE",
+              "ORIGINAL",
+              "SOURCE_FORMAT",
+              "EXTRACTOR",
+              "MODEL_UNAVAILABLE",
+              "QUESTION",
+              "REVIEW_REQUIRED",
+              "API_UNAVAILABLE",
+              "VERSION",
+              "ACTOR",
+              "CONTOUR",
+              "JOURNAL"
+            ]
+          },
+          "attempts": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "arrivalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "programVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "rulesVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "modelVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          }
+        },
+        "required": [
+          "source",
+          "stage",
+          "code",
+          "attempts"
+        ]
+      },
       "CreateClientErrorEventDto": {
         "type": "object",
         "properties": {
@@ -28326,6 +29489,248 @@
           "message",
           "kind",
           "eventId"
+        ]
+      },
+      "ExceptionMaterialDto": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "pult-arrival"
+            ]
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "arrivalId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "kind",
+          "batchId",
+          "arrivalId"
+        ]
+      },
+      "SavedDecisionDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reasonCode": {
+            "type": "string",
+            "enum": [
+              "source_corrected",
+              "model_restored",
+              "settings_corrected",
+              "reviewed"
+            ]
+          },
+          "expectedResult": {
+            "type": "string",
+            "enum": [
+              "retry_original",
+              "verify_result",
+              "no_retry"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "description": "ID сотрудника, принявшего решение"
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "requestId",
+          "expectedRevision",
+          "reasonCode",
+          "expectedResult",
+          "actor",
+          "at"
+        ]
+      },
+      "ExceptionItemDto": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "web",
+              "pult",
+              "handler",
+              "model"
+            ]
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "ui",
+              "intake",
+              "extract",
+              "classify",
+              "match",
+              "validate",
+              "publish",
+              "model"
+            ]
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "WEB_ACTION_FAILED",
+              "INTAKE",
+              "ORIGINAL",
+              "SOURCE_FORMAT",
+              "EXTRACTOR",
+              "MODEL_UNAVAILABLE",
+              "QUESTION",
+              "REVIEW_REQUIRED",
+              "API_UNAVAILABLE",
+              "VERSION",
+              "ACTOR",
+              "CONTOUR",
+              "JOURNAL"
+            ]
+          },
+          "attempts": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "batchId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "arrivalId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "programVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "rulesVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "modelVersion": {
+            "type": "string",
+            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "eventId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "resolved"
+            ]
+          },
+          "revision": {
+            "type": "number"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "material": {
+            "$ref": "#/components/schemas/ExceptionMaterialDto"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/SavedDecisionDto"
+          }
+        },
+        "required": [
+          "source",
+          "stage",
+          "code",
+          "attempts",
+          "id",
+          "eventId",
+          "reason",
+          "status",
+          "revision",
+          "createdAt"
+        ]
+      },
+      "ExceptionListDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExceptionItemDto"
+            }
+          },
+          "nextCursor": {
+            "type": "string",
+            "nullable": true
+          }
+        },
+        "required": [
+          "items",
+          "nextCursor"
+        ]
+      },
+      "ResolveExceptionDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "expectedRevision": {
+            "type": "number",
+            "minimum": 1
+          },
+          "reasonCode": {
+            "type": "string",
+            "enum": [
+              "source_corrected",
+              "model_restored",
+              "settings_corrected",
+              "reviewed"
+            ]
+          },
+          "expectedResult": {
+            "type": "string",
+            "enum": [
+              "retry_original",
+              "verify_result",
+              "no_retry"
+            ]
+          }
+        },
+        "required": [
+          "requestId",
+          "expectedRevision",
+          "reasonCode",
+          "expectedResult"
         ]
       },
       "CreatePersonDto": {
@@ -28881,200 +30286,6 @@
           "isActive": {
             "type": "boolean",
             "description": "Доступность в активных списках"
-          }
-        }
-      },
-      "DuplicateProductDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "Новое название копии"
-          },
-          "description": {
-            "type": "string",
-            "description": "Новое описание копии"
-          },
-          "unit": {
-            "type": "string",
-            "description": "Новая единица измерения копии"
-          },
-          "sku": {
-            "type": "string",
-            "description": "Явно заданный свободный артикул копии"
-          }
-        }
-      },
-      "ProductDimensionsDto": {
-        "type": "object",
-        "properties": {
-          "length": {
-            "type": "number",
-            "description": "Длина"
-          },
-          "width": {
-            "type": "number",
-            "description": "Ширина"
-          },
-          "height": {
-            "type": "number",
-            "description": "Высота"
-          },
-          "unit": {
-            "type": "string",
-            "description": "Единица измерения"
-          }
-        }
-      },
-      "CreateProductDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "example": "Окно ПВХ 1200x1400",
-            "description": "Название продукта"
-          },
-          "sku": {
-            "type": "string",
-            "example": "WIN-PVH-1214",
-            "description": "Артикул изделия"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "good",
-              "service",
-              "work"
-            ],
-            "description": "Тип: товар/услуга/работа"
-          },
-          "unit": {
-            "type": "string",
-            "example": "шт",
-            "description": "Единица измерения"
-          },
-          "categoryId": {
-            "type": "object",
-            "description": "ID категории (null = без категории)"
-          },
-          "subcategory": {
-            "type": "string",
-            "description": "Подкатегория"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "new",
-              "active",
-              "archived",
-              "draft"
-            ],
-            "description": "Статус"
-          },
-          "listPrice": {
-            "type": "number",
-            "description": "Цена по прайсу"
-          },
-          "basePrice": {
-            "type": "number",
-            "description": "Базовая цена"
-          },
-          "costPrice": {
-            "type": "number",
-            "description": "Себестоимость"
-          },
-          "defaultMarkupPercent": {
-            "type": "number",
-            "description": "Наценка по умолчанию (%)"
-          },
-          "stockQty": {
-            "type": "number",
-            "description": "Количество на складе"
-          },
-          "description": {
-            "type": "string",
-            "description": "Описание продукта"
-          },
-          "notes": {
-            "type": "string",
-            "description": "Заметки"
-          },
-          "photoIds": {
-            "description": "ID фотографий",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "mainPhotoId": {
-            "type": "object",
-            "description": "Главное фото (ID из photoIds; null = авто)"
-          },
-          "dimensions": {
-            "description": "Размеры продукта",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/ProductDimensionsDto"
-              }
-            ]
-          },
-          "weightKg": {
-            "type": "number",
-            "description": "Вес (кг)"
-          },
-          "ralCode": {
-            "type": "object",
-            "description": "Код RAL (null = без цвета)"
-          },
-          "hasPassport": {
-            "type": "boolean",
-            "description": "Есть ли паспорт"
-          },
-          "hasDrawing": {
-            "type": "boolean",
-            "description": "Есть ли чертёж"
-          },
-          "isActive": {
-            "type": "boolean",
-            "description": "Активен ли продукт"
-          },
-          "purpose": {
-            "type": "string",
-            "description": "Назначение"
-          },
-          "installation": {
-            "type": "string",
-            "description": "Установка"
-          },
-          "attributes": {
-            "type": "object",
-            "description": "EAV: { attributeName: value }"
-          },
-          "pdm": {
-            "description": "Откуда загружено из PDM и версия",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PdmMetaDto"
-              }
-            ]
-          },
-          "needsName": {
-            "type": "boolean",
-            "description": "Название не вписано — нужно заполнить"
-          }
-        },
-        "required": [
-          "sku",
-          "kind",
-          "unit"
-        ]
-      },
-      "UpdateProductDto": {
-        "type": "object",
-        "properties": {
-          "expectedVersion": {
-            "type": "number",
-            "description": "Ожидаемая версия Product для conflict-safe update"
           }
         }
       },
@@ -29977,488 +31188,6 @@
       "SetAttributeValueDto": {
         "type": "object",
         "properties": {}
-      },
-      "ExceptionContextDto": {
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string",
-            "enum": [
-              "web",
-              "pult",
-              "handler",
-              "model"
-            ]
-          },
-          "stage": {
-            "type": "string",
-            "enum": [
-              "ui",
-              "intake",
-              "extract",
-              "classify",
-              "match",
-              "validate",
-              "publish",
-              "model"
-            ]
-          },
-          "code": {
-            "type": "string",
-            "enum": [
-              "WEB_ACTION_FAILED",
-              "INTAKE",
-              "ORIGINAL",
-              "SOURCE_FORMAT",
-              "EXTRACTOR",
-              "MODEL_UNAVAILABLE",
-              "QUESTION",
-              "REVIEW_REQUIRED",
-              "API_UNAVAILABLE",
-              "VERSION",
-              "ACTOR",
-              "CONTOUR",
-              "JOURNAL"
-            ]
-          },
-          "attempts": {
-            "type": "number",
-            "minimum": 1,
-            "maximum": 10000
-          },
-          "operationId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "batchId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "arrivalId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "programVersion": {
-            "type": "string",
-            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
-          },
-          "rulesVersion": {
-            "type": "string",
-            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
-          },
-          "modelVersion": {
-            "type": "string",
-            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
-          }
-        },
-        "required": [
-          "source",
-          "stage",
-          "code",
-          "attempts"
-        ]
-      },
-      "ExceptionMaterialDto": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "pult-arrival"
-            ]
-          },
-          "batchId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "arrivalId": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "kind",
-          "batchId",
-          "arrivalId"
-        ]
-      },
-      "SavedDecisionDto": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "expectedRevision": {
-            "type": "number",
-            "minimum": 1
-          },
-          "reasonCode": {
-            "type": "string",
-            "enum": [
-              "source_corrected",
-              "model_restored",
-              "settings_corrected",
-              "reviewed"
-            ]
-          },
-          "expectedResult": {
-            "type": "string",
-            "enum": [
-              "retry_original",
-              "verify_result",
-              "no_retry"
-            ]
-          },
-          "actor": {
-            "type": "string",
-            "description": "ID сотрудника, принявшего решение"
-          },
-          "at": {
-            "type": "string",
-            "format": "date-time"
-          }
-        },
-        "required": [
-          "requestId",
-          "expectedRevision",
-          "reasonCode",
-          "expectedResult",
-          "actor",
-          "at"
-        ]
-      },
-      "ExceptionItemDto": {
-        "type": "object",
-        "properties": {
-          "source": {
-            "type": "string",
-            "enum": [
-              "web",
-              "pult",
-              "handler",
-              "model"
-            ]
-          },
-          "stage": {
-            "type": "string",
-            "enum": [
-              "ui",
-              "intake",
-              "extract",
-              "classify",
-              "match",
-              "validate",
-              "publish",
-              "model"
-            ]
-          },
-          "code": {
-            "type": "string",
-            "enum": [
-              "WEB_ACTION_FAILED",
-              "INTAKE",
-              "ORIGINAL",
-              "SOURCE_FORMAT",
-              "EXTRACTOR",
-              "MODEL_UNAVAILABLE",
-              "QUESTION",
-              "REVIEW_REQUIRED",
-              "API_UNAVAILABLE",
-              "VERSION",
-              "ACTOR",
-              "CONTOUR",
-              "JOURNAL"
-            ]
-          },
-          "attempts": {
-            "type": "number",
-            "minimum": 1,
-            "maximum": 10000
-          },
-          "operationId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "batchId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "arrivalId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "programVersion": {
-            "type": "string",
-            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
-          },
-          "rulesVersion": {
-            "type": "string",
-            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
-          },
-          "modelVersion": {
-            "type": "string",
-            "pattern": "^(?:[0-9]{1,5}(?:\\.[0-9]{1,5}){0,3}|[a-f0-9]{7,40}|\\d{4}-\\d{2}-\\d{2})$"
-          },
-          "id": {
-            "type": "string",
-            "pattern": "^[a-f0-9]{64}$"
-          },
-          "eventId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "open",
-              "resolved"
-            ]
-          },
-          "revision": {
-            "type": "number"
-          },
-          "createdAt": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "material": {
-            "$ref": "#/components/schemas/ExceptionMaterialDto"
-          },
-          "decision": {
-            "$ref": "#/components/schemas/SavedDecisionDto"
-          }
-        },
-        "required": [
-          "source",
-          "stage",
-          "code",
-          "attempts",
-          "id",
-          "eventId",
-          "reason",
-          "status",
-          "revision",
-          "createdAt"
-        ]
-      },
-      "ExceptionListDto": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ExceptionItemDto"
-            }
-          },
-          "nextCursor": {
-            "type": "string",
-            "nullable": true
-          }
-        },
-        "required": [
-          "items",
-          "nextCursor"
-        ]
-      },
-      "ResolveExceptionDto": {
-        "type": "object",
-        "properties": {
-          "requestId": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "expectedRevision": {
-            "type": "number",
-            "minimum": 1
-          },
-          "reasonCode": {
-            "type": "string",
-            "enum": [
-              "source_corrected",
-              "model_restored",
-              "settings_corrected",
-              "reviewed"
-            ]
-          },
-          "expectedResult": {
-            "type": "string",
-            "enum": [
-              "retry_original",
-              "verify_result",
-              "no_retry"
-            ]
-          }
-        },
-        "required": [
-          "requestId",
-          "expectedRevision",
-          "reasonCode",
-          "expectedResult"
-        ]
-      },
-      "BasketPipeDto": {
-        "type": "object",
-        "properties": {
-          "unitMode": {
-            "type": "string",
-            "enum": [
-              "pieces",
-              "metres"
-            ],
-            "nullable": true
-          },
-          "lengthM": {
-            "type": "object",
-            "nullable": true
-          },
-          "material": {
-            "type": "object",
-            "nullable": true
-          }
-        }
-      },
-      "BasketRowDto": {
-        "type": "object",
-        "properties": {
-          "materialId": {
-            "type": "string"
-          },
-          "qty": {
-            "type": "number"
-          },
-          "name": {
-            "type": "object",
-            "nullable": true
-          },
-          "article": {
-            "type": "object",
-            "nullable": true
-          },
-          "unit": {
-            "type": "object",
-            "nullable": true
-          },
-          "category": {
-            "type": "object",
-            "nullable": true
-          },
-          "type": {
-            "type": "object",
-            "nullable": true
-          },
-          "grade": {
-            "type": "object",
-            "nullable": true
-          },
-          "supplierId": {
-            "type": "object",
-            "nullable": true
-          },
-          "supplierName": {
-            "type": "object",
-            "nullable": true
-          },
-          "orderLengthM": {
-            "type": "object",
-            "nullable": true
-          },
-          "pipe": {
-            "nullable": true,
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/BasketPipeDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "materialId",
-          "qty"
-        ]
-      },
-      "CreateBasketDto": {
-        "type": "object",
-        "properties": {
-          "rows": {
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BasketRowDto"
-            }
-          },
-          "clientUid": {
-            "type": "string",
-            "format": "uuid"
-          }
-        },
-        "required": [
-          "rows"
-        ]
-      },
-      "UpdateBasketDto": {
-        "type": "object",
-        "properties": {
-          "rows": {
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BasketRowDto"
-            }
-          },
-          "revision": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "rows",
-          "revision"
-        ]
-      },
-      "BasketSubmitLineDto": {
-        "type": "object",
-        "properties": {
-          "materialId": {
-            "type": "string"
-          },
-          "qty": {
-            "type": "number"
-          },
-          "supplierId": {
-            "type": "object",
-            "nullable": true
-          },
-          "note": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "materialId",
-          "qty"
-        ]
-      },
-      "SubmitBasketDto": {
-        "type": "object",
-        "properties": {
-          "revision": {
-            "type": "number"
-          },
-          "items": {
-            "minItems": 1,
-            "maxItems": 200,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BasketSubmitLineDto"
-            }
-          }
-        },
-        "required": [
-          "revision",
-          "items"
-        ]
       }
     }
   }

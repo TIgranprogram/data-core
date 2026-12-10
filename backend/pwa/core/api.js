@@ -285,12 +285,14 @@ export function trackLoad(p) {
   Promise.resolve(p).then(end, end);
   return p;
 }
-async function call(path, { method = 'GET', body, query, noWait } = {}) {
+async function call(path, { method = 'GET', body, query, noWait, fresh } = {}) {
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString() : '';
   // одинаковые GET, пока первый ещё в пути (меню и «Сегодня» просят одни и те же счётчики), — один запрос к серверу;
   // разбор — у каждого свой, чтобы правка ответа одним местом не задела другое
   if (method !== 'GET') { const out = parse(await writeSend(path + qs, method, body, noWait)); for (const f of writeHooks) f(path, method); announceChange(path, method, out); return out; }
   const key = path + qs;
+  // Чтение после записи не должно ждать ответ GET, начатого до неё.
+  if (fresh) return parse(await sendRetry(key));
   let p = inflight.get(key);
   if (!p) { p = sendRetry(key).finally(() => inflight.delete(key)); inflight.set(key, p); }
   return parse(await p);

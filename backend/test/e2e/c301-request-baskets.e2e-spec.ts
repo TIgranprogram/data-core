@@ -137,6 +137,25 @@ describe('C301: общие корзины заявок', () => {
     await http().post(base).set(staff).send({ rows: [{ ...row(), priceHint: 200 }] }).expect(400);
   });
 
+  it('проверяет состав черновика до записи и подтверждает уже отправленную корзину по ключу создания', async () => {
+    const db = ctx!.connection.db!;
+    const orgs = await db.collection('organizations').insertMany([
+      { name: 'Поставщик A C303', inn: '9900030301' }, { name: 'Поставщик B C303', inn: '9900030302' },
+    ]);
+    const first = String(orgs.insertedIds[0]), second = String(orgs.insertedIds[1]);
+    const body = { rows: [{ ...row(), supplierId: first }], clientUid: '5df9b35a-f651-4b9d-9e97-7edee0c5d303' };
+    await http().post(base).set(staff).send({ ...body, rows: [body.rows[0], { ...row(), supplierId: second }] }).expect(400);
+    await http().post(base).set(staff).send({ rows: [row(900_000_000), row(200_000_000)] }).expect(400);
+    const { id, revision } = (await http().post(base).set(staff).send(body).expect(201)).body;
+    const { body: receipt } = await http().post(`${base}/${id}/submit`).set(admin)
+      .send({ revision, items: [{ materialId, qty: 2, supplierId: first }] }).expect(200);
+    const { body: recovered } = await http().post(base).set(staff).send(body).expect(201);
+    expect(recovered).toMatchObject({ id, state: 'submitted', rows: [] });
+    await http().post(base).set(staff).send({ ...body, rows: [row(3)] }).expect(409);
+    expect((await http().get(base).set(staff).expect(200)).body.items).not.toContainEqual(expect.objectContaining({ id }));
+    expect(await db.collection('supplyrequests').countDocuments({ _id: new Types.ObjectId(receipt.items[0].id) })).toBe(1);
+  });
+
   it('две разные позиции у одного поставщика отправляются вместе', async () => {
     const second = (await http().post('/api/stock/items').set(admin)
       .send({ name: 'Шпилька C301', categoryName: 'Металл', unit: 'шт' }).expect(201)).body.id;

@@ -26,6 +26,6 @@ import { CatalogGraphModule } from '../../common/catalog/catalog-graph.module';
   ],
   controllers: [ProductController],
   providers: [ProductService, CompositionLineService, PurchaseNeedsService],
-  exports: [ProductService, MongooseModule],
+  exports: [ProductService, PurchaseNeedsService, MongooseModule],
 })
 export class ProductModule {}

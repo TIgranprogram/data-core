@@ -57,6 +57,16 @@ export class SupplyInvoice {
   @Prop({ type: String, select: false }) intakePayloadHash?: string;
   @Prop({ type: [Object], default: undefined, select: false }) intakeLines?: { requestId: Types.ObjectId; rowKey: string }[];
 
+  /** Область и снимок реквизитов выбираются только для полностью доступной карточки. */
+  @Prop({ type: String, select: false, index: { sparse: true } }) extraFieldScope?: string;
+  @Prop({ type: [Object], select: false, default: undefined }) extraFields?: { key: string; name: string; value: string }[];
+
+  /** Доставка — услуга в валюте документа, без складского количества. */
+  @Prop({ type: Number, min: 0 }) deliveryAmount?: number;
+
+  /** Квитанция однократной привязки документа к исходному черновику. */
+  @Prop({ type: Object, select: false }) attachmentReceipt?: { uid: string; hash: string };
+
   /** Подтверждение не входит в денежные факты, пока не заполнена дата. */
   @Prop({ type: Object }) undatedPaymentEvidence?: Record<string, any>;
   /** Квитанции команд сохраняют UID после снятия/уточнения подтверждения. */

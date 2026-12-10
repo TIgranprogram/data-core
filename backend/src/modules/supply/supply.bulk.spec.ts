@@ -85,9 +85,19 @@ describe('SupplyService.createBulk', () => {
     });
     connection = { db: { collection: jest.fn(collection) } };
     model = {
-      findOne: jest.fn((f: Record<string, unknown>) => chain(f.clientUid ? saved.find((d) => d.clientUid === f.clientUid) ?? null : null)),
+      findOne: jest.fn((filter: { $or?: Array<{ _id?: unknown; clientUid?: string }>; createdBy?: unknown }) => chain(
+        filter.$or ? saved.find(row => String(row.createdBy ?? '') === String(filter.createdBy ?? '') && filter.$or!.some(match =>
+          match.clientUid ? row.clientUid === match.clientUid : String(row._id) === String(match._id))) ?? null : null,
+      )),
       findById: jest.fn((id: unknown) => chain(saved.find((d) => String(d._id) === String(id)) ?? null)),
-      create: jest.fn(async (d: Record<string, unknown>) => { const doc = { _id: oidOf(), ...d }; saved.push(doc); return doc; }),
+      create: jest.fn(async (fields: Record<string, unknown>) => {
+        const doc = { _id: oidOf(), ...fields };
+        if (saved.some(row => String(row._id) === String(doc._id))) {
+          throw Object.assign(new Error('Дубль _id'), { code: 11000, keyPattern: { _id: 1 } });
+        }
+        saved.push(doc);
+        return doc;
+      }),
       find: jest.fn(() => chain([])),
       aggregate: jest.fn(() => chain([])),
     };

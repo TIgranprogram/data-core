@@ -1,6 +1,11 @@
 /** Чистые правила workspace: без DOM, сессии и транспорта. Сервер проверяет их повторно. */
 export const lineAmount = (line) => Number(line.lineAmount ?? line.priceHint ?? 0);
 export const roundMoney = (value) => Math.round((Number(value) + Number.EPSILON) * 100) / 100;
+export function invoiceTypeSummary(invoice) {
+  const values = new Set((invoice.requests || []).filter(r => !r.deletedAt && r.status !== 'cancelled')
+    .map(r => String(r.invoiceType ?? r.sheetExtra?.invoiceType ?? '').trim()));
+  return { value: values.size === 1 ? [...values][0] : '', mixed: values.size > 1 };
+}
 export const pendingLines = (invoice) => (invoice.requests || []).filter((r) => !r.deletedAt && !['received', 'cancelled'].includes(r.status));
 export const needsPaymentDate = (invoice) => invoice.requiresPaymentDate === true || invoice.paymentState === 'date_required';
 export function permissions(invoice, rights) {
@@ -45,6 +50,10 @@ export function permissions(invoice, rights) {
     issue: finance && invoice.status === 'draft',
     pay: !reconciliation && meta && !!rights.canMoney && invoice.status === 'issued',
     receive: meta && ['issued', 'paid'].includes(invoice.status) && pendingLines(invoice).length > 0 };
+}
+export function canStartInvoiceEdit(invoice, session) {
+  const rights = permissions(invoice, session);
+  return (invoice._operation === 'attach' && rights.issue) || (invoice._operation === 'payment' && rights.pay) || (invoice._operation === 'meta' && rights.meta);
 }
 export function lineDraft(line) {
   const sum = lineAmount(line);
@@ -99,7 +108,7 @@ export function metaBody(invoice, draft, rights) {
 }
 export function assertOperation(invoice, rights, operation, lineId) {
   const p = permissions(invoice, rights);
-  const allowed = { delivery: p.delivery, meta: p.meta, line: p.editLine, amounts: p.editLine && !foreignInvoice(invoice), add: p.add, remove: p.removeLine, issue: p.issue, pay: p.pay, payment: p.pay, undated: p.confirmUndated, revokeUndated: p.revokeUndated, receive: p.receive, correctSupplier: p.correctSupplier };
+  const allowed = { attach: p.issue, delivery: p.delivery, meta: p.meta, line: p.editLine, amounts: p.editLine && !foreignInvoice(invoice), add: p.add, remove: p.removeLine, issue: p.issue, pay: p.pay, payment: p.pay, undated: p.confirmUndated, revokeUndated: p.revokeUndated, receive: p.receive, correctSupplier: p.correctSupplier };
   if (!allowed[operation]) throw new Error((operation === 'correctSupplier' && p.correctSupplierBlock) || p.reason || 'Недостаточно прав для этого действия');
   if ((operation === 'issue' || operation === 'pay') && !invoice.payerCompanyId) {
     throw new Error('Укажите «Нашу компанию» — кто платит (иначе расход не попадёт в «Деньги»)');

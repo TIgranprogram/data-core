@@ -31,11 +31,12 @@ export function supplierRequestRows(requests = []) {
     ...requests
       .filter((line) => !line.deletedAt && line.status !== 'cancelled')
       .map((line) => {
-        const qty = Number(line.qty);
+        const ordered = 'orderedQty' in line ? line.orderedQty : line.qty;
+        const qty = ordered == null || ordered === '' ? NaN : Number(ordered);
         return [
           String(line.title || line.materialName || 'Позиция'),
           String(line.unit || ''),
-          Number.isFinite(qty) ? qty : String(line.qty ?? ''),
+          Number.isFinite(qty) ? qty : String(ordered ?? ''),
         ];
       }),
   ];

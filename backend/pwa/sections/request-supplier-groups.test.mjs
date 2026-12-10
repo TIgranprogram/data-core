@@ -11,7 +11,7 @@ test('корзина: позиции одного поставщика вмес�
   ];
   const groups = groupBySupplier(rows);
   assert.deepEqual(groups.map(g => [g.label, g.rows.map(r => r.id)]), [
-    ['Металл', ['a', 'd']], ['Металл', ['c']], ['Поставщик не выбран', ['b']],
+    ['Металл', ['a', 'd']], ['Металл', ['c']], ['Без поставщика', ['b']],
   ]);
   assert.equal(new Set(groups.map(g => g.key)).size, 3);
 });
@@ -21,4 +21,8 @@ test('доска: группа поставщика имеет отдельны�
   assert.notEqual(g.key, 'same-id');
   assert.equal(g.label, 'Металл');
   assert.equal(g.alwaysGroup, true);
+  const unassigned = supplierGroup({});
+  assert.equal(unassigned.label, 'Без поставщика');
+  assert.equal(unassigned.alwaysGroup, true);
+  assert.equal(unassigned.sortLast, true);
 });
