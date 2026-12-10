@@ -81,11 +81,13 @@ async function fixture({ pending = true, commit, solo = false, viewed, popout, i
     './mark.js': { mark: (el) => el },
     './readonly.js': { readonlyGroups: () => null },
     '../../core/router.js': { go: noop },
-    '../../core/format.js': { dateTime: noop },
+    '../../core/format.js': { dateTime: noop, parseNum: Number },
     './dialog.js': { confirmDlg: confirm || (() => assert.fail('Шаблон не должен спрашивать об отмене изменений')) },
     '../confirm-password.js': { withConfirm: noop },
     './card-gallery.js': { cardPhotos: () => ({}) },
-    './form.js': { buildForm: noop },
+    './photos.js': { photoField: noop },
+    '../phrases.js': { attachPhrases: noop },
+    './index.js': { attachCombo: noop, attachSuggest: noop, enhanceSelect: noop, segmented: noop },
     './errors.js': { actionText: () => 'Не удалось сохранить', errText: noop, isFailure: () => true },
     './busy.js': { busyBlock: noop, busyBtn: () => noop, failBlock: noop },
     './card-tabs.js': { buildCardTabs: noop },
@@ -96,7 +98,7 @@ async function fixture({ pending = true, commit, solo = false, viewed, popout, i
     '../notices.js': { addNotice: noop },
   };
   const sources = new Map(Object.entries({
-    './card.js': './card.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
+    './card.js': './card.js', './form.js': './form.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
   }).map(([key, url]) => [key, new SourceTextModule(readFileSync(new URL(url, import.meta.url), 'utf8'), { context })]));
   sources.set('../core/dom.js', sources.get('../../core/dom.js'));
   sources.set('./kit/toast.js', sources.get('./toast.js'));
