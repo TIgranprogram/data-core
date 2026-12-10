@@ -7,8 +7,8 @@ import { COMMANDS } from '../pult/catalog.mjs';
 import { canAutoPull, readStatus } from '../pult/server.mjs';
 import { withManualStandLock } from './night.mjs';
 import { DEVELOPMENT_METADATA_TARGET, localDockerEndpoint, newStandRun, ownerLabels, RELAY_COMMAND } from './night-owner.mjs';
-import { createNightStand, developmentMetadata, snapshotAt } from './night-stand.mjs';
-import { DEVELOPMENT_APP, WORK_APP, checkConnections, confirmDevelopmentMetadata, startDevelopment } from './work-modes.mjs';
+import { createNightStand, DEVELOPMENT_LOGIN, developmentMetadata, snapshotAt } from './night-stand.mjs';
+import { DEVELOPMENT_APP, WORK_APP, checkConnections, confirmDevelopmentLogin, confirmDevelopmentMetadata, startDevelopment } from './work-modes.mjs';
 
 const head = 'a'.repeat(40);
 const backendHead = 'b'.repeat(40);
@@ -81,8 +81,12 @@ test('разработка открывается после ready и сверк
   const confirmMetadata = (metadata) => { assert.deepEqual(metadata, expected); events.push('metadata'); return true; };
   const open = () => events.push('open');
   const say = (message) => events.push(message);
-  assert.equal(await startDevelopment({ prepare, confirmReady, confirmMetadata, say, open }), 0);
-  assert.deepEqual(events, ['guard/up/refresh', 'ready', 'metadata', `Разработка готова: ${DEVELOPMENT_APP}`, 'open']);
+  const ensureLogin = () => { events.push('prepare-login'); return DEVELOPMENT_LOGIN; };
+  const confirmLogin = (login) => { assert.deepEqual(login, DEVELOPMENT_LOGIN); events.push('verify-login'); return true; };
+  const loginChecks = { ensureLogin, confirmLogin };
+  const success = ['guard/up/refresh', 'ready', 'metadata', 'prepare-login', 'verify-login', `Разработка готова: ${DEVELOPMENT_APP}`, `Локальный вход: логин ${DEVELOPMENT_LOGIN.username} · пароль ${DEVELOPMENT_LOGIN.password}`];
+  assert.equal(await startDevelopment({ prepare, confirmReady, confirmMetadata, say, open, ...loginChecks }), 0);
+  assert.deepEqual(events, [...success, 'open']);
   events.length = 0;
   await assert.rejects(startDevelopment({ prepare, confirmReady: () => false, say, open }), /Локальная копия не прошла/);
   assert.deepEqual(events, ['guard/up/refresh']);
@@ -92,8 +96,26 @@ test('разработка открывается после ready и сверк
   events.length = 0;
   await assert.rejects(startDevelopment({ prepare: () => { throw new Error('неизвестный стенд'); }, confirmReady, say, open }), /неизвестный стенд/);
   assert.deepEqual(events, []);
-  await startDevelopment({ prepare, confirmReady, confirmMetadata, say, open, noOpen: true });
-  assert.deepEqual(events, ['guard/up/refresh', 'ready', 'metadata', `Разработка готова: ${DEVELOPMENT_APP}`]);
+  await startDevelopment({ prepare, confirmReady, confirmMetadata, say, open, noOpen: true, ...loginChecks });
+  assert.deepEqual(events, success);
+  events.length = 0;
+  await assert.rejects(startDevelopment({ prepare, confirmReady, confirmMetadata, say, open, ensureLogin, confirmLogin: () => false }), /Вход.*не прошёл/);
+  assert.deepEqual(events, ['guard/up/refresh', 'ready', 'metadata', 'prepare-login']);
+});
+
+test('проверка локального входа не принимает 401, другую роль и редиректы; адрес ограничен loopback', async () => {
+  const calls = [];
+  const verify = (status = true, user = { username: 'qa', role: 'admin' }) => async (url, init) => {
+    calls.push({ url, init });
+    return url.endsWith('/login') ? { ok: status, json: async () => ({ access: 'test-access' }) } : { ok: true, json: async () => user };
+  };
+  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify()), true);
+  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(false)), false);
+  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(true, { username: 'qa', role: 'manager' })), false);
+  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(true, { username: 'other', role: 'admin' })), false);
+  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, async () => { throw Error('redirect'); }), false);
+  assert.ok(calls.every(({ url, init }) => url.startsWith('http://127.0.0.1:3102/api/auth/') && init.redirect === 'error' && init.credentials === 'omit'));
+  assert.deepEqual(JSON.parse(calls[0].init.body), DEVELOPMENT_LOGIN);
 });
 
 test('подтверждение метаданных читает loopback без кэша, чужая копия, редирект и сбой дают отказ', async () => {
@@ -126,7 +148,7 @@ test('метаданные различают снимок, восстановл
   assert.deepEqual(unknown.code, { branch: null, head: null, dirty: null, builtAt: null });
 });
 
-function fixture(t, { noRun = false, port = 3102, edit = () => {} } = {}) {
+function fixture(t, { noRun = false, port = 3102, edit = () => {}, dockerReply } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'work-modes-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const nightDir = path.join(root, '.night');
@@ -163,6 +185,7 @@ function fixture(t, { noRun = false, port = 3102, edit = () => {} } = {}) {
   const calls = [];
   const docker = (args, { env } = {}) => {
     calls.push(args);
+    if (args[0] === 'exec' && dockerReply) return dockerReply(args);
     assert.equal(args[0], 'compose');
     assert.equal(args[args.indexOf('-p') + 1], run.project);
     assert.equal(env.NIGHT_DEVELOPMENT_METADATA, metadataPath.replace(/\\/g, '/'));
@@ -180,6 +203,26 @@ function fixture(t, { noRun = false, port = 3102, edit = () => {} } = {}) {
   } });
   return { stand, calls, root, nightDir, run, snapshot, readMetadata };
 }
+
+test('локальный пароль одинаков после повторного запуска, не меняет секреты контейнеров и запрещён для других портов', async t => {
+  const replies = args => args.includes('node')
+    ? { code: 0, stdout: '$2b$10$' + 'a'.repeat(53), out: '' }
+    : { code: 0, stdout: 'true', out: '' };
+  const f = fixture(t, { dockerReply: replies });
+  await f.stand.prepareDevelopment(ctx);
+  const secretFile = path.join(f.nightDir, 'stands', f.run.id, 'stand.env');
+  const before = fs.readFileSync(secretFile, 'utf8');
+  assert.deepEqual(f.stand.prepareDevelopmentLogin(ctx), DEVELOPMENT_LOGIN);
+  assert.deepEqual(f.stand.prepareDevelopmentLogin(ctx), DEVELOPMENT_LOGIN);
+  assert.equal(fs.readFileSync(path.join(path.dirname(secretFile), 'qa-login.txt'), 'utf8'), DEVELOPMENT_LOGIN.password);
+  assert.equal(fs.readFileSync(secretFile, 'utf8'), before);
+  const mongoCalls = f.calls.filter(args => args.includes('-i'));
+  assert.ok(mongoCalls.every(args => args.includes(`${f.run.project}-mongo`)));
+  const other = fixture(t, { port: 4102, dockerReply: () => assert.fail('нельзя менять чужую БД') });
+  assert.throws(() => other.stand.prepareDevelopmentLogin(ctx), /порт/);
+  const foreign = fixture(t, { edit: s => { s.volumes[0].labels = {}; }, dockerReply: () => assert.fail('нельзя менять чужую БД') });
+  assert.throws(() => foreign.stand.prepareDevelopmentLogin(ctx), /чужой/);
+});
 
 test('refresh собирает текущую папку поверх существующих Mongo и uploads, готовая сборка отмечается после ready', async (t) => {
   const { stand, calls, run, snapshot, readMetadata } = fixture(t);

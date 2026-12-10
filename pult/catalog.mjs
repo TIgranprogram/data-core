@@ -201,7 +201,7 @@ export const COMMANDS = [
   { id: 'link-srv-synology', section: 'day', sub: 'Открыть', title: 'Открыть рабочее приложение', risk: 'read', time: 'сразу', run: { open: 'https://kppdf-crm.ru/db/app/' },
     hint: 'Открывает сайт с рабочими данными на Synology.' },
   { id: 'development-start', section: 'day', sub: 'Открыть', title: 'Запустить разработку', risk: 'local', time: 'до 10 мин', needs: ['docker'], run: { node: ['tools/work-modes.mjs', 'start'] },
-    hint: 'Собирает код из этой папки, сохраняет локальную копию данных и открывает приложение разработки.' },
+    hint: 'Собирает локальный код и сохраняет тестовые данные. Вход дома и на работе: qa / DataCore-local-2026! — данные повторяются после проверки запуска.' },
   { id: 'connections-check', section: 'day', sub: 'Открыть', title: 'Проверить подключения', risk: 'read', time: 'до 30 с', run: { node: ['tools/work-modes.mjs', 'check'] },
     hint: 'Показывает доступность рабочего сайта, локальной разработки и Git, а также дату снимка.' },
   { id: 'link-srv-windows', section: 'sportin', title: 'Открыть Sportin', risk: 'read', time: 'сразу', run: { open: 'http://192.144.29.184:8080/app/' },

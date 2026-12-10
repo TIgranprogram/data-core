@@ -2,7 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
-import { HEALTH_URL, checkoutState, latestStandBackup, prepareDevelopment, runAsync, standDevelopmentOwned } from './night.mjs';
+import { HEALTH_URL, checkoutState, latestStandBackup, prepareDevelopment, prepareDevelopmentLogin, runAsync, standDevelopmentOwned } from './night.mjs';
 import { DEVELOPMENT_PORTS, dockerEndpointProbe, localDockerEndpoint } from './night-owner.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -34,6 +34,24 @@ export async function confirmDevelopmentMetadata(expected, fetchFn = fetch) {
   try { return isDeepStrictEqual(await jsonAt(DEVELOPMENT_METADATA_URL, fetchFn), expected); } catch { return false; }
 }
 
+export async function confirmDevelopmentLogin(login, fetchFn = fetch) {
+  try {
+    const response = await fetchFn(new URL('/api/auth/login', HEALTH_URL).href, {
+      method: 'POST', credentials: 'omit', redirect: 'error', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(login), signal: AbortSignal.timeout(7000),
+    });
+    if (!response.ok) return false;
+    const session = await response.json();
+    if (typeof session?.access !== 'string' || !session.access) return false;
+    const me = await fetchFn(new URL('/api/auth/me', HEALTH_URL).href, {
+      credentials: 'omit', redirect: 'error', cache: 'no-store',
+      headers: { Authorization: `Bearer ${session.access}` }, signal: AbortSignal.timeout(7000),
+    });
+    const user = me.ok ? await me.json() : null;
+    return user?.username === login.username && user.role === 'admin';
+  } catch { return false; }
+}
+
 function openDevelopment() {
   const win = process.platform === 'win32';
   const mac = process.platform === 'darwin';
@@ -45,11 +63,14 @@ function openDevelopment() {
   });
 }
 
-export async function startDevelopment({ say = console.log, prepare = prepareDevelopment, confirmReady = ready, confirmMetadata = confirmDevelopmentMetadata, open = openDevelopment, noOpen = false } = {}) {
+export async function startDevelopment({ say = console.log, prepare = prepareDevelopment, confirmReady = ready, confirmMetadata = confirmDevelopmentMetadata, ensureLogin = prepareDevelopmentLogin, confirmLogin = confirmDevelopmentLogin, open = openDevelopment, noOpen = false } = {}) {
   return prepare({ say, log() {} }, async (expected) => {
     if (!await confirmReady()) throw new Error('Локальная копия не прошла проверку API.');
     if (!await confirmMetadata(expected)) throw new Error('Локальное приложение не подтвердило копию данных и сборку разработки.');
+    const login = await ensureLogin({ say, log() {} });
+    if (!await confirmLogin(login)) throw new Error('Вход в локальную разработку не прошёл проверку.');
     say(`Разработка готова: ${DEVELOPMENT_APP}`);
+    say(`Локальный вход: логин ${login.username} · пароль ${login.password}`);
     if (!noOpen) {
       try { await open(); } catch { throw new Error(`Браузер не открылся. Адрес разработки: ${DEVELOPMENT_APP}`); }
     }

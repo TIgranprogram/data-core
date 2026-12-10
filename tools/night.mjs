@@ -274,6 +274,7 @@ export const standRetire = (ctx, run) => stand.retire(ctx, run);
 export const standStatus = (ctx) => stand.status(ctx);
 export const standDevelopmentOwned = () => stand.developmentOwned().data;
 export const latestStandBackup = () => stand.latestBackup();
+export const prepareDevelopmentLogin = (ctx) => stand.prepareDevelopmentLogin(ctx);
 export const prepareDevelopment = (ctx, ready) => withManualStandLock(async () => {
   const code = await stand.prepareDevelopment(ctx);
   if (code !== 0) return code;
