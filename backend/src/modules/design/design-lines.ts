@@ -25,4 +25,3 @@ export async function loadDesignLineLocks(db: Db, ids: Oid[], session?: ClientSe
   ).toArray() : [];
   return new Map(locks.map((lock) => [String(lock.openIncomeId), lock]));
 }
-
