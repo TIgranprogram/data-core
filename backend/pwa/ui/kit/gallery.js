@@ -1,4 +1,4 @@
-import { PREFIX } from '../../core/api.js';
+import { photoUrl } from '../../core/photo-url.js';
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
 
@@ -18,11 +18,11 @@ export function carousel(pics, { onAdd, emptyText = 'Добавить фото' 
   const step = (d) => show((cur + d + pics.length) % pics.length);
   const arrow = (d, label, ch) => (many ? h('button', { type: 'button', class: 'btn btn-icon pgal-arrow ' + (d < 0 ? 'prev' : 'next'), 'aria-label': label, onclick: (e) => { e.stopPropagation(); step(d); } }, ch) : null);
   const thumbs = pics.map((p, i) => h('button', { type: 'button', class: 'pgal-th', 'aria-label': `Фото ${i + 1}`, onclick: () => show(i) },
-    h('img', { src: PREFIX + (p.thumb || p.url), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' })));
+    h('img', { src: photoUrl(p.thumb || p.url), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false' })));
   const strip = many || onAdd ? h('div', { class: 'pgal-strip' }, ...(many ? thumbs : []), onAdd ? h('button', { type: 'button', class: 'pgal-th pgal-add', onclick: onAdd, 'aria-label': 'Добавить фото' }, '+ Фото') : null) : null;
   function show(i) {
     cur = (i + pics.length) % pics.length;
-    big.src = PREFIX + (pics[cur].medium || pics[cur].url);
+    big.src = photoUrl(pics[cur].medium || pics[cur].url);
     count.textContent = many ? `${cur + 1} / ${pics.length}` : '';
     thumbs.forEach((t, j) => { if (j === cur) { t.setAttribute('aria-current', 'true'); t.scrollIntoView?.({ block: 'nearest', inline: 'nearest' }); } else t.removeAttribute('aria-current'); });
   }
@@ -49,10 +49,8 @@ function zoom(pics, start, sync) {
   const imageOpener = previousFocus?.matches?.('img.g-big, img.pgal-img');
   const focusOwner = imageOpener ? previousFocus.closest('aside[data-k="drawer"]') : null;
   const focusSrc = imageOpener ? previousFocus.src : null;
-  // адрес уже полный (http, /db/…, blob:, data:) — PREFIX второй раз не дописывать, иначе картинка не грузится (2026-11-13, «Габариты» в шаблоне паспорта)
-  const at = (u) => (/^(https?:|blob:|data:)/.test(u) || (PREFIX && u.startsWith(PREFIX + '/')) ? u : PREFIX + u);
-  const img = h('img', { src: at(pics[cur].url), alt: '' });
-  const go = (d) => { cur = (cur + d + pics.length) % pics.length; img.src = at(pics[cur].url); sync(cur); };
+  const img = h('img', { src: photoUrl(pics[cur].url || pics[cur].medium || pics[cur].thumb), alt: '' });
+  const go = (d) => { cur = (cur + d + pics.length) % pics.length; img.src = photoUrl(pics[cur].url || pics[cur].medium || pics[cur].thumb); sync(cur); };
   const close = (e) => {
     if (e.type === 'keydown') {
       if (e.key === 'Tab') {

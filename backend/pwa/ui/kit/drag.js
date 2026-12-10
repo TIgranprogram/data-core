@@ -35,7 +35,11 @@ export function afterDrag(fn, { pending = false } = {}) { if (isDragging() || (p
 const flushDeferred = () => queue.splice(0).forEach((fn) => fn());
 
 export function draggable(el, { canStart = () => true, canDrop = () => true, onDrop, targetSel, handleSel, scroller, scrollAxis, sourceClass = 'placeholder' }) {
-  const clickGuard = (e) => { if (lastSource === el && justDragged()) { e.stopImmediatePropagation(); e.preventDefault(); } };
+  const clickGuard = (e) => {
+    if (lastSource !== el || !justDragged() || e.target.closest?.('button, a, input, select, textarea')) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+  };
   el.addEventListener('click', clickGuard, true);
 
   const moveGhost = (d, x, y) => {
@@ -43,11 +47,12 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     let t = document.elementFromPoint(x, y)?.closest?.(targetSel) || null;
     if (t && !canDrop(t)) t = null;
     if (d.over !== t) { d.over?.classList.remove('drop'); t?.classList.add('drop'); d.over = t; }
-    if (scroller) {
-      const b = scroller.getBoundingClientRect();
-      if (x > b.right - 60) scroller.scrollLeft += 18; else if (x < b.left + 60) scroller.scrollLeft -= 18;
+    const scrollNode = typeof scroller === 'function' ? scroller() : scroller;
+    if (scrollNode) {
+      const b = scrollNode.getBoundingClientRect();
+      if (x > b.right - 60) scrollNode.scrollLeft += 18; else if (x < b.left + 60) scrollNode.scrollLeft -= 18;
       if (scrollAxis === 'x') return;
-      if (y > b.bottom - 50) scroller.scrollTop += 14; else if (y < b.top + 50) scroller.scrollTop -= 14;
+      if (y > b.bottom - 50) scrollNode.scrollTop += 14; else if (y < b.top + 50) scrollNode.scrollTop -= 14;
     }
   };
   const start = (d, e) => {
@@ -107,7 +112,8 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     e.stopPropagation(); // вложенные перетаскиваемые (позиция внутри карточки заказа) не мешают друг другу
     if (active || !canStart() || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if (handleSel && !e.target.closest?.(handleSel)) return;
-    if (e.target.closest?.('button, a, input, select, textarea, summary')) return; // кнопки карточки — не начало переноса
+    if (e.target.closest?.('button, a, input, select, textarea')) return;
+    if (!handleSel && e.target.closest?.('summary')) return; // summary перетаскивается только через явную ручку
     const d = { over: null, started: false, x0: e.clientX, y0: e.clientY, pointerId: e.pointerId, touch: e.pointerType !== 'mouse', ghost: null };
     active = d;
     if (d.touch) d.timer = setTimeout(() => { if (active === d && !d.started) start(d, { clientX: d.x0, clientY: d.y0 }); }, HOLD_MS);

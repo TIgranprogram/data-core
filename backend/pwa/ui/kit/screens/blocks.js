@@ -36,6 +36,21 @@ export function overviewGrid(facts, media) {
   return h('div', { class: 'k-card-summary' }, facts, media);
 }
 
+/** Фото в обзоре. Файл виден сразу, загрузка и удаление доступны в раскрытии. */
+export function cardPhotoPanel({ gallery, drop, remove }, { title = 'Фото', fallback } = {}) {
+  const picture = gallery || fallback || null;
+  if (!picture && !drop) return null;
+  return stack(
+    picture ? h('h3', null, title) : null,
+    picture,
+    drop || remove ? section({
+      title: gallery ? 'Управление фото' : 'Добавить фото',
+      plain: true,
+      body: [drop, remove],
+    }) : null,
+  );
+}
+
 /**
  * Функциональная карточка: nextCard({ text, tone = 'neutral', primary: { label, title?, run, disabled? } | null }) → «Что дальше» и единственная главная кнопка.
  * run — async; пока идёт, кнопка занята; сбой — toastError. Нет primary — только фраза.

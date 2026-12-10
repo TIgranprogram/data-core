@@ -10,7 +10,7 @@ const isPhone = () => window.matchMedia?.('(max-width: 760px)').matches;
 export function closePopMenu(refocus = false) { if (current) current.close(refocus); }
 
 /** groups: [{ title?, items:[{ label, icon?, lead?, href?, onSelect?, danger?, sub?, cls? }], sep?: true }]; head: узел сверху (имя/роль). cls — доп. класс пункта (цвет раздела у «Недавно открытых»). */
-export function openPopMenu({ anchor, groups, head, side = 'up', cls = '' }) {
+export function openPopMenu({ anchor, groups, head, side = 'up', align = 'end', cls = '' }) {
   closePopMenu();
   const phone = isPhone();
   const items = [];
@@ -46,11 +46,12 @@ export function openPopMenu({ anchor, groups, head, side = 'up', cls = '' }) {
       // внизу экрана не помещается — открыть вверх, иначе нижние пункты уходят за край
       if (r.bottom + 6 + pop.offsetHeight > window.innerHeight - 8 && r.top > pop.offsetHeight + 14) pop.style.bottom = window.innerHeight - r.top + 6 + 'px';
       else pop.style.top = r.bottom + 6 + 'px';
-      pop.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
+      if (align === 'start') pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
+      else pop.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
     }
   }
   const onKey = (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); done(true); return; }
+    if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); done(true); return; }
     if (!['ArrowDown', 'ArrowUp', 'Tab', 'Home', 'End'].includes(e.key) || !items.length) return;
     e.preventDefault();
     const i = items.indexOf(document.activeElement);
@@ -61,13 +62,13 @@ export function openPopMenu({ anchor, groups, head, side = 'up', cls = '' }) {
   const onDoc = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) done(false); };
   const onResize = () => done(false);
   setTimeout(() => document.addEventListener('click', onDoc), 0);
-  document.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', onKey, true);
   window.addEventListener('resize', onResize);
   window.addEventListener('hashchange', onResize);
   function close(refocus) {
     if (current?.pop !== pop) return;
     document.removeEventListener('click', onDoc);
-    document.removeEventListener('keydown', onKey);
+    document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', onResize);
     window.removeEventListener('hashchange', onResize);
     pop.remove(); back?.remove();
@@ -78,7 +79,7 @@ export function openPopMenu({ anchor, groups, head, side = 'up', cls = '' }) {
   current = { pop, anchor, close };
   items[0]?.focus();
   // Широкий вариант после фокуса и перерасчёта scrollbar не выходит за левую границу.
-  if (!phone && side === 'down' && pop.getBoundingClientRect().left < 8) {
+  if (!phone && side === 'down' && align === 'end' && pop.getBoundingClientRect().left < 8) {
     pop.style.right = Math.max(8, parseFloat(pop.style.right) + pop.getBoundingClientRect().left - 8) + 'px';
   }
   return close;

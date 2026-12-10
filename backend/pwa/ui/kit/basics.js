@@ -83,7 +83,7 @@ function variantBody(variant, body, price) {
 
 /** card({ size: 'S'|'M'|'L', tone: 'neutral'|'info'|'warn'|'danger'|'ok', title, meta, badges, actions, onClick, photo, density, cls, variant: 'long'|'table'|'fields', body, price })
  *  S: art (узел 40×40 слева, catArt; artCover:true — рисунок сверху во всю ширину 16:10 на --photo-bg), onToggle(open) у expand, low (часть меты красным), graph (miniChart под меткой), compact:true — плитка в 2 раза меньше/ниже (.k-compact, C043: типы в раскрытой категории), expand: { title, action, body } — плитка раскрывает панель; внутри tileGrid панель стоит под всем рядом плиток на всю ширину, открыта одна (аккордеон), по умолчанию закрыты.
- *  M variant 'fields': price + body (readonlyGroup). L: head: { title, badges, menu } + tabs: { items: [{ key, label, count?, tone?, title? }], panes: { key: () => узел }, value, fill? } — шапка и вкладки с панелью (в DOM только активная).
+ *  M headAction — иконка справа от заголовка; variant 'fields': price + body (readonlyGroup). L: head: { title, badges, menu } + tabs: { items: [{ key, label, count?, tone?, title? }], panes: { key: () => узел }, value, fill? } — шапка и вкладки с панелью (в DOM только активная).
  *  variant + body — слот под заголовком; onClick → класс k-hover (подъём -2px и --shadow-lg, только у кликабельных).
  *  S → .tile, M → .tcard (density 'compact' → .tcard.compact), L → .db-order. tone → .tone-X + .k-toned (полоса слева).
  *  photo — строка-адрес или { thumb, url } (с PREFIX); badges/actions — узлы или массивы; кнопки в actions не открывают карточку. */
@@ -122,7 +122,7 @@ function headTabsCard({ head = {}, tabs: tb, tone = 'neutral', cls }) {
     h('div', { class: 'db-oh k-head' }, h('span', { class: 'db-oname' }, h('b', null, head.title)), head.badges ? h('div', { class: 'k-badges' }, ...nodes(head.badges)) : null, head.menu || null),
     t ? t.el : null, t ? pane : null);
 }
-function cardBase({ size = 'M', tone = 'neutral', title, meta, badges, actions, onClick, photo, density, cls, variant, body, price, art, artCover, compact: compactTile, low, graph } = {}) {
+function cardBase({ size = 'M', tone = 'neutral', title, meta, badges, actions, headAction, onClick, photo, density, cls, variant, body, price, art, artCover, compact: compactTile, low, graph } = {}) {
   const toned = TONES.includes(tone) ? ' tone-' + tone + ' k-toned' : '';
   const hover = onClick ? ' k-hover' : '';
   const slot = variantBody(variant, body, price);
@@ -143,7 +143,8 @@ function cardBase({ size = 'M', tone = 'neutral', title, meta, badges, actions, 
       bs.length || as.length ? h('div', { class: 'db-ocnt' }, ...bs, ...as) : null, slot);
   }
   const compact = density === 'compact';
-  const text = [h('div', { class: 't-title', title }, title), meta || bs.length ? h('div', { class: 't-meta' }, meta, ...bs) : null];
+  const heading = h('div', { class: 't-title', title }, title);
+  const text = [headAction ? headbar(heading, headAction) : heading, meta || bs.length ? h('div', { class: 't-meta' }, meta, ...bs) : null];
   return h('article', { class: 'tcard' + (compact ? ' compact' : '') + toned + extra, ...open },
     pic, compact ? h('div', { class: 't-main' }, ...text) : text, slot,
     as.length ? quiet(h('div', { class: 'k-actions' }, ...as)) : null);
@@ -217,7 +218,7 @@ export function section({ title, count, open = false, body, cls, tone = 'main', 
   }
   if (fixed) {
     return mark(h('section', { class: 'form-block k-sec k-sec-fixed' + (urgent ? ' urgent' : '') + (cls ? ' ' + cls : ''), 'data-tone': tone },
-      h('div', { class: 'k-sec-fhead' }, h('h2', null, title), count != null ? h('span', { class: 'k-sec-n num' }, String(count)) : null),
+      h('div', { class: 'k-sec-fhead' }, lead, title != null ? h('h2', null, title) : null, count != null ? h('span', { class: 'k-sec-n num' }, String(count)) : null),
       h('div', { class: 'k-sec-body' }, ...kids, moreEl)), 'section');
   }
   const sum = h('summary', { class: 'form-sec k-sec-head' }, lead || null, h('span', { class: 'form-sec-t' }, title, sub ? h('small', { class: 'k-sec-sub' }, sub) : null),

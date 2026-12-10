@@ -25,7 +25,7 @@ document.addEventListener('focusin', (e) => {
 
 /**
  * Единый выпадающий список (TASKS В.2) вместо браузерного <datalist> (тот рисовался по-своему, в тёмном — чёрным).
- *   attachCombo(input, { options: () => [{ value, label, sub?, group? }], onPick?(o), free = true, max = 60 })
+ *   attachCombo(input, { options: () => [{ value, label, sub?, group? }], onPick?(o), selectedValue?: () => value, max = 60 })
  * Открывается по фокусу/клику (весь список) и при наборе (фильтр «как в магазине»: слова в любом порядке, м10 = M10).
  * ↑↓ — выбор, Enter — взять, Esc / Tab — закрыть. free — можно оставить своё значение (иначе только из списка).
  * Текст не режем (ВС): панель шире поля, пункт переносится, совпадения выделены, выбранный — галочкой;
@@ -33,8 +33,10 @@ document.addEventListener('focusin', (e) => {
  * multi — несколько значений через запятую (цвета, размеры изделия; ФИ): список подсказывает по последнему значению,
  * выбор дописывает его и «, », уже вписанные не предлагаются; писать через запятую вручную по-прежнему можно.
  */
-export function attachCombo(input, { options, onPick, max = 60, empty, extra, multi = false }) {
+export function attachCombo(input, { options, onPick, selectedValue, overlay = false, max = 60, empty, extra, multi = false }) {
   const box = mark(h('div', { class: 'combo-list', hidden: true, role: 'listbox' }), 'pick');
+  const topLayer = overlay && typeof box.showPopover === 'function';
+  if (topLayer) box.setAttribute('popover', 'manual');
   // поле ещё не в странице (форма собирается до вставки) — подключаемся, когда появится (ошибка с сайта «classList of null»)
   let tries = 0;
   const mount = () => {
@@ -50,7 +52,15 @@ export function attachCombo(input, { options, onPick, max = 60, empty, extra, mu
   input.classList.add('combo-input', 'k-field', 'k-arrow');
   let shown = []; let active = 0; let picking = false;
   const all = () => (typeof options === 'function' ? options() : options) || [];
-  const close = () => { box.hidden = true; };
+  const close = () => {
+    if (topLayer && box.matches(':popover-open')) box.hidePopover();
+    box.hidden = true;
+  };
+  const open = () => {
+    box.hidden = false;
+    if (topLayer && box.isConnected && !box.matches(':popover-open')) box.showPopover();
+    placeList(box);
+  };
   // поиск сверху листа (только телефон): ввод идёт в то же поле, список фильтруется как обычно
   const sin = h('input', { class: 'combo-search', type: 'search', placeholder: 'Поиск', 'aria-label': 'Поиск по списку', autocomplete: 'off',
     oninput: () => { input.value = sin.value; input.dispatchEvent(new Event('input', { bubbles: true })); },
@@ -79,21 +89,20 @@ export function attachCombo(input, { options, onPick, max = 60, empty, extra, mu
     // extra(text, shown) → [{ label, run }] — явные действия под списком («+ Новый заказчик «…»», ЗЧ.2)
     // Выбор завершаем на click с отменой активации окружающего label: иначе его click снова откроет поле.
     const acts = (extra?.(input.value.trim(), shown) || []).map((a) => h('div', { class: 'combo-opt combo-act', role: 'option', onmousedown: (e) => e.preventDefault(), onclick: async (e) => { e.preventDefault(); e.stopPropagation(); close(); await a.run(); } }, h('div', { class: 'opt-l' }, a.label)));
-    if (!shown.length && acts.length) { fill(...acts); box.hidden = false; placeList(box); return; }
-    if (!shown.length) { const why = typeof empty === 'function' ? empty() : empty; /* подпись можно дать и строкой: ошибка с сайта 16.11 «empty is not a function» */ fill(h('div', { class: 'combo-empty' + (why ? ' combo-why' : '') }, why || (tokens.length ? 'Нет в списке — останется как написали' : 'Список пуст'))); box.hidden = false; placeList(box); return; }
+    if (!shown.length && acts.length) { fill(...acts); open(); return; }
+    if (!shown.length) { const why = typeof empty === 'function' ? empty() : empty; /* подпись можно дать и строкой: ошибка с сайта 16.11 «empty is not a function» */ fill(h('div', { class: 'combo-empty' + (why ? ' combo-why' : '') }, why || (tokens.length ? 'Нет в списке — останется как написали' : 'Список пуст'))); open(); return; }
     active = Math.min(active, shown.length - 1); // -1 — ничего не подсвечено: Enter не меняет введённое
     const rows = []; let grp;
     shown.forEach((o, i) => {
       if (o.group && o.group !== grp) { grp = o.group; rows.push(h('div', { class: 'combo-group' }, grp)); }
-      const cur = String(o.label) === typed();
+      const cur = selectedValue ? o.value === selectedValue() : String(o.label) === typed();
       rows.push(h('div', { class: 'combo-opt' + (i === active ? ' active' : '') + (cur ? ' cur' : ''), role: 'option', 'aria-selected': cur ? 'true' : 'false', onmousedown: (e) => e.preventDefault(), onclick: (e) => { e.preventDefault(); e.stopPropagation(); pick(o); } },
         h('div', { class: 'opt-l' }, filter ? highlight(o.label, typed()) : String(o.label)), o.sub ? h('small', null, o.sub) : null));
     });
     if (list.length > shown.length) rows.push(h('div', { class: 'combo-empty' }, `ещё ${list.length - shown.length} — уточните поиск`));
     rows.push(...acts);
     fill(...rows);
-    box.hidden = false;
-    placeList(box);
+    open();
     box.querySelector('.combo-opt.active')?.scrollIntoView({ block: 'nearest' });
   }
   function pick(o) {

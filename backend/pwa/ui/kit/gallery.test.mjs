@@ -12,6 +12,9 @@ function fixture() {
     querySelectorAll(selector) { return this.children.flatMap((child) => [...(child.tag === selector ? [child] : []), ...child.querySelectorAll(selector)]); } });
   const source = readFileSync(new URL('./gallery.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const scope = vm.createContext({ document, h, PREFIX: '/db', mark: (node) => node });
+  const photoSource = readFileSync(new URL('../../core/photo-url.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace('export function ', 'function ');
+  vm.runInContext(photoSource, scope);
   vm.runInContext(source, scope);
   const before = h('button'); before.focus();
   const openZoom = vm.runInContext('openZoom', scope);

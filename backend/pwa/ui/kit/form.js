@@ -1,3 +1,4 @@
+import { toast } from './toast.js';
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
 import { session } from '../../core/api.js';
@@ -366,4 +367,18 @@ function setOpen(b, open, remember) {
   b.block.classList.toggle('closed', !open);
   if (b.head.tagName === 'BUTTON') b.head.setAttribute('aria-expanded', String(open));
   if (remember) { try { localStorage.setItem(b.store, open ? '0' : '1'); } catch { /* нет хранилища */ } }
+}
+
+// Дополнительные команды редактора сохраняют ту же форму с теми же проверками, что и кнопка внизу.
+export function formSaveControl(form, save, initialLabel) {
+  let label = initialLabel, action;
+  form.bindSave?.((enabled, nextLabel, nextAction) => {
+    action = nextAction; save.disabled = !enabled;
+    if (nextLabel) { label = nextLabel; save.textContent = label; }
+  });
+  return { get label() { return label; }, get action() { return action; }, commit() {
+    if (!save.isConnected || action) return;
+    if (save.disabled) { toast('Проверьте заполнение формы перед сохранением', { tone: 'warn' }); return; }
+    return save.onclick();
+  } };
 }

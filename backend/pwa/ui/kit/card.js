@@ -9,7 +9,7 @@ import { dateTime } from '../../core/format.js';
 import { actionLabel, cardHistoryActions, changeList, usefulEntry } from '../history.js';
 import { confirmDlg } from './dialog.js';
 import { withConfirm } from '../confirm-password.js';
-import { buildForm } from './form.js';
+import { buildForm, formSaveControl } from './form.js';
 import { cardPhotos } from './card-gallery.js';
 import { toast, toastError } from './toast.js';
 import { actionText, errText, isFailure } from './errors.js';
@@ -34,6 +34,7 @@ const layoutNow = () => { const v = getPref('panelLayout'); return LAYOUTS.some(
 const docked = () => window.innerWidth >= DOCK_MIN;
 /** Заголовок панели: строка, узел или массив (с null) → список без пустых мест; узел никогда не склеивается в строку. */
 const parts = (x) => [].concat(x ?? []).filter((n) => n !== null && n !== undefined && n !== false && n !== '');
+let cardTitleSequence = 0;
 export function openCard(section, { id, mode = 'view', initial, fill, parent }, ctx) {
   let row = null;
   let form = null;
@@ -44,7 +45,8 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
   let openTab = null, railSelection = null; // вкладки: боковой выбор сохраняется при перерисовке той же записи
   let refreshHistory = null;
   let historyRequest = 0;
-  const titleEl = h('h2');
+  const titleId = 'card-title-' + ++cardTitleSequence;
+  const titleEl = h('h2', { id: titleId });
   // тип записи над заголовком: в панели открываются и изделие, и задача, и заказ — по названию их не различить
   const kindOf = (r) => (typeof section.kind === 'function' ? section.kind(r) : section.kind) || ''; // kind — строка или (row) → строка (позиция / предложение)
   const kindEl = h('div', { class: 'drawer-kind', hidden: !kindOf(null) }, kindOf(null));
@@ -62,7 +64,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
       : h('button', { class: 'btn btn-ghost btn-icon', type: 'button', title: 'Открыть в отдельном окне — его можно перенести на другой монитор; следующие карточки тоже откроются там', 'aria-label': 'В отдельном окне', onclick: () => { if (popout(sid)) tryClose(); else toast('Браузер не дал открыть окно — разрешите всплывающие окна для сайта', { error: true }); } }, '↗');
   const body = h('div', { class: 'drawer-body' });
   const foot = h('div', { class: 'drawer-foot' });
-  const drawer = mark(h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true' },
+  const drawer = mark(h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
     h('div', { class: 'drawer-head' }, h('div', { class: 't' }, upEl, kindEl, h('div', { class: 'k-head-row' }, titleEl, hstEl), subEl, stripEl), menuBox, popBtn,
       h('button', { class: 'btn btn-ghost btn-icon k-close', type: 'button', title: solo ? 'Закрыть окно' : 'Закрыть панель', 'aria-label': 'Закрыть', onclick: () => tryClose() }, '✕')),
     body, foot), 'drawer');
@@ -116,12 +118,13 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
     const zones = section.card.zones || {};
     const put = (el, def) => { if (el) content.push([el, el.dataset?.zone || zones[def] || (def === 'photo' ? 'side' : def === 'history' ? 'wide' : 'main')]); };
     const rare = [];
-    if (section.card.top) put(section.card.top(row, actx()), 'top');
     const photoInTabs = section.card.photoInTabs;
+    const photoInOverview = section.card.photoInOverview;
     const photoRow = row;
     const makePhotos = () => cardPhotos(section.card, photoRow, { canEdit: canEditSection(section),
       onChange: (saved) => { if (!disposed && row.id === photoRow.id) actx().setRow(saved); } });
-    if (!photoInTabs && (section.card.gallery || section.card.photoAdd)) {
+    if (section.card.top) put(section.card.top(row, actx(), photoInOverview ? makePhotos : undefined), 'top');
+    if (!photoInTabs && !photoInOverview && (section.card.gallery || section.card.photoAdd)) {
       const media = makePhotos();
       if (media.gallery || media.drop) put(h('div', { 'data-zone': zones.photo || 'side' }, media.gallery, media.drop, media.remove), 'photo');
     }
@@ -256,7 +259,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
   // ---------- Правка / создание ----------
   async function showForm(m, init, revert) {
     const isNew = m === 'create';
-    if (saving || building || disposed) return;
+    if (saving || building || disposed || (!isNew && section.form.editable?.(row) === false)) return;
     building = true;
     let base0;
     try { base0 = isNew ? (await init) || (section.form.initial ? await section.form.initial() : {}) : { ...(section.form.toInitial ? section.form.toInitial(row) : row), ...(init || {}) }; }
@@ -273,21 +276,18 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
     subEl.replaceChildren(isNew ? '' : (section.card.editSub?.(row) || 'изменение'));
     body.replaceChildren(h('div', { class: 'skel', style: { width: '60%' } }), h('p', { class: 'muted' }, 'Загрузка…'));
     foot.replaceChildren();
-    let flds;
+    let flds, submit;
     try {
-      if (section.form.build) form = await section.form.build(base, actx()); // своя форма раздела (счёт с позициями)
+      if (section.form.build) form = await section.form.build(base, { ...actx(), saveForm: () => submit?.commit() }); // своя форма раздела (счёт с позициями)
       else { flds = await section.form.fields(isNew ? null : row); form = buildForm(flds, base); }
     } catch (e) { body.replaceChildren(failBlock(e, () => showForm(m, init, revert), { text: 'Форма не открылась' })); return; }
     finally { building = false; }
     if (disposed) return;
     const err = h('div', { class: 'form-error', hidden: true });
     body.replaceChildren(...[err, revert ? h('div', { class: 'fill-note' }, revert.note) : null, form.el].filter(Boolean));
-    let saveLabel = section.form.saveLabel || (isNew ? 'Создать' : 'Сохранить');
+    const saveLabel = section.form.saveLabel || (isNew ? 'Создать' : 'Сохранить');
     const save = h('button', { class: 'btn btn-primary', type: 'button' }, saveLabel);
-    let footerAction; form.bindSave?.((enabled, label, action) => {
-      footerAction = action; save.disabled = !enabled;
-      if (label) { saveLabel = label; save.textContent = label; }
-    });
+    submit = formSaveControl(form, save, saveLabel);
     const cancel = h('button', { class: 'btn', type: 'button', onclick: async () => {
       if (saving || building || form?.busy?.()) return;
       const closingForm = form;
@@ -306,7 +306,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
       let saved;
       const previousId = id;
       if (save.disabled || saving || form?.busy?.()) return;
-      if (footerAction) return footerAction();
+      if (submit.action) return submit.action();
       const done = busyBtn(save, 'Сохраняю…'); err.hidden = true;
       saving = true; cancel.disabled = true;
       const controls = [...body.querySelectorAll('input,textarea,select,button')].map((el) => ({ el, disabled: el.disabled }));
@@ -325,7 +325,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
         if (e?.fields) form.markErrors?.(e.fields);
         form.onError?.(e);
         saving = false; cancel.disabled = false;
-        done(); if (form.conflicted) save.disabled = true; save.textContent = saveLabel;
+        done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
         return;
       }
       // после успешного сохранения — вне try: сбой показа не выдаётся за «Не сохранено» (и повтор не создаст дубль)
@@ -346,7 +346,8 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
         if (await section.form.afterSave?.(saved, { previousId, isNew }) === true) return;
       } catch (e) { reportError(e, { action: 'открыть сохранённую запись' }); toastError(e, 'открыть сохранённую запись'); }
       if (isNew) ctx.opened?.(saved.id);
-      showView(saved);
+      await showView(saved);
+      return !disposed && row?.id === saved.id ? saved : undefined;
     };
     // readonly: одна кнопка (doneLabel или «Закрыть»); beforeClose пишет отложенные умолчания до возврата к карточке
     if (form.readonly) {

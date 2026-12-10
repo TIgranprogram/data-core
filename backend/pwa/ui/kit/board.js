@@ -6,7 +6,7 @@ import { onChange, patch } from '../../core/router.js';
 import { failBlock } from './busy.js';
 import { paintOrder } from '../../core/order-color.js';
 import { toastError } from './toast.js';
-import { draggable } from './drag.js';
+import { boardDrag } from './board-drag.js';
 import { openPopMenu } from './pop-menu.js';
 import { link, iconButton, button, actions } from './index.js';
 import { getPref, setPref } from '../../core/prefs.js';
@@ -24,16 +24,18 @@ import { selectionActions } from './selection-actions.js';
  *   canDrop?(row, toKey) → bool — можно ли бросить карточку на колонку (по умолчанию да, кроме своей колонки)
  *   externalDrop?(columnElement) → bool — принадлежит ли цель связанной доске; такой перенос обновляет данные через onChanged
  *   card(row, column) → ещё { body — свои узлы карточки вместо заголовка/мета, cls }; add(ключ колонки) + addLabel — «+ Добавить» в колонке;
+ *   columns[].before — постоянный блок перед карточками в общей прокрутке колонки
  *   columns[].emptyText — строка или функция: что написать в пустой колонке (по умолчанию «Пусто»)
  *   headCount — сумма по колонкам уходит в onTotal (счётчик в шапке)
  *   columns[].hint — строка «что здесь делать» под названием; columns[].money — сумма колонки (resp.sum) для денежных ролей;
  *   columns[].multi = { label, run(rows) → число переведённых } — чекбоксы на карточках и полоса «Выбрано N · label»;
  *   columns[].multi = { actions, can?(row), hint?(rows) } — общие действия выбора, как у list.bulk.actions;
- *   group(row) → { key, label, sub?, date?, actions? } | null — позиции одной группы (счёт) собраны в карточку ▸/▾, как заказ на доске «Проектирование»; groupSum(row) — сумма группы
+ *   group(row) → { key, label, sub?, date?, sortLast?, actions? } | null — позиции одной группы (счёт) собраны в карточку ▸/▾, как заказ на доске «Проектирование»; groupSum(row) — сумма группы
  *   groupActions?(rows) → [{ label, kind, title, run(rows) → true (доска перечитается) | иначе ничего }] — кнопки внизу карточки группы (клик не раскрывает группу); то же можно положить в group().actions
 
  * density?: 'normal'|'compact'|'pics' — плотность карточек доски (kit)
  *   cardMenu?(row, column) → [{ label, run(row) → false|… , danger?, sep? }] — кнопка «⋯» на карточке (общее меню действий); после run доска перечитывается
+ *   group().render?(rows, column, changed) — готовая карточка группы; стандартные группы используют общий вид.
  *   groupOpen? — группы (group) раскрыты по умолчанию
  *   card(row, c) → ещё { orderKey — id заказа: карточка получает цвет и полосу заказа }
  *   card(row, c, { changed }) → ещё { foot — узел внизу карточки (чек-лист и кнопка; клики не открывают карточку) }
@@ -53,16 +55,18 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   const cols = board.columns.map((c) => {
     const n = h('span', { class: 'n' }, '…');
     const sum = h('span', { class: 'col-sum num', hidden: true });
-    const body = h('div', { class: 'col-body' }, h('div', { class: 'skel', style: { margin: '8px 4px' } }));
+    const placeholder = h('div', { class: 'skel', style: { margin: '8px 4px' } });
+    const body = h('div', { class: c.before ? 'col-rows' : 'col-body' }, placeholder);
+    const scrollBody = c.before ? h('div', { class: 'col-body' }, c.before, body) : body;
     const tog = board.group ? iconButton({ icon: '⇕', size: 'S', label: 'Раскрыть все группы', cls: 'col-fold', onClick: (e) => { e?.stopPropagation?.(); foldAll(me); } }) : null;
     if (tog) tog.hidden = true;
     const all = canSelect(c) ? link({ cls: 'col-all', title: 'Отметить все карточки колонки', onClick: () => pickAll(me), label: 'Выбрать все' }) : null;
     const col = h('section', { class: 'col tone-' + (c.tone || 'dim'), 'aria-label': c.label, dataset: { key: c.key } },
       h('div', { class: 'col-head' }, h('span', { class: 'dot' }), h('span', null, c.label), n, sum, tog),
       all ? h('div', { class: 'col-tools' }, all) : null,
-      c.hint ? h('div', { class: 'col-hint' }, c.hint) : null, c.before, body);
+      c.hint ? h('div', { class: 'col-hint' }, c.hint) : null, scrollBody);
     el.append(col);
-    const me = { c, n, sum, body, col, page: 1, shown: 0, more: null, addLink: null, rows: [], all, tog, gpaints: [] };
+    const me = { c, n, sum, body, scrollBody, col, page: 1, shown: 0, more: null, addLink: null, rows: [], all, tog, gpaints: [] };
     return me;
   });
   /** «Выбрать все» в шапке колонки: отметить (или снять, если все уже отмечены) показанные карточки. */
@@ -110,7 +114,8 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   }
 
   // ---------- Перетаскивание: общее для всех досок, ui/drag.js ----------
-  function dropTo(card, row, from, target) {
+  const drag = boardDrag(board, el, canMove, dropTo);
+  function dropTo(card, row, target) {
     const to = target.dataset.key;
     // Карточка «приземляется» в колонку сразу; если перенос не состоялся — список перечитается
     if (el.contains(target)) {
@@ -119,16 +124,6 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     }
     Promise.resolve(board.move(row, to)).then((ok) => { if (ok) onChanged(); else load(); }).catch((ex) => { toastError(ex); load(); });
   }
-  function bindDrag(card, row, from) {
-    draggable(card, {
-      canStart: () => canMove,
-      targetSel: '.col',
-      scroller: el, scrollAxis: 'x',
-      canDrop: (t) => (el.contains(t) || board.externalDrop?.(t)) && t.dataset.key !== from && (!board.canDrop || board.canDrop(row, t.dataset.key)),
-      onDrop: (t) => dropTo(card, row, from, t),
-    });
-  }
-
   // только последний ответ (ПО.2): быстрый поиск-стирание — старый медленный ответ не затирает новый
   // раскрыта ли группа: ключ prefs = «колонка:группа», чтобы ⇕ в одной колонке не закрывал другие
   const prefKey = ('bgrp:' + (board.prefKey || board.cls || path)).replace(/[^A-Za-z0-9_:-]/g, '_').slice(0, 80);
@@ -163,7 +158,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   }
   let seq = 0;
   const fetchCol = async (c, page, my, signal = cols.find(col => col.c === c)?.pending?.signal) => {
-    const q = { query: { ...query, ...c.query, page, limit: c.per || per } };
+    const q = { query: { ...query, ...c.query, page, limit: c.per || per }, fresh: c.freshRead };
     const col = cols.find(x => x.c === c);
     const run = () => api(path, q).then((r) => (board.map && r?.items ? { ...r, items: r.items.map(board.map) } : r));
     let waiting;
@@ -171,7 +166,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       return await retryRateLimitedRead(run, { signal, current: () => !destroyed && my === seq, onWait: () => {
         waiting = col.waiting = h('div', { class: 'col-more', role: 'status' }, 'Сервер просит подождать. Загрузка повторится автоматически.');
         if (!col.rows.length) col.body.replaceChildren();
-        col.col.insertBefore(waiting, col.body);
+        col.col.insertBefore(waiting, col.scrollBody);
       } });
     } finally { waiting?.remove(); if (col.waiting === waiting) col.waiting = null; }
   };
@@ -191,7 +186,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const items = board.cardMenu ? board.cardMenu(row, c) : null;
     if (items && items.some((i) => i && !i.sep)) card.append(menuBtn(items, row));
     if (v.orderKey) { paintOrder(card, v.orderKey); card.classList.add('t-grouped'); } // цветная полоса заказа (карточка → {orderKey})
-    bindDrag(card, row, c.key);
+    drag.row(card, row, c.key);
     return card;
   }
   /**
@@ -202,8 +197,10 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     col.gkeys = []; col.gpaints = [];
     const by = new Map();
     for (const row of rows) { const g = board.group(row); const k = g?.key || ''; if (!by.has(k)) by.set(k, { g, rows: [] }); by.get(k).rows.push(row); }
-    const list = [...by.entries()].sort(([a], [b]) => (a === '' ? 1 : b === '' ? -1 : 0));
+    const groupOrder = ([key, { g }]) => (key ? Number(!!g.sortLast) : 2);
+    const list = [...by.entries()].sort((a, b) => groupOrder(a) - groupOrder(b));
     return list.flatMap(([k, { g, rows: rs }]) => {
+      if (g?.render) return [g.render(rs, c, onChanged)];
       // одна позиция — обычная карточка с цветной полосой счёта; внутри карточки счёта полосы нет (цвет уже у счёта)
       if (!k || (rs.length < 2 && !g?.open && !g?.alwaysGroup)) return rs.map((row) => { const el = cardEl(row, c); if (k) { paintOrder(el, k); el.classList.add('t-grouped'); } return el; });
       col.gkeys.push(k);
@@ -257,6 +254,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const toggle = () => { setOpen(ck, k, !isOpen(ck, k)); paint(); syncTog(col); };
     col.gpaints.push(paint);
     paint();
+    drag.group(card, rs, ck);
     return card;
   }
   /** Кнопка «⋯» на карточке: общее всплывающее меню (ui/pop-menu.js). Клики по ней не открывают карточку и не начинают перетаскивание. */
@@ -368,7 +366,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
         col.total = null;
         col.failure = failBlock(e, () => load([col], keepSelection), { cls: 'col-more' });
         if (!col.rows.length) body.replaceChildren();
-        col.col.insertBefore(col.failure, body);
+        col.col.insertBefore(col.failure, col.scrollBody);
       } finally {
         if (col.pending === pending) col.loading = false;
       }
