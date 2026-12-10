@@ -419,3 +419,7 @@
 | 2026-12-10 | C303–C305 и C307–C309, кандидат ba32208f531ae3a49df74a3ed43cb250300f941e | TypeScript 0, серверные тесты 4449/4449, тесты приложения 906/906, дизайн-линтер 0 новых отклонений | E2E 129/129 наборов, 1088/1088 тестов, 0 ошибок и пропусков | Выделенная локальная MongoDB 4.4.30, tools/e2e-proof.mjs. [Полный E2E](crew/C309-requests-screen-audit/evidence/full-e2e.json) · [Релизный отчёт](crew/C309-requests-screen-audit/REPORT.md). |
 
 10.12.2026 · Выпуск v2.161. Штатный preflight ОК, смоук 7/7. Публичные readiness, /db/app/ и version.json HTTP 200. Вход и чтение «Заявок» подтверждены. Тег release-v2.161-17056063 сверён в origin. [Отчёт](crew/C309-requests-screen-audit/REPORT.md).
+
+| Дата | Коммит | TypeScript и юниты | E2E | Доказательства |
+|---|---|---|---|---|
+| 2026-12-10 | C310–C314, кандидат 5525d0b1030d04d5de49ea695d15b867405e45b3 | TypeScript 0; unit 4505/4505; 132 файла PWA | E2E 130/130 наборов, 1103/1103 тестов; 0 ошибок и пропусков | Выделенная MongoDB 4.4.30; чистые зафиксированные входы. [Полный E2E](crew/C310-design-audit/evidence/full-e2e.json). |
