@@ -10,9 +10,9 @@ import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
 import { permissions, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { askReason } from './admin-override.js';
-import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
+import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
-import { draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
+import { CORRECT_SUPPLIER_LABEL, buildSupplierCorrection, draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { positionsTable } from '../ui/kit/screens/blocks.js';
 
@@ -291,6 +291,7 @@ function body(invoice, ctx, notes = []) {
       addPicker(invoice, ctx),
       newRequestBar(invoice, ctx),
     ] }),
+    p.correctSupplierBlock ? h('p', { class: 'hint' }, p.correctSupplierBlock) : null,
     ...notes,
     undatedEvidenceBlock(invoice),
     paymentHistory(invoice, ctx),
@@ -357,6 +358,7 @@ export const invoiceCard = {
           { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) },
           p.editLine && !foreignInvoice(invoice) && (invoice.requests || []).some(line => !line.deletedAt && line.status !== 'cancelled') ? { label: 'Внести суммы позиций', run: () => ctx.edit({ _operation: 'amounts' }) } : null,
           p.meta ? { label: 'Реквизиты счёта', run: () => ctx.edit({ _operation: 'meta' }) } : null,
+          p.correctSupplier ? { label: CORRECT_SUPPLIER_LABEL, run: () => ctx.edit({ _operation: 'correctSupplier' }) } : null,
           ...steps(invoice, ctx).rest.map((s) => ({ label: s.label, run: s.run })),
           p.confirmUndated ? { label: 'Подтвердить оплату без даты', run: () => ctx.edit({ _operation: 'undated' }) } : null,
           p.revokeUndated ? { label: 'Отозвать подтверждение без даты', danger: true, run: () => ctx.edit({ _operation: 'revokeUndated' }) } : null,
@@ -376,15 +378,20 @@ export const invoiceCard = {
   form: {
     build: async (base, ctx) => {
       const fresh = await getInvoice(base.id);
+      if (base._operation === 'correctSupplier') {
+        assertOperation(fresh, session, 'correctSupplier');
+        return buildSupplierCorrection(fresh, { suppliers: getSuppliers, refresh: () => ctx.reload() });
+      }
       return buildWorkspaceForm(fresh, { operation: base._operation || 'meta', lineId: base._lineId }, {
-        candidates: getCandidates, payers: getPayers, contracts: getContracts, suppliers: () => api('/partners', { query: { type: 'supplier', limit: 500 } }), href: workspaceHref, refresh: () => ctx.reload(), edit: (draft) => ctx.edit(draft),
+        candidates: getCandidates, payers: getPayers, contracts: getContracts, suppliers: getSuppliers, href: workspaceHref, refresh: () => ctx.reload(), edit: (draft) => ctx.edit(draft),
         overview: (invoice) => positions(invoice, ctx, { commands: false, editable: false }),
       });
     },
     toBody: (values) => values,
     update: async (id, values) => {
       if (values.operation === 'amounts') return writeInvoiceAmounts(values.invoice, session, values.body);
-      await writeInvoice(values.invoice, session, values.operation, values.body, values.lineId);
+      const saved = await writeInvoice(values.invoice, session, values.operation, values.body, values.lineId);
+      if (values.operation === 'correctSupplier') return saved;
       try { return await getInvoice(id); }
       catch (error) { return { id, _refreshError: error }; }
     },

@@ -41,3 +41,5 @@
 - iLogic, полный прогон выпуска: docs/TEST-LOG.md:360; регрессии импорта: backend/test/e2e/passport-import.e2e-spec.ts:83.
 
 - C291: учебный HTTP на `datacore-test-c291` (mongo:4.4) — `backend/test/e2e/c291-supply-workflow.e2e-spec.ts:48`; Excel и ссылка карточки — `backend/pwa/sections/c291-invoice-supplier-xlsx.test.mjs:5`, `backend/pwa/sections/c291-invoice-workspace-ui.test.mjs:106`. Итог: [ACCEPTANCE](../../crew/C291-supply-workflow/ACCEPTANCE.md). Chromium и файл ПРОММЕТИЗ не открывались. Карта обновлена, коммит: нет.
+
+- C302: два исправления полностью оплаченного и полученного счёта, имя нового платежа и исторический снимок — `backend/test/e2e/supply-invoice-payments.e2e-spec.ts:45`, `:104`, `:112`; частичный приход — `backend/test/e2e/supply-invoices.e2e-spec.ts:273`. HTTP 59/59 на выделенной MongoDB 4.4.30. [Отчёт](../../crew/C302-received-invoice-supplier/REPORT.md). Карта обновлена, коммит: база d3b50481 плюс дельта C302.

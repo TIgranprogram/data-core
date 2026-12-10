@@ -219,6 +219,11 @@ C231. `POST /api/supply/invoices/:id/receive` принимает отмечен�
 Finance: новая история имеет приоритет над legacy snapshot и paid-заявками до фильтра периода/компании, включая pending; расход из allocations платежей, не повторная expenses-запись. UI: invoice-workspace/формы/API/state, единый ввод оплаты из request-step/request-invoice-actions/invoice.js. Проверки и версия выпуска — только по фактическому REPORT.md задачи.
 
 
+## C302 — исправление поставщика счёта
+
+- `POST /supply/invoices/:id/correct-supplier` `{supplierId, reason, version, confirmed: true}` → карточка счёта как в GET. Доступно администратору или владельцу со всеми строками после приёмки или фактической оплаты. Отмена, незавершённое подтверждение оплаты без даты, сверка, дубль и устаревшая версия блокируют запись. Если хотя бы одна действующая строка уже частично принята и остаётся открытой, API возвращает `409 INVOICE_SUPPLIER_CORRECTION_PARTIAL_RECEIPT`; PWA предлагает завершить её приёмку. Полная приёмка оплаченного счёта не мешает исправлению.
+- В одной транзакции меняются `supplierId` и `supplierName` счёта и связанных заявок, снимается прежний договор, пишется `supply.invoice.supplier_corrected`. Оплаты и складские операции не меняются; старые проекции используют `receiptSupplier` / `legacyPaymentSupplier`. Обычный `PATCH /supply/invoices/:id` при разрешённой смене поставщика также копирует идентификатор и имя в заявки.
+
 ## C162 — финансовые статьи и операции
 
 Сущность статей остаётся expensearticles, постоянныеID; type/parentId/nodeKind/selectable/sortOrder/archivedAt/version. Единый writer всех финансовых aliases, seed и restore/delete; узел+ревизия дерева, атомарный аудит, циклы/типы/использование проверяются сервером. CategoryIds — будущие подсказки; небезопасная смена legacy-derived классификации возвращает read-only план409. Точные контракты и приёмка: crew/C162-money-articles-structure/CONTRACT.md; бизнес-данные плана не являются миграцией.

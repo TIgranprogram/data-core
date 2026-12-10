@@ -896,7 +896,7 @@ export class SupplyService {
     const set: Record<string, unknown> = {}, unset: Record<string, ''> = {};
     for (const [k, v] of Object.entries(fields)) (v === undefined ? (unset[k] = '') : (set[k] = v));
     set.editedInApp = true;
-    if (resetReceipt) Object.assign(unset, { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '' });
+    if (resetReceipt) Object.assign(unset, { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', receiptSupplier: '' });
     if (fields.paid === false) unset.paidAt = '';
     const analyticsWrite = analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined;
     const guardedSourceWrite = analyticsWrite || financial || dto.statusLabel !== undefined;
@@ -1057,7 +1057,7 @@ export class SupplyService {
     const status = doc.invoiceId || doc.paid ? 'ordered' : 'requested';
     await this.writeRequest(id, async session => {
     for (const m of moves) await this.stock.cancelMovement(String(m._id), actor.id, session);
-    const change = await this.model.updateOne({ _id: id, deletedAt: null, status: 'received' }, { $set: { status, editedInApp: true }, $unset: { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '' } }, { session }).exec();
+    const change = await this.model.updateOne({ _id: id, deletedAt: null, status: 'received' }, { $set: { status, editedInApp: true }, $unset: { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', receiptSupplier: '' } }, { session }).exec();
     if (!change.matchedCount) throw new ConflictException('Приёмка уже изменилась');
     if (doc.invoiceId) {
       // принятых строк в счёте не осталось — снимаем границу приёмки (счёт снова можно править)

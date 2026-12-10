@@ -5,7 +5,7 @@ import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-
 import { invoicePaymentSummaries } from './invoice-payment-summary';
 import { expenseArticleMatch } from './expense-article-filter';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
-import { FINANCIAL_META, SOURCE_LINE_KEYS, cents, financials, factDate, type FinancialRecord } from './invoice-financials';
+import { FINANCIAL_META, SOURCE_LINE_KEYS, cents, financials, factDate, legacyReconciliation, type FinancialRecord } from './invoice-financials';
 import { CreateInvoicePaymentDto, ReceiveInvoiceDto, VoidInvoicePaymentDto } from './dto-invoice';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -13,7 +13,7 @@ import type { ClientSession, Connection, Model } from 'mongoose';
 import { Types } from 'mongoose';
 import type { StockScope } from '../../common/stock-scope';
 import { canSeeMoney } from '../../common/roles-hierarchy';
-import { docScopeMatch } from '../../common/supply-scope';
+import { docInScope, docScopeMatch } from '../../common/supply-scope';
 import { parseSheetDate } from '../../common/date-parse';
 import { escapeRe, oid } from '../../common/list-query';
 import { adminOverride, assertAdminActor, isAdminActor, overrideConfirm, overrideReason, type OverridePlan, type OverrideActor } from '../../common/admin-override';
@@ -21,7 +21,7 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MaterialPriceService } from '../material/material-price.service';
 import type { PriceSource } from '../material/material-price.schema';
-import { PatchInvoiceDto, PatchInvoiceLineDto } from './dto-invoice';
+import { CorrectInvoiceSupplierDto, PatchInvoiceDto, PatchInvoiceLineDto } from './dto-invoice';
 import { ISSUED_GATE, ORDERED_GATE, missing, normInvoiceNo } from './supply-invoice-rules';
 import { guardLegacyInvoiceIdentity, INVOICE_IDENTITY_FIELDS, lockInvoiceIdentity } from './supply-invoice-identity';
 import { SupplyInvoice, SupplyInvoiceDocument } from './supply-invoice.schema';
@@ -313,7 +313,7 @@ export class SupplyInvoiceService {
     const [summaries, facts] = this.ledger ? await Promise.all([invoicePaymentSummaries(this.connection, [inv._id], visibleIds), this.ledger.facts([inv._id], 100, visibleIds)]) : [new Map(), []];
     const financial = this.ledger ? this.ledger.present(inv, requests, facts, partial, summaries.get(String(inv._id))) : {};
     if (!partial && financial.undatedPaymentEvidence) financial.undatedPaymentEvidence = { ...financial.undatedPaymentEvidence, files: filesFor(evidenceIds) };
-    return { ...inv, ...financial, partial, ...(partial ? { amount: (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
+    return { ...inv, ...financial, version: inv.version ?? 0, partial, ...(partial ? { amount: (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
   }
 
   /** Обычный приход или прямая поставка выбранных строк с явным назначением. */
@@ -419,6 +419,80 @@ export class SupplyInvoiceService {
   private async notifyIssued(inv: Lean, actorId?: string) {
     const what = [inv.no ? `№${inv.no}` : '', inv.supplierName ? `от ${inv.supplierName}` : ''].filter(Boolean).join(' ');
     await this.notices.toRoles(['admin', 'director', 'accountant'], { type: 'invoice_awaiting_payment', text: `Счёт ${what || 'без номера'} выставлен — ждёт оплаты`, href: `#requests?tab=invoices&open=${inv._id}` }, actorId);
+  }
+
+  async correctSupplier(id: string, dto: CorrectInvoiceSupplierDto, actor: OverrideActor, scope: StockScope | null) {
+    assertAdminActor(actor, 'Исправление поставщика');
+    const reason = overrideConfirm({ confirm: dto.confirmed, reason: dto.reason });
+    const invoiceId = oid(id, 'счёта'), supplierId = oid(dto.supplierId, 'поставщика');
+    const audit = this.audit;
+    if (!audit) throw new Error('Для исправления поставщика необходим журнал аудита');
+    await this.tx(async (session) => {
+      const inv = await this.model.findOne({ _id: invoiceId, deletedAt: null }).session(session).lean().exec() as Lean | null;
+      if (!inv) throw new NotFoundException('Счёт не найден');
+      const filter = { invoiceId, deletedAt: null };
+      const lines = await this.requests.find(filter).session(session).lean().exec() as Lean[];
+      if (scope) {
+        if (!lines.length) throw new ForbiddenException('Этот счёт не из вашего склада');
+        for (const line of lines) if (!(await docInScope(this.connection, scope, line, session))) {
+          throw new ForbiddenException('В этом счёте есть заявки не из вашего склада');
+        }
+      }
+      const stale = () => new ConflictException({ code: 'INVOICE_VERSION_CONFLICT', message: 'Счёт изменился — обновите карточку' });
+      if ((inv.version ?? 0) !== dto.version) throw stale();
+      if (inv.status === 'cancelled') throw new ConflictException('Счёт отменён');
+      if (hasUndatedPayment(inv)) throw undatedLocked();
+      const activeLines = lines.filter((line) => line.status !== 'cancelled');
+      // При частичном приходе qty — остаток; снимок поставщика пока нельзя закрепить за всей строкой.
+      if (activeLines.some((line) => line.status !== 'received' && Number(line.receivedQty) > 0)) {
+        throw new ConflictException({ code: 'INVOICE_SUPPLIER_CORRECTION_PARTIAL_RECEIPT', message: 'Завершите приёмку частично принятой позиции, чтобы исправить поставщика' });
+      }
+      if (inv.reconciliationRequired || legacyReconciliation(inv, financials(inv, activeLines))) {
+        throw new ConflictException({ code: 'LEGACY_RECONCILIATION_REQUIRED', message: 'Старая оплата требует сверки первичных документов' });
+      }
+      const db = this.connection.db!;
+      const received = !!inv.receiptBoundaryAt || activeLines.some((line) => line.status === 'received' || Number(line.receivedQty) > 0);
+      const actuallyPaid = inv.paymentAccountingVersion === 1 && !!(await db.collection('supplyinvoicepayments').findOne({ invoiceId, state: 'active', deletedAt: null, amount: { $gt: 0 } }, { session, projection: { _id: 1 } }));
+      if (!received && !actuallyPaid) throw new ConflictException({ code: 'INVOICE_SUPPLIER_CORRECTION_UNAVAILABLE', message: 'Исправление доступно после приёмки или фактической оплаты' });
+      const org = await db.collection('organizations').findOne({ _id: supplierId, deletedAt: null, isOurCompany: { $ne: true } }, { session });
+      if (!org) throw new BadRequestException('Поставщик не найден среди организаций');
+      if (String(supplierId) === String(inv.supplierId ?? '')) throw new BadRequestException('Выбран текущий поставщик счёта');
+      const supplierName = String(org.shortName || org.name || '');
+      await lockInvoiceIdentity(this.connection, session);
+      // Квитанция загрузки неизменна: проверяем и исходный ключ первички, и текущие реквизиты.
+      await guardLegacyInvoiceIdentity(this.connection, inv, { supplierId, fileIds: inv.fileIds }, undefined, session);
+      const key = normInvoiceNo(inv.no);
+      if (key) {
+        const candidates = db.collection('supplyinvoices').find({ _id: { $ne: invoiceId }, $or: [
+          { supplierId: { $in: [supplierId, String(supplierId)] } }, { supplierId: null, supplierName },
+        ] }, { projection: { no: 1 }, session });
+        // Не выдаём реквизиты чужого счёта при складском ограничении.
+        const duplicate = () => new ConflictException({ code: 'INVOICE_NUMBER_EXISTS', message: 'Счёт с таким номером у нового поставщика уже есть; сверьте первичные документы' });
+        for await (const row of candidates) if (normInvoiceNo(row.no) === key) throw duplicate();
+        const requests = db.collection('supplyrequests').find({ invoiceId: { $nin: [invoiceId, id] },
+          supplierId: { $in: [supplierId, String(supplierId)] }, invoiceNo: { $type: 'string' },
+        }, { projection: { invoiceNo: 1 }, session });
+        for await (const row of requests) if (normInvoiceNo(row.invoiceNo) === key) throw duplicate();
+      }
+      const change = await this.model.updateOne({ _id: invoiceId, deletedAt: null, version: inv.version ?? { $exists: false } }, {
+        $set: { supplierId, supplierName }, $unset: { contractId: '', duplicateOf: '', duplicateReason: '' }, $inc: { version: 1 },
+      }, { session }).exec();
+      if (!change.matchedCount) throw stale();
+      // Старые проекции читали поставщика из заявки. Фиксируем их прежнее значение до замены.
+      const snapshot = (line: Lean) => ({ supplierId: line.supplierId ?? null, supplierName: line.supplierName ?? null });
+      for (const line of activeLines) {
+        const history: Lean = {};
+        if (!line.receiptSupplier && (line.status === 'received' || Number(line.receivedQty) > 0)) history.receiptSupplier = snapshot(line);
+        if (!line.legacyPaymentSupplier && inv.paymentAccountingVersion !== 1 && line.paid && !inv.paymentSnapshot) history.legacyPaymentSupplier = snapshot(line);
+        if (Object.keys(history).length) await this.requests.updateOne({ _id: line._id, ...filter }, { $set: history }, { session }).exec();
+      }
+      await this.requests.updateMany(filter, { $set: { supplierId, supplierName, editedInApp: true }, $unset: { supplierContactId: '' } }, { session }).exec();
+      await audit.log({ action: 'supply.invoice.supplier_corrected', entityType: 'SupplyInvoice', entityId: id, userId: actor.id, userName: actor.username,
+        details: { before: { supplierId: inv.supplierId ? String(inv.supplierId) : null, supplierName: inv.supplierName ?? null, contractId: inv.contractId ? String(inv.contractId) : null },
+          after: { supplierId: String(supplierId), supplierName, contractId: null }, meta: { reason, version: dto.version } },
+      }, session);
+    });
+    return this.get(id, scope);
   }
 
   /** Правка счёта. Финансовые поля разрешены до первой приёмки, даже после оплаты. */
@@ -559,17 +633,19 @@ export class SupplyInvoiceService {
       if (valuation) for (const row of valuation.requests) await this.requests.updateOne({ _id: row._id, invoiceId: inv._id }, { $set: { priceHint: row.accountingLineAmountRub ?? 0, editedInApp: true } }, { session }).exec();
       const $set: Lean = {}; const $unset: Lean = {};
       for (const [k, v] of Object.entries(applied)) (v === undefined ? $unset : $set)[k] = v === undefined ? '' : v;
-      await this.model.updateOne({ _id: inv._id }, { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}), $inc: { version: 1 } }, { session }).exec();
+      // Правки примечания или договора тоже могут копировать поставщика в строки. Не копируем устаревшие реквизиты.
+      const guardVersion = !financial.length && dto.payerCompanyId === undefined;
+      const updated = await this.model.updateOne({ _id: inv._id, ...(guardVersion ? { version: inv.version ?? { $exists: false } } : {}) }, { ...(Object.keys($set).length ? { $set } : {}), ...(Object.keys($unset).length ? { $unset } : {}), $inc: { version: 1 } }, { session }).exec();
+      if (!updated.matchedCount) throw new ConflictException('Счёт изменился — обновите карточку');
       // № / дата / плательщик — метаданные строк, и у черновика тоже: доска заявок подписывает счёт по invoiceNo заявки
       // (2026-11-09: черновик с номером показывался «Счёт без номера»); цены не перераспределяются (это и «слипало» строки)
       const metaChanged = ['no', 'date', 'payerCompanyId'].some((k) => k in set);
       if (status === 'issued' || status === 'paid' || metaChanged) await this.copyMetaToRequests({ ...next, status }, session);
-      if (status === 'issued' || status === 'paid') {
-        // invoice_paid — факт первоначальной оплаты. После оплаты цены меняет только отдельная корректировка.
-        if (status === 'issued') await this.recordPrices({ ...next, status }, 'invoice_issued', session);
-      } else if (set.supplierId) {
-        await this.requests.updateMany({ invoiceId: inv._id, deletedAt: null }, { $set: { supplierId: set.supplierId, editedInApp: true } }, { session }).exec();
-      }
+      if (set.supplierId) await this.requests.updateMany({ invoiceId: inv._id, deletedAt: null }, {
+        $set: { supplierId: set.supplierId, supplierName: set.supplierName, editedInApp: true },
+      }, { session }).exec();
+      // invoice_paid — факт первоначальной оплаты. После оплаты цены меняет только отдельная корректировка.
+      if (status === 'issued') await this.recordPrices({ ...next, status }, 'invoice_issued', session);
       if (supplierChanged) await this.audit?.log({
         action: 'supply.invoice.supplier_corrected', entityType: 'SupplyInvoice', entityId: String(inv._id),
         ...(actorId ? { userId: actorId } : {}),
@@ -757,8 +833,8 @@ export class SupplyInvoiceService {
         const changes = { ...$set, ...Object.fromEntries(Object.keys($unset).map(key => [key, undefined])) };
         const duplicate = await this.recheckIntakeIdentity(inv, changes, dto.duplicateReason, session);
         const applied = { ...$set, ...duplicate };
-        const guarded = await this.model.updateOne({ _id: inv._id, ...(dto.payerCompanyId !== undefined ? { 'undatedPaymentEvidence.state': { $ne: 'pending' }, version: inv.version } : {}) }, { ...(Object.keys(applied).length ? { $set: applied } : {}), ...(Object.keys($unset).length ? { $unset } : {}), $inc: { version: 1 } }, { session }).exec();
-        if (!guarded.matchedCount) throw undatedLocked();
+        const guarded = await this.model.updateOne({ _id: inv._id, ...(dto.payerCompanyId !== undefined ? { 'undatedPaymentEvidence.state': { $ne: 'pending' } } : {}), ...((dto.payerCompanyId !== undefined || dto.contractId || ['no', 'date'].some(key => key in $set || key in $unset)) ? { version: inv.version ?? { $exists: false } } : {}) }, { ...(Object.keys(applied).length ? { $set: applied } : {}), ...(Object.keys($unset).length ? { $unset } : {}), $inc: { version: 1 } }, { session }).exec();
+        if (!guarded.matchedCount) throw new ConflictException('Счёт изменился — обновите карточку');
         // № / дата / плательщик — метаданные строк, цены и количество не трогаем
         if (['no', 'date', 'payerCompanyId'].some((k) => k in $set || k in $unset)) await this.copyMetaToRequests({ ...inv, ...$set }, session);
       });

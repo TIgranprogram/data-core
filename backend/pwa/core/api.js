@@ -162,6 +162,7 @@ async function errorOf(res) {
     err.data = { code: data.code, details: data.details.filter(item => typeof item?.materialId === 'string' && typeof item.name === 'string') };
   }
   if (res.status === 409 && data?.existingInvoiceId) err.data = { ...(err.data || {}), existingInvoiceId: data.existingInvoiceId, existingNo: data.existingNo, existingStatus: data.existingStatus }; // счета: дубль № — выбор в диалоге
+  if (res.status === 409 && data?.code === 'INVOICE_NUMBER_EXISTS') err.data = { ...(err.data || {}), code: data.code };
   if (res.status === 400 && Array.isArray(data?.failed)) err.data = { ...(err.data || {}), failed: data.failed }; // Р5: ни один паспорт не собрался
   if (data?.code === 'REASON_REQUIRED') err.data = { ...(err.data || {}), code: 'REASON_REQUIRED' }; // ЗЯ-1: админ обходит запрет — нужна причина
   if (data?.code === 'READ_ONLY') { err.readOnly = true; if (Number(data.retryAfter) > 0) err.retryAfter = Number(data.retryAfter); } // SW-6: идёт переключение сервера, запись на паузе

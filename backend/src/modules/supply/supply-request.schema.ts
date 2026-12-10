@@ -57,6 +57,16 @@ export class SupplyRequest {
   @Prop({ type: Types.ObjectId, ref: 'Organization', index: true })
   supplierId?: Types.ObjectId;
 
+  @Prop({ trim: true })
+  supplierName?: string;
+
+  /** Поля Data Core: сохраняют исторического контрагента при явном исправлении счёта. */
+  @Prop({ type: Object })
+  receiptSupplier?: { supplierId: Types.ObjectId | null; supplierName: string | null };
+
+  @Prop({ type: Object })
+  legacyPaymentSupplier?: { supplierId: Types.ObjectId | null; supplierName: string | null };
+
   /** TZ-SUPPLY-312 — owning organization; new writes are always scoped. */
   @Prop({ type: Types.ObjectId, ref: 'Organization', required: false, index: true })
   organizationId?: Types.ObjectId;

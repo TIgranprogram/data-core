@@ -42,6 +42,92 @@ describe('C158: факты оплат и календарь без дублей'
     expect(facts.map((o: any) => [o.date, o.amount]).sort()).toEqual([['2026-11-16', 55000], ['2026-11-17', 200000]]);
     await http().patch(`/api/supply/invoices/${x.id}/lines/${x.ids[0]}`).set(auth()).send({ lineAmount: 1 }).expect(409);
   });
+  it.each([false, true])('C302: сохраняет историю при двух исправлениях оплаченного счёта (получен: %s)', async (receive) => {
+    const replacement = new Types.ObjectId(), finalSupplier = new Types.ObjectId();
+    await db().collection('organizations').insertMany([
+      { _id: replacement, name: 'Новый C158', inn: receive ? '9900004258' : '9900003258' },
+      { _id: finalSupplier, name: 'Уточнённый C158', inn: receive ? '9900006258' : '9900005258' },
+    ]);
+    const x = await fixture(100, { contractId: new Types.ObjectId() }, 2);
+    const invoiceId = new Types.ObjectId(x.id);
+    const paid = (await pay(x.id, { clientUid: 'correct-supplier', date: '2026-11-18', amount: 100 }).expect(200)).body;
+    const ledger = db().collection('supplyinvoicepayments');
+    const before = await ledger.find({ invoiceId }).toArray();
+    const facts = async () => (await ops('2026-11-01', '2026-11-30')).ops.filter((op: { doc?: string }) => op.doc === `C158-${x.id}`);
+    const historic = await facts();
+    const historicalAllocation = expect.objectContaining({ counterpartyId: String(supplier), amount: 50 });
+    expect(historic).toEqual([historicalAllocation, historicalAllocation]);
+    const path = `/api/supply/invoices/${x.id}`;
+    const current = receive ? (await http().post(`${path}/receive`).set(auth()).send({ requestIds: x.ids.map(String) }).expect(200)).body : paid;
+    if (receive) {
+      expect(current.requests).toHaveLength(2);
+      for (const line of current.requests) expect(line).toMatchObject({ status: 'received', receivedQty: 1 });
+    }
+    const body = { supplierId: String(replacement), reason: 'Ошибка в карточке', confirmed: true, version: current.version };
+    await http().patch(path).set(auth()).send({ supplierId: body.supplierId, reason: body.reason }).expect(409);
+    const correct = (input: object) => http().post(`${path}/correct-supplier`).set(auth()).send(input);
+    const result = (await correct(body).expect(200)).body;
+    expect(result).toMatchObject({ supplierId: body.supplierId, supplierName: 'Новый C158', paidAmount: 100, amount: 100, status: 'paid', version: current.version + 1 });
+    const checkStored = async (supplierId: Types.ObjectId, supplierName: string) => {
+      const stored = await db().collection('supplyinvoices').findOne({ _id: invoiceId });
+      expect(stored).toMatchObject({ supplierId, supplierName });
+      expect(stored?.contractId).toBeUndefined();
+      for (const _id of x.ids) {
+        const line = await db().collection('supplyrequests').findOne({ _id });
+        expect(line).toMatchObject({ supplierId, supplierName, priceHint: 50, paid: true });
+        if (receive) expect(line).toMatchObject({ status: 'received', receivedQty: 1, receiptSupplier: { supplierId: supplier } });
+      }
+      expect(await ledger.find({ invoiceId }).toArray()).toEqual(before);
+      expect(await facts()).toEqual(historic);
+    };
+    await checkStored(replacement, 'Новый C158');
+    const next = { ...body, supplierId: String(finalSupplier), reason: 'Уточнён контрагент' };
+    await correct(next).expect(409);
+    const audits = () => db().collection('auditlogs').find({ action: 'supply.invoice.supplier_corrected', entityId: invoiceId }).toArray();
+    const firstAudit = expect.objectContaining({ userId: expect.anything(), details: expect.objectContaining({
+      before: expect.objectContaining({ supplierId: String(supplier) }),
+      after: expect.objectContaining({ supplierId: String(replacement) }),
+      meta: expect.objectContaining({ reason: body.reason }),
+    }) });
+    expect(await audits()).toEqual([firstAudit]);
+    await correct({ ...next, version: result.version }).expect(200);
+    expect(await get(x.id)).toMatchObject({ supplierId: next.supplierId, supplierName: 'Уточнённый C158', paidAmount: 100, amount: 100, status: 'paid', version: result.version + 1 });
+    await checkStored(finalSupplier, 'Уточнённый C158');
+    const events = await audits();
+    expect(events).toHaveLength(2);
+    expect(events).toEqual(expect.arrayContaining([firstAudit, expect.objectContaining({ details: expect.objectContaining({
+      before: expect.objectContaining({ supplierId: String(replacement) }),
+      after: expect.objectContaining({ supplierId: String(finalSupplier) }),
+      meta: expect.objectContaining({ reason: next.reason }),
+    }) })]));
+  });
+  it('C302: новый платёж фиксирует имя из счёта при совпадении идентификатора поставщика', async () => {
+    const x = await fixture(100, { supplierName: 'Имя из счёта' });
+    await db().collection('supplyrequests').updateOne({ _id: x.ids[0] }, { $set: { supplierName: 'Прежнее имя из заявки' } });
+    await pay(x.id, { clientUid: 'correct-supplier-name', date: '2026-11-18', amount: 100 }).expect(200);
+    const payment = await db().collection('supplyinvoicepayments').findOne({ invoiceId: new Types.ObjectId(x.id) });
+    expect(payment?.allocations).toMatchObject([{ requestId: x.ids[0], supplierId: supplier, supplierName: 'Имя из счёта' }]);
+  });
+
+  it('C302: сохраняет финансовую историю старого снимка без идентификатора поставщика', async () => {
+    const next = new Types.ObjectId(), paidAt = new Date('2026-09-17');
+    await db().collection('organizations').insertOne({ _id: next, name: 'Поставщик после исправления C158', inn: '9900007258' });
+    const x = await fixture(100, { status: 'paid' });
+    const invoiceId = new Types.ObjectId(x.id);
+    const snapshot = { amount: 100, paidAt, lines: [{ requestId: x.ids[0], lineAmount: 100, companyId: payer, supplierName: 'Историческое имя из снимка' }] };
+    await db().collection('supplyinvoices').updateOne({ _id: invoiceId }, { $set: { paymentSnapshot: snapshot } });
+    await db().collection('supplyrequests').updateOne({ _id: x.ids[0] }, { $set: { status: 'received', paid: true, paidAt, receivedQty: 1 } });
+    const facts = async () => (await ops('2026-09-01', '2026-09-30')).ops.filter((op: { id: string }) => op.id === String(x.ids[0]));
+    const historic = await facts();
+    expect(historic).toEqual([expect.objectContaining({ amount: 100, counterparty: 'Историческое имя из снимка', counterpartyId: undefined })]);
+    await http().post('/api/supply/invoices/' + x.id + '/correct-supplier').set(auth())
+      .send({ supplierId: String(next), reason: 'Исправлен реквизит', confirmed: true, version: 0 }).expect(200);
+    expect(await facts()).toEqual(historic);
+    const corrected = await db().collection('supplyinvoices').findOne({ _id: invoiceId });
+    expect(corrected?.supplierId).toEqual(next);
+    expect(corrected?.paymentSnapshot).toEqual(snapshot);
+  });
+
   it('поздний ввод относится к17сентября, не к createdAt', async () => {
     const x = await fixture(31960.14);
     await pay(x.id, { clientUid: 'historical', date: '2026-09-17', amount: 31960.14 }).expect(200);

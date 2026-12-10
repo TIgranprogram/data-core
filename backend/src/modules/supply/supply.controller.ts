@@ -7,7 +7,7 @@ import { BadRequestException, Body, Controller, ForbiddenException, Delete, Get,
 import type { Response } from 'express';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiConflictResponse, ApiConsumes, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiConflictResponse, ApiConsumes, ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { ConfirmTokenGuard } from '../../common/guards/confirm-token.guard';
 import { OwnerIdempotency } from '../../common/idempotency/owner-idempotency.decorator';
@@ -19,7 +19,7 @@ import { CreateSupplyRequestDto, RestoreSupplyRequestDeliveryNoteDto, RestoreSup
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
-import { AdminOverrideDto, AddInvoiceRequestsDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
+import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
 
@@ -78,6 +78,19 @@ export class SupplyController {
   async updateInvoice(@Param('id') id: string, @Body() dto: PatchInvoiceDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     await this.invoices.assertWhole(id, scope);
     return this.invoices.update(id, dto, user?.id, scope);
+  }
+
+  @Post('invoices/:id/correct-supplier')
+  @HttpCode(200)
+  @Roles('admin')
+  @ApiOperation({ summary: 'Исправить поставщика принятого или фактически оплаченного счёта', description: 'Только администратор или владелец с полным доступом к строкам. Снимает старый договор. Оплаты и приёмка не переписываются.' })
+  @ApiOkResponse({ description: 'Обновлённая карточка счёта (как GET)' })
+  @ApiBadRequestResponse({ description: 'Неверные поля, поставщик или подтверждение' })
+  @ApiForbiddenResponse({ description: 'Нет прав администратора или доступа ко всем строкам' })
+  @ApiNotFoundResponse({ description: 'Счёт не найден' })
+  @ApiConflictResponse({ description: 'Устаревшая версия, дубль, недопустимое состояние или нужна сверка' })
+  async correctInvoiceSupplier(@Param('id') id: string, @Body() dto: CorrectInvoiceSupplierDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.invoices.correctSupplier(id, dto, this.actorOf(user), scope);
   }
 
   /** Добавить заявки в готовый счёт (группа по одному счёту). */

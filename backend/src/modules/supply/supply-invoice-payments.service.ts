@@ -99,11 +99,15 @@ export class SupplyInvoicePaymentsService {
         try { await this.articles.assertSelectable(String(articleId), 'expense', { session }); }
         catch (error) { if (!(error instanceof BadRequestException)) throw error; articleId = null; warnings.push('Статья источника недоступна для новой оплаты — уточните статью'); }
       }
+      const supplierId = line.supplierId || inv.supplierId;
+      const supplierName = inv.supplierId && String(supplierId) === String(inv.supplierId)
+        ? inv.supplierName || line.supplierName
+        : line.supplierName;
       result.push({ warnings,
       classificationOriginal: originalClassification({ articleId: articleId, salesOrderId: line.salesOrderId || null, costCenter: line.costCenter || null, costObject: line.costObject || null }), classificationProvenance: 'payment-snapshot',
       requestId: line._id, amountRub: rub.get(id) || 0, sourceAmount: source.get(id) || 0,
       title: line.title, num: line.num, qty: line.qty, invoiceNo: inv.no,
-      supplierId: line.supplierId || inv.supplierId, supplierName: line.supplierName || inv.supplierName,
+      supplierId, supplierName,
       categoryId: line.categoryId, articleId: articleId, salesOrderId: line.salesOrderId, salesOrderLineId: line.salesOrderLineId ?? null,
       costCenter: line.costCenter, costObject: line.costObject, payerCompanyId: payer,
     }); }
@@ -131,7 +135,9 @@ export class SupplyInvoicePaymentsService {
         if (stored && !stored.classificationOriginal) throw conflict('История уточнения старой оплаты требует сверки перед переходом', 'LEGACY_CLASSIFICATION_RECONCILIATION_REQUIRED');
         const provenance = x.articleId ? 'payment-snapshot' : current?.articleId ? 'current-request' : current?.categoryId || x.categoryId ? 'category-hint' : 'legacy-none';
         const original = stored?.classificationOriginal || originalClassification({ articleId: x.articleId || current?.articleId || articleOfCategory(articleTree, current?.categoryId || x.categoryId)?.id || null, salesOrderId: x.salesOrderId || current?.salesOrderId || null, costCenter: x.costCenter || current?.costCenter || null, costObject: x.costObject || current?.costObject || null });
-        return { ...x, amountRub: Number(x.lineAmount), sourceAmount: Number(x.lineAmount), payerCompanyId: x.companyId || payer, ...(stored || {}), classificationOriginal: original, classificationProvenance: stored?.classificationProvenance || provenance, originOperationId: 'supply-legacy:' + String(inv._id) + ':' + key };
+        const historic = current?.legacyPaymentSupplier;
+        const counterparty = historic && !snap ? { supplierId: historic.supplierId, supplierName: historic.supplierName } : {};
+        return { ...x, ...counterparty, amountRub: Number(x.lineAmount), sourceAmount: Number(x.lineAmount), payerCompanyId: x.companyId || payer, ...(stored || {}), classificationOriginal: original, classificationProvenance: stored?.classificationProvenance || provenance, originOperationId: 'supply-legacy:' + String(inv._id) + ':' + key };
       });
       await this.payments.create([{ invoiceId: inv._id, clientUid: `legacy:${String(inv._id)}`, requestHash: 'legacy', date, amount, sourceAmount: amount, currency: 'RUB', payerCompanyId: payer, state: 'active', createdBy: snap?.paidBy, fileIds: [], allocations: carried }], { session });
     }

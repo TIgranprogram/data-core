@@ -5,6 +5,7 @@ export const getInvoice = (id) => api(`/supply/invoices/${id}`);
 /** Переместить счёт в корзину. Сервер проверяет оплату, приёмку и видимость всех строк. */
 export const deleteInvoice = (id) => api(`/supply/invoices/${id}`, { noWait: true, method: 'DELETE' });
 export const getPayers = () => api('/incomes/lookups').then((r) => (r.companies || []).map((c) => ({ value: String(c.id), label: c.name })));
+export const getSuppliers = () => api('/partners', { query: { type: 'supplier', limit: 500 } });
 export const getContracts = (supplierId) => supplierId ? api('/supply/contracts', { query: { supplierId, limit: 100, status: 'active' } }).then((r) => r.items || []) : Promise.resolve([]);
 /** total относится к исходной выборке, а не к отфильтрованным непривязанным строкам. */
 export async function getCandidates(invoice, { page = 1, q = '', limit = 50 } = {}) {
@@ -28,6 +29,7 @@ export function writeInvoice(invoice, rights, operation, body = {}, lineId) {
   const base = `/supply/invoices/${invoice.id}`;
   if (operation === 'undated' || operation === 'revokeUndated') return api(`${base}/undated-payment${operation === 'revokeUndated' ? '/revoke' : ''}`, { noWait: true, method: 'POST', body });
   if (operation === 'payment') return api(`${base}/payments`, { noWait: true, method: 'POST', body });
+  if (operation === 'correctSupplier') return api(`${base}/correct-supplier`, { noWait: true, method: 'POST', body });
   if (operation === 'meta' || operation === 'delivery') return api(base, { noWait: true, method: 'PATCH', body });
   if (operation === 'line') return api(`${base}/lines/${lineId}`, { noWait: true, method: 'PATCH', body });
   if (operation === 'add') return api(`${base}/requests`, { noWait: true, method: 'POST', body });

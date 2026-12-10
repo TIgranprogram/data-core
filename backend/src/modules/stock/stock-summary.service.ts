@@ -36,7 +36,7 @@ export class StockSummaryService {
     const [cat, stocks, got, latest, year, total, open, offers, outsAll, outTotal, reserved, products, modules] = await Promise.all([
       mat.categoryId ? db.collection('categories').findOne({ _id: mat.categoryId }, { projection: { name: 1 } }) : Promise.resolve(null),
       db.collection('storageitems').find({ materialId: id, deletedAt: null }, { projection: { warehouseId: 1, zoneName: 1, quantity: 1, reservedQty: 1 } }).toArray(),
-      db.collection('supplyrequests').find({ deletedAt: null, status: 'received', materialId: id }, { projection: reqProj }).sort({ receivedAt: -1, invoiceDate: -1 }).limit(200).toArray(),
+      db.collection('supplyrequests').find({ deletedAt: null, status: 'received', materialId: id }, { projection: { ...reqProj, receiptSupplier: 1 } }).sort({ receivedAt: -1, invoiceDate: -1 }).limit(200).toArray(),
       db.collection('supplyrequests').find({ deletedAt: null, materialId: id }, { projection: reqProj }).sort({ createdAt: -1 }).limit(LIST).toArray(),
       db.collection('supplyrequests').find({ deletedAt: null, materialId: id, createdAt: { $gte: since } }, { projection: reqProj }).limit(2000).toArray(),
       db.collection('supplyrequests').countDocuments({ deletedAt: null, materialId: id }),
@@ -53,6 +53,7 @@ export class StockSummaryService {
     // названия: склады, поставщики, заказы и позиции заказов — по одному чтению
     const outs = outsAll as unknown as (OutRow & { _id: Types.ObjectId })[];
     const shownOuts = outs.slice(0, LIST);
+    for (const row of got) if (row.receiptSupplier) row.supplierId = row.receiptSupplier.supplierId;
     const orgIds = uniq([...got.map((g) => g.supplierId), ...latest.map((r) => r.supplierId), ...offers.map((o) => o.supplierId)]);
     const orderIds = uniq([...outs.map((o) => o.salesOrderId), ...reserved.map((r) => r.salesOrderId)]);
     const lineIds = uniq(shownOuts.map((o) => o.salesOrderLineId));

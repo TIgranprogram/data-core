@@ -19,6 +19,11 @@ export function permissions(invoice, rights) {
   // «Наша компания» неоплаченного счёта — и после приёмки: без неё счёт не оплатить
   const payer = meta && !!rights.canMoney && !ledgerLocked && (!boundary || !paid);
   const reconciliation = invoice.reconciliationRequired || invoice.paymentState === 'reconciliation';
+  const received = invoice.receiptBoundaryAt || (invoice.requests || []).some(r => !r.deletedAt && r.status !== 'cancelled' && (r.status === 'received' || Number(r.receivedQty) > 0));
+  const actuallyPaid = invoice.paymentAccountingVersion === 1 && Number(invoice.paidAmount) > 0;
+  const canCorrectSupplier = !!(isAdmin && rights.canMoney && whole && live && !invoice._refreshError && !dateRequired && !reconciliation && invoice.undatedPaymentEvidence?.state !== 'pending' && (received || actuallyPaid));
+  const correctSupplierBlock = canCorrectSupplier && pendingLines(invoice).some(r => Number(r.receivedQty) > 0)
+    ? 'Завершите приёмку частично принятой позиции, чтобы исправить поставщика' : '';
   const reason = !whole ? 'Часть строк скрыта другим складом. Доступен только просмотр видимых позиций.'
     : !live ? 'Счёт отменён. Доступен только просмотр.'
       : dateRequired ? 'Оплата подтверждена — заполнить дату. Сумма, плательщик и состав зафиксированы до уточнения даты или отзыва подтверждения.'
@@ -36,6 +41,7 @@ export function permissions(invoice, rights) {
     // ЗЯ-1c: только администратор; сервер повторно проверяет и просит причину.
     unpay: !dateRequired && !reconciliation && isAdmin && !!rights.canMoney && whole && live && (paid || ledgerLocked) && !boundary,
     rollback: isAdmin && !!rights.canMoney && whole && live,
+    correctSupplier: canCorrectSupplier && !correctSupplierBlock, correctSupplierBlock,
     issue: finance && invoice.status === 'draft',
     pay: !reconciliation && meta && !!rights.canMoney && invoice.status === 'issued',
     receive: meta && ['issued', 'paid'].includes(invoice.status) && pendingLines(invoice).length > 0 };
@@ -93,8 +99,8 @@ export function metaBody(invoice, draft, rights) {
 }
 export function assertOperation(invoice, rights, operation, lineId) {
   const p = permissions(invoice, rights);
-  const allowed = { delivery: p.delivery, meta: p.meta, line: p.editLine, amounts: p.editLine && !foreignInvoice(invoice), add: p.add, remove: p.removeLine, issue: p.issue, pay: p.pay, payment: p.pay, undated: p.confirmUndated, revokeUndated: p.revokeUndated, receive: p.receive };
-  if (!allowed[operation]) throw new Error(p.reason || 'Недостаточно прав для этого действия');
+  const allowed = { delivery: p.delivery, meta: p.meta, line: p.editLine, amounts: p.editLine && !foreignInvoice(invoice), add: p.add, remove: p.removeLine, issue: p.issue, pay: p.pay, payment: p.pay, undated: p.confirmUndated, revokeUndated: p.revokeUndated, receive: p.receive, correctSupplier: p.correctSupplier };
+  if (!allowed[operation]) throw new Error((operation === 'correctSupplier' && p.correctSupplierBlock) || p.reason || 'Недостаточно прав для этого действия');
   if ((operation === 'issue' || operation === 'pay') && !invoice.payerCompanyId) {
     throw new Error('Укажите «Нашу компанию» — кто платит (иначе расход не попадёт в «Деньги»)');
   }

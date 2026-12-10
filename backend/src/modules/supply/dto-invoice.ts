@@ -23,6 +23,14 @@ export class AdminOverrideDto {
   @IsOptional() @IsString() @Length(0, 500) reason?: string;
 }
 
+export class CorrectInvoiceSupplierDto {
+  @ApiProperty({ description: 'ID нового поставщика' }) @IsMongoId() supplierId!: string;
+  @ApiProperty({ minLength: 3, maxLength: 500, description: 'Причина исправления (не менее 3 символов после обрезки пробелов)' })
+  @IsString() @Length(3, 500) @Matches(/\S/) reason!: string;
+  @ApiProperty({ minimum: 0, description: 'Версия из карточки счёта; 0 для старых счетов без версии' }) @IsInt() @Min(0) version!: number;
+  @ApiProperty({ type: Boolean, allOf: [{ type: 'boolean', enum: [true] }], description: 'Явное подтверждение исправления' }) @IsIn([true]) confirmed!: true;
+}
+
 export class ReceiveInvoiceDto {
   @ApiPropertyOptional({ description: 'Какие заявки счёта принять (id); по умолчанию — все неполученные', type: [String] })
   @IsOptional() @IsArray() @ArrayMaxSize(200) @IsMongoId({ each: true }) requestIds?: string[];

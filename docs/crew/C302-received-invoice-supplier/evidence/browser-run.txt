@@ -1,0 +1,17 @@
+C302 — финальная браузерная приёмка, 2026-12-10
+Изолированный owned-стенд: http://localhost:3102/app/
+MongoDB 4.4.30, отдельная БД datacore-9fa3a8b0787500fe7bdcb7b5-night
+Снимок базы: datacore-2026-11-27_030001.tgz
+Сборка: 2026-12-10T09:06:38.327Z, HEAD d3b50481b4c2278e0ff069703b66deddeb2e27ef + staged runtime
+Git hash staged runtime diff (backend/src и backend/pwa): 1cdfc54b5395b2cd965d1a070d5631e9926731a7
+Runtime-файлы рабочей папки совпадают с индексом. Readiness HTTP 200, mongo up.
+
+DC_STAND_ADMIN=1 bash deploy/synology/api.sh stand BROWSER tools/logs/c302-browser.mjs — exit 0
+Полученные → форма → POST 200 → reload: 2 заявки, старый договор снят, суммы/платёж/приёмка/складские цены совпали, аудит 1; дубль 409
+устаревшая форма: 409, причина сохранена, повторная запись отключена, аудит прежний
+частичная приёмка с остатком: подсказка без действия в UI, 409 API, поставщик и версия сохранены; pageerror 0
+
+DC_STAND_ADMIN=0 bash deploy/synology/api.sh stand BROWSER tools/logs/c302-browser.mjs — exit 0
+manager: в меню и карточке команды нет, сервер вернул 403
+
+Скриншоты: docs/crew/C302-received-invoice-supplier/evidence/

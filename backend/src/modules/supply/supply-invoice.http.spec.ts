@@ -61,6 +61,18 @@ describe('Снабжение: HTTP-контракт без Mongo', () => {
     await app.init();
   });
 
+  it('correct-supplier requires admin and strict explicit confirmation', async () => {
+    const path = `/supply/invoices/${invId}/correct-supplier`;
+    const body = { supplierId: String(new Types.ObjectId()), version: 0, reason: 'Ошибка реквизитов', confirmed: true };
+    for (const role of ['manager', 'accountant', 'director', 'user']) {
+      await request(app.getHttpServer()).post(path).set('x-test-role', role).send(body).expect(403);
+    }
+    for (const patch of [{ confirmed: false }, { confirmed: 'true' }, { confirmed: undefined }, { version: undefined },
+      { version: '0' }, { reason: '   ' }, { supplierId: 'bad' }, { duplicateReason: 'Дубль' }]) {
+      await request(app.getHttpServer()).post(path).send({ ...body, ...patch }).expect(400);
+    }
+  });
+
   beforeEach(() => {
     lines = [{ _id: lineId, invoiceId: invId, qty: 3, priceHint: 75, status: 'ordered' }];
     supply.update.mockClear();

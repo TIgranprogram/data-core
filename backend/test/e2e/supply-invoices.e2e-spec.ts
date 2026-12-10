@@ -191,7 +191,7 @@ describe('Supply invoices', () => {
     const updated = await http().patch(url).set(auth()).send({ supplierId: String(nextSupplier), reason: 'Исправлен контрагент в счёте' }).expect(200);
     expect(updated.body).toMatchObject({ supplierId: String(nextSupplier), supplierName: 'C297 Новый поставщик', status: 'paid', amount: 50 });
     for (const id of [first, second]) {
-      expect(await row(id)).toMatchObject({ supplierId: nextSupplier });
+      expect(await row(id)).toMatchObject({ supplierId: nextSupplier, supplierName: 'C297 Новый поставщик' });
       expect((await http().get(`/api/supply/requests/${id}`).set(auth()).expect(200)).body.supplierName).toBe('C297 Новый поставщик');
     }
     const reread = await http().get(url).set(auth()).expect(200);
@@ -268,6 +268,80 @@ describe('Supply invoices', () => {
       await f.change().expect(kind === 'receipt' ? 400 : 409);
       expect(await f.snapshot()).toEqual(before);
     } finally { resume(); spy.mockRestore(); await pending; }
+  });
+
+  it('C302: не меняет поставщика, пока у частично принятой строки остался товар к приёмке', async () => {
+    const old = new Types.ObjectId(), next = new Types.ObjectId();
+    await db().collection('organizations').insertMany([
+      { _id: old, name: 'Поставщик частичного прихода', inn: '9900009483' }, { _id: next, name: 'Другой поставщик', inn: '9900009484' },
+    ]);
+    const lineId = await mk({ title: 'Частичный приход для C302', qty: 2, supplierId: String(old), priceHint: 200 });
+    const created = (await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [lineId] }).expect(201)).body.items[0];
+    const path = `/api/supply/invoices/${created.id}`;
+    await http().patch(path).set(auth()).send({ no: 'C302-PARTIAL', date: '2026-10-22', payerCompanyId: String(payerId), issue: true }).expect(200);
+    await http().post(`/api/supply/requests/${lineId}/receive`).set(auth()).send({ qty: 1, partial: true }).expect(200);
+    const before = (await http().get(path).set(auth()).expect(200)).body;
+    const beforeLine = await row(lineId);
+    // При частичной приёмке qty хранит оставшееся количество, не исходное.
+    expect(beforeLine).toMatchObject({ receivedQty: 1, qty: 1 });
+    expect(beforeLine?.status).not.toBe('received');
+    const correct = (version: number) => http().post(`${path}/correct-supplier`).set(auth()).send({
+      version, supplierId: String(next), confirmed: true, reason: 'Ошибка выбора поставщика',
+    });
+    const blocked = await correct(before.version).expect(409);
+    expect(blocked.body.code).toBe('INVOICE_SUPPLIER_CORRECTION_PARTIAL_RECEIPT');
+    expect(await row(lineId)).toEqual(beforeLine);
+    expect((await http().get(path).set(auth()).expect(200)).body).toMatchObject({ supplierId: String(old), version: before.version });
+    const completed = (await http().post(`${path}/receive`).set(auth()).send({ requestIds: [lineId] }).expect(200)).body;
+    await correct(completed.version).expect(200);
+    expect(await row(lineId)).toMatchObject({ supplierId: next, receiptSupplier: { supplierId: old }, status: 'received' });
+  });
+
+  it('исправляет поставщика принятого неоплаченного счёта, не переписывая историю склада', async () => {
+    const old = new Types.ObjectId(), next = new Types.ObjectId();
+    await db().collection('organizations').insertMany([
+      { _id: old, name: 'Старый поставщик', inn: '9900009481' }, { _id: next, name: 'Новый поставщик', inn: '9900009482' },
+    ]);
+    const lineId = await mk({ title: 'Позиция для исправления поставщика', qty: 2, supplierId: String(old), priceHint: 200 });
+    const created = (await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [lineId] }).expect(201)).body.items[0];
+    const path = `/api/supply/invoices/${created.id}`;
+    const endpoint = `${path}/correct-supplier`;
+    const correct = (version: number) => http().post(endpoint).set(auth()).send({ version, supplierId: String(next), confirmed: true, reason: 'Ошибка выбора поставщика' });
+    await correct(created.version).expect(409);
+    await http().patch(path).set(auth()).send({ no: 'SUPPLIER-001', date: '2026-10-22', payerCompanyId: String(payerId), issue: true }).expect(200);
+    const received = (await http().post(`${path}/receive`).set(auth()).send({ requestIds: [lineId] }).expect(200)).body;
+    await http().patch(path).set(auth()).send({ supplierId: String(next), reason: 'Ошибка выбора поставщика' }).expect(400);
+    const beforeLine = (await row(lineId))!;
+    const stock = () => Promise.all(['stockmovements', 'storageitems', 'materialprices'].map(name => db().collection(name).find().sort({ _id: 1 }).toArray()));
+    const historic = await stock();
+    expect(historic[0]).toContainEqual(expect.objectContaining({ documentRef: `SupplyRequest:${lineId}` }));
+    const stockSummary = async () => (await http().get(`/api/materials/${beforeLine.materialId}/summary`).set(auth()).expect(200)).body;
+    const beforeSummary = await stockSummary();
+    expect(beforeSummary.prices).toContainEqual(expect.objectContaining({ supplierName: 'Старый поставщик' }));
+    const id = new Types.ObjectId(created.id), invoice = db().collection('supplyinvoices');
+    const service = app.get(SupplyInvoiceService);
+    await expect(service.correctSupplier(created.id, { version: received.version, supplierId: String(next), confirmed: true, reason: 'Ошибка выбора поставщика' }, { role: 'admin' }, { zones: [], categoryIds: [], noCategory: false })).rejects.toMatchObject({ status: 403 });
+    const conflict = await invoice.insertOne({ supplierId: next, no: ' supplier-001 ', deletedAt: new Date() });
+    await correct(received.version).expect(409);
+    await invoice.deleteOne({ _id: conflict.insertedId });
+    await invoice.updateOne({ _id: id }, { $set: { undatedPaymentEvidence: { state: 'pending' } } });
+    await correct(received.version).expect(409);
+    await invoice.updateOne({ _id: id }, { $unset: { undatedPaymentEvidence: '' }, $set: { reconciliationRequired: true } });
+    await correct(received.version).expect(409);
+    await invoice.updateOne({ _id: id }, { $unset: { reconciliationRequired: '' } });
+    const audit = jest.spyOn(app.get(AuditService), 'log').mockRejectedValueOnce(new Error('Ошибка журнала'));
+    try { await correct(received.version).expect(500); } finally { audit.mockRestore(); }
+    expect(await row(lineId)).toEqual(beforeLine);
+    expect(await invoice.findOne({ _id: id })).toMatchObject({ supplierId: old, version: received.version });
+    const results = await Promise.all([correct(received.version), correct(received.version)]);
+    expect(results.map(x => x.status).sort()).toEqual([200, 409]);
+    expect(results.find(x => x.status === 200)?.body).toMatchObject({ supplierId: String(next), status: 'issued', amount: 200, paidAmount: 0 });
+    const correctedLine = await row(lineId);
+    expect(correctedLine).toMatchObject({ supplierId: next, status: 'received', paid: false, priceHint: 200 });
+    expect(correctedLine?.receivedAt).toEqual(beforeLine.receivedAt);
+    expect(correctedLine?.receivedQty).toEqual(beforeLine.receivedQty);
+    expect(await stock()).toEqual(historic);
+    expect((await stockSummary()).prices).toEqual(beforeSummary.prices);
   });
 
   it('C068-8: правка заявки со счётом аудирует непосредственно предыдущее значение при параллельной правке счёта', async () => {

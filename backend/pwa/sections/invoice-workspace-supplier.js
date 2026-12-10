@@ -1,9 +1,57 @@
 import { h } from '../core/dom.js';
 import { exportInvoiceForSupplier } from './request-cart-output.js';
-import { stack, button, actions, toast, toastError } from '../ui/kit/index.js';
+import { stack, button, actions, toast, toastError, buildForm } from '../ui/kit/index.js';
 import { adminAction } from './admin-override.js';
 
 const hasLiveLines = (invoice) => (invoice.requests || []).some((line) => !line.deletedAt && line.status !== 'cancelled');
+export const CORRECT_SUPPLIER_LABEL = 'Исправить поставщика';
+
+export async function buildSupplierCorrection(invoice, { suppliers, refresh }) {
+  const { items = [] } = await suppliers();
+  const options = items.filter(s => s.id && String(s.id) !== String(invoice.supplierId)).map(s => ({ value: String(s.id), label: s.name }));
+  const preview = h('span', { role: 'status' });
+  const form = buildForm([
+    { section: CORRECT_SUPPLIER_LABEL, fixed: true },
+    { note: h('span', null, 'Текущий поставщик: ', h('b', null, invoice.supplierName || 'Не указан')) },
+    { note: 'Поставщик изменится в счёте и его позициях. Прежний договор будет снят. Оплаты и приёмка не изменятся.' },
+    { key: 'supplierId', label: 'Новый поставщик', type: 'select', choose: true, required: true, wide: true, options, hint: preview },
+    { key: 'reason', label: 'Причина исправления', type: 'textarea', required: true, max: 500, wide: true },
+    options.length ? null : { note: 'Нет другого поставщика для выбора. Сначала добавьте его в «Контрагентах».' },
+  ].filter(Boolean));
+  const supplier = form.el.querySelector('select[name=supplierId]');
+  supplier.addEventListener('change', () => { preview.textContent = supplier.value ? supplier.selectedOptions[0].textContent : ''; });
+  const recovery = h('div', { hidden: true });
+  let conflicted = false;
+  return {
+    ...form,
+    el: h('div', { 'data-invoice-operation': 'correctSupplier' }, form.el, recovery),
+    bindSave: fn => fn(options.length > 0, CORRECT_SUPPLIER_LABEL),
+    get conflicted() { return conflicted; },
+    read: () => {
+      const result = form.read();
+      if (result.errors) return result;
+      const { supplierId, reason } = result.values;
+      const error = !options.some(s => s.value === supplierId) ? { key: 'supplierId', message: 'Выберите нового поставщика из списка' }
+        : reason.length < 3 ? { key: 'reason', message: 'Укажите причину — не меньше 3 символов' } : null;
+      if (error) {
+        form.markErrors([error]);
+        return { errors: { [error.key]: error.message } };
+      }
+      const version = Number(invoice.version ?? 0);
+      if (!Number.isInteger(version) || version < 0) throw new Error('Обновите счёт перед сохранением — версия неизвестна');
+      return { values: { invoice, operation: 'correctSupplier', body: { supplierId, reason, version, confirmed: true } } };
+    },
+    onError: error => {
+      // Конфликт номера можно исправить выбором поставщика. При неизвестном исходе запись не повторяем.
+      if (error.status === 409 && error.data?.code === 'INVOICE_NUMBER_EXISTS') return;
+      if (!(error.status === 409 || error.status === 0 || error.status >= 500)) return;
+      conflicted = true;
+      recovery.hidden = false;
+      recovery.replaceChildren(h('p', { class: 'hint' }, 'Ввод остался в форме. Обновите счёт и проверьте поставщика перед повторным исправлением.'),
+        actions(button({ label: 'Обновить счёт', onClick: refresh })));
+    },
+  };
+}
 
 export const downloadSupplierExcel = (invoice) => {
   exportInvoiceForSupplier(invoice);

@@ -157,7 +157,7 @@ export class FinanceService {
       // раньше периода (не старше 90 дней) — те же просроченные, что прогноз ставит на сегодня
       includeSupply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { ...(factsOnly ? { paid: true } : {}), ...(onlySource === 'request' ? { invoiceId: null } : onlySource === 'invoice' ? { invoiceId: { $ne: null } } : {}), deletedAt: null, status: { $ne: 'cancelled' }, priceHint: { $gt: 0 }, companyId: { $in: companyIds }, $or: [
         { paid: true, $or: [{ paidAt: range }, { paidAt: null, invoiceDate: range }] }, { paid: { $ne: true }, invoiceDate: range }, ...overdueClause] },
-        { projection: { num: 1, title: 1, priceHint: 1, invoiceDate: 1, invoiceNo: 1, companyId: 1, categoryId: 1, supplierId: 1, costCenter: 1, costObject: 1, salesOrderId: 1, salesOrderLineId: 1, articleId: 1, photoIds: 1, paid: 1, paidAt: 1, invoiceId: 1 } }).toArray() : [],
+        { projection: { num: 1, title: 1, priceHint: 1, invoiceDate: 1, invoiceNo: 1, companyId: 1, categoryId: 1, supplierId: 1, legacyPaymentSupplier: 1, costCenter: 1, costObject: 1, salesOrderId: 1, salesOrderLineId: 1, articleId: 1, photoIds: 1, paid: 1, paidAt: 1, invoiceId: 1 } }).toArray() : [],
       includeIncome ? db.collection('incomes').find({ deletedAt: null, cancelledAt: null, amount: { $gt: 0 }, $and: [{ $or: [{ companyId: { $in: companyIds } }, { 'payments.companyId': { $in: companyIds } }, { 'legacyPaymentMetadata.companyId': { $in: companyIds } }] }], $or: [{ 'payments.date': range }, { paidDate: range }] },
         { projection: { orderNo: 1, orderId: 1, title: 1, amount: 1, paidDate: 1, ...paymentProjection, 'legacyPaymentMetadata.warnings': 1, 'legacyPaymentMetadata.paymentId': 1, 'legacyPaymentMetadata.companyId': 1, 'legacyPaymentMetadata.classificationOriginal': 1, 'legacyPaymentMetadata.classificationOverride': 1, 'legacyPaymentMetadata.classificationVersion': 1, version: 1, articleId: 1, companyId: 1, customer: 1 } }).toArray() : [],
       includeIncome && !factsOnly ? db.collection('incomes').find({ deletedAt: null, cancelledAt: null, amount: { $gt: 0 }, companyId: { $in: companyIds }, paidDate: null, shipDate: { $ne: null, $lt: end } },
@@ -242,6 +242,8 @@ export class FinanceService {
       if (!lineId || !Types.ObjectId.isValid(String(lineId))) return op;
       return { ...op, salesOrderId: orderId, salesOrderLineId: String(lineId) };
     };
+    // Только исторические факты используют прежнего поставщика; обязательства читают текущего.
+    const requestCounterparty = (r?: FinancialRecord) => r?.paid && r.legacyPaymentSupplier ? r.legacyPaymentSupplier.supplierId : r?.supplierId;
     const canonicalize = (op: Op): Op => {
       if (op.operationId) return op;
       const ledger = op.source === 'invoice' ? ledgerById.get(op.id) : undefined;
@@ -251,7 +253,7 @@ export class FinanceService {
       if (snapshot || request) {
         const invoiceId = snapshot?.invoice._id || request?.invoiceId, source = legacyClassification(invoiceId, op.id, snapshot?.line);
         const companyId = String(snapshot?.line.companyId || snapshot?.invoice.payerCompanyId || request?.companyId || '');
-        return classifiedOperation({ ...attributedSupply(op, source.source, snapshot?.line, request || lineReq.get(op.id)), counterpartyId: (snapshot?.line.supplierId || request?.supplierId) ? String(snapshot?.line.supplierId || request?.supplierId) : undefined }, source.source, { operationId: invoiceId ? 'supply-legacy:' + String(invoiceId) + ':' + op.id : 'supply-request:' + op.id, sourceId: invoiceId ? String(invoiceId) : op.id, allocationId: op.id, invoiceId: invoiceId ? String(invoiceId) : undefined, companyId, sourceLink: invoiceId ? '#requests?tab=invoices&open=' + String(invoiceId) : '#requests?open=' + op.id, scopeRequestId: op.id, classificationEditable: !!invoiceId && source.editable, classificationReason: invoiceId ? source.reason : 'Старая заявка без счёта: адресное уточнение пока недоступно', warnings: source.warnings });
+        return classifiedOperation({ ...attributedSupply(op, source.source, snapshot?.line, request || lineReq.get(op.id)), counterpartyId: (snapshot?.line.supplierId || requestCounterparty(request)) ? String(snapshot?.line.supplierId || requestCounterparty(request)) : undefined }, source.source, { operationId: invoiceId ? 'supply-legacy:' + String(invoiceId) + ':' + op.id : 'supply-request:' + op.id, sourceId: invoiceId ? String(invoiceId) : op.id, allocationId: op.id, invoiceId: invoiceId ? String(invoiceId) : undefined, companyId, sourceLink: invoiceId ? '#requests?tab=invoices&open=' + String(invoiceId) : '#requests?open=' + op.id, scopeRequestId: op.id, classificationEditable: !!invoiceId && source.editable, classificationReason: invoiceId ? source.reason : 'Старая заявка без счёта: адресное уточнение пока недоступно', warnings: source.warnings });
       }
       if (op.source === 'expense') { const expense = expenseById.get(op.id)! as FinancialRecord; return classifiedOperation({ ...op, counterpartyId: expense.counterpartyId ? String(expense.counterpartyId) : undefined }, expense, { operationId: 'expense:' + op.id, sourceId: op.id, companyId: String(expense.companyId), sourceLink: '#expenses?open=' + op.id, classificationEditable: true }); }
       if (op.source === 'payroll') { const payout = payrollById.get(op.id)!; return classifiedOperation(op, { ...payout, articleId: payrollArticle || null }, { operationId: 'payroll:' + op.id, sourceId: op.id, paymentId: op.id, companyId: payout.companyId, sourceLink: '#payroll', classificationEditable: true }); }
@@ -260,7 +262,7 @@ export class FinanceService {
     const snapshotInvoiceIds = new Set(paidInvoices.map((invoice) => String(invoice._id)));
     const exp = (r: (typeof reqs)[number], date: string, overdue?: boolean): Op => ({ type: 'expense', id: String(r._id), date, amount: Number(r.priceHint), company: cname.get(String(r.companyId)) ?? '?',
         title: (r.num ? `№${r.num} · ` : '') + String(r.title ?? ''), doc: r.invoiceNo ? String(r.invoiceNo) : undefined,
-        category: r.categoryId ? cat.get(String(r.categoryId)) : undefined, counterparty: r.supplierId ? org.get(String(r.supplierId)) : undefined, costCenter: costCenterLabel(r as { costCenter?: unknown; salesOrderId?: unknown }),
+        category: r.categoryId ? cat.get(String(r.categoryId)) : undefined, counterparty: requestCounterparty(r) ? org.get(String(requestCounterparty(r))) : undefined, costCenter: costCenterLabel(r as { costCenter?: unknown; salesOrderId?: unknown }),
         ...(articleOf(r.articleId, r.categoryId) ? { articleId: articleOf(r.articleId, r.categoryId) } : {}), ...(r.salesOrderId ? { salesOrderId: String(r.salesOrderId) } : {}), source: 'request',
         ...(thumbMap.has(String(r._id)) ? { thumb: thumbMap.get(String(r._id)) } : {}), ...(overdue ? { overdue } : {}) });
     const inRange = (d: string) => d >= from && d <= to;

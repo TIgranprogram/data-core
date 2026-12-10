@@ -255,7 +255,8 @@ export class StockSearchService {
     const open = (await this.openRequests([mat as { _id: Types.ObjectId; name?: string }])).get(String(mat._id)) ?? [];
     const db = this.connection.db!;
     const got = await db.collection('supplyrequests').find({ deletedAt: null, status: 'received', materialId: mat._id },
-      { projection: { qty: 1, priceHint: 1, supplierId: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1 } }).sort({ receivedAt: -1, invoiceDate: -1 }).limit(200).toArray();
+      { projection: { qty: 1, priceHint: 1, supplierId: 1, receiptSupplier: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1 } }).sort({ receivedAt: -1, invoiceDate: -1 }).limit(200).toArray();
+    for (const row of got) if (row.receiptSupplier) row.supplierId = row.receiptSupplier.supplierId;
     const orgIds = [...open.map((r) => r.supplierId), ...got.map((g) => g.supplierId)].filter(Boolean) as Types.ObjectId[];
     const orgs = orgIds.length ? await db.collection('organizations').find({ _id: { $in: orgIds } }, { projection: { name: 1, shortName: 1 } }).toArray() : [];
     const on = new Map(orgs.map((o) => [String(o._id), String(o.shortName || o.name)]));
@@ -278,15 +279,16 @@ export class StockSearchService {
     if (!materialIds.length) return out;
     const db = this.connection.db!;
     const got = await db.collection('supplyrequests').find({ deletedAt: null, status: 'received', materialId: { $in: materialIds } },
-      { projection: { materialId: 1, qty: 1, priceHint: 1, supplierId: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1 } })
-      .sort({ receivedAt: -1, invoiceDate: -1 }).limit(materialIds.length * 200).toArray() as ReceivedRow[];
+      { projection: { materialId: 1, qty: 1, priceHint: 1, supplierId: 1, receiptSupplier: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1 } })
+      .sort({ receivedAt: -1, invoiceDate: -1 }).limit(materialIds.length * 200).toArray();
+    for (const row of got) if (row.receiptSupplier) row.supplierId = row.receiptSupplier.supplierId;
     const orgIds = [...new Set(got.map((g) => String(g.supplierId ?? '')).filter(Boolean))].map((i) => new Types.ObjectId(i));
     const orgs = orgIds.length ? await db.collection('organizations').find({ _id: { $in: orgIds }, ...(activeOnly ? { deletedAt: null } : {}) }, { projection: { name: 1, shortName: 1 } }).toArray() : [];
     const on = new Map(orgs.map((o) => [String(o._id), String(o.shortName || o.name)]));
     const by = new Map<string, ReceivedRow[]>();
     for (const g of got) {
       if (activeOnly && !on.has(String(g.supplierId))) continue;
-      const k = String(g.materialId); (by.get(k) ?? by.set(k, []).get(k)!).push(g);
+      const k = String(g.materialId); (by.get(k) ?? by.set(k, []).get(k)!).push(g as ReceivedRow);
     }
     for (const [k, rows] of by) out.set(k, foldPurchases(rows.slice(0, 200), (id) => on.get(String(id))));
     return out;

@@ -4691,6 +4691,53 @@
         ]
       }
     },
+    "/api/supply/invoices/{id}/correct-supplier": {
+      "post": {
+        "operationId": "SupplyController_correctInvoiceSupplier",
+        "summary": "Исправить поставщика принятого или фактически оплаченного счёта",
+        "description": "Только администратор или владелец с полным доступом к строкам. Снимает старый договор. Оплаты и приёмка не переписываются.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CorrectInvoiceSupplierDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Обновлённая карточка счёта (как GET)"
+          },
+          "400": {
+            "description": "Неверные поля, поставщик или подтверждение"
+          },
+          "403": {
+            "description": "Нет прав администратора или доступа ко всем строкам"
+          },
+          "404": {
+            "description": "Счёт не найден"
+          },
+          "409": {
+            "description": "Устаревшая версия, дубль, недопустимое состояние или нужна сверка"
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/supply/invoices/{id}/requests": {
       "post": {
         "operationId": "SupplyController_addInvoiceRequests",
@@ -23639,6 +23686,43 @@
             "description": "Причина, если счёт с таким № у поставщика уже есть, но нужен отдельный"
           }
         }
+      },
+      "CorrectInvoiceSupplierDto": {
+        "type": "object",
+        "properties": {
+          "supplierId": {
+            "type": "string",
+            "description": "ID нового поставщика"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 500,
+            "description": "Причина исправления (не менее 3 символов после обрезки пробелов)"
+          },
+          "version": {
+            "type": "number",
+            "minimum": 0,
+            "description": "Версия из карточки счёта; 0 для старых счетов без версии"
+          },
+          "confirmed": {
+            "allOf": [
+              {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            ],
+            "description": "Явное подтверждение исправления"
+          }
+        },
+        "required": [
+          "supplierId",
+          "reason",
+          "version",
+          "confirmed"
+        ]
       },
       "AddInvoiceRequestsDto": {
         "type": "object",
