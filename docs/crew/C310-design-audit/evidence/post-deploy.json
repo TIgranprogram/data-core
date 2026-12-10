@@ -1,0 +1,54 @@
+{
+  "checkedAt": "2026-12-10T19:43:37.3852139+00:00",
+  "ready": "ok",
+  "version": {
+    "v": "5525d0b1",
+    "n": 1162,
+    "b": "5525d0b1",
+    "expected": {
+      "v": "5525d0b1",
+      "n": 1162,
+      "b": "5525d0b1"
+    },
+    "matches": true
+  },
+  "counts": {
+    "queue": 4,
+    "work": 16,
+    "listD149present": false,
+    "menuDesign": 20,
+    "menuMatches": true
+  },
+  "beforeCounts": {
+    "queue": 6,
+    "work": 16,
+    "listD149present": true,
+    "menuDesign": 22
+  },
+  "doctor": {
+    "exitCode": 0,
+    "summary": [
+      "✓ Сайт и база отвечают",
+      "✓ Версия приложения: v2.163 5525d0b1",
+      "✓ Бэкап на сервере: 0 ч назад, копий 22",
+      "⚠ Копий вне сервера нет: сервер сломается — потеряем и данные, и бэкапы. Настроить: админка → Сервер → Копии вне дома",
+      "⚠ Учебного восстановления не было: bash deploy/synology/restore-drill.sh на VM",
+      "✓ Диск: занято 71.1 %, свободно 30.4 ГБ",
+      "⚠ Кэш сборки Docker: нет связи по ssh",
+      "✓ Ошибок текущей версии за сутки нет",
+      "✓ Целостность склада: проблем нет",
+      "⚠ Запросы дольше 5 с: GET /api/health/backups",
+      "ИТОГ: работает, посмотреть — 4"
+    ]
+  },
+  "releaseTag": "release-v2.163-bf94aa49",
+  "artifactCommit": "bf94aa49a3fea46b491e8601a210b9e1afae02cf",
+  "task": {
+    "code": "D-149",
+    "directHttpStatus": 200,
+    "historyPreserved": true,
+    "lineType": "service"
+  },
+  "productionBusinessWrites": false,
+  "authenticatedProductionBrowser": false
+}
