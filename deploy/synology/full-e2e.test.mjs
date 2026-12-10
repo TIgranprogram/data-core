@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -13,8 +12,15 @@ const journal = '| сегодня | полный E2E | [Итог](crew/C123-fixt
 const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 
 function fixture(t) {
-  const dir = mkdtempSync(path.join(os.tmpdir(), 'dc-full-proof-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
+  const work = path.join(repo, '.work');
+  mkdirSync(work, { recursive: true });
+  assert.equal(realpathSync(work), work);
+  const dir = mkdtempSync(path.join(work, 'dc-full-proof-'));
+  t.after(() => {
+    assert.equal(realpathSync(dir), path.join(realpathSync(work), path.basename(dir)));
+    rmSync(dir, { recursive: true, force: true });
+  });
   const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=.no-hooks', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true });
   const write = (file, text) => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
@@ -30,11 +36,16 @@ function fixture(t) {
   write('backend/scripts/review-scope.mjs', '');
   write('backend/scripts/check-map.mjs', '');
   write('tools/dc.mjs', '');
+  write('tools/check-backend-deps.mjs', source('../../tools/check-backend-deps.mjs'));
   write('bin/npx', '#!/usr/bin/env bash\necho "Tests: 1 passed"\n');
   chmodSync(path.join(dir, 'bin/npx'), 0o755);
   write('backend/test/jest-e2e.json', source('../../backend/test/jest-e2e.json'));
   write('backend/test/e2e/sample.e2e-spec.ts', '/* набор */');
   write('.gitignore', 'node_modules/\n');
+  const lock = "lockfileVersion: '9.0'\n";
+  write('backend/package.json', '{}');
+  write('backend/pnpm-lock.yaml', lock);
+  write('backend/node_modules/.pnpm/lock.yaml', lock);
   write('backend/node_modules/jest/bin/jest.js', "console.log(JSON.stringify([require('path').resolve('test/e2e/sample.e2e-spec.ts')]));");
   write('docs/TEST-LOG.md', '');
   commit('Подготовка');
@@ -67,6 +78,18 @@ test('preflight останавливает выпуск с новой текст
   const result = f.run();
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout + result.stderr, /нет ссылки на crew/);
+});
+
+test('preflight блокирует запуск нативных проверок при устаревшем снимке зависимостей', t => {
+  const f = fixture(t);
+  f.write('backend/node_modules/.pnpm/lock.yaml', "lockfileVersion: '8.0'\n");
+  f.write('bin/npx', '#!/usr/bin/env bash\necho "NATIVE_TESTS_LAUNCHED"\nexit 99\n');
+  const result = f.run();
+  const output = result.stdout + result.stderr;
+  assert.equal(result.status, 1, output);
+  assert.match(output, /npx pnpm@9\.15\.0 install --frozen-lockfile/);
+  assert.match(output, /ВОРОТА: СТОП — зависимости backend/);
+  assert.doesNotMatch(output, /NATIVE_TESTS_LAUNCHED/);
 });
 
 test('тот же preflight допускает документацию о прогоне при совпадении входов', t => {

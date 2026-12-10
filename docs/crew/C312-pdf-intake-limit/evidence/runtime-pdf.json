@@ -1,0 +1,21 @@
+{
+  "status": "PASS",
+  "checkedAt": "2026-12-10T18:11:33.272Z",
+  "standId": "223746b5fedafa85631dde39",
+  "runtime": {
+    "multer": "2.5.0",
+    "limit": 20971520
+  },
+  "cases": [
+    {
+      "bytes": 20971520,
+      "status": 200
+    },
+    {
+      "bytes": 20971521,
+      "status": 413
+    }
+  ],
+  "oversizeReceipt": 404,
+  "productionWrites": false
+}

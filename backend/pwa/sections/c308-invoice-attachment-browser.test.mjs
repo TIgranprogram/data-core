@@ -226,12 +226,19 @@ test('C308: потерянный ответ повторяет тот же до�
   const { page, open, writes, invoices } = await fixture(t, { rejectFirst: 504 });
   const panel = await open();
   await fill(panel, page);
-  await save(panel).click();
-  // Общий сетевой клиент может сам повторить ту же команду после потери ответа.
-  if (await save(panel).isVisible() && writes.length === 1) await save(panel).click();
-  await page.waitForFunction(() => !document.querySelector('[data-invoice-operation="attach"]'));
-  assert.ok(writes.length >= 2);
+  await panel.locator('summary').filter({ hasText: 'Файл счёта' }).click();
+  await panel.locator('input[type="file"]').setInputFiles({ name: 'Счёт-308.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4 fixture') });
+  await panel.getByRole('link', { name: /Счёт-308.pdf/ }).waitFor();
+  const response = status => page.waitForResponse(r => r.url() === `${origin}/api/supply/invoices/${invoiceId}` && r.request().method() === 'PATCH' && r.status() === status);
+  await Promise.all([response(504), save(panel).click()]);
+  await panel.getByText('Ответ не получен. Нажмите «Привязать счёт» повторно, чтобы проверить ту же операцию.', { exact: true }).waitFor();
+  assert.equal(writes.length, 1);
+  await Promise.all([response(200), save(panel).click()]);
+  await page.locator('[data-invoice-operation="attach"]').waitFor({ state: 'hidden' });
+  assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
+  assert.match(writes[0].body.attachment.clientUid, /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i);
+  assert.deepEqual(writes[0].body.fileIds, [oid(620), oid(621)]);
   assert.equal(invoices.get(invoiceId).version, 4);
 });
 

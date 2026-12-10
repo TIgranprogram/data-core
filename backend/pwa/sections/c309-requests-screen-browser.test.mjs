@@ -263,10 +263,13 @@ test('C309: выставленный счёт открывается для ра
   await panel.getByText(/C309-В-55/).first().waitFor();
   await control(panel, 'Принять на склад').waitFor();
   await assertNoLegacyPayment(panel);
-  const source = link(panel, requestLinkName(issued));
+  const source = link(panel, requestLinkName(issued)).and(panel.getByTitle('Открыть исходную заявку', { exact: true }));
+  await source.waitFor();
+  assert.equal(await source.getAttribute('href'), '#requests?open=' + issued.id);
   await source.click();
   await page.waitForURL(new RegExp('#requests\\?open=' + issued.id + '$'));
-  await panel.getByText(requestLinkName(issued), { exact: true }).waitFor();
+  await panel.getByRole('heading', { name: requestLinkName(issued), exact: true }).waitFor();
+  await assertPhoto(panel, requestPhoto);
   assert.ok(reads.filter(path => path === requests + '/' + issued.id).length >= 1);
   assert.ok(reads.includes(invoices + '/' + issued.invoiceId));
   assert.deepEqual(writes, []);

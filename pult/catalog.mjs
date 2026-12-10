@@ -406,6 +406,7 @@ export const NOT_ON_BUTTONS = {
   'tools/night-stand.mjs': 'часть night runner',
   'tools/setup-task.ps1': 'из tools/setup.cmd task',
   'tools/release-qa.mjs': 'пакет показателей для ИИ, не для администратора',
+  'tools/check-backend-deps.mjs': 'внутренний допуск dc check и E2E/preflight по зафиксированным зависимостям; отдельная кнопка не нужна',
   'tools/e2e-proof.mjs': 'служебное подтверждение выпуска на выделенной тестовой реплике MongoDB',
   'tools/laptop-agent/sync.mjs': 'контроллер ноутбука: анонимный fetch GitHub и закрепление снимка; запускается службой QA',
   'tools/laptop-agent/policy.mjs': 'правила очереди, дедупликации и удаления секретов для наблюдателя ноутбука',

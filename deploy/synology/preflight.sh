@@ -61,6 +61,9 @@ grep -qE '^backend/(pwa|admin)/' <<<"$CHANGED" && UI=1
 ok "с $( [[ $FIRST == 1 ]] && echo "HEAD~20 (тега выкладки ещё нет)" || echo "$BASE"): сервер $([[ $SRC == 1 ]] && echo менялся || echo нет), экран $([[ $UI == 1 ]] && echo менялся || echo нет)"
 
 # 4. сервер: типы и весь юнит
+if [[ $SRC == 1 || $UI == 1 || -n "$BIG" ]]; then
+  node tools/check-backend-deps.mjs || stop "зависимости backend не соответствуют lockfile"
+fi
 if [[ $SRC == 1 || -n "$BIG" ]]; then
   (cd backend && npx tsc --noEmit) >"$LOG" 2>&1 || { tail -8 "$LOG"; stop "tsc: ошибки типов"; }
   (cd backend && npx jest --silent) >"$LOG" 2>&1 || { grep -E '●|FAIL|Tests:' "$LOG" | head -8; stop "юнит-тесты упали"; }

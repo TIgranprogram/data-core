@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkGroups, fromJest, suitePaths } from '../../deploy/synology/lib/full-e2e.mjs';
+import { assertBackendDeps } from '../check-backend-deps.mjs';
 
 const databases = new Map(Object.entries({
   'c170-passport-source': 'datacore-test-c172-release',
@@ -57,10 +58,11 @@ export function groupEnvironment(env, owned, group, uploads) {
 
 export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, owned, verifyOwner, env, execute, say, signal, workers = 1 }) {
   const started = Date.now();
-  const files = suitePaths(root);
-  const groups = fullGroups(files, owned.id, workers);
   const backend = path.join(root, 'backend');
   if (fs.realpathSync(backend) !== path.join(fs.realpathSync(root), 'backend')) throw new Error('backend выходит за пределы тестового снимка');
+  assertBackendDeps(root);
+  const files = suitePaths(root);
+  const groups = fullGroups(files, owned.id, workers);
   const totals = [];
   const failed = [];
   let next = 0;

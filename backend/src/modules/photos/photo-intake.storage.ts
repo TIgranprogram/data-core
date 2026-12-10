@@ -25,8 +25,8 @@ export const intakeUploadOptions: MulterOptions = {
     // Незаконченный файл скрыт от раздачи статики и лежит на том же томе, что оригинал.
     filename: (_req, _file, cb) => cb(null, `.incoming-${randomUUID()}.tmp`),
   }),
-  // Busboy помечает файл усечённым при достижении fileSize: +1 сохраняет включительную границу 20 МиБ.
-  limits: { fileSize: PDF_UPLOAD_MAX_BYTES + 1, files: 1, fields: 0 },
+  // multer 2.5+ трактует fileSize как максимум включительно: ровно 20 МиБ проходит, +1 байт — 413.
+  limits: { fileSize: PDF_UPLOAD_MAX_BYTES, files: 1, fields: 0 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype !== PDF_MIME) {
       cb(new BadRequestException('Для загрузки источника нужен PDF'), false);

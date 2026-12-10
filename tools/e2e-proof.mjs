@@ -5,8 +5,10 @@ import { randomBytes } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { suitePaths, fromJest, checkGroups } from '../deploy/synology/lib/full-e2e.mjs';
 import { fullGroups } from './night/full-e2e.mjs';
+import { assertBackendDeps } from './check-backend-deps.mjs';
 
 const root = process.cwd();
+assertBackendDeps(root);
 const backend = path.join(root, 'backend');
 const runId = process.env.PROOF_ID || randomBytes(12).toString('hex');
 const commit = process.env.PROOF_COMMIT || execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();

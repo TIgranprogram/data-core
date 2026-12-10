@@ -14,6 +14,7 @@ import { cmdStand, cmdNight } from './night.mjs';
 import { atlasCodeHashes, atlasCodeWarnings, readAtlasCodeReviews, recordAtlasCodeReview } from './atlas-code.mjs';
 import { areaCheckSnapshot, areaGatePack, formatAreaGate, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
 import { ETALON_GATES } from './etalon-gate.mjs';
+import { assertBackendDeps } from './check-backend-deps.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CHECK_PULT_TESTS = [
@@ -357,6 +358,7 @@ export function listPwaTests(root = ROOT) {
 }
 
 async function cmdCheck() {
+  assertBackendDeps(ROOT);
   const be = path.join(ROOT, 'backend');
   let bad = 0;
   const tsc = step('tsc', process.execPath, [path.join(be, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'], { cwd: be });

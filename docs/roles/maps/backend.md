@@ -62,4 +62,4 @@
 
 - C307-D9A910: единая проверка изменённого черновика — `backend/src/modules/supply/basket-order-origin.ts:103`, проекция доски — `supply-basket-links.service.ts:128`, атомарный возврат и квитанция — `supply-basket.service.ts:443`, версия и мягкое удаление счёта — `supply-invoice.service.ts:1229`. [ТЗ](../../crew/C307-basket-board-return/DRAG-TZ.md). Коммит не создан. Карта обновлена.
 
-C312: включительный порог PDF в `backend/src/modules/photos/photo-intake.storage.ts`; C169 HTTP проверяет 20 МиБ и +1 байт до резервирования. [Разбор](../../crew/C312-pdf-intake-limit/REPORT.md).
+C312: `tools/check-backend-deps.mjs` допускает нативные проверки только с установленным lockfile-снимком и точными версиями. Исходный PDF-лимит Multer 2.5 восстановлен; C169 проверяет 20 МиБ и +1 байт до резервирования. [Разбор](../../crew/C312-pdf-intake-limit/REPORT.md).
