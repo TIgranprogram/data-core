@@ -79,13 +79,15 @@ async function modules({ invoice = base(), money = true, call, confirm = true } 
     await mod.link(async (specifier) => {
       const url = new URL(specifier, new URL(file, root)); const rel = url.pathname.slice(root.pathname.length);
       if ((rel.includes('invoice-workspace') || rel === 'sections/invoice-attachment-extra.js' || rel.includes('financial-articles') || rel === 'sections/expense-article-options.js') || rel === 'ui/kit/card-parent.js' || rel === 'ui/kit/readonly.js' || rel === 'ui/kit/auto-more.js' || rel === 'ui/op-row.js' || rel === 'ui/kit/screens/card.js' || rel.endsWith('money-operations-state.js')) return load(rel);
-      const match = [...text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)].find((m) => m[2] === specifier);
-      const names = match[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0]);
+      const match = [...text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)].filter((m) => m[2] === specifier);
+      const names = [...new Set(match.flatMap((m) => m[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0])))];
       return new vm.SyntheticModule(names, function () { for (const name of names) this.setExport(name, common[name] ?? (() => {})); }, { context });
     });
     return mod;
   }
   const readonly = await load('ui/kit/readonly.js'); await readonly.evaluate(); common.readonlyGroup = readonly.namespace.readonlyGroup; const autoMoreMod = await load('ui/kit/auto-more.js'); await autoMoreMod.evaluate(); common.autoMore = autoMoreMod.namespace.autoMore;
+  const form = await load('ui/kit/form.js'); await form.evaluate();
+  common.formSaveControl = form.namespace.formSaveControl;
   const workspace = await load('sections/invoice-workspace.js'); await workspace.evaluate();
   // kit readonlyGroup в composition должен быть настоящим renderer, а не mock.
   common.readonlyGroup = cache.get('ui/kit/readonly.js')?.namespace?.readonlyGroup || (({ title, rows }) => h('section', null, title, rows.filter(Boolean).map(([label, value]) => [label, value])));
