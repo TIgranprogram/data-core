@@ -95,8 +95,23 @@ const T26_ON = process.env.STOCK_CATALOG_TEST_DISPOSABLE === '1' && !!process.en
   beforeEach(async () => {
     if (!firstConnection) return;
     // Только явная disposable БД, без dropDatabase/общего harness.
-    for (const model of Object.values(firstModels)) await model.collection.deleteMany({});
-    await firstConnection.db!.collection('counters').deleteMany({});
+    for (const model of Object.values(firstModels)) await model.collection.deleteMany({}, majority);
+    await firstConnection.db!.collection('counters').deleteMany({}, majority);
+
+    const collectionNames = [firstModels.materials.collection.name, firstModels.names.collection.name];
+    for (const connection of [firstConnection, secondConnection]) {
+      const db = connection.db!;
+      for (const collectionName of collectionNames) {
+        const remaining = await db.collection(collectionName).findOne({}, {
+          projection: { _id: 1 },
+          readPreference: 'primary',
+          readConcern: { level: 'majority' },
+        });
+        if (remaining) {
+          throw new Error(`T26: после очистки в ${db.databaseName}.${collectionName} остался документ _id=${String(remaining._id)}`);
+        }
+      }
+    }
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
