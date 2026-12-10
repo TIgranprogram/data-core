@@ -105,13 +105,13 @@ test('разработка открывается после ready и сверк
 
 test('проверка локального входа не принимает 401, другую роль и редиректы; адрес ограничен loopback', async () => {
   const calls = [];
-  const verify = (status = true, user = { username: 'qa', role: 'admin' }) => async (url, init) => {
+  const verify = (status = true, user = { username: 'admin', role: 'admin' }) => async (url, init) => {
     calls.push({ url, init });
     return url.endsWith('/login') ? { ok: status, json: async () => ({ access: 'test-access' }) } : { ok: true, json: async () => user };
   };
   assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify()), true);
   assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(false)), false);
-  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(true, { username: 'qa', role: 'manager' })), false);
+  assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(true, { username: 'admin', role: 'manager' })), false);
   assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, verify(true, { username: 'other', role: 'admin' })), false);
   assert.equal(await confirmDevelopmentLogin(DEVELOPMENT_LOGIN, async () => { throw Error('redirect'); }), false);
   assert.ok(calls.every(({ url, init }) => url.startsWith('http://127.0.0.1:3102/api/auth/') && init.redirect === 'error' && init.credentials === 'omit'));
@@ -211,10 +211,12 @@ test('локальный пароль одинаков после повторн
   const f = fixture(t, { dockerReply: replies });
   await f.stand.prepareDevelopment(ctx);
   const secretFile = path.join(f.nightDir, 'stands', f.run.id, 'stand.env');
+  const qaFile = path.join(path.dirname(secretFile), 'qa-login.txt');
+  fs.writeFileSync(qaFile, 'unchanged-automatic-qa-password');
   const before = fs.readFileSync(secretFile, 'utf8');
   assert.deepEqual(f.stand.prepareDevelopmentLogin(ctx), DEVELOPMENT_LOGIN);
   assert.deepEqual(f.stand.prepareDevelopmentLogin(ctx), DEVELOPMENT_LOGIN);
-  assert.equal(fs.readFileSync(path.join(path.dirname(secretFile), 'qa-login.txt'), 'utf8'), DEVELOPMENT_LOGIN.password);
+  assert.equal(fs.readFileSync(qaFile, 'utf8'), 'unchanged-automatic-qa-password');
   assert.equal(fs.readFileSync(secretFile, 'utf8'), before);
   const mongoCalls = f.calls.filter(args => args.includes('-i'));
   assert.ok(mongoCalls.every(args => args.includes(`${f.run.project}-mongo`)));

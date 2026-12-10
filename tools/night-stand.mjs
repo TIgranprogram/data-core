@@ -7,7 +7,7 @@ import { assertRun, assertOwned, captureCreated, DEVELOPMENT_METADATA_TARGET, DE
 const bad = (text) => { throw Object.assign(new Error('Защита стенда: ' + text), { code: 2 }); };
 const secretKeys = [['NIGHT_ROOT_PW', 12], ['NIGHT_APP_PW', 12], ['NIGHT_JWT', 24], ['NIGHT_JWT_REFRESH', 24], ['NIGHT_ADMIN_PW', 12], ['NIGHT_KEYFILE', 48], ['NIGHT_QA_PW', 12]];
 // Только ручная разработка на loopback 3102; рабочие пользователи не меняются.
-export const DEVELOPMENT_LOGIN = Object.freeze({ username: 'qa', password: 'DataCore-local-2026!' });
+export const DEVELOPMENT_LOGIN = Object.freeze({ username: 'admin', password: 'admin' });
 const isBackup = (name) => typeof name === 'string' && /^datacore-[\d_-]+\.tgz$/.test(name);
 const isCommit = (head) => typeof head === 'string' && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head);
 
@@ -335,9 +335,8 @@ export function createNightStand({ docker, sh, root, composeFile, nightDir, back
     const run = current();
     const hash = checked(command(run, ['exec', '-e', `PW=${DEVELOPMENT_LOGIN.password}`, `${run.project}-backend`, 'node', '-e', "console.log(require('bcryptjs').hashSync(process.env.PW,10))"]), 'пароль локальной разработки', ctx).stdout?.trim();
     if (!/^\$2[aby]\$/.test(hash || '')) bad('не получен хеш локального пароля');
-    const updated = checked(evalMongo(run, `var d=db.getSiblingDB('${run.db}');d.users.updateOne({username:'qa'},{$set:{displayName:'Локальная разработка',passwordHash:'${hash}',role:'admin',permissions:[],isActive:true,isOwner:false,refreshTokenVersion:0,updatedAt:new Date()},$setOnInsert:{createdAt:new Date()}},{upsert:true});print(d.users.findOne({username:'qa',passwordHash:'${hash}',isActive:true,role:'admin'})!==null)`), 'учётная запись локальной разработки', ctx);
+    const updated = checked(evalMongo(run, `var d=db.getSiblingDB('${run.db}');d.users.updateOne({username:'admin'},{$set:{passwordHash:'${hash}',role:'admin',isActive:true,updatedAt:new Date()},$setOnInsert:{displayName:'Локальная разработка',permissions:[],isOwner:false,refreshTokenVersion:0,createdAt:new Date()}},{upsert:true});print(d.users.findOne({username:'admin',passwordHash:'${hash}',isActive:true,role:'admin'})!==null)`), 'учётная запись локальной разработки', ctx);
     if (updated.stdout?.trim() !== 'true') bad('локальная учётная запись не подтверждена');
-    fs.writeFileSync(path.join(dir(run), 'qa-login.txt'), DEVELOPMENT_LOGIN.password, { mode: 0o600 });
     return DEVELOPMENT_LOGIN;
   }
   return { up, down, retire, refresh, renew, info, status, owned, prepareDevelopment, prepareDevelopmentLogin, developmentOwned, latestBackup, credentials, current, runDir: dir, compose, inventory };
