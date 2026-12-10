@@ -1,7 +1,18 @@
 import { api, canUseRequestCart, session } from '../core/api.js';
 import { current } from '../core/router.js';
+import { confirmDlg, toast, toastError } from '../ui/kit/index.js';
 import { basketActions, basketLines, basketPath, basketTitle, toFormation } from './request-baskets.js';
-import { confirmCart, freezeCart, readCart, unconfirmedCarts } from './request-cart-drafts.js';
+import { confirmCart, discardCart, freezeCart, readCart, unconfirmedCarts } from './request-cart-drafts.js';
+
+export async function discardPendingFromBrowser(key, uid) {
+  if (!(await confirmDlg('Убрать отправку из списка?',
+    'Запись исчезнет из этого браузера. Если заявки уже созданы, они сохранятся.',
+    { okText: 'Убрать отправку', danger: true }))) return false;
+  try { discardCart(key, uid); }
+  catch (error) { toastError(error, 'убрать отправку из браузера'); return false; }
+  toast('Отправка убрана из списка');
+  return true;
+}
 
 export function requestCartSection(makeForm, numberOf, storageKey) {
   const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' } })).items || [];

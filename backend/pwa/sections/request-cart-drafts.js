@@ -38,3 +38,13 @@ export function unconfirmedCarts(key) {
 export function confirmCart(key, uid) {
   storeCart(packetKey(key, uid), empty());
 }
+
+/** Убирает только выбранную отправку, включая черновик старого формата. */
+export function discardCart(key, uid) {
+  const id = packetKey(key, uid);
+  const legacy = readCart(key).pending?.clientUid === uid;
+  localStorage.removeItem(id);
+  if (legacy) localStorage.removeItem(key);
+  retained.delete(id);
+  if (legacy) retained.delete(key);
+}

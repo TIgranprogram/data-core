@@ -6,7 +6,7 @@ import { parseNum } from '../core/format.js';
 import { bulkLines, exportCart } from './request-cart-output.js';
 import { groupBySupplier, supplierGroup } from './request-supplier-groups.js';
 import { basketsPath, serializeBasket, toFormation } from './request-baskets.js';
-import { requestCartSection } from './request-cart-section.js';
+import { discardPendingFromBrowser, requestCartSection } from './request-cart-section.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
 import { catalogRows, metalArt, opensMetalList, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
 import { canCountPipe, hasPipeOrder, orderLineKey, pipeDescription, pipeInputs, pipeOrder, restorePipeDraft } from './request-cart-pipe-input.js';
@@ -235,6 +235,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
     actionBar.replaceChildren(actions(
       inCart ? button({ label: 'К каталогу', disabled: sharing, onClick: toggle }) : null,
       inCart && !draft.pending && !basket && !demo ? button({ label: 'Сохранить на доске', disabled: sharing || !valid(), onClick: saveShared }) : null,
+      inCart && draft.pending && !demo ? button({ label: 'Убрать из списка', kind: 'ghost', disabled: sharing, onClick: async () => { if (await discardPendingFromBrowser(key, draft.pending.clientUid)) toggle(); } }) : null,
       inCart ? button({ label: 'Скачать Excel', disabled: !valid(), onClick: () => exportCart(draft.rows, numberOf) }) : null,
     ));
     const waiting = demo || basket ? [] : unconfirmedCarts(key).filter(cart => cart.pending.clientUid !== draft.pending?.clientUid);

@@ -732,3 +732,46 @@ test('Поздний отказ импорта корзины сохраняет
   assert.equal(await original.evaluate(el => el.isConnected), true);
   assert.equal(await page.getByText('Раздел не открылся', { exact: true }).count(), 0);
 });
+
+for (const legacy of [false, true]) {
+  test(`C280: убрать только выбранную ожидающую отправку (${legacy ? 'старый' : 'текущий'} формат)`, async t => {
+    const theme = legacy ? 'dark' : 'light';
+    const { page, requests, posts, submits, errors } = await fixture(t, { theme });
+    const key = 'dc-requestcart:c280-user';
+    const active = { rows: [{ ...stock[2], qty: 13 }], pending: null };
+    const target = { rows: stock.map(row => ({ ...row, qty: 2 })), pending: { clientUid: 'remove-me', items: [{}, {}, {}] } };
+    const other = { rows: [{ ...stock[2], qty: 2 }], pending: { clientUid: 'keep-me', items: [{}] } };
+    await page.evaluate(({ entries }) => {
+      for (const [k, item] of entries) localStorage.setItem(k, JSON.stringify(item));
+    }, { entries: [[key, legacy ? target : active], [key + ':send:keep-me', other], ...(!legacy ? [[key + ':send:remove-me', target]] : [])] });
+    const panel = await enter(page);
+    if (!legacy) await panel.getByRole('button', { name: /^Проверить отправку(?: №\d+)? \(3\)$/ }).click();
+    await btn(panel, 'Убрать из списка').waitFor();
+    await shot(page, 'discard-selected-' + theme);
+    await btn(panel, 'Убрать из списка').click();
+    const confirm = page.getByRole('dialog').filter({ hasText: 'Убрать отправку из списка?' });
+    await shot(page, 'discard-confirm-' + theme);
+    await confirm.getByRole('button', { name: 'Отмена', exact: true }).click();
+    assert.equal(await btn(panel, 'Повторить отправку').count(), 1);
+    await btn(panel, 'Убрать из списка').click();
+    await confirm.getByRole('button', { name: 'Убрать отправку', exact: true }).click();
+    await btn(panel, 'Проверить отправку (1)').waitFor();
+    assert.equal(await panel.getByRole('button', { name: /^Проверить отправку(?: №\d+)? \(3\)$/ }).count(), 0);
+    assert.equal(await btn(panel, 'Повторить отправку').count(), 0);
+    await shot(page, 'discard-after-' + theme);
+    await page.reload();
+    const reopened = page.getByRole('dialog');
+    if (legacy) {
+      await btn(reopened, 'Повторить отправку').waitFor();
+      await btn(reopened, 'К каталогу').click();
+    }
+    await btn(reopened, 'Проверить отправку (1)').waitFor();
+    const current = await page.evaluate(key => [key, key + ':send:remove-me', key + ':send:keep-me']
+      .map(k => JSON.parse(localStorage.getItem(k))), key);
+    assert.deepEqual(current, [legacy ? null : active, null, other]);
+    assert.deepEqual(posts, []);
+    assert.deepEqual(submits, []);
+    assert.equal(requests.size, 0);
+    assert.deepEqual(errors, []);
+  });
+}
