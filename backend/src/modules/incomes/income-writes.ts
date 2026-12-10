@@ -100,20 +100,31 @@ export function bindDraftProduct(db: Db, ids: readonly unknown[], productId: unk
 }
 
 /** Позиция становится заявкой на новое изделие: изделие и старое сопоставление снимаются. */
-export function attachIncomeNewProductRequest(db: Db, incomeId: Types.ObjectId, requestId: Types.ObjectId, session: ClientSession) {
-  return db.collection('incomes').updateOne({ _id: incomeId }, [
+export async function attachIncomeNewProductRequest(db: Db, incomeId: Types.ObjectId, requestId: Types.ObjectId, session: ClientSession, bumpVersion = true) {
+  const changed = await db.collection('incomes').updateOne({ _id: incomeId, deletedAt: null, cancelledAt: null, matchingMode: { $ne: 'manual' } }, [
     passportContextStage({ $ne: [{ $ifNull: ['$productId', null] }, null] }),
-    { $set: { lineType: 'new_product', productRequestId: requestId, editedInApp: true } },
+    { $set: { lineType: 'new_product', productRequestId: requestId, editedInApp: true, updatedAt: '$$NOW',
+      ...(bumpVersion ? { version: { $add: [{ $ifNull: ['$version', 0] }, 1] } } : {}) } },
     { $unset: ['productId', 'matchStatus', 'matchedAt', 'matchedBy', 'serviceId', 'workTypeId'] },
   ], { session });
+  if (!changed.matchedCount) throw new ConflictException('Позиция изменилась — перечитайте договор');
 }
 
-/** Подтверждение заявки: все её позиции получают одно изделие. */
-export function confirmRequestLines(db: Db, ids: readonly unknown[], productId: Types.ObjectId, by: Types.ObjectId | undefined, now: Date, session: ClientSession) {
-  return db.collection('incomes').updateMany({ _id: { $in: ids as Types.ObjectId[] } }, [
+/** Один критерий ожидающей позиции для чтения заявки и защищённой записи её решения. */
+export function pendingRequestLinesFilter(productRequestId: unknown) {
+  return { productRequestId, deletedAt: null, cancelledAt: null, lineType: 'new_product', productId: null, serviceId: null,
+    matchingMode: { $ne: 'manual' }, matchStatus: { $nin: ['none', 'confirmed'] } };
+}
+
+/** Решение заявки сохраняет связь в истории и записывает результат лишь в текущие ожидающие позиции. */
+export async function confirmRequestLines(db: Db, requestId: Types.ObjectId, ids: Types.ObjectId[], productId: Types.ObjectId, by: Types.ObjectId | undefined, now: Date, session: ClientSession) {
+  if (!ids.length) return;
+  const changed = await db.collection('incomes').updateMany({ _id: { $in: ids }, ...pendingRequestLinesFilter(requestId) }, [
     passportContextStage({ $ne: [{ $ifNull: ['$productId', null] }, productId] }),
-    { $set: { productId, matchStatus: 'confirmed', matchedAt: now, lineType: 'product', editedInApp: true, ...(by ? { matchedBy: by } : {}) } },
+    { $set: { productId, matchStatus: 'confirmed', matchedAt: now, lineType: 'product', editedInApp: true, updatedAt: now,
+      version: { $add: [{ $ifNull: ['$version', 0] }, 1] }, ...(by ? { matchedBy: by } : {}) } },
   ], { session });
+  if (changed.matchedCount !== ids.length) throw new ConflictException('Позиции заявки изменились — перечитайте заявку');
 }
 
 /**

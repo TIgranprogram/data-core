@@ -136,6 +136,10 @@ export function designComposition(row) {
   function handover(line) {
     const id = idOf(line);
     const state = release.get(id);
+    if (state?.blockedByWork) {
+      const { code, orderId } = state.blockedByWork;
+      return hint(`${orderId ? 'Модуль уже выпущен по прежнему договору' : 'Модуль уже выпущен по другому заданию'} · ${code}`, 'warn');
+    }
     if (state?.task) {
       const href = '#work?open=' + encodeURIComponent(state.task.id);
       const text = (state.task.status === 'done' ? 'Модуль готов' : 'Передано в работу') + ' · ' + state.task.code;

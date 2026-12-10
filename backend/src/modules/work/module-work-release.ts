@@ -31,10 +31,11 @@ export class ModuleWorkRelease {
   private async context(designId: string, session?: ClientSession) {
     const design = await this.db.collection('designtasks').findOne({ _id: oid(designId, 'задачи проектирования'), deletedAt: null }, { session });
     if (!design) throw new NotFoundException('Задача проектирования не найдена');
-    const line = design.incomeId
-      ? await this.db.collection('incomes').findOne({ _id: design.incomeId, deletedAt: null, cancelledAt: null }, { session })
+    const line = design.incomeId && design.orderId
+      ? await this.db.collection('incomes').findOne({ _id: design.incomeId, orderId: design.orderId, deletedAt: null, cancelledAt: null }, { session })
       : null;
-    const productId = line ? line.productId : design.productId;
+    if (session && design.incomeId && !line) throw new ConflictException('У задачи проектирования больше нет действующей позиции в её договоре');
+    const productId = design.incomeId ? line?.productId : design.productId;
     const product = productId
       ? await this.db.collection('products').findOne({ _id: productId, deletedAt: null }, { session, projection: { name: 1, composition: 1, productModuleIds: 1, organizationId: 1 } })
       : null;
@@ -64,7 +65,10 @@ export class ModuleWorkRelease {
   async list(designId: string) {
     const { design, line, product, comp } = await this.context(designId);
     const order = line?.orderId ? await this.db.collection('salesorders').findOne({ _id: line.orderId }, { projection: { activeArchiveVersion: 1, deletedAt: 1, stage: 1 } }) : null;
-    const jobs = line ? await this.tasks.find({ incomeId: line._id, deletedAt: null, status: { $ne: 'cancelled' } }, { moduleWork: 1, seq: 1, status: 1, openIncomeId: 1 }).lean().exec() : [];
+    const jobs = line ? await this.tasks.find(
+      { incomeId: line._id, deletedAt: null, status: { $ne: 'cancelled' } },
+      { moduleWork: 1, moduleKey: 1, orderId: 1, seq: 1, status: 1 },
+    ).lean().exec() : [];
     const modules = await this.moduleRoutes(comp);
     const ready = new Map(((design.moduleReady ?? []) as Ready[]).map((item) => [item.lineId, item.stamp]));
     const full = jobs.some((job) => !job.moduleWork);
@@ -74,11 +78,24 @@ export class ModuleWorkRelease {
       legacyComposition: !!product?.productModuleIds?.length && !product.composition?.length,
       items: comp.map((row) => {
         const info = modules.get(String(row.refId));
-        const job = jobs.find((task) => same(task.moduleWork?.lineId, row._id));
-        return { lineId: String(row._id), ready: !!info?.usable && ready.get(String(row._id)) === this.stamp(row, info.module, info.work),
-          hasRoute: !!info?.usable, task: job ? { id: String(job._id), code: 'W-' + job.seq, status: job.status } : null };
+        const job = jobs.find((task) => same(task.moduleWork?.lineId, row._id) && same(task.orderId, design.orderId));
+        const key = line ? moduleWorkKey(line._id, row._id) : undefined;
+        const foreign = key ? jobs.find((task) => task.moduleKey === key && !same(task.orderId, design.orderId)) : undefined;
+        return {
+          lineId: String(row._id), ready: !foreign && !!info?.usable && ready.get(String(row._id)) === this.stamp(row, info.module, info.work),
+          hasRoute: !!info?.usable, task: job ? { id: String(job._id), code: 'W-' + job.seq, status: job.status } : null,
+          ...(foreign ? { blockedByWork: { code: `W-${foreign.seq}`, orderId: foreign.orderId ? String(foreign.orderId) : null } } : {}),
+        };
       }),
     };
+  }
+
+  private async findModuleJob(key: string, orderId: unknown, session: ClientSession) {
+    const existing = await this.tasks.findOne({ moduleKey: key, deletedAt: null }, { _id: 1, orderId: 1, seq: 1 }, { session }).lean().exec();
+    if (existing && !same(existing.orderId, orderId)) {
+      throw new ConflictException(`Модуль уже передан в работу заданием W-${existing.seq} прежнего договора`);
+    }
+    return existing;
   }
 
   private async writable(designId: string, lineId: string, session: ClientSession) {
@@ -101,7 +118,7 @@ export class ModuleWorkRelease {
   async setReady(designId: string, lineId: string, ready: boolean) {
     await withOrderWrite(this.connection, [], async (session) => {
       const ctx = await this.writable(designId, lineId, session);
-      if (await this.tasks.exists({ moduleKey: ctx.key, deletedAt: null }).session(session)) throw new ConflictException('Модуль уже передан в работу');
+      if (await this.findModuleJob(ctx.key, ctx.line.orderId, session)) throw new ConflictException('Модуль уже передан в работу');
       if (ready && !ctx.info.usable) throw new BadRequestException('Добавьте действующие виды работ модуля');
       const rows = ((ctx.design.moduleReady ?? []) as Ready[]).filter((item) => item.lineId !== lineId);
       if (ready) rows.push({ lineId, stamp: ctx.stamp });
@@ -187,7 +204,7 @@ export class ModuleWorkRelease {
   async launch(designId: string, lineId: string, userId?: string) {
     return withOrderWrite(this.connection, [], async (session) => {
       const ctx = await this.writable(designId, lineId, session);
-      const existing = await this.tasks.findOne({ moduleKey: ctx.key, deletedAt: null }, { _id: 1 }, { session }).lean().exec();
+      const existing = await this.findModuleJob(ctx.key, ctx.line.orderId, session);
       if (existing) return String(existing._id);
       const ready = ((ctx.design.moduleReady ?? []) as Ready[]).find((item) => item.lineId === lineId);
       if (!ready || ready.stamp !== ctx.stamp || !ctx.info.usable) throw new ConflictException('Проверьте состав и маршрут и снова отметьте готовность модуля');

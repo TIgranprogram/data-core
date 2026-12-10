@@ -1,11 +1,24 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types } from 'mongoose';
-import { applyIncomeClassification, markIncomeCancelled, moveIncomeToOrder, setIncomePassportSelection, softDeleteLinesWithOrder, syncOrderHeaderCache } from './income-writes';
+import { applyIncomeClassification, confirmRequestLines, markIncomeCancelled, moveIncomeToOrder, setIncomePassportSelection, softDeleteLinesWithOrder, syncOrderHeaderCache } from './income-writes';
 
 const dbOf = (updateOne: jest.Mock, updateMany: jest.Mock = jest.fn(async () => ({ matchedCount: 1, modifiedCount: 1 }))) => ({ collection: () => ({ updateOne, updateMany }) }) as never;
 const session = {} as never;
 
 describe('операции хозяина incomes', () => {
+  it('решение заявки меняет только ещё ожидающие строки в той же транзакции', async () => {
+    const updateMany = jest.fn(async () => ({ matchedCount: 1 }));
+    const requestId = new Types.ObjectId();
+    const lineId = new Types.ObjectId();
+    const productId = new Types.ObjectId();
+    const now = new Date();
+    await confirmRequestLines(dbOf(jest.fn(), updateMany), requestId, [lineId], productId, undefined, now, session);
+    expect(updateMany).toHaveBeenCalledWith({
+      _id: { $in: [lineId] }, productRequestId: requestId, deletedAt: null, cancelledAt: null,
+      lineType: 'new_product', productId: null, serviceId: null, matchingMode: { $ne: 'manual' }, matchStatus: { $nin: ['none', 'confirmed'] },
+    }, expect.arrayContaining([{ $set: expect.objectContaining({ productId, matchedAt: now, lineType: 'product' }) }]), { session });
+  });
+
   it('отмена: короткая причина не пишет; чужая версия — конфликт, повтор не затирает строку', async () => {
     const updateOne = jest.fn(async () => ({ matchedCount: 0 }));
     await expect(markIncomeCancelled(dbOf(updateOne), new Types.ObjectId(), 1, 'не', undefined, session)).rejects.toBeInstanceOf(BadRequestException);

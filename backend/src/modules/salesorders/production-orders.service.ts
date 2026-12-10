@@ -12,7 +12,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { loadOrderMatches } from '../matching/match-facts';
 import { blockText, isMatched } from '../matching/matching-rules';
 import { ourCompanies } from '../../common/our-companies';
-import { loadReadinessFacts, readinessChecks, readinessWarnings, type Readiness } from './order-readiness';
+import { loadOrderDesignTasks, loadReadinessFacts, readinessChecks, readinessWarnings, suppressedOrderDesign, type Readiness } from './order-readiness';
 import { checkAssign, compareProductionNo, groupKey, summarize, toProduce, type ProduceLine } from './production-orders';
 import { SalesOrder, SalesOrderDocument } from './sales-order.schema';
 import { SalesOrdersService, nextProductionNo, UNASSIGNED } from './salesorders.service';
@@ -27,6 +27,39 @@ type See = { requests?: boolean; stock?: boolean };
 const SORT = ['productionNo', 'deadline', 'customer', 'createdAt'];
 const FIELDS = { activeArchiveVersion: 1, cancelledAt: 1, 'legal.state':1, orderNo: 1, customer: 1, companyId: 1, stage: 1, priority: 1, productionNo: 1, productionAddedAt: 1, createdAt: 1, shipDate: 1, productionDeadline: 1, deliveryDeadline: 1 };
 const ts = (d: unknown) => (d ? new Date(d as Date).getTime() : Infinity);
+const designLineKey = (orderId: unknown, incomeId: unknown) => `${String(orderId)}/${String(incomeId)}`;
+
+/** Печать показывает задачу только для её договора и позиции. */
+function designTasksForPrint(tasks: Doc[], lines: Doc[], products: Doc[]) {
+  const printed = new Set(lines.map(line => designLineKey(line.orderId, line._id)));
+  const byIncome = new Map<string, Doc | null>();
+  for (const line of lines) {
+    const id = String(line._id);
+    byIncome.set(id, byIncome.has(id) ? null : line);
+  }
+  const taskCount = new Map<string, number>();
+  for (const task of tasks) {
+    const id = String(task.incomeId);
+    taskCount.set(id, (taskCount.get(id) ?? 0) + 1);
+  }
+
+  const suppressed = suppressedOrderDesign(lines, products);
+  const result = new Map<string, Doc>();
+  for (const task of tasks) {
+    if (task.status === 'cancelled') continue;
+    let orderId = task.orderId;
+    if (orderId == null) {
+      const id = String(task.incomeId), line = byIncome.get(id);
+      // У старой записи допустима единственная связь, подтверждённая состоянием строки на момент создания задачи.
+      if (taskCount.get(id) !== 1 || !line?.orderId || !(line.updatedAt instanceof Date)
+          || !(task.createdAt instanceof Date) || !(+line.updatedAt < +task.createdAt)) continue;
+      orderId = line.orderId;
+    }
+    const key = designLineKey(orderId, task.incomeId);
+    if (printed.has(key) && !suppressed({ ...task, orderId })) result.set(key, task);
+  }
+  return result;
+}
 
 /**
  * Заказ производства = договоры (`salesorders`) с одним `productionNo`; без № — каждый договор сам по себе.
@@ -170,7 +203,7 @@ export class ProductionOrdersService {
     const pure = Object.fromEntries(Object.entries(q).filter(([k]) => k !== 'page' && k !== 'limit' && k !== 'linePreviews'));
     const build = () => this.groupsAndCounts(q, p.sort);
     const { shown, counts, fresh } = this.versions
-      ? await this.versions.cached('production-orders.list', ['salesorders', 'incomes', 'designtasks', 'designorders', 'shipments'], JSON.stringify(pure), build) // incomes: сопоставление и отмена позиций меняют счётчики (2026-11-10)
+      ? await this.versions.cached('production-orders.list', ['salesorders', 'incomes', 'products', 'designtasks', 'designorders', 'shipments'], JSON.stringify(pure), build)
       : await build();
     const n = (ss: readonly string[]) => ss.reduce((a, s) => a + (counts[s] ?? 0), 0);
     const page = shown.slice(p.skip, p.skip + p.limit);
@@ -230,17 +263,18 @@ export class ProductionOrdersService {
     // счётчики вкладок — по объединённым заказам, до отбора по этапу
     const counts: Record<string, number> = Object.fromEntries(ORDER_STAGES.map((s) => [s, 0]));
     for (const g of groups) counts[g.stage]++;
-    const allIds = groups.flatMap((g) => g.docs.map((d) => d._id));
-    const db = this.connection.db!, inIds = { orderId: { $in: allIds }, deletedAt: null };
-    const [dt, dm, sh] = allIds.length ? await Promise.all([
-      db.collection('designtasks').distinct('orderId', inIds),
+    const newGroups = groups.filter(g => g.docs.every(d => (d.stage || 'new') === 'new'));
+    const newIds = newGroups.flatMap(g => g.docs.map(d => d._id));
+    const db = this.connection.db!, inIds = { orderId: { $in: newIds }, deletedAt: null };
+    const [dt, dm, sh] = newIds.length ? await Promise.all([
+      loadOrderDesignTasks(db, inIds),
       db.collection('designorders').distinct('orderId', inIds), // заказ добавлен на доску проектирования
       db.collection('shipments').distinct('orderId', inIds),
     ]) : [[], [], []];
-    const started = new Set([...dt, ...dm, ...sh].map(String));
-    const isNew = (g: (typeof groups)[number]) => g.docs.every((d) => (d.stage || 'new') === 'new' && !started.has(String(d._id)));
-    const fresh = groups.filter(isNew).length;
-    let shown = wantNew ? groups.filter(isNew) : stages ? groups.filter((g) => stages.includes(g.stage)) : groups;
+    const started = new Set([...dt.map(task => task.orderId), ...dm, ...sh].map(String));
+    const freshGroups = newGroups.filter(g => g.docs.every(d => !started.has(String(d._id))));
+    const fresh = freshGroups.length;
+    let shown = wantNew ? freshGroups : stages ? groups.filter((g) => stages.includes(g.stage)) : groups;
     // overdue=1 — срок заказа прошёл, а этап не «отгружен»/«закрыт»/«отменён» (как isLate в pwa)
     if (q.overdue === '1' || q.overdue === 'true') {
       const today = new Date().toISOString().slice(0, 10);
@@ -305,15 +339,16 @@ export class ProductionOrdersService {
     const ids = all.map((l) => new Types.ObjectId(String(l.id ?? l._id)));
     const productIds = [...new Set(all.map((l) => String(l.productId ?? '')).filter((x) => Types.ObjectId.isValid(x)))].map((x) => new Types.ObjectId(x));
     const companyId = live.find((o) => o.companyId)?.companyId;
-    const [org, works, designs, products] = await Promise.all([
+    const [org, works, designTasks, products] = await Promise.all([
       companyId && Types.ObjectId.isValid(String(companyId)) ? db.collection('organizations').findOne({ _id: new Types.ObjectId(String(companyId)) }, { projection: { name: 1, fullName: 1, shortName: 1, inn: 1, legalAddress: 1, phone: 1, assets: 1 } }) : null,
       db.collection('worktasks').find({ incomeId: { $in: ids }, deletedAt: null, status: { $ne: 'cancelled' } }, { projection: { incomeId: 1, status: 1, route: 1, stepIndex: 1, assigneeId: 1, moduleWork: 1 } }).toArray(),
-      db.collection('designtasks').find({ incomeId: { $in: ids }, deletedAt: null, status: { $ne: 'cancelled' } }, { projection: { incomeId: 1, status: 1, assigneeId: 1, completedAt: 1 } }).toArray(),
-      productIds.length ? db.collection('products').find({ _id: { $in: productIds } }, { projection: { workTypes: 1 } }).toArray() : [],
+      db.collection('designtasks').find({ incomeId: { $in: ids }, deletedAt: null }, { projection: { orderId: 1, incomeId: 1, status: 1, assigneeId: 1, completedAt: 1, createdAt: 1, deletedAt: 1 } }).toArray(),
+      productIds.length ? db.collection('products').find({ _id: { $in: productIds } }, { projection: { workTypes: 1, kind: 1, deletedAt: 1 } }).toArray() : [],
     ]);
+    const designOf = designTasksForPrint(designTasks, live.flatMap(order => linesOf(order).map(line => ({ ...line, _id: line.id ?? line._id, orderId: order.id }))), products);
     // маршрут изделия (ещё не запущено): названия видов работ из справочника
     const wtIds = products.flatMap((p) => ((p.workTypes as Array<{ workTypeId: Types.ObjectId }> | undefined) ?? []).map((w) => w.workTypeId)).filter(Boolean);
-    const personIds = [...works, ...designs].map((t) => t.assigneeId).filter(Boolean) as Types.ObjectId[];
+    const personIds = [...works, ...designOf.values()].map((t) => t.assigneeId).filter(Boolean) as Types.ObjectId[];
     const [wts, persons] = await Promise.all([
       wtIds.length ? db.collection('worktypes').find({ _id: { $in: wtIds } }, { projection: { name: 1 } }).toArray() : [],
       personIds.length ? db.collection('persons').find({ _id: { $in: personIds } }, { projection: { lastName: 1, firstName: 1 } }).toArray() : [],
@@ -327,7 +362,6 @@ export class ProductionOrdersService {
       const id = String(w.incomeId);
       modulesOf.set(id, (modulesOf.get(id) ?? 0) + 1);
     }
-    const designOf = new Map(designs.map((t) => [String(t.incomeId), t]));
     const DESIGN: Record<string, string> = { queue: 'в очереди', work: 'в работе', paused: 'на паузе', done: 'готово' };
     const logoUrl = ((org?.assets as Array<{ role: string; storageUrl: string }> | undefined) || []).find((a) => a.role === 'logo')?.storageUrl;
     const [logo, photos] = await Promise.all([this.printImage(logoUrl, 400), Promise.all(all.map((l) => this.printImage((l.photo as { url?: string } | null)?.url)))]);
@@ -341,7 +375,7 @@ export class ProductionOrdersService {
       lines: linesOf(o).map((l) => {
         const id = String(l.id ?? l._id);
         pieces += Number(l.qty) || 0;
-        const w = workOf.get(id), t = designOf.get(id);
+        const w = workOf.get(id), t = designOf.get(designLineKey(o.id, id));
         const steps = ((w?.route as Array<{ name: string }> | undefined) ?? []).map((s) => s.name);
         const at = w ? (w.status === 'done' ? steps.length : Number(w.stepIndex ?? -1)) : -1;
         let route = (w ? steps : plan.get(String(l.productId ?? '')) ?? []).map((name, k) => ({ name, state: (w && (w.status === 'done' || k < at) ? 'done' : w && k === at && w.status === 'work' ? 'now' : 'next') as 'done' | 'now' | 'next' }));

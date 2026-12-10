@@ -59,7 +59,7 @@ function brief(row, title) {
 
 function productionText(row) {
   switch (row.production?.state) {
-    case 'no-position': return 'У заказа нет действующей позиции для запуска.';
+    case 'no-position': return 'Исходная позиция недоступна в этом договоре. Состав и маршрут открываются из задачи с действующей позицией.';
     case 'contract-closed': return 'Договор в архиве. Запуск недоступен.';
     case 'no-product': return 'Для запуска сопоставьте позицию заказа с изделием.';
     case 'in-work': return 'Изготовление уже запущено' + (row.production.workCode ? ' · ' + row.production.workCode : '') + '.';
@@ -107,7 +107,7 @@ export function designTaskCard({ title, dueNode, prioBadge, status, moveTask, pe
       const step = row.status === 'paused' && !row.assigneeId ? ['queue', 'Вернуть на распределение'] : steps[row.status];
       return { text: productionText(row), primary: step && session.canEdit ? { label: step[1], run: () => move(...step).run(row, ctx) } : null };
     },
-    body: (row, ctx, next) => stack(brief(row, title), ...next, composition?.(row),
+    body: (row, ctx, next) => stack(brief(row, title), ...next, row.production?.state === 'no-position' ? null : composition?.(row),
       (row.status === 'paused' || row.status === 'cancelled') && clean(row.pauseReason) ? hint(row.pauseReason, 'warn') : null,
       ...relatedBlocks(row, ctx, blocks)),
     menu: (row) => [

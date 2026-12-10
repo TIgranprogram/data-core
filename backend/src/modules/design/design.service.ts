@@ -1,4 +1,4 @@
-import { withOrderWrite } from '../../common/order-archive/write';
+import { claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
 import { fillProductDesigner } from '../product';
 import { withDesignWrite } from './design-write';
 import type { ClientSession } from 'mongoose';
@@ -7,19 +7,28 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Connection, Model } from 'mongoose';
 import { Types } from 'mongoose';
 import { parseSheetDate } from '../../common/date-parse';
-import { oid, oids, parseList } from '../../common/list-query';
+import { escapeRe, oid, oids, parseList } from '../../common/list-query';
 import { CounterService } from '../counter/counter.service';
 import { ZonesService } from '../zones/zones.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { isUnassigned } from '../../common/line-match-state';
+import { DESIGN_LINE_PROJECTION } from '../../common/design-line-policy';
+import { designTaskVisibility } from '../../common/design-task-visibility';
 import { ProductionOrdersService } from '../salesorders/production-orders.service';
+import { shortProductName } from '../showcase/order-product-name';
 import type { DesignTaskDto, FromOrderDto } from './dto/design-task.dto';
 import { DesignOrder, type DesignOrderDocument } from './design-order.schema';
 import { DESIGN_STATUSES, DesignTask, type DesignStatus, type DesignTaskDocument } from './design-task.schema';
 import { designProduction, presentTasks } from './design-present';
+import { designLineAllowed, loadDesignLineLocks, loadDesignProducts } from './design-lines';
 
 type Doc = Record<string, unknown>;
+type DistributionMode = 'manual' | 'board' | 'auto';
 const isDup = (e: unknown) => (e as { code?: number }).code === 11000;
+const normalizeSpec = (spec: DesignTaskDto['spec']) => {
+  const fields = Object.entries(spec ?? {}).map(([key, value]) => [key, String(value ?? '').trim()] as const);
+  return fields.some(([, value]) => value) ? Object.fromEntries(fields) : null;
+};
 
 /**
  * «Проектирование» (ПРЖ-3): задачи на чертежи под позиции заказов и свободные задачи.
@@ -49,6 +58,7 @@ export class DesignService {
     if (q.assigneeId) base.assigneeId = { $in: oids(q.assigneeId) };
     if (q.orderId) base.orderId = { $in: oids(q.orderId) };
     if (p.search) base.$or = await this.searchClauses(String(q.search).trim(), p.search);
+    if (!p.deleted) Object.assign(base, await designTaskVisibility(this.db(), base));
     const full: Doc = { ...base };
     const asked = await this.db().collection('designnotes').distinct('taskId', { needsAnswer: true, deletedAt: null });
     if (q.needsAnswer === '1') full._id = { $in: asked };
@@ -74,17 +84,23 @@ export class DesignService {
     return { items: await presentTasks(this.connection, docs as Doc[]), total, page: p.page, limit: p.limit, counts };
   }
 
-  /** Поиск: название задачи, код D-N, № заказа / заказчик, название и артикул изделия. */
+  /** Поиск по своим и выводимым названиям задачи, D-N, заказу и изделию. */
   private async searchClauses(text: string, re: RegExp): Promise<Doc[]> {
-    const [orders, prods] = await Promise.all([
+    const sourceRe = new RegExp(text.split(/\s+/).map(escapeRe).join('\\s+'), 'i');
+    const [orders, prods, incomes] = await Promise.all([
       this.db().collection('salesorders').find({ deletedAt: null, $or: [{ orderNo: re }, { productionNo: re }, { customer: re }] }, { projection: { _id: 1 } }).limit(200).toArray(),
       this.db().collection('products').find({ deletedAt: null, $or: [{ name: re }, { sku: re }] }, { projection: { _id: 1 } }).limit(200).toArray(),
+      this.db().collection('incomes').find(
+        { deletedAt: null, cancelledAt: null, productId: null, title: sourceRe }, { projection: { title: 1 } },
+      ).toArray(),
     ]);
     const clauses: Doc[] = [{ title: re }];
     const num = text.match(/^d?-?(\d+)$/i);
     if (num) clauses.push({ seq: Number(num[1]) });
     if (orders.length) clauses.push({ orderId: { $in: orders.map((o) => o._id) } });
     if (prods.length) clauses.push({ productId: { $in: prods.map((x) => x._id) } });
+    const sourceIds = incomes.filter((line) => sourceRe.test(shortProductName(line.title))).map((line) => line._id);
+    if (sourceIds.length) clauses.push({ incomeId: { $in: sourceIds }, productId: null, title: { $in: [null, ''] } });
     return clauses;
   }
 
@@ -150,10 +166,14 @@ export class DesignService {
     return d;
   }
 
-  /** Вторая открытая задача на ту же позицию — 409 с кодом уже существующей. */
-  private async ensureNoOpen(incomeId: Types.ObjectId, exceptId?: Types.ObjectId) {
-    const dup = await this.model.findOne({ openIncomeId: incomeId, ...(exceptId ? { _id: { $ne: exceptId } } : {}) }, { seq: 1 }).lean().exec();
-    if (dup) throw new ConflictException(`На эту позицию уже есть открытая задача D-${dup.seq}`);
+  /** Фактический замок позиции даёт 409 с кодом задачи и причиной. */
+  private async ensureNoOpen(incomeId: Types.ObjectId, orderId: unknown, exceptId?: Types.ObjectId, session?: ClientSession) {
+    const lock = (await loadDesignLineLocks(this.db(), [incomeId], session)).get(String(incomeId));
+    if (!lock || String(lock._id) === String(exceptId)) return;
+    if (String(lock.orderId ?? '') !== String(orderId ?? '')) {
+      throw new ConflictException(`Позиция занята задачей D-${lock.seq} прежнего договора`);
+    }
+    throw new ConflictException(`На эту позицию уже есть открытая задача D-${lock.seq}`);
   }
 
   /** Завершили: пустому «Кто проектировал» (products.designerId) изделия ставим исполнителя; заполненный не трогаем. */
@@ -162,8 +182,23 @@ export class DesignService {
     await fillProductDesigner(this.db(), productId as Types.ObjectId, assigneeId);
   }
 
-  private async lineOf(incomeId: unknown) {
-    return incomeId ? this.db().collection('incomes').findOne({ _id: incomeId as Types.ObjectId, deletedAt: null }, { projection: { orderId: 1, productId: 1 } }) : null;
+  private async lineOf(incomeId: unknown, session?: ClientSession) {
+    return incomeId ? this.db().collection('incomes').findOne(
+      { _id: incomeId as Types.ObjectId, deletedAt: null }, { session, projection: DESIGN_LINE_PROJECTION },
+    ) : null;
+  }
+
+  private async checkExistingLineWork(task: Doc, requiresLiveLine: boolean, session: ClientSession) {
+    const line = await this.lineOf(task.incomeId, session);
+    if (requiresLiveLine && (!line || String(line.orderId ?? '') !== String(task.orderId ?? ''))) {
+      throw new ConflictException('У задачи проектирования больше нет действующей позиции в её договоре');
+    }
+    if (requiresLiveLine && line?.cancelledAt != null) throw new BadRequestException('Позиция заказа отменена');
+    if (!line) return;
+    const products = await loadDesignProducts(this.db(), [line], session);
+    if (!designLineAllowed(line, products)) {
+      throw new BadRequestException('Проектирование доступно только для позиций с изделиями');
+    }
   }
 
   /** Метка «заказ на доске»: upsert по orderId, снимает «убрано» (deletedAt). Мягко удалённую запись находит includeSoftDeleted. */
@@ -206,24 +241,28 @@ export class DesignService {
     if (dto.incomeId && status === 'done') throw new BadRequestException('Нельзя создать задачу сразу завершённой — сначала возьмите её в работу');
     const f: Doc = { status };
     if (dto.incomeId) {
-      const line = await this.lineOf(dto.incomeId ? oid(dto.incomeId, 'позиции') : null);
+      const line = await this.lineOf(oid(dto.incomeId, 'позиции'));
       if (!line) throw new NotFoundException('Позиция заказа не найдена');
       f.incomeId = line._id; f.orderId = line.orderId;
-      if (line.productId) f.productId = line.productId;
-      if (status !== 'done') await this.ensureNoOpen(line._id);
     } else if (!String(dto.title ?? '').trim()) throw new BadRequestException('Укажите название задачи или выберите позицию заказа');
     if (dto.productId) { f.productId = oid(dto.productId, 'изделия'); await this.checkProduct(f.productId as Types.ObjectId); }
     if (dto.assigneeId) { f.assigneeId = oid(dto.assigneeId, 'сотрудника'); await this.checkPerson(f.assigneeId as Types.ObjectId); }
     if (dto.title?.trim()) f.title = dto.title.trim();
     if (dto.note?.trim()) f.note = dto.note.trim();
+    const spec = normalizeSpec(dto.spec);
+    if (spec) f.spec = spec;
     if (status === 'paused' || status === 'cancelled') f.pauseReason = String(dto.pauseReason).trim();
     const manual: Doc = {};
     const deadline = this.parseDeadline(dto.deadline);
     if (deadline) manual.deadline = deadline;
     if (dto.priority) manual.priority = dto.priority;
     if (Object.keys(manual).length) f.manual = manual;
-    const doc = await withDesignWrite(this.connection, null, f, session => this.insert(f, userId, session));
-    if (status === 'done') await this.fillDesigner(f.productId, f.assigneeId);
+    const doc = await withDesignWrite(this.connection, null, f, async (session, line) => {
+      if (line) await this.ensureNoOpen(line._id, line.orderId, undefined, session);
+      const productId = f.productId ?? line?.productId;
+      return this.insert({ ...f, ...(productId ? { productId } : {}) }, userId, session);
+    });
+    if (status === 'done') await this.fillDesigner(doc.productId, f.assigneeId);
     await this.markQuiet(f.orderId, userId);
     await this.notifyAssigned(doc, f.assigneeId, userId);
     if (!f.assigneeId) await this.notifyUnassigned(doc, userId);
@@ -233,40 +272,57 @@ export class DesignService {
   /** На доске распределяем позиции без задач и сохраняем метку в той же транзакции. */
   async fromOrder(dto: FromOrderDto, userId?: string, fromBoard = false) {
     const orderId = oid(dto.orderId, 'заказа');
-    const { created, skipped } = await withOrderWrite(this.connection, [orderId], async session => {
-      if (!(await this.db().collection('salesorders').findOne({ _id: orderId, deletedAt: null }, { session, projection: { _id: 1 } }))) throw new NotFoundException('Заказ не найден');
-      const want = dto.lineIds?.length ? oids(dto.lineIds.join(',')) : undefined;
+    const want = dto.lineIds?.length ? oids(dto.lineIds.join(',')) : undefined;
+    return this.distributeFromOrder(orderId, fromBoard ? 'board' : 'manual', userId, want);
+  }
+
+  private async distributeFromOrder(orderId: Types.ObjectId, mode: DistributionMode, userId?: string, want?: Types.ObjectId[]) {
+    const { created, skipped, markManually } = await withOrderWrite(this.connection, [], async session => {
+      const claimOrder = async () => {
+        await claimWritableOrders(this.db(), session, [orderId]);
+        if (!(await this.db().collection('salesorders').findOne({ _id: orderId, deletedAt: null }, { session, projection: { _id: 1 } }))) throw new NotFoundException('Заказ не найден');
+      };
+      if (mode !== 'auto') await claimOrder();
       const lines = await this.db().collection('incomes').find({ orderId, deletedAt: null, cancelledAt: null, ...(want ? { _id: { $in: want } } : {}) },
-        { session, projection: { productId: 1 } }).sort({ lineNo: 1, createdAt: 1, _id: 1 }).toArray();
+        { session, projection: { ...DESIGN_LINE_PROJECTION, matchingMode: 1 } }).sort({ lineNo: 1, createdAt: 1, _id: 1 }).toArray();
       if (want && lines.length !== new Set(want.map(String)).size) throw new BadRequestException('Некоторые позиции не из этого заказа или удалены');
-      const positionKey = fromBoard ? 'incomeId' : 'openIncomeId';
-      const existing = await this.model.find({ [positionKey]: { $in: lines.map((l) => l._id) }, deletedAt: null },
-        { [positionKey]: 1 }, { session }).lean().exec();
-      const taken = new Set(existing.map((task) => String(fromBoard ? task.incomeId : task.openIncomeId)));
+      if (mode === 'auto' && lines.some((line) => line.matchingMode === 'manual')) return { created: [], skipped: 0 };
+      const products = await loadDesignProducts(this.db(), lines, session);
+      const eligible = lines.filter((line) => designLineAllowed(line, products));
+      if (!eligible.length) return { created: [], skipped: lines.length };
+      const locks = await loadDesignLineLocks(this.db(), eligible.map((line) => line._id), session);
+      if (mode === 'auto') {
+        const notReady = eligible.some((line) => {
+          const lock = locks.get(String(line._id));
+          return (!lock || String(lock.orderId) === String(orderId)) && isUnassigned(line);
+        });
+        if (notReady) return { created: [], skipped: 0 };
+        await claimOrder();
+      }
+      const available = eligible.filter((line) => !locks.has(String(line._id)));
+      const existing = mode !== 'manual' && available.length ? await this.model.find(
+        { orderId, incomeId: { $in: available.map((line) => line._id) }, deletedAt: null }, { incomeId: 1 }, { session },
+      ).lean().exec() : [];
+      const taken = new Set(existing.map((task) => String(task.incomeId)));
       const created: Doc[] = [];
-      for (const l of lines) {
+      for (const l of available) {
         if (!taken.has(String(l._id))) created.push(await this.insert({ status: 'queue', incomeId: l._id, orderId, ...(l.productId ? { productId: l.productId } : {}) }, userId, session));
       }
-      if (fromBoard) await this.markOrder(orderId, userId, session);
-      return { created, skipped: lines.length - created.length };
+      if (mode === 'board' || (mode === 'auto' && created.length)) await this.markOrder(orderId, userId, session);
+      return { created, skipped: lines.length - created.length, markManually: mode === 'manual' };
     });
-    if (!fromBoard) await this.markQuiet(orderId, userId);
+    if (markManually) await this.markQuiet(orderId, userId);
     return { created: created.length, skipped, items: await presentTasks(this.connection, created) };
   }
 
   /**
-   * После распределения позиций: если у заказа есть строки и среди них нет «не распределено» —
-   * создать задачи проектирования (fromOrder) и метку на доске. Иначе — тихий no-op.
+   * Если доступные позиции уже сопоставлены, создать недостающие задачи и метку доски.
+   * Договоры с живой строкой ручного источника требуют явного запуска.
    */
   async autoFromOrderIfReady(orderIdRaw: string | Types.ObjectId, userId?: string) {
     const orderId = typeof orderIdRaw === 'string' ? oid(String(orderIdRaw), 'заказа') : orderIdRaw;
-    const lines = await this.db().collection('incomes').find(
-      { orderId, deletedAt: null, cancelledAt: null },
-      { projection: { productId: 1, matchStatus: 1, lineType: 1 } },
-    ).toArray();
-    if (!lines.length || lines.some((l) => isUnassigned(l as Doc))) return { created: 0, skipped: 0 };
     try {
-      return await this.fromOrder({ orderId: String(orderId) }, userId);
+      return await this.distributeFromOrder(orderId, 'auto', userId);
     } catch (e) {
       if (e instanceof ConflictException && (e.getResponse() as { code?: string }).code === 'ORDER_ARCHIVED') throw e;
       this.log.warn(`Авто проектирование заказа ${String(orderId)}: ${(e as Error).message}`);
@@ -283,12 +339,13 @@ export class DesignService {
       if (!dto.incomeId) throw new BadRequestException('Укажите позицию заказа');
       const line = await this.lineOf(oid(dto.incomeId, 'позиции'));
       if (!line) throw new NotFoundException('Позиция заказа не найдена');
-      if (cur.status !== 'done') await this.ensureNoOpen(line._id, cur._id as Types.ObjectId);
       link.incomeId = line._id; link.orderId = line.orderId;
-      if (line.productId && !cur.productId) link.productId = line.productId; // своё изделие задачи не трогаем
     }
     const status = dto.status ?? (cur.status as DesignStatus);
     const assigneeId = dto.assigneeId === undefined ? cur.assigneeId : dto.assigneeId ? oid(dto.assigneeId, 'сотрудника') : null;
+    const assigneeChanged = dto.assigneeId !== undefined && String(assigneeId ?? '') !== String(cur.assigneeId ?? '');
+    const requiresLiveLine = (assigneeChanged && !!assigneeId) || (status === 'work' && cur.status !== 'work');
+    const pausesQueue = status === 'paused' && cur.status === 'queue';
     const pauseReason = dto.pauseReason === undefined ? cur.pauseReason : dto.pauseReason.trim();
     this.checkState(status, assigneeId, pauseReason);
     const set: Doc = { status, ...link }, unset: Record<string, ''> = {};
@@ -301,7 +358,7 @@ export class DesignService {
     }
     if (dto.title !== undefined) put('title', dto.title.trim());
     if (dto.note !== undefined) put('note', dto.note.trim());
-    if (dto.spec !== undefined) put('spec', dto.spec && Object.values(dto.spec).some((v) => String(v ?? '').trim()) ? Object.fromEntries(Object.entries(dto.spec).map(([k, v]) => [k, String(v ?? '').trim()])) : null);
+    if (dto.spec !== undefined) put('spec', normalizeSpec(dto.spec));
     if (dto.deadline !== undefined) put('manual.deadline', this.parseDeadline(dto.deadline));
     if (dto.priority !== undefined) put('manual.priority', dto.priority);
     if (status === 'paused' || status === 'cancelled') set.pauseReason = String(pauseReason).trim(); else unset.pauseReason = '';
@@ -315,25 +372,32 @@ export class DesignService {
     } else {
       unset.completedAt = ''; unset.completedBy = '';
       const lineId = (link.incomeId ?? cur.incomeId) as Types.ObjectId | undefined;
-      if (lineId) {
-        if (wasDone && !link.incomeId) await this.ensureNoOpen(lineId, cur._id as Types.ObjectId);
-        set.openIncomeId = lineId;
-      }
+      if (lineId) set.openIncomeId = lineId;
     }
+    let writtenProductId: unknown;
     try {
-      await withDesignWrite(this.connection, cur, link, session => this.model.updateOne({ _id: cur._id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session }).exec());
+      writtenProductId = await withDesignWrite(this.connection, cur, link, async (session, line) => {
+        if ((line && !wasDone) || (wasDone && set.openIncomeId)) {
+          await this.ensureNoOpen((line?._id ?? set.openIncomeId) as Types.ObjectId, line?.orderId ?? cur.orderId, cur._id as Types.ObjectId, session);
+        }
+        if (cur.incomeId && (requiresLiveLine || pausesQueue)) await this.checkExistingLineWork(cur, requiresLiveLine, session);
+        const fields = { ...set };
+        if (line?.productId && !cur.productId && dto.productId === undefined) fields.productId = line.productId;
+        await this.model.updateOne({ _id: cur._id }, { $set: fields, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session }).exec();
+        return fields.productId;
+      });
     } catch (e) {
       if (isDup(e)) throw new ConflictException('На эту позицию уже есть открытая задача');
       throw e;
     }
     if (link.orderId) await this.markQuiet(link.orderId, userId);
-    if (dto.assigneeId !== undefined && String(assigneeId ?? '') !== String(cur.assigneeId ?? '')) {
+    if (assigneeChanged) {
       await this.zones?.recordHandoff({ entity: 'designtask', entityId: cur._id, field: 'assigneeId', from: cur.assigneeId, to: assigneeId, byUserId: userId });
     }
-    if (dto.assigneeId && String(assigneeId) !== String(cur.assigneeId ?? '')) await this.notifyAssigned(cur, assigneeId, userId);
+    if (dto.assigneeId && assigneeChanged) await this.notifyAssigned(cur, assigneeId, userId);
     if (status !== cur.status) await this.orders.recheck(link.orderId ?? cur.orderId, userId); // «Проектирование завершено» мог закрыть последний пункт готовности
     if (status === 'done' && !wasDone) {
-      const productId = 'productId' in set ? set.productId : 'productId' in unset ? undefined : cur.productId ?? (await this.lineOf(cur.incomeId))?.productId;
+      const productId = 'productId' in unset ? undefined : writtenProductId ?? cur.productId ?? (await this.lineOf(cur.incomeId))?.productId;
       await this.fillDesigner(productId, assigneeId);
     }
     return this.get(id);
@@ -349,9 +413,11 @@ export class DesignService {
   async restore(id: string) {
     const cur = await this.findRaw(id, true);
     const lock = !!cur.incomeId && cur.status !== 'done';
-    if (lock) await this.ensureNoOpen(cur.incomeId as Types.ObjectId, cur._id as Types.ObjectId);
     try {
-      await withDesignWrite(this.connection, cur, null, session => this.model.updateOne({ _id: cur._id }, { $set: { deletedAt: null, ...(lock ? { openIncomeId: cur.incomeId } : {}) } }).setOptions({ includeSoftDeleted: true, session }).exec());
+      await withDesignWrite(this.connection, cur, null, async (session) => {
+        if (lock) await this.ensureNoOpen(cur.incomeId as Types.ObjectId, cur.orderId, cur._id as Types.ObjectId, session);
+        return this.model.updateOne({ _id: cur._id }, { $set: { deletedAt: null, ...(lock ? { openIncomeId: cur.incomeId } : {}) } }).setOptions({ includeSoftDeleted: true, session }).exec();
+      });
     } catch (e) {
       if (isDup(e)) throw new ConflictException('На эту позицию уже есть открытая задача');
       throw e;

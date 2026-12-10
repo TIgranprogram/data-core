@@ -8,6 +8,7 @@ import { effectiveRoles } from '../../common/roles-hierarchy';
 import type { DesignNoteDto } from './dto/design-note.dto';
 import { DesignNote, type DesignNoteDocument } from './design-note.schema';
 import { canChangeNote, initialsOf, LEGACY_PHOTO_NOTE } from './design-note-rules';
+import { openDesignQuestionStages, type OpenDesignQuestion } from '../../common/design-question-query';
 import { DesignTask, type DesignTaskDocument } from './design-task.schema';
 
 type Doc = Record<string, unknown>;
@@ -132,16 +133,15 @@ export class DesignNoteService {
   /** Открытые вопросы (по заказу — `orderId`), с кодом задачи. */
   async openQuestions(q: Record<string, unknown>, user?: AuthenticatedUser) {
     const p = parseList(q, { sortable: ['createdAt'], defaultSort: 'createdAt', defaultLimit: 50, maxLimit: 200 });
-    const f: Doc = { needsAnswer: true, deletedAt: null };
-    if (q.orderId) f.orderId = oid(String(q.orderId), 'заказа');
-    const [docs, total] = await Promise.all([
-      this.model.find(f).sort(p.sort as never).skip(p.skip).limit(p.limit).lean().exec(),
-      this.model.countDocuments(f).exec(),
-    ]);
-    const tids = [...new Set(docs.map((d) => String(d.taskId)))].map((x) => new Types.ObjectId(x));
-    const ts = tids.length ? await this.connection.db!.collection('designtasks').find({ _id: { $in: tids } }, { projection: { seq: 1 } }).toArray() : [];
-    const code = new Map(ts.map((t) => [String(t._id), `D-${t.seq}`]));
-    const items = (await this.present(docs as unknown as Doc[], user)).map((i) => ({ ...i, taskCode: code.get(i.taskId) ?? null }));
-    return { items, total, page: p.page, limit: p.limit };
+    const stages = openDesignQuestionStages();
+    if (q.orderId) stages.push({ $match: { 'task.orderId': oid(String(q.orderId), 'заказа') } });
+    const sort = { ...p.sort, _id: p.sort.createdAt };
+    const [result] = await this.connection.db!.collection('designnotes').aggregate<{ items: OpenDesignQuestion[]; total: Array<{ n: number }> }>([
+      ...stages,
+      { $facet: { items: [{ $sort: sort }, { $skip: p.skip }, { $limit: p.limit }], total: [{ $count: 'n' }] } },
+    ]).toArray();
+    const docs = result?.items ?? [];
+    const items = (await this.present(docs, user)).map((item, index) => ({ ...item, taskCode: `D-${docs[index].task.seq}` }));
+    return { items, total: result?.total[0]?.n ?? 0, page: p.page, limit: p.limit };
   }
 }

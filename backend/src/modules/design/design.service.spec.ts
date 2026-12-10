@@ -13,14 +13,16 @@ import { ROLES_KEY } from '../../common/decorators/roles.decorator';
 type Row = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const same = (a: unknown, b: unknown) => String(a) === String(b);
 
-/** Мини-фильтр: равенство (null = нет значения), $ne, $in, $or — этого хватает сервису. */
+/** Мини-фильтр для запросов сервиса. */
 function match(d: Row, f: Row): boolean {
   return Object.entries(f).every(([k, v]) => {
+    if (k === '$and') return (v as Row[]).every((x) => match(d, x));
     if (k === '$or') return (v as Row[]).some((x) => match(d, x));
+    if (k === '$nor') return !(v as Row[]).some((x) => match(d, x));
     const cur = d[k];
     if (v && typeof v === 'object' && !(v instanceof Types.ObjectId) && !(v instanceof Date) && !(v instanceof RegExp)) {
       if ('$ne' in v) return v.$ne === null ? cur != null : !same(cur, v.$ne);
-      if ('$in' in v) return (v.$in as unknown[]).some((x) => same(x, cur));
+      if ('$in' in v) return (v.$in as unknown[]).some((x) => x === null ? cur == null : same(x, cur));
     }
     if (v === null) return cur == null;
     if (v instanceof RegExp) return v.test(String(cur ?? ''));
@@ -34,26 +36,35 @@ class Coll {
   uniqueSparse?: string;
   private chain(result: () => unknown) {
     const c: Row = {};
-    for (const m of ['sort', 'skip', 'limit', 'lean', 'setOptions']) c[m] = () => c;
-    c.exec = async () => result();
-    c.toArray = async () => result();
-    c.then = (res: (v: unknown) => unknown) => Promise.resolve(result()).then(res);
+    let skip = 0;
+    let limit: number | undefined;
+    const page = () => {
+      const rows = result();
+      return Array.isArray(rows) ? rows.slice(skip, limit === undefined ? undefined : skip + limit) : rows;
+    };
+    for (const m of ['sort', 'lean', 'setOptions']) c[m] = () => c;
+    c.skip = (n: number) => { skip = n; return c; };
+    c.limit = (n: number) => { limit = n; return c; };
+    c.exec = async () => page();
+    c.toArray = async () => page();
+    c.then = (res: (v: unknown) => unknown) => Promise.resolve(page()).then(res);
     return c;
   }
   find = (f: Row = {}) => this.chain(() => this.rows.filter((d) => match(d, f)));
   findOne = (f: Row = {}) => this.chain(() => this.rows.find((d) => match(d, f)) ?? null);
   countDocuments = (f: Row = {}) => this.chain(() => this.rows.filter((d) => match(d, f)).length);
   aggregate = (pipe: Row[] = []) => this.chain(() => {
+    const filtered = this.rows.filter((r) => match(r, pipe.find((x) => x.$match)?.$match ?? {}));
     const grp = pipe.find((x) => x.$group)?.$group as Row | undefined;
     const idKey = grp?._id;
     if (typeof idKey === 'string' && idKey !== '$status') { // incomes: число строк по полю
       const k = idKey.slice(1), g = new Map<string, number>();
-      for (const r of this.rows.filter((x) => x.deletedAt == null)) g.set(String(r[k]), (g.get(String(r[k])) ?? 0) + 1);
+      for (const r of filtered) g.set(String(r[k]), (g.get(String(r[k])) ?? 0) + 1);
       return [...g].map(([_id, n]) => ({ _id: this.rows.find((r) => String(r[k]) === _id)![k], n }));
     }
     if (idKey && typeof idKey === 'object') { // задачи: по заказу и статусу + затронутые позиции
       const g = new Map<string, Row>();
-      for (const r of this.rows.filter((x) => x.deletedAt == null && x.orderId != null)) {
+      for (const r of filtered) {
         const key = String(r.orderId) + '|' + r.status;
         const e = g.get(key) ?? { _id: { orderId: r.orderId, status: r.status }, n: 0, lines: [] };
         e.n++; if (r.incomeId && !e.lines.some((l: unknown) => same(l, r.incomeId))) e.lines.push(r.incomeId);
@@ -62,7 +73,7 @@ class Coll {
       return [...g.values()];
     }
     const g: Record<string, number> = {};
-    for (const r of this.rows.filter((x) => x.deletedAt == null)) g[r.status] = (g[r.status] ?? 0) + 1;
+    for (const r of filtered) g[r.status] = (g[r.status] ?? 0) + 1;
     return Object.entries(g).map(([_id, n]) => ({ _id, n }));
   });
   async create(d: Row): Promise<Row | Row[]> {
@@ -183,21 +194,324 @@ describe('DesignService', () => {
     await expect(service.fromOrder({ orderId: String(orderId), lineIds: [String(id())] })).rejects.toBeInstanceOf(BadRequestException);
   });
 
-  it('autoFromOrderIfReady: нераспределённые — no-op; все распределены — задачи + метка; повтор безопасен', async () => {
+  it('автораспределение ждёт физические позиции и пропускает услуги при создании', async () => {
     const o = id();
     orders.rows.push({ _id: o, orderNo: '37-26', productionNo: '37-26', stage: 'new', deletedAt: null });
-    const a = id(); const b = id();
+    const a = id(); const frame = id(); const bought = id();
+    const boughtId = id(); const catalogService = id(); const catalogWork = id();
+    products.rows.push({ _id: boughtId, name: 'Покупное изделие', kind: 'good' }, { _id: catalogService, kind: 'service' }, { _id: catalogWork, kind: 'work' });
     incomes.rows.push(
       { _id: a, orderId: o, lineNo: 1, title: 'А', deletedAt: null },
-      { _id: b, orderId: o, lineNo: 2, title: 'Б', productId: id(), matchStatus: 'confirmed', deletedAt: null },
+      { _id: frame, orderId: o, lineNo: 2, title: 'Монтажная рама', lineType: 'product', productId: prodId },
+      { _id: bought, orderId: o, lineNo: 3, title: 'Комплект опор', productId: boughtId },
+      { _id: id(), orderId: o, lineNo: 4, title: 'Выезд специалиста', lineType: 'service', serviceId: id() },
+      { _id: id(), orderId: o, lineNo: 5, title: 'Подключение', productId: catalogService },
+      { _id: id(), orderId: o, lineNo: 6, title: 'Испытание', productId: catalogWork },
+      { _id: id(), orderId: o, lineNo: 7, title: 'Наладка', serviceId: id() },
+      { _id: id(), orderId: o, lineNo: 8, title: 'Подключение из каталога', lineType: 'product', productId: catalogService },
+      { _id: id(), orderId: o, lineNo: 9, title: 'Испытание из каталога', lineType: 'product', productId: catalogWork },
     );
     expect(await service.autoFromOrderIfReady(o)).toMatchObject({ created: 0, skipped: 0 });
     expect(tasks.rows.filter((t) => String(t.orderId) === String(o))).toHaveLength(0);
     incomes.rows.find((r) => String(r._id) === String(a))!.matchStatus = 'none'; // «не изделие»
     const r = await service.autoFromOrderIfReady(String(o));
-    expect(r).toMatchObject({ created: 2, skipped: 0 });
+    expect(r).toMatchObject({ created: 2, skipped: 7 });
+    expect(r).toMatchObject({ items: [{ incomeId: String(frame) }, { incomeId: String(bought) }] });
     expect(marks.rows.some((m) => String(m.orderId) === String(o) && !m.deletedAt)).toBe(true);
-    expect(await service.autoFromOrderIfReady(o)).toMatchObject({ created: 0, skipped: 2 });
+    expect(await service.autoFromOrderIfReady(o)).toMatchObject({ created: 0, skipped: 9 });
+  });
+
+  it('автозапуск после завершения и добавления строки создаёт задачу только на новую позицию', async () => {
+    incomes.rows[1].productId = prodId;
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 2 });
+    await service.update(String(tasks.rows[0]._id), { status: 'done' });
+    const next = id();
+    incomes.rows.push({ _id: next, orderId, productId: prodId });
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 1, skipped: 2, items: [{ incomeId: String(next) }] });
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 0, skipped: 3 });
+    await expect(service.fromOrder({ orderId: String(orderId), lineIds: [String(line1)] })).resolves.toMatchObject({ created: 1 });
+  });
+
+  it('автоповтор без новых позиций не возвращает снятую метку', async () => {
+    incomes.rows[1].productId = prodId;
+    await service.autoFromOrderIfReady(orderId);
+    for (const task of tasks.rows) await service.update(String(task._id), { status: 'done' });
+    await board.removeOrder(String(orderId));
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 0, skipped: 2 });
+    expect(marks.rows[0].deletedAt).toBeInstanceOf(Date);
+  });
+
+  it.each(['board', 'auto', 'manual'] as const)('перенос строки: пакет %s пропускает фактический чужой замок и продолжает остальные строки', async (mode) => {
+    const previous = await service.create({ incomeId: String(line1) });
+    const nextOrder = id();
+    const newLine = id();
+    orders.rows.push({ _id: nextOrder, orderNo: 'Договор Б' });
+    incomes.rows[0].orderId = nextOrder;
+    incomes.rows.push({ _id: newLine, orderId: nextOrder, title: 'Своя позиция', productId: prodId });
+    await board.addOrder({ orderId: String(nextOrder) });
+    const distribute = () => mode === 'board' ? board.addOrder({ orderId: String(nextOrder), distribute: true })
+      : mode === 'auto' ? service.autoFromOrderIfReady(nextOrder) : service.fromOrder({ orderId: String(nextOrder) });
+
+    const movedLine = (await board.lines(String(nextOrder))).lines.find((line) => line.incomeId === String(line1));
+    expect(movedLine).toMatchObject({ task: null, blockedByTask: { id: previous.id, code: previous.code, orderId: String(orderId) } });
+    const nextBoard = () => board.board().then((result) => result.orders.find((row) => row.orderId === String(nextOrder)));
+    expect(await nextBoard()).toMatchObject({ counts: { queue: 0, free: 1 } });
+    await expect(service.create({ incomeId: String(line1) })).rejects.toThrow(`Позиция занята задачей ${previous.code} прежнего договора`);
+    expect(await distribute()).toMatchObject({ created: 1, skipped: 1 });
+    expect(await nextBoard()).toMatchObject({ counts: { queue: 1, free: 0 } });
+
+    if (mode === 'board') {
+      orders.rows[0].activeArchiveVersion = 1;
+      await expect(service.update(previous.id, { status: 'done' })).rejects.toBeInstanceOf(ConflictException);
+      expect(await nextBoard()).toMatchObject({ counts: { queue: 1, free: 0 } });
+      delete orders.rows[0].activeArchiveVersion;
+    }
+    await service.update(previous.id, { status: 'done' });
+    expect((await board.lines(String(nextOrder))).lines.find((line) => line.incomeId === String(line1))).toMatchObject({ task: null, blockedByTask: null });
+    expect(await nextBoard()).toMatchObject({ counts: { queue: 1, done: 0, free: 1 } });
+    expect(await distribute()).toMatchObject({ created: 1, skipped: 1 });
+    expect(await nextBoard()).toMatchObject({ counts: { queue: 2, done: 0, free: 0 } });
+    expect(await service.get(previous.id)).toMatchObject({ orderId: String(orderId), status: 'done' });
+  });
+
+  it('раскрытие сохраняет завершённую историю текущего договора и отдельно показывает чужой замок', async () => {
+    const first = await service.create({ incomeId: String(line1) });
+    await service.update(first.id, { status: 'done' });
+    const previous = id(), locked = id();
+    tasks.rows.push({ _id: locked, seq: 100, orderId: previous, incomeId: line1, openIncomeId: line1, status: 'queue' });
+    expect((await board.lines(String(orderId))).lines[0]).toMatchObject({
+      task: { id: first.id, status: 'done' }, blockedByTask: { id: String(locked), code: 'D-100', orderId: String(previous) },
+    });
+  });
+
+  it('авто продолжает при чужом замке несопоставленной строки, корзина снимает замок, восстановление сохраняет чужое назначение', async () => {
+    const old = await service.create({ incomeId: String(line2) });
+    const nextOrder = id();
+    const newLine = id();
+    orders.rows.push({ _id: nextOrder });
+    incomes.rows[1].orderId = nextOrder;
+    incomes.rows.push({ _id: newLine, orderId: nextOrder, productId: prodId });
+    expect(await service.autoFromOrderIfReady(nextOrder)).toMatchObject({ created: 1, skipped: 1, items: [{ incomeId: String(newLine) }] });
+    await service.remove(old.id);
+    const next = await service.create({ incomeId: String(line2) });
+    await expect(service.restore(old.id)).rejects.toThrow(`Позиция занята задачей ${next.code} прежнего договора`);
+    expect(await service.get(next.id)).toMatchObject({ orderId: String(nextOrder) });
+    expect(await service.list({ deleted: '1' })).toMatchObject({ total: 1, items: [{ id: old.id, orderId: String(orderId) }] });
+  });
+
+  it('живая ручная строка выключает автораспределение, менеджер сохраняет явный запуск', async () => {
+    Object.assign(incomes.rows[1], { lineType: 'service', matchingMode: 'manual', matchStatus: 'none' });
+    const empty = id();
+    orders.rows.push({ _id: empty });
+    expect(await service.autoFromOrderIfReady(empty)).toMatchObject({ created: 0, skipped: 0 });
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 0, skipped: 0 });
+    expect(tasks.rows).toHaveLength(0);
+    expect(marks.rows).toHaveLength(0);
+    expect(await service.fromOrder({ orderId: String(orderId) })).toMatchObject({ created: 1, skipped: 1 });
+    await service.remove(String(tasks.rows[0]._id));
+    incomes.rows[1].cancelledAt = new Date();
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 1, skipped: 0 });
+  });
+
+  it('ручные маршруты не выдают услуги и отменённые позиции, сохраняют 404/400 и ручную физическую позицию', async () => {
+    const serviceLine = id(); const cancelled = id(); const missing = id(); const deleted = id(); const foreign = id();
+    incomes.rows.push(
+      { _id: serviceLine, orderId, lineType: 'service' }, { _id: cancelled, orderId, cancelledAt: new Date() },
+      { _id: deleted, orderId, deletedAt: new Date() }, { _id: foreign, orderId: id() },
+    );
+    const free = await service.create({ title: 'Самостоятельная' });
+    for (const incomeId of [serviceLine, cancelled].map(String)) {
+      await expect(service.create({ incomeId })).rejects.toBeInstanceOf(BadRequestException);
+      await expect(service.update(free.id, { incomeId })).rejects.toBeInstanceOf(BadRequestException);
+    }
+    for (const incomeId of [missing, deleted].map(String)) {
+      await expect(service.create({ incomeId })).rejects.toThrow('Позиция заказа не найдена');
+      await expect(service.update(free.id, { incomeId })).rejects.toThrow('Позиция заказа не найдена');
+    }
+    for (const line of [deleted, foreign, cancelled]) {
+      await expect(service.fromOrder({ orderId: String(orderId), lineIds: [String(line)] })).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(await service.fromOrder({ orderId: String(orderId), lineIds: [String(serviceLine)] })).toMatchObject({ created: 0, skipped: 1 });
+    expect(await service.update(free.id, { incomeId: String(line2) })).toMatchObject({ incomeId: String(line2), productId: null });
+    expect(await board.addOrder({ orderId: String(orderId), distribute: true })).toMatchObject({ created: 1, skipped: 2 });
+    incomes.rows[1].cancelledAt = new Date();
+    await expect(service.update(free.id, { assigneeId: String(personId) })).rejects.toThrow('Позиция заказа отменена');
+    expect(await service.get(free.id)).toMatchObject({ assigneeId: null });
+  });
+
+  it('заказ только из услуг не создаёт задачи и автоматическую метку', async () => {
+    incomes.rows[0].lineType = 'service';
+    incomes.rows[1].matchStatus = 'none';
+    expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 0, skipped: 2 });
+    expect(await board.addOrder({ orderId: String(orderId), distribute: true })).toMatchObject({ created: 0, skipped: 2 });
+    expect(tasks.rows).toHaveLength(0);
+    expect(marks.rows).toHaveLength(0);
+  });
+
+  it('проверяет изменение типа и договора между предварительным чтением и транзакцией', async () => {
+    const read = incomes.findOne;
+    jest.spyOn(incomes, 'findOne')
+      .mockImplementationOnce(read)
+      .mockImplementationOnce((filter) => {
+        incomes.rows[0].lineType = 'service';
+        return read(filter);
+      });
+    await expect(service.create({ incomeId: String(line1) })).rejects.toBeInstanceOf(BadRequestException);
+    const free = await service.create({ title: 'Свободная' });
+    jest.spyOn(incomes, 'findOne')
+      .mockImplementationOnce(read)
+      .mockImplementationOnce((filter) => {
+        incomes.rows[1].orderId = id();
+        return read(filter);
+      });
+    await expect(service.update(free.id, { incomeId: String(line2) })).rejects.toThrow('Позиция сменила договор');
+    expect(tasks.rows).toHaveLength(1);
+    expect(await service.get(free.id)).toMatchObject({ incomeId: null });
+    expect(marks.rows).toHaveLength(0);
+  });
+
+  it('очередь скрывает старую незанятую услугу до пагинации, оставляя карточку и исторические задачи', async () => {
+    const hiddenLine = id(); const assignedLine = id(); const historyLine = id(); const cancelledLine = id();
+    const hiddenTask = id(); const assignedTask = id(); const doneTask = id(); const cancelledTask = id(); const standalone = id();
+    incomes.rows.push(...[hiddenLine, assignedLine, historyLine, cancelledLine].map((_id) => ({ _id, orderId, lineType: 'service' })));
+    tasks.rows.push(
+      { _id: hiddenTask, seq: 149, status: 'queue', orderId, incomeId: hiddenLine },
+      { _id: assignedTask, seq: 150, status: 'queue', orderId, incomeId: assignedLine, assigneeId: personId },
+      { _id: doneTask, seq: 151, status: 'done', orderId, incomeId: historyLine },
+      { _id: cancelledTask, seq: 152, status: 'cancelled', orderId, incomeId: cancelledLine },
+      { _id: standalone, seq: 153, status: 'queue', title: 'Самостоятельная' },
+    );
+    const page = await service.list({ status: 'queue', limit: 1 });
+    expect(page).toMatchObject({ total: 2, counts: { queue: 2, done: 1, cancelled: 1, all: 4 } });
+    expect(page.items.map((t) => t.id)).toEqual([String(assignedTask)]);
+    expect((await service.list({ status: 'queue', page: 2, limit: 1 })).items.map((t) => t.id)).toEqual([String(standalone)]);
+    expect(await service.list({ search: 'D-149' })).toMatchObject({ total: 0, counts: { all: 0 } });
+    expect(await service.get(String(hiddenTask))).toMatchObject({ code: 'D-149', status: 'queue' });
+    expect((await service.list({ status: 'done,cancelled' })).items.map((t) => t.id)).toEqual([String(doneTask), String(cancelledTask)]);
+
+    const result = await board.board();
+    expect(result.tasksTotal).toBe(2);
+    expect(result.tasks.map((t) => t.id)).toEqual([String(assignedTask), String(standalone)]);
+    expect(result.orders[0]).toMatchObject({ linesCount: 5, counts: { queue: 1, done: 1, cancelled: 1, free: 2 } });
+    const lines = (await board.lines(String(orderId))).lines;
+    expect(lines.map((l) => l.incomeId)).not.toContain(String(hiddenLine));
+    expect(lines.map((l) => l.task?.id).filter(Boolean)).toEqual([assignedTask, doneTask, cancelledTask].map(String));
+    expect(lines.filter((l) => l.task === null)).toHaveLength(2);
+    expect(tasks.rows).toHaveLength(5);
+  });
+
+  it('снятие с доски разрешено, если единственная открытая задача — скрытая очередь услуги', async () => {
+    incomes.rows[0].lineType = 'service';
+    const task = id();
+    tasks.rows.push({ _id: task, seq: 149, status: 'queue', orderId, incomeId: line1 });
+    await board.addOrder({ orderId: String(orderId) });
+    await expect(board.removeOrder(String(orderId))).resolves.toMatchObject({ removed: true });
+    expect(await service.get(String(task))).toMatchObject({ code: 'D-149', status: 'queue' });
+  });
+
+  it('из прямой карточки скрытой услуги нельзя назначить исполнителя или начать работу, историю можно обновить', async () => {
+    const hidden = id(), assigned = id();
+    for (const line of incomes.rows) line.lineType = 'service';
+    tasks.rows.push(
+      { _id: hidden, seq: 149, status: 'queue', orderId, incomeId: line2, openIncomeId: line2 },
+      { _id: assigned, seq: 150, status: 'work', orderId, incomeId: line1, openIncomeId: line1, assigneeId: personId },
+    );
+    for (const dto of [{ assigneeId: String(personId) }, { assigneeId: String(personId), status: 'work' }, { status: 'paused', pauseReason: 'Пауза' }] as const) {
+      await expect(service.update(String(hidden), dto)).rejects.toBeInstanceOf(BadRequestException);
+    }
+    expect(await service.update(String(hidden), { note: 'Пояснение' })).toMatchObject({ note: 'Пояснение', status: 'queue', assigneeId: null });
+    expect(await service.update(String(hidden), { status: 'cancelled', pauseReason: 'Услуга' })).toMatchObject({ status: 'cancelled' });
+    expect(await service.update(String(assigned), { note: 'Прежняя работа' })).toMatchObject({ assigneeId: String(personId), status: 'work' });
+    expect(await service.update(String(assigned), { status: 'done' })).toMatchObject({ status: 'done' });
+  });
+
+  it.each(['queue', 'cancelled', 'done', 'paused', 'work'] as const)('строка услуги: статус %s не позволяет назначить нового сотрудника или начать работу', async (status) => {
+    const taskId = id();
+    incomes.rows[0].lineType = 'service';
+    tasks.rows.push({ _id: taskId, seq: 149, status, orderId, incomeId: line1, pauseReason: 'История', ...(status === 'work' ? { assigneeId: id() } : {}) });
+    await expect(service.update(String(taskId), { assigneeId: String(personId) })).rejects.toBeInstanceOf(BadRequestException);
+    if (status !== 'work') await expect(service.update(String(taskId), { assigneeId: String(personId), status: 'work' })).rejects.toBeInstanceOf(BadRequestException);
+    expect(await service.get(String(taskId))).toMatchObject({ status });
+    incomes.rows[0].lineType = 'product';
+    expect(await service.update(String(taskId), { assigneeId: String(personId), status: 'work' })).toMatchObject({ status: 'work', assigneeId: String(personId) });
+  });
+
+  it('рабочая очередь скрывает только задачу живой подходящей пары строка и договор', async () => {
+    const next = id(), deletedLine = id(), missingLine = id(), cancelledLine = id(), deadKindLine = id(), deadProduct = id();
+    const historical = id(), current = id(), deleted = id(), missing = id(), cancelled = id(), unknownKind = id();
+    orders.rows.push({ _id: next });
+    Object.assign(incomes.rows[0], { orderId: next, lineType: 'service' });
+    incomes.rows.push(
+      { _id: deletedLine, orderId, lineType: 'service', deletedAt: new Date() },
+      { _id: cancelledLine, orderId, lineType: 'service', cancelledAt: new Date() },
+      { _id: deadKindLine, orderId, productId: deadProduct },
+    );
+    products.rows.push({ _id: deadProduct, kind: 'service', deletedAt: new Date() });
+    tasks.rows.push(
+      { _id: historical, seq: 149, status: 'queue', orderId, incomeId: line1 },
+      { _id: current, seq: 150, status: 'queue', orderId: next, incomeId: line1 },
+      { _id: deleted, seq: 151, status: 'queue', orderId, incomeId: deletedLine },
+      { _id: missing, seq: 152, status: 'queue', orderId, incomeId: missingLine },
+      { _id: cancelled, seq: 153, status: 'queue', orderId, incomeId: cancelledLine },
+      { _id: unknownKind, seq: 154, status: 'queue', orderId, incomeId: deadKindLine },
+    );
+    const remaining = [historical, deleted, missing, cancelled, unknownKind].map(String);
+    const list = await service.list({ status: 'queue' });
+    expect(list).toMatchObject({ total: 5, counts: { queue: 5 } });
+    expect(list.items.map((task) => task.id)).toEqual(remaining);
+    const b = await board.board();
+    expect(b.tasks.map((task) => task.id)).toEqual(remaining);
+    expect(b.orders).toMatchObject([{ orderId: String(orderId), counts: { queue: 5 } }]);
+    expect((await board.lines(String(orderId))).lines).toContainEqual(expect.objectContaining({ incomeId: String(deadKindLine), task: expect.objectContaining({ id: String(unknownKind) }) }));
+    const assigneeId = String(personId);
+    expect(await service.update(String(unknownKind), { assigneeId })).toMatchObject({ assigneeId, status: 'queue' });
+    expect(await service.update(String(unknownKind), { status: 'work' })).toMatchObject({ assigneeId, status: 'work' });
+    await service.remove(String(unknownKind));
+    expect(await service.create({ incomeId: String(deadKindLine), assigneeId })).toMatchObject({ incomeId: String(deadKindLine), assigneeId });
+  });
+
+  it.each(['удалена', 'отсутствует', 'перенесена'] as const)('исходная позиция %s: новый исполнитель и старт запрещены, история доступна', async (mode) => {
+    const task = await service.create({ incomeId: String(line1) });
+    if (mode === 'удалена') incomes.rows[0].deletedAt = new Date();
+    else if (mode === 'отсутствует') incomes.rows.shift();
+    else {
+      const next = id();
+      orders.rows.push({ _id: next });
+      incomes.rows[0].orderId = next;
+    }
+    await expect(service.update(task.id, { assigneeId: String(personId) })).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.update(task.id, { status: 'work', assigneeId: String(personId) })).rejects.toBeInstanceOf(ConflictException);
+    expect(await service.get(task.id)).toMatchObject({ orderId: String(orderId), status: 'queue', assigneeId: null });
+    expect(await service.update(task.id, { status: 'done' })).toMatchObject({ status: 'done', orderId: String(orderId) });
+  });
+
+  it('создание и правка одинаково сохраняют требования, чистят пробелы и принимают пустую спецификацию', async () => {
+    const task = await service.create({ title: 'Спецификация', spec: { size: ' 50×100 ', raw: '   ' } });
+    expect(task.spec).toEqual({ size: '50×100', raw: '' });
+    expect(await service.get(task.id)).toMatchObject({ spec: { size: '50×100', raw: '' } });
+    expect(await service.update(task.id, { spec: { size: ' 60×120 ' } })).toMatchObject({ spec: { size: '60×120' } });
+    expect(await service.update(task.id, { spec: { size: '   ' } })).toMatchObject({ spec: null });
+    expect(await service.create({ title: 'Пустая', spec: {} })).toMatchObject({ spec: null });
+    expect(await service.update(task.id, { spec: null })).toMatchObject({ spec: null });
+    expect(await service.create({ title: 'Прежний формат' })).toMatchObject({ spec: null });
+  });
+
+  it('очередь и таблица ищут видимый заголовок из живой позиции, когда у задачи отсутствуют название и изделие', async () => {
+    incomes.rows[1].title = 'Урна\n парковая. Цвет: чёрный';
+    const implicit = await service.create({ incomeId: String(line2) });
+    const explicit = await service.create({ incomeId: String(line1), title: 'Чертёж опоры' });
+    expect(implicit.title).toBe('Урна парковая');
+    for (const q of [{}, { status: 'queue' }]) {
+      expect(await service.list({ ...q, search: 'урна парковая' })).toMatchObject({ total: 1, items: [{ id: implicit.id }] });
+    }
+    expect((await service.list({ search: 'Цвет: чёрный' })).total).toBe(0);
+    expect((await service.list({ search: 'Скамья парковая' })).total).toBe(0);
+    expect((await service.list({ search: implicit.code })).items.map((t) => t.id)).toEqual([implicit.id]);
+    expect((await service.list({ search: '20-26' })).total).toBe(2);
+    expect((await service.list({ search: '3410' })).items.map((t) => t.id)).toEqual([explicit.id]);
+    expect((await service.list({ search: '  ' })).total).toBe(2);
+    incomes.rows[1].cancelledAt = new Date();
+    expect((await service.list({ search: 'урна парковая' })).total).toBe(0);
   });
 
   it('срок и приоритет заказа меняются — задача видит новые, пока их не правили вручную', async () => {

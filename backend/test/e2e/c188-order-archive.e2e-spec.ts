@@ -39,6 +39,7 @@ describe('C188 — архив договора', () => {
   const api = () => request(ctx.app.getHttpServer());
   let order: Types.ObjectId, line: Types.ObjectId, photo: Types.ObjectId;
   let filepath: string, bytes: Buffer;
+  let raceAttachmentPath: string | undefined;
   const now = new Date('2024-06-20T12:00:00Z');
   const route = () => `/api/salesorders/${order}/archive`;
   const command = (expectedStateVersion = 0) => ({ clientUid: String(id()), expectedStateVersion, evidenceDocumentUid: 'act',
@@ -79,7 +80,13 @@ describe('C188 — архив договора', () => {
     await db().collection('incomes').insertOne({ _id: line, orderId: order, title: 'Монтаж', lineType: 'service', serviceId: id(), amount: 100,
       qty: 1, unitPrice: 100, payments: [{ amount: 100, date: now }], deletedAt: null });
   });
-  afterEach(async () => { if (filepath) await fs.rm(filepath, { force: true }); });
+  afterEach(async () => {
+    if (filepath) await fs.rm(filepath, { force: true });
+    if (raceAttachmentPath) {
+      await fs.rm(raceAttachmentPath, { force: true });
+      raceAttachmentPath = undefined;
+    }
+  });
   afterAll(async () => { await ctx?.cleanup(); });
 
   it('менеджер архивирует, администратор возобновляет; обычная правка разрешена, старая печать и обе версии сохранены', async () => {
@@ -207,6 +214,28 @@ describe('C188 — архив договора', () => {
 
   const createDesignTask = () => api().post('/api/design-tasks').set(authHeader(admin)).send({ incomeId: line });
 
+  async function preparePhysicalDesignRace() {
+    const product = id(), type = id(), attachment = id(), name = 'Скамья C188';
+    const storedPath = `attachments/${product}/${type}/${attachment}.pdf`;
+    raceAttachmentPath = path.join(uploadsRoot(), storedPath);
+    await fs.mkdir(path.dirname(raceAttachmentPath), { recursive: true });
+    await fs.copyFile(filepath, raceAttachmentPath);
+    await db().collection('products').insertOne({ _id: product, name, sku: String(product), kind: 'good' });
+    await db().collection('productattachments').insertOne({
+      _id: attachment, productId: product, incomeId: line, typeId: type, storedPath, originalName: 'Паспорт.pdf', ext: 'pdf', size: bytes.length,
+    });
+    await db().collection('incomes').updateOne({ _id: line }, {
+      $set: {
+        title: name, lineType: 'product', productId: product,
+        passportSelection: { mode: 'attachment', revision: 1, productIdAtSelection: product, attachmentId: attachment, attachmentGeneration: 0, confirmedAt: now },
+      },
+      $unset: { serviceId: '' },
+    });
+    await db().collection('shipments').insertOne({ orderId: order, number: 'ОТГ-1', seq: 1, date: now, lines: [{ incomeId: line, qty: 1 }] });
+    const readiness = await api().get(route() + '/readiness').set(authHeader(admin)).expect(200);
+    expect(readiness.body).toMatchObject({ ready: true, blockers: [] });
+  }
+
   async function expectArchiveRace(close: request.Response, creation: request.Response, archiveWins: boolean) {
     const [header, taskCount, archiveCount, auditCount] = await Promise.all([
       db().collection('salesorders').findOne({ _id: order }, { projection: { archiveStateVersion: 1, activeArchiveVersion: 1 } }),
@@ -236,11 +265,13 @@ describe('C188 — архив договора', () => {
   }
 
   it('конкурентные создание задания и закрытие договора дают один согласованный результат', async () => {
+    await preparePhysicalDesignRace();
     const [close, creation] = await Promise.all([post(command()), createDesignTask()]);
     await expectArchiveRace(close, creation, close.status === 200);
   });
 
   it('перечитывает открытые работы, когда задание сохранено между подготовкой и захватом договора', async () => {
+    await preparePhysicalDesignRace();
     const lock = orderWrites.lockLiveOrder;
     let creation: request.Response | undefined;
     const spy = jest.spyOn(orderWrites, 'lockLiveOrder').mockImplementationOnce(async (...args) => {

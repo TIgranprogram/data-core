@@ -3,7 +3,7 @@ import { h } from '../core/dom.js';
 import { date, isoDay, qty } from '../core/format.js';
 import { badge, DESIGN_STATUS, ORDER_PRIORITY } from '../ui/kit/badges.js';
 import { posPic } from '../ui/kit/pos-pic.js';
-import { askAssignee, changed, COL_LABEL, createTask, distributeOrder, dropOrder, fetchBoardOrder, loadLines, openDesignCard } from './design-data.js';
+import { askAssignee, blockingTaskLink, changed, COL_LABEL, createTask, distributeOrder, dropOrder, fetchBoardOrder, isFreeDesignLine, loadLines, openDesignCard } from './design-data.js';
 import { toastError } from '../ui/kit/toast.js';
 import { dueNode, moveTask, people } from './design.js';
 import { STAGE } from './salesorders.js';
@@ -22,11 +22,12 @@ function linesBlock(row, ctx) {
   const can = session.canEdit;
   const run = async (fn, what) => { try { await fn(); } catch (e) { toastError(e, what); } finally { changed(); ctx.reload(); } };
   const rows = row.lines.map((l) => {
+    const blocker = l.blockedByTask;
     const t = l.task;
     const acts = [];
-    if (can && !t) acts.push(button({ label: 'Взять в работу', kind: 'primary', size: 'S', onClick: () => run(() => createTask(l, 'work', people), 'взять в работу') }),
+    if (can && isFreeDesignLine(l)) acts.push(button({ label: 'Взять в работу', kind: 'primary', size: 'S', onClick: () => run(() => createTask(l, 'work', people), 'взять в работу') }),
       button({ label: 'На распределение', size: 'S', onClick: () => run(() => createTask(l, 'queue', people), 'отправить на распределение') }));
-    if (can && t && t.status !== 'done') {
+    if (can && !blocker && t && t.status !== 'done') {
       if (t.status === 'queue' || t.status === 'paused') acts.push(button({ label: t.status === 'paused' ? 'Возобновить' : 'Взять в работу', kind: 'primary', size: 'S', onClick: () => run(() => moveTask(t, 'work'), 'взять в работу') }));
       acts.push(button({ label: t.assignee ? 'Сменить исполнителя' : 'Назначить', size: 'S', onClick: () => run(async () => {
         const who = await askAssignee(await people(), { okText: 'Назначить' });
@@ -37,8 +38,9 @@ function linesBlock(row, ctx) {
     return kitRow({
       lead: posPic(l.photo ? { url: l.photo, thumb: l.photo } : null, 'sm'),
       title: lineTitle(l), wrap: true,
-      meta: [kitSku(l.sku), l.sku ? ' · ' : null, [l.qty != null && `${qty(l.qty)} ${l.unit || ''}`.trim(), t?.assignee?.name].filter(Boolean).join(' · ')],
-      side: t ? badge(DESIGN_STATUS, t.status) : badge('Ещё не взято', 'dim'),
+      meta: [kitSku(l.sku), l.sku ? ' · ' : null, [l.qty != null && `${qty(l.qty)} ${l.unit || ''}`.trim(), t?.assignee?.name].filter(Boolean).join(' · '),
+        ...(blocker ? [h('br'), blockingTaskLink(blocker)] : [])],
+      side: t ? badge(DESIGN_STATUS, t.status) : blocker ? null : badge('Ещё не взято', 'dim'),
       below: acts.length ? kitActions(...acts) : null,
       onClick: t ? () => openDesignCard(t.id) : undefined,
     });
@@ -53,7 +55,7 @@ function progressBlock(row) {
   const open = row.lines.map((l) => l.task).filter((t) => t && t.status !== 'done');
   const dues = open.map((t) => t.deadline && String(t.deadline).slice(0, 10)).filter(Boolean).sort();
   const over = dues.filter((d) => d < today()).length;
-  const free = row.lines.filter((l) => !l.task).length;
+  const free = row.lines.filter(isFreeDesignLine).length;
   return block('Как идёт проектирование', true, undefined, h('dl', { class: 'fields' },
     ...['queue', 'work', 'paused', 'done', 'cancelled'].flatMap((k) => field(COL_LABEL[k], String(c[k] ?? 0))),
     ...(field('Ещё не взято', String(free)) || []),
@@ -74,7 +76,7 @@ export const designOrder = {
     subheading: () => 'Заказ в проектировании',
     noHistory: true,
     actions: (r, ctx) => {
-      const free = r.lines.some((l) => !l.task);
+      const free = r.lines.some(isFreeDesignLine);
       return [
         free ? { label: 'На распределение все позиции', primary: true, run: async () => { await distributeOrder(r.orderId); changed(); ctx.reload(); } } : null,
         { label: 'Убрать из проектирования', run: async () => { if (await dropOrder(r)) { changed(); ctx.close(); } } },

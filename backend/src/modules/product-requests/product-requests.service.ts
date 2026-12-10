@@ -1,6 +1,6 @@
-import { attachIncomeNewProductRequest, confirmRequestLines } from '../../common/income-owner-port';
+import { attachIncomeNewProductRequest, confirmRequestLines, pendingRequestLinesFilter } from '../../common/income-owner-port';
 import { claimWritableOrders, withLineWrite, withOrderWrite } from '../../common/order-archive/write';
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, type OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Connection, Model } from 'mongoose';
 import { Types } from 'mongoose';
@@ -15,9 +15,13 @@ import { ZonesService } from '../zones/zones.service';
 import type { CreateProductRequestDto } from './dto';
 import { mergePhotoIds, qtySum, requestKey, similarRequests } from './product-request-rules';
 import { ProductRequest, ProductRequestDocument } from './product-request.schema';
+import { prepareProductRequestCollections, reserveProductRequestKey, retryProductRequestCreation } from './product-request-key';
 
 type Doc = Record<string, unknown>;
+type RequestRecord = ProductRequest & { _id: Types.ObjectId };
+type AttachedRequest = { id: Types.ObjectId; created: boolean; title: string; key: string; orderNo: string };
 const uid = (id?: string) => (id && Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : undefined);
+const LIVE = { deletedAt: null, cancelledAt: null };
 
 /**
  * Заявки на создание нового изделия (ORDER-LINES). Менеджер добавляет в заказ «Новое изделие» — позиция получает `productRequestId`;
@@ -26,7 +30,7 @@ const uid = (id?: string) => (id && Types.ObjectId.isValid(id) ? new Types.Objec
  * После привязки изделия — авто проектирование, если заказ полностью распределён.
  */
 @Injectable()
-export class ProductRequestsService {
+export class ProductRequestsService implements OnModuleInit {
   constructor(
     @InjectConnection() private readonly connection: Connection,
     @InjectModel(ProductRequest.name) private readonly model: Model<ProductRequestDocument>,
@@ -37,62 +41,73 @@ export class ProductRequestsService {
 
   private get db() { return this.connection.db!; }
 
-  /** Живые позиции заявки (без отменённых и удалённых). */
-  private lines(requestId: Types.ObjectId, session?: ClientSession) {
-    return this.db.collection('incomes').find({ productRequestId: requestId, deletedAt: null, cancelledAt: null }, { session }).sort({ createdAt: 1, _id: 1 }).toArray() as Promise<Doc[]>;
+  async onModuleInit() {
+    await prepareProductRequestCollections(this.db, this.model.collection.name);
+  }
+
+  /** Вызывающий открывает новую транзакцию при первом конфликте резерва имени. */
+  retryCreation<T>(transaction: () => Promise<T>): Promise<T> {
+    return retryProductRequestCreation(transaction);
+  }
+
+  /** Открытая заявка читает текущую очередь, закрытая читает фактических участников решения. */
+  private lines(req: RequestRecord, session?: ClientSession) {
+    const filter = req.status === 'open' ? pendingRequestLinesFilter(req._id)
+      : { ...LIVE, ...(req.resolvedIncomeIds ? { _id: { $in: req.resolvedIncomeIds } } : { productRequestId: req._id }) };
+    return this.db.collection('incomes').find(filter, { session }).sort({ createdAt: 1, _id: 1 }).toArray() as Promise<Doc[]>;
+  }
+
+  async isOpen(requestId: Types.ObjectId, session: ClientSession): Promise<boolean> {
+    return !!(await this.model.exists({ _id: requestId, status: 'open', deletedAt: null }).session(session).exec());
   }
 
   /** Пересчитать qtyTotal заявки (после добавления/правки/удаления позиции). */
   async recalc(requestId: unknown, session?: ClientSession): Promise<void> {
     if (!requestId) return;
     const _id = requestId as Types.ObjectId;
-    await this.model.updateOne({ _id }, { $set: { qtyTotal: qtySum(await this.lines(_id, session)) } }, { session }).exec();
+    const req = await this.model.findOne({ _id, deletedAt: null }).session(session ?? null).lean().exec();
+    if (req) await this.model.updateOne({ _id }, { $set: { qtyTotal: qtySum(await this.lines(req, session)) } }, { session }).exec();
   }
 
-  /**
-   * Привязать позицию к открытой заявке с тем же названием (нет — создать). Позиция становится «Новым изделием»:
-   * изделие и прежнее сопоставление снимаются. Нужны количество и цена. Возвращает заявку и признак `created`.
-   */
-  async attachIncome(income: Doc, userId?: string): Promise<{ id: Types.ObjectId; created: boolean }> {
-    const incomeId = oid(String(income._id), 'позиции');
-    const result = await withLineWrite(this.connection, incomeId, async session => {
-      const current = await this.db.collection('incomes').findOne({ _id: incomeId, deletedAt: null, cancelledAt: null }, { session });
-      if (!current) throw new NotFoundException('Позиция не найдена');
-      return this.attachCurrentIncome(current, session, userId);
-    });
-    if (result.created) await this.notifyDesign(result.title, result.orderNo, userId);
-    return { id: result.id, created: result.created };
+  private async openByKey(title: string, key: string, photos: Types.ObjectId[], description: string | undefined, session: ClientSession, userId?: string) {
+    await reserveProductRequestKey(this.db, key, session);
+    // Старые дубли остаются в истории с прежними связями. Новые привязки идут к самой ранней живой заявке.
+    const req = await this.model.findOne({ status: 'open', titleKey: key, deletedAt: null })
+      .sort({ createdAt: 1, _id: 1 }).session(session).lean().exec();
+    if (!req) {
+      const [doc] = await this.model.create([{ title, titleKey: key, description, photoIds: photos, status: 'open', createdBy: uid(userId) }], { session });
+      return { id: doc._id, created: true };
+    }
+    const merged = mergePhotoIds(req.photoIds ?? [], photos);
+    const set: Doc = {};
+    if (merged.length !== (req.photoIds?.length ?? 0)) set.photoIds = merged.map(x => new Types.ObjectId(x));
+    if (!req.description && description) set.description = description;
+    if (Object.keys(set).length) await this.model.updateOne({ _id: req._id }, { $set: set }, { session }).exec();
+    return { id: req._id, created: false };
   }
 
-  private async attachCurrentIncome(income: Doc, session: ClientSession, userId?: string) {
+  /** Договор уже захвачен владельцем операции. Данные позиции читаются из той же сессии. */
+  async attachIncomeInSession(incomeId: Types.ObjectId, session: ClientSession, userId?: string, bumpVersion = true): Promise<AttachedRequest> {
+    const income = await this.db.collection('incomes').findOne({ _id: incomeId, ...LIVE }, { session });
+    if (!income) throw new NotFoundException('Позиция не найдена');
+    if (income.matchingMode === 'manual') throw new ConflictException('Для исходной строки вручную выберите существующее изделие');
     checkLine('new_product', (k) => (k === 'productId' ? undefined : income[k]));
     const title = String(income.title).trim();
     const key = requestKey(title);
     if (!key) throw new BadRequestException('Укажите наименование');
-    const photos = ((income.photoIds as Types.ObjectId[] | undefined) ?? []);
-    let req = (await this.model.findOne({ status: 'open', titleKey: key }).session(session).lean().exec()) as (ProductRequest & { _id: Types.ObjectId }) | null;
-    let created = false;
-    if (!req) {
-      const [doc] = await this.model.create([{ title, titleKey: key, description: String(income.notes ?? '').trim() || undefined, photoIds: photos, status: 'open', createdBy: uid(userId) }], { session });
-      req = doc.toObject() as unknown as ProductRequest & { _id: Types.ObjectId };
-      created = true;
-    } else {
-      const merged = mergePhotoIds(req.photoIds ?? [], photos).map((x) => new Types.ObjectId(x));
-      const set: Doc = { photoIds: merged };
-      if (!req.description && String(income.notes ?? '').trim()) set.description = String(income.notes).trim();
-      await this.model.updateOne({ _id: req._id }, { $set: set }, { session }).exec();
-    }
-    const prev = income.productRequestId as Types.ObjectId | undefined;
-    await attachIncomeNewProductRequest(this.db, income._id as Types.ObjectId, req._id, session);
-    await this.recalc(req._id, session);
-    if (prev && String(prev) !== String(req._id)) await this.recalc(prev, session);
-    return { id: req._id, created, title, orderNo: String(income.orderNo ?? '') };
+    const photos = (income.photoIds as Types.ObjectId[] | undefined) ?? [];
+    const request = await this.openByKey(title, key, photos, String(income.notes ?? '').trim() || undefined, session, userId);
+    await attachIncomeNewProductRequest(this.db, incomeId, request.id, session, bumpVersion);
+    await this.recalc(request.id, session);
+    if (income.productRequestId && String(income.productRequestId) !== String(request.id)) await this.recalc(income.productRequestId, session);
+    return { ...request, title, key, orderNo: String(income.orderNo ?? '') };
   }
 
-  private async notifyDesign(title: string, orderNo: string, userId?: string) {
+  async notifyCreated(request: Pick<AttachedRequest, 'created' | 'title' | 'orderNo'>, userId?: string) {
+    if (!request.created) return;
     await this.zones?.notifyZone('design', {
       type: 'product_request',
-      text: `Новая заявка на создание изделия: «${title}»${orderNo ? `, заказ ${orderNo}` : ''}`,
+      text: `Новая заявка на создание изделия: «${request.title}»${request.orderNo ? `, заказ ${request.orderNo}` : ''}`,
       href: '#design?tab=requests',
     }, { actorId: userId }).catch(() => undefined);
   }
@@ -100,19 +115,18 @@ export class ProductRequestsService {
   /** Создать заявку из позиции (`incomeId`) или по названию; то же название — та же открытая заявка. */
   async create(dto: CreateProductRequestDto, userId?: string) {
     if (dto.incomeId) {
-      const inc = await this.db.collection('incomes').findOne({ _id: oid(dto.incomeId, 'позиции'), deletedAt: null }) as Doc | null;
-      if (!inc) throw new NotFoundException('Позиция не найдена');
-      const r = await this.attachIncome(inc, userId);
-      return { ...(await this.get(String(r.id))), created: r.created, similar: await this.similar(String(requestKey(inc.title)), String(r.id)) };
+      const incomeId = oid(dto.incomeId, 'позиции');
+      const r = await this.retryCreation(() => withLineWrite(this.connection, incomeId, session => this.attachIncomeInSession(incomeId, session, userId)));
+      await this.notifyCreated(r, userId);
+      return { ...(await this.get(String(r.id))), created: r.created, similar: await this.similar(r.key, String(r.id)) };
     }
     const title = String(dto.title ?? '').trim();
     const key = requestKey(title);
     if (!key) throw new BadRequestException('Укажите название нового изделия');
-    const open = await this.model.findOne({ status: 'open', titleKey: key }).lean().exec();
-    if (open) return { ...(await this.get(String(open._id))), created: false, similar: await this.similar(key, String(open._id)) };
-    const doc = await this.model.create({ title, titleKey: key, description: dto.description?.trim() || undefined, photoIds: (dto.photoIds ?? []).map((x) => new Types.ObjectId(x)), status: 'open', createdBy: uid(userId) });
-    await this.notifyDesign(title, '', userId);
-    return { ...(await this.get(String(doc._id))), created: true, similar: await this.similar(key, String(doc._id)) };
+    const photos = (dto.photoIds ?? []).map(x => new Types.ObjectId(x));
+    const r = await this.retryCreation(() => withOrderWrite(this.connection, [], session => this.openByKey(title, key, photos, dto.description?.trim() || undefined, session, userId)));
+    await this.notifyCreated({ ...r, title, orderNo: '' }, userId);
+    return { ...(await this.get(String(r.id))), created: r.created, similar: await this.similar(key, String(r.id)) };
   }
 
   /** Подсказка «это то же изделие?»: открытые заявки с похожим названием. */
@@ -137,21 +151,35 @@ export class ProductRequestsService {
       this.model.find(filter).sort({ ...p.sort, _id: -1 }).skip(p.skip).limit(p.limit).lean().exec(),
       this.model.countDocuments(filter).exec(),
     ]);
-    const ids = docs.map((d) => d._id);
-    const agg = ids.length ? await this.db.collection('incomes').aggregate([
-      { $match: { productRequestId: { $in: ids }, deletedAt: null, cancelledAt: null } },
-      { $group: { _id: '$productRequestId', lines: { $sum: 1 }, qty: { $sum: { $ifNull: ['$qty', 0] } }, orders: { $addToSet: '$orderId' }, orderNos: { $addToSet: '$orderNo' } } },
-    ]).toArray() : [];
-    const by = new Map(agg.map((a) => [String(a._id), a]));
+    const openIds = docs.filter(d => d.status === 'open').map(d => d._id);
+    const legacyIds = docs.filter(d => d.status !== 'open' && !d.resolvedIncomeIds).map(d => d._id);
+    const resolvedIds = docs.flatMap(d => d.status === 'open' ? [] : (d.resolvedIncomeIds ?? []));
+    const selectors = [
+      ...(openIds.length ? [pendingRequestLinesFilter({ $in: openIds })] : []),
+      ...(legacyIds.length ? [{ productRequestId: { $in: legacyIds } }] : []),
+    ];
+    const incomes = this.db.collection('incomes');
+    const [linkedStats, resolvedLines] = await Promise.all([
+      selectors.length ? incomes.aggregate([
+        { $match: { ...LIVE, $or: selectors } },
+        { $group: { _id: '$productRequestId', lines: { $sum: 1 }, qty: { $sum: { $ifNull: ['$qty', 0] } }, orders: { $addToSet: '$orderId' }, orderNos: { $addToSet: '$orderNo' } } },
+      ]).toArray() : [],
+      resolvedIds.length ? incomes.find({ ...LIVE, _id: { $in: resolvedIds } }, { projection: { qty: 1, orderId: 1, orderNo: 1 } }).toArray() : [],
+    ]);
+    const byLine = new Map(resolvedLines.map(line => [String(line._id), line]));
+    const byRequest = new Map(linkedStats.map(stat => [String(stat._id), stat]));
     const photos = await loadPhotos(this.db, docs.map((d) => d.photoIds?.[0]).filter(Boolean) as Types.ObjectId[]);
     return {
       items: docs.map((d) => {
-        const a = by.get(String(d._id));
+        const resolved = d.status !== 'open' && d.resolvedIncomeIds
+          ? d.resolvedIncomeIds.map(id => byLine.get(String(id))).filter(line => line !== undefined) : undefined;
+        const stats = resolved ? { qty: qtySum(resolved.map(line => ({ qty: line.qty }))), lines: resolved.length, orders: resolved.map(line => line.orderId), orderNos: resolved.map(line => line.orderNo) }
+          : byRequest.get(String(d._id));
         const ph = d.photoIds?.[0] ? photos.get(String(d.photoIds[0])) : undefined;
         return {
           id: String(d._id), _id: String(d._id), title: d.title, description: d.description ?? null, status: d.status, productId: d.productId ? String(d.productId) : null,
-          qtyTotal: a ? Number(a.qty) : 0, lineCount: a?.lines ?? 0, orderCount: (a?.orders as unknown[] | undefined)?.filter(Boolean).length ?? 0,
-          orderNos: ((a?.orderNos as string[] | undefined) ?? []).filter(Boolean).sort(), photo: ph ? { url: ph.url, thumb: ph.thumb } : null,
+          qtyTotal: Number(stats?.qty ?? 0), lineCount: stats?.lines ?? 0, orderCount: new Set((stats?.orders ?? []).filter(Boolean).map(String)).size,
+          orderNos: [...new Set((stats?.orderNos ?? []).filter(Boolean))].sort(), photo: ph ? { url: ph.url, thumb: ph.thumb } : null,
           createdBy: d.createdBy ? String(d.createdBy) : null, createdAt: d.createdAt ?? null, confirmedAt: d.confirmedAt ?? null,
         };
       }),
@@ -163,7 +191,7 @@ export class ProductRequestsService {
   async get(id: string) {
     const req = await this.model.findOne({ _id: oid(id, 'заявки'), deletedAt: null }).lean().exec();
     if (!req) throw new NotFoundException('Заявка не найдена');
-    const lines = await this.lines(req._id);
+    const lines = await this.lines(req);
     const photoIds = mergePhotoIds(req.photoIds ?? [], lines.flatMap((l) => (l.photoIds as unknown[] | undefined) ?? [])).map((x) => new Types.ObjectId(x));
     const photos = await loadPhotos(this.db, photoIds);
     const orderIds = [...new Set(lines.map((l) => String(l.orderId ?? '')).filter(Boolean))];
@@ -185,14 +213,19 @@ export class ProductRequestsService {
     return req;
   }
 
-  /** Все позиции заявки → изделие: подтверждено, тип «Изделие»; формулировка запоминается (productaliases). */
-  private async link(lines: Doc[], productId: Types.ObjectId, session: ClientSession, userId?: string) {
+  /** Записать решение и его фактических участников в той же транзакции, что и алиасы. */
+  private async resolve(req: RequestRecord, lines: Doc[], productId: Types.ObjectId, status: 'confirmed' | 'rejected', session: ClientSession, userId?: string) {
     const now = new Date();
     const by = uid(userId);
-    await confirmRequestLines(this.db, lines.map(line => line._id as Types.ObjectId), productId, by, now, session);
+    const resolvedIncomeIds = lines.map(line => line._id as Types.ObjectId);
+    await confirmRequestLines(this.db, req._id, resolvedIncomeIds, productId, by, now, session);
     for (const key of new Set(lines.map((l) => aliasKey(l.title)).filter(Boolean))) {
       await this.db.collection('productaliases').updateOne({ key }, { $set: { productId, lastAt: now, updatedAt: now }, $inc: { count: 1 }, $setOnInsert: { createdAt: now } }, { upsert: true, session });
     }
+    const changed = await this.model.updateOne({ _id: req._id, status: 'open', deletedAt: null }, {
+      $set: { status, productId, confirmedAt: now, confirmedBy: by, resolvedIncomeIds, qtyTotal: qtySum(lines) },
+    }, { session }).exec();
+    if (!changed.matchedCount) throw new ConflictException('Заявка уже закрыта — перечитайте её');
   }
 
   private async autoDesign(lines: Doc[], userId?: string) {
@@ -211,7 +244,7 @@ export class ProductRequestsService {
   async confirm(id: string, body: Doc, userId?: string) {
     const result = await withOrderWrite(this.connection, [], async session => {
       const req = await this.open(id, session);
-      const lines = await this.lines(req._id, session);
+      const lines = await this.lines(req, session);
       await claimWritableOrders(this.db, session, lines.map(line => line.orderId));
       const price = lines.map((l) => Number(l.unitPrice)).find((x) => x > 0);
       const photoIds = mergePhotoIds(req.photoIds ?? [], lines.flatMap((l) => (l.photoIds as unknown[] | undefined) ?? []));
@@ -219,8 +252,7 @@ export class ProductRequestsService {
         name: req.title, ...(req.description ? { description: req.description } : {}), ...(photoIds.length ? { photoIds } : {}), ...(price ? { price } : {}),
         ...body,
       }, { requireType: true }, session);
-      await this.model.updateOne({ _id: req._id, status: 'open' }, { $set: { status: 'confirmed', confirmedAt: new Date(), confirmedBy: uid(userId), productId: product.id } }, { session }).exec();
-      await this.link(lines, product.id, session, userId);
+      await this.resolve(req, lines, product.id, 'confirmed', session, userId);
       return { lines, product };
     });
     await this.autoDesign(result.lines, userId);
@@ -234,10 +266,9 @@ export class ProductRequestsService {
     const lines = await withOrderWrite(this.connection, [], async session => {
       const req = await this.open(id, session);
       if (!(await this.db.collection('products').findOne({ _id: pid, deletedAt: null }, { session, projection: { _id: 1 } }))) throw new NotFoundException('Изделие не найдено — выберите из списка');
-      const lines = await this.lines(req._id, session);
+      const lines = await this.lines(req, session);
       await claimWritableOrders(this.db, session, lines.map(line => line.orderId));
-      await this.model.updateOne({ _id: req._id, status: 'open' }, { $set: { status: 'rejected', productId: pid, confirmedAt: new Date(), confirmedBy: uid(userId) } }, { session }).exec();
-      await this.link(lines, pid, session, userId);
+      await this.resolve(req, lines, pid, 'rejected', session, userId);
       return lines;
     });
     await this.autoDesign(lines, userId);

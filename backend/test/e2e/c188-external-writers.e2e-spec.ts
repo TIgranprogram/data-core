@@ -8,6 +8,7 @@ import { DictsService } from '../../src/modules/dicts/dicts.service';
 import { FinancialClassificationService } from '../../src/modules/finance/financial-classification.service';
 import { MatchingService } from '../../src/modules/matching/matching.service';
 import { describeModels } from '../../src/modules/meta/meta-schema';
+import { requestKey } from '../../src/modules/product-requests/product-request-rules';
 import { ProductRequestsService } from '../../src/modules/product-requests/product-requests.service';
 import { ProductRequest, ProductRequestSchema } from '../../src/modules/product-requests/product-request.schema';
 
@@ -93,9 +94,11 @@ describe('C188 — внешние писатели', () => {
   it('новое изделие из архивной позиции не создаёт заявку или товар', async () => {
     const archived = oid(), line = oid(), req = oid(), existing = oid();
     const title = 'Товар ' + req;
+    const pendingLine = { _id: line, orderId: archived, lineType: 'new_product', productRequestId: req, title, unitPrice: 1, qty: 1 };
+    const openRequest = { _id: req, title, titleKey: requestKey(title), status: 'open' };
     await db().collection('salesorders').insertOne({ _id: archived, activeArchiveVersion: 1 });
-    await db().collection('incomes').insertOne({ _id: line, orderId: archived, productRequestId: req, title, unitPrice: 1, qty: 1 });
-    await db().collection('productrequests').insertOne({ _id: req, title, titleKey: title, status: 'open' });
+    await db().collection('incomes').insertOne(pendingLine);
+    await db().collection('productrequests').insertOne(openRequest);
     await db().collection('products').insertOne({ _id: existing, sku: String(existing) });
     const model = connection.model(ProductRequest.name, ProductRequestSchema);
     const createRecord = jest.fn();
@@ -104,7 +107,9 @@ describe('C188 — внешние писатели', () => {
     await expect(service.confirm(String(req), {})).rejects.toMatchObject({ response: { code: 'ORDER_ARCHIVED' } });
     await expect(service.reject(String(req), String(existing))).rejects.toMatchObject({ response: { code: 'ORDER_ARCHIVED' } });
     expect(createRecord).not.toHaveBeenCalled();
-    expect(await db().collection('productrequests').findOne({ _id: req })).toHaveProperty('status', 'open');
+    expect(await db().collection('incomes').findOne({ _id: line })).toEqual(pendingLine);
+    expect(await db().collection('productrequests').find({ titleKey: openRequest.titleKey }).toArray()).toEqual([openRequest]);
+    expect(await db().collection('products').findOne({ _id: existing })).toEqual({ _id: existing, sku: String(existing) });
   });
 
   it('raw admin и meta не отдают служебные коллекции', async () => {

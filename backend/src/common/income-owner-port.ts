@@ -8,6 +8,7 @@ export {
   bindDraftProduct,
   confirmRequestLines,
   matchIncomeLine,
+  pendingRequestLinesFilter,
   renameCustomerLines,
   setIncomePassportSelection,
   unlinkIncomeProduct,

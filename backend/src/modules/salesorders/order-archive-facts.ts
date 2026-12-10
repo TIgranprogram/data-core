@@ -3,6 +3,7 @@ import { remaining } from '../../common/text/shipment-calc';
 import { isIssued, readinessOf } from '../product-passport/passport-consts';
 import { incomeDerived, incomePayments } from '../incomes/income.schema';
 import type { ArchiveBundle } from './order-archive.schema';
+import { suppressedOrderDesign } from './order-readiness';
 
 type Row = mongo.Document;
 export type Blocker = { code: string; message: string; incomeId?: string };
@@ -26,7 +27,7 @@ export async function archiveFacts(db: mongo.Db, order: Row, session?: ClientSes
   const plans = await find('orderlineplans', byLine);
   const passports = await find('productpassports', { $or: [{ salesOrderId: orderId }, byLine] });
   const selected = lines.map(l => l.passportSelection?.attachmentId).filter(Boolean);
-  const products = await find('products', { _id: { $in: lines.map(l => l.productId).filter(Boolean) } }, { name: 1, sku: 1 });
+  const products = await find('products', { _id: { $in: lines.map(l => l.productId).filter(Boolean) } }, { name: 1, sku: 1, kind: 1 });
   const attachments = await find('productattachments', { $or: [byLine, { _id: { $in: selected } }] });
   const orgIds = [order.companyId, order.counterpartyId, ...passports.flatMap(p => [p.supplierOrgId, p.manufacturerOrgId, p.customerOrgId])].filter(Boolean);
   const organizations = await find('organizations', { $or: [{ _id: { $in: orgIds } }, ...(order.customer ? [{ name: order.customer }] : [])] },
@@ -136,7 +137,9 @@ export function blockers(f: Facts, evidenceUid?: string, preview = false): Block
       !step.finishedAt && !doneModules.has([id(p.incomeId), id(step.lineId ?? partLines.get(id(step.partRowId)))].join(':')),
     );
   });
-  if ([...f.design, ...f.work].some(t => !['done', 'cancelled'].includes(t.status)) || planOpen
+  const taskOpen = (t: Row) => !['done', 'cancelled'].includes(t.status);
+  const suppressed = suppressedOrderDesign(f.lines, f.products);
+  if (f.design.some(t => taskOpen(t) && !suppressed(t)) || f.work.some(taskOpen) || planOpen
       || released.some(t => !wholeDone.has(id(t.incomeId))))
     add('WORK_OPEN', 'Есть незавершённые работы по договору');
   if (f.requests.some(r => !['received', 'cancelled'].includes(r.status)) || f.reservations.some(r => r.status === 'active'))

@@ -22,6 +22,8 @@ export class ProductRequest {
   @Prop({ enum: ['open', 'confirmed', 'rejected'], default: 'open' }) status!: RequestStatus;
   /** Итоговое изделие: созданное при подтверждении или выбранное при «Это дубль». */
   @Prop({ type: Types.ObjectId, ref: 'Product' }) productId?: Types.ObjectId;
+  /** Фактические участники решения. Старые закрытые заявки читаются по ссылкам из позиций. */
+  @Prop({ type: [Types.ObjectId], default: undefined }) resolvedIncomeIds?: Types.ObjectId[];
   @Prop({ type: Types.ObjectId, ref: 'User' }) createdBy?: Types.ObjectId;
   @Prop({ type: Types.ObjectId, ref: 'User' }) confirmedBy?: Types.ObjectId;
   @Prop({ type: Date }) confirmedAt?: Date;

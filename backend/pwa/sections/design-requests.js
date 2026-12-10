@@ -107,12 +107,46 @@ function askProduct() {
   let picked = null;
   const inp = h('input', { placeholder: 'Начните вводить название или артикул', 'aria-label': 'Изделие', maxlength: 200 });
   let items = [];
-  api('/showcase', { query: { limit: 500 } }).then((r) => { items = (r.items || []).map((p) => ({ value: p.id, label: clean(p.name) || 'Без названия', sub: clean(p.sku) })); }).catch((e) => toastError(e, 'загрузить изделия'));
-  attachCombo(inp, { options: () => items, onPick: (o) => { picked = o.value; }, empty: () => 'Изделий не найдено' });
-  inp.addEventListener('input', () => { picked = null; });
+  let timer, sequence = 0;
+  let status = 'Введите название или артикул';
+  inp.addEventListener('input', () => {
+    clearTimeout(timer);
+    picked = null;
+    items = [];
+    const request = ++sequence;
+    const search = inp.value.trim();
+    status = search ? 'Ищем изделия…' : 'Введите название или артикул';
+    if (search) timer = setTimeout(() => findProducts(search, request), 200);
+  });
+  const combo = attachCombo(inp, {
+    options: () => items,
+    empty: () => status,
+    onPick: (o) => {
+      // attachCombo отправляет input перед onPick, а выбор повторного поиска не требует.
+      clearTimeout(timer);
+      picked = o.value;
+      status = 'Измените название или артикул для нового поиска';
+    },
+  });
+  async function findProducts(search, request) {
+    try {
+      const r = await api('/showcase', { query: { search, page: 1, limit: 30 }, quiet: true });
+      if (request !== sequence || !inp.isConnected) return;
+      items = (r.items || []).filter((p) => p.id).map((p) => {
+        const label = clean(p.name) || clean(p.fullName) || 'Без названия';
+        const sub = [...new Set([p.sku, p.fullName, p.orderName, p.series].map(clean))].filter((s) => s && s !== label).join(' · ');
+        return { value: p.id, label, sub };
+      });
+      status = 'Изделий не найдено. Уточните название или артикул.';
+    } catch (error) {
+      if (request !== sequence || !inp.isConnected) return;
+      status = error?.status === 403 ? 'Каталог изделий недоступен вашей роли.' : 'Поиск изделий не загрузился. Измените запрос, чтобы повторить.';
+    }
+    combo.refresh();
+  }
   return modal({ title: 'Это дубль существующего', body: h('div', null, h('label', { class: 'field' }, h('span', null, 'Какое изделие уже есть?'), inp),
     h('p', { class: 'hint' }, 'Все позиции заявки привяжутся к выбранному изделию. Новое изделие не создаётся.')), okText: 'Привязать',
-  onOk: () => { if (!picked) throw new Error('Выберите изделие из списка.'); return picked; } });
+  onOk: () => { if (!picked) throw new Error('Выберите изделие из списка.'); return picked; } }).finally(() => clearTimeout(timer));
 }
 
 const norm = (x) => (x === null || x === undefined ? '' : String(x).trim());

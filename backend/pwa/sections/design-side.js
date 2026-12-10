@@ -4,7 +4,7 @@ import { qty } from '../core/format.js';
 import { current, go } from '../core/router.js';
 import { paintOrder } from '../core/order-color.js';
 import { sku as kitSku, button, iconButton, row, badge, empty, toast, toastError, failBlock, busyBlock, openPopMenu, draggable, afterDrag, DESIGN_STATUS } from '../ui/kit/index.js';
-import { clean, createTask, distributeOrder, dropOrder, loadLines, normBoard, openDesignCard, orderName } from './design-data.js';
+import { blockingTaskLink, clean, createTask, distributeOrder, dropOrder, isFreeDesignLine, loadLines, normBoard, openDesignCard, orderName } from './design-data.js';
 import { copyLink } from './design-menu.js';
 
 /**
@@ -59,9 +59,10 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
   }
 
   function lineNode(l) {
+    const blocker = l.blockedByTask;
     const t = l.task;
-    const free = !t && canEdit;
-    const status = t?.status === 'done' ? badge('Завершено', DESIGN_STATUS.done.tone) : t ? badge(DESIGN_STATUS, t.status) : badge('Ещё не взято', 'dim');
+    const free = canEdit && isFreeDesignLine(l);
+    const status = t?.status === 'done' ? badge('Завершено', DESIGN_STATUS.done.tone) : t ? badge(DESIGN_STATUS, t.status) : blocker ? null : badge('Ещё не взято', 'dim');
     const title = t ? button({ label: l.title, kind: 'ghost', size: 'S', cls: 'design-side-task', title: l.title, onClick: () => openDesignCard(t.id) }) : l.title;
     const menu = free && iconButton({ icon: '⋯', label: `Действия с позицией ${l.title}`, size: 'S', menu: true, onClick: (e) => {
       openPopMenu({ anchor: e.currentTarget, side: 'down', groups: [{ items: [
@@ -71,7 +72,8 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
     } });
     const lead = free ? h('span', { class: 'design-side-grip', title: 'Перетащить позицию в столбец доски', 'aria-hidden': 'true' }, '⠿') : null;
     const meta = h('span', null, l.lineNo != null && `Поз. ${l.lineNo}`, l.lineNo != null && l.sku ? ' · ' : null, kitSku(l.sku),
-      (l.lineNo != null || l.sku) && l.qty != null ? ' · ' : null, l.qty != null && `${qty(l.qty)} ${l.unit || 'шт'}`);
+      (l.lineNo != null || l.sku) && l.qty != null ? ' · ' : null, l.qty != null && `${qty(l.qty)} ${l.unit || 'шт'}`,
+      blocker ? [h('br'), blockingTaskLink(blocker)] : null);
     const node = row({ tag: 'li', cls: 'design-side-line' + (free ? ' design-side-line-free' : ''), title, meta, lead, below: status, action: menu, wrap: true });
     if (free) draggable(node, {
       canStart: () => !isPhone() && !S.taking.has(l.incomeId),

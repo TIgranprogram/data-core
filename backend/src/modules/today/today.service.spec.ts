@@ -27,6 +27,75 @@ function make() {
 }
 
 describe('TodayService', () => {
+  it('счётчик меню, метрика и лента исключают только старую неприсвоенную очередь услуг', async () => {
+    const ids = Array.from({ length: 14 }, () => new Types.ObjectId());
+    const [hidden, assigned, catalogTask, standalone, physical, line, product, orderId, oldOrder, historical, deadTask, deadLine, legacyWork, archived] = ids;
+    const catalogLine = new Types.ObjectId(), productLine = new Types.ObjectId();
+    const source = [
+      { _id: hidden, incomeId: line, orderId }, { _id: assigned, incomeId: line, orderId, assigneeId: new Types.ObjectId() },
+      { _id: catalogTask, incomeId: catalogLine, orderId }, { _id: standalone }, { _id: physical, incomeId: productLine, orderId },
+      { _id: historical, incomeId: line, orderId: oldOrder }, { _id: deadTask, incomeId: deadLine, orderId },
+      { _id: legacyWork, incomeId: archived, orderId },
+    ].map((task) => ({ ...task, status: 'queue', manual: { deadline: new Date('2026-10-28T00:00:00Z') } }));
+    type Filter = { assigneeId?: null; incomeId?: { $ne?: null; $in?: Types.ObjectId[] }; _id?: { $in: Types.ObjectId[] }; $and?: Filter[]; $nor?: Filter[] };
+    const cursor = (rows: object[]) => ({ toArray: async () => rows });
+    const match = (task: typeof source[number], filter: Filter): boolean =>
+      (filter.assigneeId !== null || task.assigneeId == null)
+      && (filter.incomeId?.$ne !== null || task.incomeId != null)
+      && (filter.incomeId?.$in?.some((id) => String(id) === String(task.incomeId)) ?? true)
+      && (filter._id?.$in.some((id) => String(id) === String(task._id)) ?? true)
+      && (filter.$and?.every((clause) => match(task, clause)) ?? true)
+      && !filter.$nor?.some((clause) => match(task, clause));
+    const selected = (filter: Filter) => source.filter((task) => match(task, filter));
+    const tasks = {
+      find: jest.fn((filter: Filter) => cursor(selected(filter))),
+      aggregate: ([{ $match }]: Array<{ $match: Filter }>) => cursor([{ _id: 'queue', n: selected($match).length }]),
+      countDocuments: async (filter: Filter & { status: unknown }) => filter.status === 'done' ? 0 : selected(filter).length,
+    };
+    const empty = { find: () => cursor([]), aggregate: () => cursor([]), countDocuments: async () => 0 };
+    const collections: Record<string, unknown> = {
+      designtasks: tasks,
+      incomes: { ...empty, find: (filter: { deletedAt?: null }) => cursor([
+        { _id: line, orderId, lineType: 'service' }, { _id: catalogLine, orderId, productId: product }, { _id: productLine, orderId, lineType: 'product' },
+        { _id: deadLine, orderId, lineType: 'service', deletedAt: new Date() }, { _id: archived, orderId, productId: archived },
+      ].filter((row) => filter.deletedAt !== null || row.deletedAt == null)) },
+      products: { ...empty, find: (filter: { deletedAt?: null }) => cursor([
+        { _id: product, kind: 'work' }, { _id: archived, kind: 'work', deletedAt: new Date() },
+      ].filter((row) => filter.deletedAt !== null || row.deletedAt == null)) },
+    };
+    const forecast = { forecast: async () => ({ days: [] }) };
+    const stock = { listItems: async () => ({ counts: { ok: 0, low: 0, none: 0 } }) };
+    const svc = new TodayService({ db: { collection: (name: string) => collections[name] ?? empty } } as never, forecast as never, stock as never);
+    const role = { role: 'admin' };
+    expect((await svc.counters(role)).design).toBe(6);
+    const today = await svc.get(role, { scope: 'all' }, NOW);
+    expect(today.metrics.design).toMatchObject({ counts: { queue: 6, work: 0 } });
+    expect(today.feed.filter((item) => item.kind === 'design').map((item) => item.id).sort()).toEqual([assigned, standalone, physical, historical, deadTask, legacyWork].map(String).sort());
+    expect(tasks.find).toHaveBeenCalledWith(expect.objectContaining({ $nor: expect.any(Array) }), expect.objectContaining({ limit: 300 }));
+  });
+
+  it('вопросы без живой родительской задачи не занимают первые 50 строк ленты', async () => {
+    const liveId = new Types.ObjectId(), deletedId = new Types.ObjectId();
+    const createdAt = new Date('2026-10-26T00:00:00Z');
+    const live = { _id: new Types.ObjectId(), taskId: liveId, text: 'Действующий вопрос', createdAt };
+    const rows = Array.from({ length: 50 }, (_, i) => ({ _id: new Types.ObjectId(), taskId: i % 2 ? deletedId : new Types.ObjectId(), text: 'Старый вопрос', createdAt }));
+    const aggregate = jest.fn((pipeline: Array<Record<string, unknown>>) => {
+      const liveFilter = pipeline.findIndex((stage) => (stage.$match as Record<string, unknown> | undefined)?.['task.deletedAt'] === null);
+      expect(liveFilter).toBeGreaterThan(pipeline.findIndex((stage) => stage.$unwind === '$task'));
+      expect(liveFilter).toBeLessThan(pipeline.findIndex((stage) => stage.$sort));
+      expect(liveFilter).toBeLessThan(pipeline.findIndex((stage) => stage.$limit === 50));
+      return { toArray: async () => [{ ...live, task: { seq: 14, title: 'Чертёж' } }] };
+    });
+    const empty = { find: () => ({ toArray: async () => [] }), aggregate: () => ({ toArray: async () => [] }), countDocuments: async () => 0 };
+    const db = { collection: (name: string) => name === 'designnotes' ? { ...empty, aggregate, find: () => ({ toArray: async () => rows }) } : empty };
+    const forecasts = { forecast: async () => ({ days: [] }) };
+    const stock = { listItems: async () => ({ counts: { ok: 0, low: 0, none: 0 } }) };
+    const svc = new TodayService({ db } as never, forecasts as never, stock as never);
+    const result = await svc.get({ role: 'admin' }, {}, NOW);
+    expect(result.feed.filter((item) => item.kind === 'question')).toMatchObject([{ id: String(live._id), taskId: String(liveId), sub: 'Чертёж' }]);
+    expect(aggregate).toHaveBeenCalledTimes(1);
+  });
+
   it('денежная роль: лента с просрочкой, платежом и деньги в метриках', async () => {
     const { svc, forecast } = make();
     const r = await svc.get({ role: 'admin' }, {}, NOW);

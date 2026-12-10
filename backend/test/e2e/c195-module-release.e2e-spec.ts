@@ -150,4 +150,33 @@ describe('C195 — выпуск модуля позиции заказа', () =>
     await http().post(route + '/launch').set(admin).expect(409);
     expect(await db().collection('worktasks').countDocuments({ incomeId: new Types.ObjectId(f.incomeId) })).toBe(0);
   });
+
+  it('после переноса позиции старая задача закрывает все новые операции, выпущенный модуль сохраняет снимок', async () => {
+    const f = await fixture('C195-C', 1953);
+    const first = `${f.path}/${f.lineA}`, second = `${f.path}/${f.lineB}`;
+    await http().patch(first).set(admin).send({ ready: true }).expect(200);
+    const released = (await http().post(`${first}/launch`).set(admin).expect(200)).body;
+    await http().patch(second).set(admin).send({ ready: true }).expect(200);
+    const next = (await http().post('/api/salesorders').set(admin).send({ orderNo: 'C195-C-B', customer: 'Другой договор' }).expect(201)).body.id;
+    await db().collection('incomes').updateOne({ _id: new Types.ObjectId(f.incomeId) }, { $unset: { matchingMode: '' } });
+    await http().patch(`/api/incomes/${f.incomeId}`).set(admin).send({ orderId: next }).expect(200);
+
+    expect((await http().get(f.path).set(admin).expect(200)).body).toMatchObject({ editable: false, productId: null, items: [] });
+    await http().patch(second).set(admin).send({ ready: false }).expect(409);
+    await http().post(`${second}/launch`).set(admin).expect(409);
+    await http().post(`${first}/launch`).set(admin).expect(409);
+    await http().patch(`/api/work-tasks/design/${f.design}/composition`).set(admin)
+      .send({ action: 'reorder', order: [String(f.lineB), String(f.lineA)] }).expect(409);
+    const newDesign = (await http().post('/api/design-tasks').set(admin).send({ incomeId: f.incomeId }).expect(201)).body;
+    expect(newDesign.orderId).toBe(next);
+    const newPath = `/api/work-tasks/design/${newDesign.id}/modules`;
+    expect((await http().get(newPath).set(admin).expect(200)).body.items[0]).toMatchObject({
+      lineId: String(f.lineA), ready: false, task: null, blockedByWork: { code: released.code, orderId: f.orderId },
+    });
+    const blocked = await http().post(`${newPath}/${f.lineA}/launch`).set(admin).expect(409);
+    expect(blocked.body.message).toContain(`${released.code} прежнего договора`);
+    await http().patch(`${newPath}/${f.lineA}`).set(admin).send({ ready: true }).expect(409);
+    expect((await http().get(`/api/work-tasks/${released.id}`).set(admin).expect(200)).body).toMatchObject({ orderId: f.orderId, moduleWork: released.moduleWork });
+    expect(await db().collection('worktasks').countDocuments({ incomeId: new Types.ObjectId(f.incomeId) })).toBe(1);
+  });
 });

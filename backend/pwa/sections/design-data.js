@@ -2,7 +2,7 @@ import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { plural } from '../core/format.js';
 import { current, go } from '../core/router.js';
-import { actions, button, confirmDlg, modal, enhanceSelect, toast, toastError } from '../ui/kit/index.js';
+import { actions, button, confirmDlg, errText, link, modal, enhanceSelect, toast, toastError } from '../ui/kit/index.js';
 
 /**
  * Данные и окна «Проектирования» (сама доска — эталон ui/kit/board.js, настроена в sections/design.js).
@@ -50,53 +50,91 @@ function askBatchMove(n) {
 /**
  * Перевести несколько задач доски разом (РУ-4): из «Распределения» — в работу, исполнитель один на всех;
  * из «В работы» — завершить, приостановить или отменить, причина одна на всех. Отмена окон ничего не меняет.
- * Журнал — по каждой задаче, как при одиночном переносе. Возвращает число переведённых (0 — отменили).
+ * Журнал — по каждой задаче, как при одиночном переносе. Возвращает итог по ID или null при отмене.
  */
 export async function batchMoveTasks(rows, people) {
   const from = [...new Set(rows.map((r) => r.status))];
-  if (from.length !== 1) { toast('Отметьте задачи в одном столбце', { tone: 'warn' }); return 0; }
-  const was = rows.map((r) => ({ id: r.id, status: r.status, assigneeId: r.assigneeId || null, pauseReason: r.pauseReason || null }));
+  if (from.length !== 1) { toast('Отметьте задачи в одном столбце', { tone: 'warn' }); return null; }
   const body = {};
   if (from[0] === 'queue') {
     const who = await askAssignee(await people());
-    if (!who) return 0;
+    if (!who) return null;
     Object.assign(body, { status: 'work', assigneeId: who });
   } else if (from[0] === 'work') {
     const to = await askBatchMove(rows.length);
-    if (!to) return 0;
+    if (!to) return null;
     if (to === 'done') Object.assign(body, { status: 'done' });
     else {
       const why = await askReason(to);
-      if (!why) return 0;
+      if (!why) return null;
       Object.assign(body, { status: to, pauseReason: why });
     }
-  } else { toast('Пачкой — задачи из «Распределения» и «В работе»', { tone: 'warn' }); return 0; }
-  let n = 0;
-  for (const r of rows) { await api(`/design-tasks/${r.id}`, { method: 'PATCH', body }); n++; }
+  } else { toast('Пачкой — задачи из «Распределения» и «В работе»', { tone: 'warn' }); return null; }
+
+  const moved = [];
+  let failure;
+  for (const row of rows) {
+    try {
+      await api(`/design-tasks/${row.id}`, { method: 'PATCH', body });
+      moved.push(row);
+    } catch (error) {
+      failure = { row, error };
+      break;
+    }
+  }
+  const pendingIds = failure ? rows.slice(moved.length + 1).map((row) => row.id) : [];
+  let details;
+  if (failure) {
+    const code = failure.row.code || failure.row.id;
+    const rejected = failure.error?.status >= 400 && failure.error.status < 500;
+    details = `${rejected ? 'Отказ по' : 'Статус не подтверждён для'} ${code} — ${errText(failure.error)}`;
+    if (pendingIds.length) details += ` · Не отправлено: ${pendingIds.length}`;
+    if (!rejected && !moved.length) changed();
+  }
   const label = { work: 'В работе', done: 'Завершено', paused: 'Приостановлено', cancelled: 'Отменено' }[body.status];
-  toast(`${label}: ${n} ${plural(n, 'задача', 'задачи', 'задач')}`, { undo: async () => {
-    for (const w of was) await api(`/design-tasks/${w.id}`, { method: 'PATCH', body: {
-      status: w.status,
-      assigneeId: w.assigneeId,
-      ...(w.status === 'paused' || w.status === 'cancelled' ? { pauseReason: w.pauseReason || 'Возврат после отмены' } : {}),
-    } });
-    changed();
-  } });
-  return n;
+  const n = moved.length;
+  toast(`${label}: ${n} ${plural(n, 'задача', 'задачи', 'задач')}`, {
+    tone: failure ? (n ? 'warn' : 'error') : 'success', sub: details,
+    undo: n ? () => undoBatchMove(moved) : undefined,
+  });
+  return { succeededIds: moved.map((row) => row.id), failedId: failure?.row.id, pendingIds };
+}
+
+async function undoBatchMove(rows) {
+  for (const row of rows) {
+    try {
+      await api(`/design-tasks/${row.id}`, { method: 'PATCH', body: { status: row.status, assigneeId: row.assigneeId || null } });
+    } catch (error) {
+      toastError(error, `вернуть задачу ${row.code || row.id}`);
+    }
+  }
+  changed();
 }
 
 // ---------- данные: приведение ответа сервера к одному виду ----------
 const idOf = (x) => String(x?.orderId ?? x?.id ?? '');
+export const isFreeDesignLine = (line) => !line.task && !line.blockedByTask;
+
+export function blockingTaskLink(task) {
+  const label = `Занята задачей ${task.code}${task.orderId ? ' прежнего договора' : ''}`;
+  return link({ label, href: '#design?open=' + encodeURIComponent(task.id), onClick: (event) => {
+    event.stopPropagation();
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    openDesignCard(task.id);
+  } });
+}
+
 export function normOrder(o) {
   const c = o.counts || {};
-  const free = c.free ?? o.lines?.filter((line) => !line.task).length ?? null;
+  const free = c.free ?? o.lines?.filter(isFreeDesignLine).length ?? null;
   return { orderId: idOf(o), orderNo: clean(o.orderNo), productionNo: clean(o.productionNo), customer: clean(o.customer), deadline: o.deadline ?? null, priority: o.priority || 'normal', stage: o.stage || '',
     note: o.note || '', addedAt: o.addedAt || null, counts: { queue: c.queue || 0, work: c.work || 0, paused: c.paused || 0, done: c.done || 0, cancelled: c.cancelled || 0, free }, linesCount: o.linesCount ?? o.lines?.length, lines: o.lines };
 }
 /** Позиция заказа (с задачей или без) → единый вид. */
 export function normLine(l, order) {
   const t = l.task ? normTask({ matched: l.matched ?? l.task.matched ?? null, ...l.task, incomeId: l.incomeId ?? l.id, lineNo: l.seqNo ?? l.lineNo, title: l.task.title ?? l.title, productName: l.productName, sku: l.sku, photo: l.photo }, order) : null;
-  return { matched: l.matched ?? null, incomeId: String(l.incomeId ?? l.id ?? ''), lineNo: l.seqNo ?? l.lineNo ?? null, title: clean(l.title) || clean(l.productName) || 'Без названия', qty: l.qty ?? null, unit: l.unit ?? null, productId: l.productId || null, sku: clean(l.sku) || null, photo: l.photo || null, task: t };
+  return { matched: l.matched ?? null, incomeId: String(l.incomeId ?? l.id ?? ''), lineNo: l.seqNo ?? l.lineNo ?? null, title: clean(l.title) || clean(l.productName) || 'Без названия', qty: l.qty ?? null, unit: l.unit ?? null, productId: l.productId || null, sku: clean(l.sku) || null, photo: l.photo || null, task: t, blockedByTask: l.blockedByTask ?? null };
 }
 /** Задача (из открытых задач или вложенная в позицию) → вид, который понимают moveTask и карточка. */
 export function normTask(t, order) {

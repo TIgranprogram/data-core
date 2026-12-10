@@ -67,12 +67,12 @@ export class IncomesService {
     @Optional() private readonly articles?: ExpenseArticlesService,
   ) {}
 
-  private async withArticleReferences<T>(fields: Record<string, unknown>, current: Record<string, unknown>, write: (session?: ClientSession) => Promise<T>): Promise<T> {
+  private async withArticleReferences<T>(fields: Record<string, unknown>, current: Record<string, unknown>, write: (session?: ClientSession) => Promise<T>, forceTransaction = false): Promise<T> {
     const oldIds = new Set(((current.payments || []) as IncomePayment[]).map(p => p.paymentId));
     const newPayments = ((fields.payments || []) as IncomePayment[]).filter(p => !oldIds.has(p.paymentId));
     const synthetic = !current.legacyPaymentMetadata && fields.legacyPaymentMetadata ? fields.legacyPaymentMetadata as Record<string, unknown> : null;
     const syntheticOriginal = synthetic?.classificationOriginal as { articleId?: string | null } | undefined;
-    if (!fields.orderId && !current.orderId && !fields.articleId && !newPayments.some(p => p.articleId) && !syntheticOriginal?.articleId) return write();
+    if (!forceTransaction && !fields.orderId && !current.orderId && !fields.articleId && !newPayments.some(p => p.articleId) && !syntheticOriginal?.articleId) return write();
     const session = await this.connection.startSession(); let result!: T;
     try { await session.withTransaction(async () => {
       await claimWritableOrders(this.connection.db!, session, [current.orderId, fields.orderId]);
@@ -362,6 +362,9 @@ export class IncomesService {
 
   async create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser) {
     await this.assertAccountingCurrency(dto.orderId);
+    if (dto.matchingMode === 'manual' && (dto.lineType === 'new_product' || dto.productRequestId)) {
+      throw new BadRequestException('Исходная строка не создаёт новое изделие');
+    }
     let source:Record<string,unknown>={};
     if(dto.sourceLine){
       if(dto.matchingMode!=='manual'||!dto.orderId||!dto.clientUid)throw new BadRequestException('Строке источника нужны договор и ручное сопоставление');
@@ -376,7 +379,6 @@ export class IncomesService {
       const parent=await this.connection.db!.collection('salesorders').findOne({_id:filter.orderId,deletedAt:null},{projection:{'legal.documents':1,'legal.currency':1}});
       if(parent?.legal?.currency&&parent.legal.currency!=='RUB')throw new BadRequestException('Для валютной строки сначала требуется подтверждённая рублёвая учётная сумма');
       if(!parent||!parent.legal?.documents?.some((d:any)=>d.uid===dto.sourceLine!.documentUid))throw new BadRequestException('Исходный документ не привязан к договору');
-      if(dto.lineType==='new_product'||dto.productRequestId)throw new BadRequestException('Импорт источника не создаёт новое изделие');
       source={matchingMode:'manual',sourceLine:dto.sourceLine,sourceIntakeHash,sourceUid:dto.clientUid};
     }
     if (dto.clientUid&&!dto.sourceLine) {
@@ -408,16 +410,26 @@ export class IncomesService {
       amount, reportDate, clientUid: dto.clientUid,
       createdBy: userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : undefined,
     };
-    let doc;try{doc = await this.withArticleReferences(f, {}, async (session) => session ? (await this.model.create([document], { session }))[0] : this.model.create(document));}catch(e){if((e as {code?:number}).code!==11000||!dto.sourceLine)throw e;const duplicate=await this.model.findOne({$or:[{orderId:f.orderId,'sourceLine.documentUid':dto.sourceLine.documentUid,'sourceLine.rowKey':dto.sourceLine.rowKey},{sourceUid:dto.clientUid}]}).setOptions({includeSoftDeleted:true}).lean().exec();if(!duplicate||duplicate.deletedAt||duplicate.sourceIntakeHash!==source.sourceIntakeHash)throw new ConflictException('Строка источника уже существует с другими данными');return this.get(String(duplicate._id));}
-    // новое изделие → заявка проектировщику (та же заявка на то же название)
-    if (f.lineType === 'new_product') {
-      const req = this.productRequests();
-      if (!req) throw new BadRequestException('Сервис заявок на изделие не доступен');
-      const raw = (typeof (doc as { toObject?: () => Record<string, unknown> }).toObject === 'function'
-        ? (doc as { toObject: () => Record<string, unknown> }).toObject()
-        : doc) as Record<string, unknown>;
-      await req.attachIncome(raw, userId);
+    const requests = f.lineType === 'new_product' ? this.productRequests() : undefined;
+    if (f.lineType === 'new_product' && !requests) throw new BadRequestException('Сервис заявок на изделие не доступен');
+    const write = () => this.withArticleReferences(f, {}, async (session) => {
+      const doc = session ? (await this.model.create([document], { session }))[0] : await this.model.create(document);
+      const attached = requests && session ? await requests.attachIncomeInSession(doc._id, session, userId, false) : undefined;
+      return { doc, attached };
+    }, !!requests);
+    let result;
+    try { result = await (requests ? requests.retryCreation(write) : write()); }
+    catch (e) {
+      if ((e as { code?: number }).code !== 11000 || !dto.sourceLine) throw e;
+      const duplicate = await this.model.findOne({ $or: [
+        { orderId: f.orderId, 'sourceLine.documentUid': dto.sourceLine.documentUid, 'sourceLine.rowKey': dto.sourceLine.rowKey },
+        { sourceUid: dto.clientUid },
+      ] }).setOptions({ includeSoftDeleted: true }).lean().exec();
+      if (!duplicate || duplicate.deletedAt || duplicate.sourceIntakeHash !== source.sourceIntakeHash) throw new ConflictException('Строка источника уже существует с другими данными');
+      return this.get(String(duplicate._id));
     }
+    const { doc, attached } = result;
+    if (attached) await requests!.notifyCreated(attached, userId);
     if(dto.matchingMode!=='manual')await this.maybeAutoDesign((doc as { orderId?: unknown }).orderId ?? f.orderId, userId);
     return this.get(String(doc._id));
   }
@@ -461,26 +473,35 @@ export class IncomesService {
       filter = { $and: [filter, epochFilter(epochOf(cur))] };
       if ('productId' in f && !same('productId') && cur.passportSelection?.mode === 'attachment') set.passportSelection = { ...cur.passportSelection, revision: Number(cur.passportSelection.revision ?? 0) + 1, invalidatedAt: new Date(), invalidReason: 'PRODUCT_CHANGED' };
     }
-    const res = await this.withArticleReferences(f, cur as unknown as Record<string, unknown>, (session) => this.model.updateOne(filter, { $set: set, $inc: { version: 1, ...(contextChanged ? { passportEpoch: 1 } : {}) }, ...(Object.keys(unset).length ? { $unset: unset } : {}), ...(opts.push ? { $push: opts.push } : {}) }, session ? { session } : {}).exec());
-    if (!res.matchedCount) throw staleError('Позицию');
-    if (opts.guard && !res.matchedCount) throw new ConflictException('Оплату уже изменили, обновите карточку');
+    const type = 'lineType' in f ? f.lineType : cur.lineType;
+    const attachRequest = cur.matchingMode !== 'manual' && !cur.cancelledAt && type === 'new_product'
+      && (!cur.productRequestId || cur.lineType !== 'new_product' || ('title' in f && !same('title')));
+    const requestAffected = cur.productRequestId && ['qty', 'lineType', 'productId', 'serviceId', 'productRequestId', 'matchStatus'].some(k => k in f);
+    const requests = attachRequest || requestAffected ? this.productRequests() : undefined;
+    const value = (key: string) => key in f ? f[key] : (cur as Record<string, unknown>)[key];
+    const stillPending = type === 'new_product' && !value('productId') && !value('serviceId') && !['none', 'confirmed'].includes(String(value('matchStatus')));
+    const write = () => this.withArticleReferences(f, cur as Record<string, unknown>, async (session) => {
+      const detach = requests && session && requestAffected && !attachRequest && !stillPending
+        && await requests.isOpen(cur.productRequestId!, session);
+      const updates = detach ? { ...set } : set;
+      const removals = detach ? { ...unset, productRequestId: '' } : unset;
+      if (detach) delete updates.productRequestId;
+      const res = await this.model.updateOne(filter, {
+        $set: updates, $inc: { version: 1, ...(contextChanged ? { passportEpoch: 1 } : {}) },
+        ...(Object.keys(removals).length ? { $unset: removals } : {}), ...(opts.push ? { $push: opts.push } : {}),
+      }, session ? { session } : {}).exec();
+      if (!res.matchedCount) throw staleError('Позицию');
+      if (!requests || !session) return;
+      if (attachRequest) return requests.attachIncomeInSession(cur._id, session, actor?.id, false);
+      if (requestAffected) await requests.recalc(cur.productRequestId, session);
+    }, !!requests);
+    const attached = await (attachRequest && requests ? requests.retryCreation(write) : write());
+    if (attached) await requests!.notifyCreated(attached, actor?.id);
     await this.notifyNoContract(cur as Record<string, unknown>, f, actor).catch(() => undefined);
-    if(cur.matchingMode!=='manual')await this.syncRequest(cur as Record<string, unknown>, f, actor?.id);
     if (cur.matchingMode!=='manual'&&('productId' in f || 'lineType' in f || 'matchStatus' in f)) {
       await this.maybeAutoDesign(orderId, actor?.id);
     }
     return this.get(id);
-  }
-
-  /** ORDER-LINES: после правки позиции — привязать к заявке (новое изделие) или пересчитать количество заявки. */
-  private async syncRequest(cur: Record<string, unknown>, f: Record<string, unknown>, userId?: string) {
-    const req = this.productRequests();
-    if (!req) return;
-    const type = 'lineType' in f ? f.lineType : cur.lineType;
-    const titleChanged = 'title' in f && String(f.title ?? '') !== String(cur.title ?? '');
-    if (type === 'new_product' && (!cur.productRequestId || cur.lineType !== 'new_product' || titleChanged)) {
-      await req.attachIncome({ ...cur, ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)) }, userId);
-    } else if (cur.productRequestId && ('qty' in f || 'lineType' in f)) await req.recalc(cur.productRequestId);
   }
 
   /** СВ-11 (3): появился новый платёж у позиции без договора — сообщить Бухгалтерии (один раз на позицию). */
@@ -580,7 +601,7 @@ export class IncomesService {
   async renameCustomer(ids: readonly unknown[], customer: string, session: ClientSession): Promise<void> { await renameCustomerLines(this.connection.db!, ids, customer, session); }
   async bindDraft(ids: readonly unknown[], productId: unknown, session: ClientSession): Promise<void> { await bindDraftProduct(this.connection.db!, ids, productId, session); }
   async attachNewProduct(incomeId: Types.ObjectId, requestId: Types.ObjectId, session: ClientSession): Promise<void> { await attachIncomeNewProductRequest(this.connection.db!, incomeId, requestId, session); }
-  async confirmRequest(ids: readonly unknown[], productId: Types.ObjectId, by: Types.ObjectId | undefined, now: Date, session: ClientSession): Promise<void> { await confirmRequestLines(this.connection.db!, ids, productId, by, now, session); }
+  async confirmRequest(requestId: Types.ObjectId, ids: Types.ObjectId[], productId: Types.ObjectId, by: Types.ObjectId | undefined, now: Date, session: ClientSession): Promise<void> { await confirmRequestLines(this.connection.db!, requestId, ids, productId, by, now, session); }
   async renameDictionaryText(field: 'paymentForm' | 'color', fromName: string, toName: string): Promise<void> { await renameIncomeText(this.connection.db!, field, fromName, toName); }
   async bumpPassportEpoch(filter: Record<string, unknown>, session: ClientSession): Promise<void> { await bumpIncomePassportEpoch(this.connection.db!, filter, session); }
   setPassportSelection(id: Types.ObjectId, selection: { mode?: string; revision?: number }, session: ClientSession): Promise<void> { return setIncomePassportSelection(this.connection.db!, id, selection, session); }

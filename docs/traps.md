@@ -235,3 +235,5 @@ C157, импорт и DTO (19.11.2026). `PatchInvoiceDto` не принимае�
 api.sh меняет cwd на deploy/synology. JSON-тело передавать абсолютным realpath с нормализованными /, проверять читаемость в Git Bash и SHA до PATCH. curl26 означает локальный сбой чтения файла; перед новой попыткой подтвердить GET, сохранить STOP-журнал, затем отдельный разрешённый writer. Тела двух пилотов не подменялись (C236/APPLY-REPORT.md).
 
 Inventor2027/iLogic: compile-check сSDK8/WindowsForms8 не проверяет host10. ДляUsingForm/AcceptButton/CancelButton .NET10 требует явной AddReference System.Private.Windows.Core.dll; иначе6BC30652(IPersist.Interface/IHandle). Проверять канон и ссылки на реальные runtime10-библиотеки; NET10-FIX C241 содержит FAIL→PASS. Compile-only не равен запуску правила.
+
+- C312: Busboy 1.6 помечает multipart-файл усечённым при достижении fileSize. Для включительного бизнес-лимита передавать parser limit +1; проверять точную границу и первый лишний байт настоящим HTTP, а не по комментарию версии Multer.

@@ -1,4 +1,6 @@
-# Карта роли backend
+#C310: общие read-only правила `backend/src/common/design-line-policy.ts`, `design-task-visibility.ts`, `design-question-query.ts` отделяют услуги и проверяют владельца живой позиции. Запись доходов остаётся в `income-writes.ts`, публичный повтор создания заявки — `ProductRequestsService.retryCreation`; блокировка нормализованного названия — `product-requests/product-request-key.ts`. Источники и проверки: [C310](../../crew/C310-design-audit/REPORT.md).
+
+ Карта роли backend
 
 коммит: 747b91b8 · опорная ревизия для поиска, 10.12.2026. Приёмка конкретного изменения фиксируется отдельно.
 
@@ -59,3 +61,5 @@
 - C307, происхождение и возврат партии — `backend/src/modules/supply/supply-basket-links.service.ts:110` доска и `:170` проверка источника; `supply-basket.service.ts:415` транзакция, `supply-invoice.service.ts:1218` финансовые и складские блокировки. HTTP `backend/test/e2e/c307-basket-board-return.e2e-spec.ts:13` 7/7 на MongoDB 4.4.30, unit 302/302. Коммит: ожидает координатора, карта обновлена.
 
 - C307-D9A910: единая проверка изменённого черновика — `backend/src/modules/supply/basket-order-origin.ts:103`, проекция доски — `supply-basket-links.service.ts:128`, атомарный возврат и квитанция — `supply-basket.service.ts:443`, версия и мягкое удаление счёта — `supply-invoice.service.ts:1229`. [ТЗ](../../crew/C307-basket-board-return/DRAG-TZ.md). Коммит не создан. Карта обновлена.
+
+C312: включительный порог PDF в `backend/src/modules/photos/photo-intake.storage.ts`; C169 HTTP проверяет 20 МиБ и +1 байт до резервирования. [Разбор](../../crew/C312-pdf-intake-limit/REPORT.md).

@@ -1,4 +1,5 @@
 import type { Connection, Types } from 'mongoose';
+import { DESIGN_LINE_PROJECTION, isSuppressedDesignTask, UNASSIGNED_DESIGN_QUEUE } from '../../common/design-line-policy';
 
 type Db = NonNullable<Connection['db']>;
 type ObjectId = Types.ObjectId;
@@ -39,8 +40,39 @@ export function readinessChecks(f: ReadinessFacts, key: string, firstId: string)
 /** Предупреждения для «Готов к отгрузке», если не всё готово: подписи невыполненных пунктов с подсказкой. */
 export const readinessWarnings = (r: Readiness): string[] => r.checks.filter((c) => !c.ok).map((c) => (c.hint ? `${c.label}: ${c.hint}` : c.label));
 
+type Row = Record<string, unknown>;
+
+/** Для перенесённой или неизвестной позиции блокер сохраняется. */
+export function suppressedOrderDesign(lines: Row[], products: Row[]) {
+  const byLine = new Map(lines.map(line => [String(line._id), line]));
+  const byProduct = new Map(products.filter(product => product.deletedAt == null).map(product => [String(product._id), product.kind]));
+  return (task: Row) => {
+    const line = byLine.get(String(task.incomeId));
+    return isSuppressedDesignTask(task, line, byProduct.get(String(line?.productId)));
+  };
+}
+
+export async function loadOrderDesignTasks(db: Db, filter: Row): Promise<Row[]> {
+  const tasks = await db.collection('designtasks').find(
+    filter,
+    { projection: { _id: 0, orderId: 1, incomeId: 1, status: 1, assigneeId: 1, deletedAt: 1 } },
+  ).toArray();
+  const candidateIds = [...new Map(tasks.filter(task => task.status === UNASSIGNED_DESIGN_QUEUE.status && task.assigneeId == null && task.incomeId != null)
+    .map(task => [String(task.incomeId), task.incomeId])).values()];
+  if (!candidateIds.length) return tasks;
+  const lines = await db.collection('incomes').find(
+    { _id: { $in: candidateIds }, deletedAt: null, cancelledAt: null }, { projection: DESIGN_LINE_PROJECTION },
+  ).toArray();
+  const productIds = [...new Map(lines.filter(line => line.productId).map(line => [String(line.productId), line.productId])).values()];
+  const products = productIds.length ? await db.collection('products').find(
+    { _id: { $in: productIds }, deletedAt: null }, { projection: { kind: 1 } },
+  ).toArray() : [];
+  const suppressed = suppressedOrderDesign(lines, products);
+  return tasks.filter(task => !suppressed(task));
+}
+
 /**
- * Факты по группам договоров одним проходом (8 агрегаций на любое число заказов, без N+1).
+ * Факты по группам договоров пакетными запросами без N+1.
  * `groups`: ключ заказа → id его действующих (не отменённых) договоров.
  */
 export async function loadReadinessFacts(db: Db, groups: Map<string, ObjectId[]>): Promise<Map<string, ReadinessFacts>> {
@@ -72,7 +104,12 @@ export async function loadReadinessFacts(db: Db, groups: Map<string, ObjectId[]>
   await Promise.all([
     countAssembly(),
     count('incomes', 'orderId', { cancelledAt: null }, 'lines'),
-    count('designtasks', 'orderId', { status: { $in: ['queue', 'work', 'paused'] } }, 'openDesign'),
+    loadOrderDesignTasks(db, { orderId: { $in: all }, deletedAt: null, status: { $in: ['queue', 'work', 'paused'] } }).then(tasks => {
+      for (const task of tasks) {
+        const f = out.get(owner.get(String(task.orderId)) ?? '');
+        if (f) f.openDesign++;
+      }
+    }),
     count('worktasks', 'orderId', { status: { $ne: 'cancelled' } }, 'workTotal'),
     count('worktasks', 'orderId', { status: { $in: ['waiting', 'work'] } }, 'openWork'),
     count('supplyrequests', 'salesOrderId', { status: { $nin: ['received', 'cancelled'] } }, 'openRequests'),

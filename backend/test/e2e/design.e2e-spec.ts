@@ -203,4 +203,115 @@ describe('Design tasks (Проектирование)', () => {
       expect((await http().get('/api/design-notes/open-questions').set(auth()).expect(200)).body.total).toBe(0);
     });
   });
+
+  it('распределение, доска и раскрытие заказа согласованы для старых задач по услугам', async () => {
+    const mixed = (await db().collection('salesorders').insertOne({ orderNo: '310-26', productionDeadline: new Date('2020-01-01'), deletedAt: null })).insertedId;
+    const physical = new Types.ObjectId(), hidden = new Types.ObjectId(), assigned = new Types.ObjectId();
+    await db().collection('incomes').insertMany([
+      { _id: physical, orderId: mixed, lineNo: 1, title: 'Монтажная  рама. Цвет: графит' },
+      { _id: hidden, orderId: mixed, lineNo: 2, title: 'Выезд специалиста', lineType: 'service', matchStatus: 'none', serviceId: new Types.ObjectId() },
+      { _id: assigned, orderId: mixed, lineNo: 3, title: 'Испытание', lineType: 'service', serviceId: new Types.ObjectId() },
+    ]);
+    const history = await db().collection('designtasks').insertMany([
+      { seq: 10001, status: 'queue', orderId: mixed, incomeId: hidden },
+      { seq: 10002, status: 'queue', orderId: mixed, incomeId: assigned, assigneeId: new Types.ObjectId(personId) },
+    ]);
+    const list = (await http().get('/api/design-tasks').query({ orderId: String(mixed), status: 'queue', limit: 1 }).set(auth()).expect(200)).body;
+    expect(list).toMatchObject({ total: 1, counts: { queue: 1, all: 1 }, items: [{ id: String(history.insertedIds[1]) }] });
+    const hiddenPath = `/api/design-tasks/${history.insertedIds[0]}`;
+    await http().get(hiddenPath).set(auth()).expect(200);
+    await http().patch(hiddenPath).set(auth()).send({ status: 'work', assigneeId: personId }).expect(400);
+    await http().patch(hiddenPath).set(auth()).send({ note: 'Историческая запись' }).expect(200);
+    await http().post('/api/design-tasks').set(auth()).send({ incomeId: String(hidden) }).expect(400);
+    const distributed = (await http().post('/api/design-tasks/from-order').set(auth()).send({ orderId: String(mixed) }).expect(200)).body;
+    expect(distributed).toMatchObject({ created: 1, skipped: 2, items: [{ incomeId: String(physical) }] });
+    const b = (await http().get('/api/design-board').set(auth()).expect(200)).body;
+    expect(b.orders).toContainEqual(expect.objectContaining({ orderId: String(mixed), linesCount: 2, counts: expect.objectContaining({ free: 0, queue: 2 }) }));
+    expect(b.tasks).not.toContainEqual(expect.objectContaining({ id: String(history.insertedIds[0]) }));
+    const expanded = (await http().get(`/api/design-board/${mixed}/lines`).set(auth()).expect(200)).body;
+    expect(expanded.lines.map((line: { incomeId: string }) => line.incomeId)).toEqual([String(physical), String(assigned)]);
+    const search = (await http().get('/api/design-tasks').query({ status: 'queue', search: 'монтажная рама' }).set(auth()).expect(200)).body;
+    expect(search).toMatchObject({ total: 1, items: [{ title: 'Монтажная рама', incomeId: String(physical) }] });
+    const active = (await http().get('/api/design-tasks').query({ status: 'queue,work', limit: 1 }).set(auth()).expect(200)).body.total;
+    const counters = (await http().get('/api/me/counters').set(auth()).expect(200)).body;
+    expect(counters.design).toBe(active);
+    const today = (await http().get('/api/today').query({ scope: 'all' }).set(auth()).expect(200)).body;
+    expect(today.metrics.design.counts.queue + today.metrics.design.counts.work).toBe(active);
+    expect(today.feed).toContainEqual(expect.objectContaining({ kind: 'design', id: String(history.insertedIds[1]) }));
+    expect(today.feed).not.toContainEqual(expect.objectContaining({ kind: 'design', id: String(history.insertedIds[0]) }));
+  });
+
+  it('POST задачи сохраняет требования, а PATCH может очистить их', async () => {
+    const created = (await http().post('/api/design-tasks').set(auth()).send({ title: 'Задача с требованиями', spec: { size: ' 50 × 100 ' } }).expect(201)).body;
+    expect(created.spec).toMatchObject({ size: '50 × 100' });
+    const card = (await http().get(`/api/design-tasks/${created.id}`).set(auth()).expect(200)).body;
+    expect(card.spec).toMatchObject({ size: '50 × 100' });
+    const cleared = (await http().patch(`/api/design-tasks/${created.id}`).set(auth()).send({ spec: null }).expect(200)).body;
+    expect(cleared.spec).toBeNull();
+  });
+
+  it('вопрос после привязки входит в текущий договор, корзина освобождает очередь и восстановление возвращает обсуждение', async () => {
+    const owner = (await db().collection('salesorders').insertOne({ orderNo: 'C310-D09' })).insertedId;
+    const line = (await db().collection('incomes').insertOne({ orderId: owner, title: 'Опора C310-D09', qty: 1, lineNo: 1 })).insertedId;
+    const open = (await http().post('/api/design-tasks').set(auth()).send({ title: 'C310 вопрос о цвете' }).expect(201)).body;
+    const question = (await http().post(`/api/design-tasks/${open.id}/notes`).set(auth()).send({ kind: 'question', text: 'Какой цвет опоры?' }).expect(201)).body;
+    const deleted = (await db().collection('designtasks').insertOne({ seq: 10003, orderId: owner, status: 'queue', deletedAt: new Date() })).insertedId;
+    const missing = new Types.ObjectId();
+    await db().collection('designnotes').insertMany(Array.from({ length: 50 }, (_, i) => ({
+      taskId: i % 2 ? deleted : missing, orderId: owner, kind: 'question', needsAnswer: true, text: 'Старый вопрос', createdAt: new Date('2020-01-01'),
+    })));
+    const questions = async (limit = 1) => (await http().get('/api/design-notes/open-questions').query({ orderId: String(owner), limit }).set(auth()).expect(200)).body;
+    const today = async () => ((await http().get('/api/today').query({ scope: 'all' }).set(auth()).expect(200)).body.feed as Array<{ kind: string; id: string }>)
+      .filter((item) => item.kind === 'question').map((item) => item.id);
+    expect(await questions()).toMatchObject({ total: 0, items: [] });
+    await http().patch(`/api/design-tasks/${open.id}`).set(auth()).send({ incomeId: String(line) }).expect(200);
+    expect(await questions()).toMatchObject({ total: 1, items: [{ id: question.id, taskCode: open.code }] });
+    expect(await today()).toEqual([question.id]);
+    await db().collection('designnotes').insertMany(Array.from({ length: 49 }, (_, i) => ({
+      taskId: new Types.ObjectId(open.id), kind: 'question', needsAnswer: true, text: `Проверка лимита ${i + 1}`, createdAt: new Date('2021-01-01'),
+    })));
+    const full = await questions(50);
+    expect(full.total).toBe(50);
+    expect(full.items).toHaveLength(50);
+    expect(await today()).toHaveLength(50);
+    await http().delete(`/api/design-tasks/${open.id}`).set(auth()).expect(200);
+    expect(await questions()).toMatchObject({ total: 0, items: [] });
+    expect(await today()).toEqual([]);
+    await http().post(`/api/design-tasks/${open.id}/restore`).set(auth()).expect(200);
+    expect(await questions(50)).toMatchObject({ total: 50, items: expect.arrayContaining([expect.objectContaining({ id: question.id })]) });
+    expect(await today()).toContain(question.id);
+    expect((await http().get(`/api/design-tasks/${open.id}/notes`).set(auth()).expect(200)).body.items).toContainEqual(expect.objectContaining({ id: question.id }));
+    await http().delete(`/api/design-tasks/${open.id}`).set(auth()).expect(200);
+  });
+
+  it('перенесённая позиция показывает замок прежнего договора и распределяется после его освобождения', async () => {
+    const createOrder = async (label: string) => (await http().post('/api/salesorders').set(auth()).send({ orderNo: label, customer: 'C310 перенос' }).expect(201)).body.id as string;
+    const old = await createOrder('C310-A'), next = await createOrder('C310-B');
+    const moved = new Types.ObjectId(), free = new Types.ObjectId();
+    await db().collection('incomes').insertMany([
+      { _id: moved, orderId: new Types.ObjectId(old), title: 'Переносимая позиция', qty: 1, lineNo: 1 },
+      { _id: free, orderId: new Types.ObjectId(next), title: 'Свободная позиция', qty: 1, lineNo: 2 },
+    ]);
+    const source = (await http().post('/api/design-tasks').set(auth()).send({ incomeId: String(moved), assigneeId: personId }).expect(201)).body;
+    await http().patch(`/api/incomes/${moved}`).set(auth()).send({ orderId: next }).expect(200);
+    await http().post('/api/design-board').set(auth()).send({ orderId: next }).expect(200);
+    const getLines = async () => (await http().get(`/api/design-board/${next}/lines`).set(auth()).expect(200)).body.lines;
+    const distribute = async () => (await http().post('/api/design-board').set(auth()).send({ orderId: next, distribute: true }).expect(200)).body;
+    expect(await getLines()).toMatchObject([
+      { incomeId: String(moved), task: null, blockedByTask: { id: source.id, code: source.code, orderId: old } },
+      { incomeId: String(free), task: null, blockedByTask: null },
+    ]);
+    const board = (await http().get('/api/design-board').set(auth()).expect(200)).body;
+    expect(board.orders).toContainEqual(expect.objectContaining({ orderId: next, counts: expect.objectContaining({ queue: 0, free: 1 }) }));
+    const blocked = await http().post('/api/design-tasks').set(auth()).send({ incomeId: String(moved) }).expect(409);
+    expect(blocked.body.message).toContain(`Позиция занята задачей ${source.code} прежнего договора`);
+    await http().patch(`/api/design-tasks/${source.id}`).set(auth()).send({ status: 'work' }).expect(409);
+    expect(await distribute()).toMatchObject({ created: 1, skipped: 1 });
+    expect(await distribute()).toMatchObject({ created: 0, skipped: 2 });
+    await http().patch(`/api/design-tasks/${source.id}`).set(auth()).send({ status: 'done' }).expect(200);
+    expect((await getLines())[0]).toMatchObject({ incomeId: String(moved), task: null, blockedByTask: null });
+    expect(await distribute()).toMatchObject({ created: 1, skipped: 1 });
+    expect((await getLines())[0]).toMatchObject({ incomeId: String(moved), task: { status: 'queue' }, blockedByTask: null });
+    expect((await http().get(`/api/design-tasks/${source.id}`).set(auth()).expect(200)).body).toMatchObject({ orderId: old, status: 'done', assigneeId: personId });
+  });
 });

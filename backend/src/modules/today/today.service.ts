@@ -7,6 +7,8 @@ import { canSeeMoney } from '../../common/roles-hierarchy';
 import { sharedCount, sharedFind } from '../../common/shared-collections';
 import { stockScopeFor, type StockScope } from '../../common/stock-scope';
 import { docScopeMatch } from '../../common/supply-scope';
+import { openDesignQuestionStages, type OpenDesignQuestion } from '../../common/design-question-query';
+import { designTaskVisibility } from '../../common/design-task-visibility';
 import { FinanceService } from '../finance/finance.service';
 import { presentWork } from '../work/work-present';
 import { StockService } from '../stock/stock.service';
@@ -101,7 +103,9 @@ export class TodayService {
       see('money') && canSeeMoney(user) && count('incomes', { cancelledAt: null, paidDate: null, paidAmount: { $not: { $gt: 0 } }, shipDate: { $ne: null }, amount: { $gt: 0 } }).then((n) => { out.awaiting = n; }),
       // как чип «В работе» на доске заказов: число заказов производства (группы), не договоров
       see('salesorders') && this.activeProductionCount(db).then((n) => { out.salesorders = n; }),
-      see('design') && count('designtasks', { status: { $in: ['queue', 'work'] } }).then((n) => { out.design = n; }),
+      see('design') && designTaskVisibility(db).then(async (visibility) => {
+        out.design = await count('designtasks', { ...visibility, status: { $in: ['queue', 'work'] } });
+      }),
       see('work') && count('worktasks', { status: { $in: ['waiting', 'work'] } }).then((n) => { out.work = n; }),
     ]);
     return out;
@@ -169,7 +173,7 @@ export class TodayService {
   }
 
   private async design(db: NonNullable<Connection['db']>, upto: Date, today: string) {
-    const base = { deletedAt: null };
+    const base = { deletedAt: null, ...await designTaskVisibility(db) };
     const [by, doneWeek, rows] = await Promise.all([
       db.collection('designtasks').aggregate<{ _id: string; n: number }>([{ $match: base }, { $group: { _id: '$status', n: { $sum: 1 } } }]).toArray(),
       db.collection('designtasks').countDocuments({ ...base, status: 'done', completedAt: { $gte: new Date(addDays(today, -7) + 'T00:00:00Z') } }),
@@ -213,18 +217,17 @@ export class TodayService {
 
   /** Открытые вопросы по задачам проектирования: срок — день вопроса (ждёт ответа «сегодня и дольше»). */
   private async questions(db: NonNullable<Connection['db']>) {
-    const rows = await db.collection('designnotes').find({ needsAnswer: true, deletedAt: null },
-      { projection: { taskId: 1, text: 1, createdAt: 1 }, sort: { createdAt: 1 }, limit: 50 }).toArray();
-    const tasks = rows.length ? await db.collection('designtasks').find({ _id: { $in: rows.map((r) => r.taskId) } }, { projection: { seq: 1, title: 1, assigneeId: 1 } }).toArray() : [];
-    const t = new Map(tasks.map((x) => [String(x._id), x]));
-    const items = rows.map((r) => {
-      const task = t.get(String(r.taskId));
-      return {
-        kind: 'question' as const, id: String(r._id), taskId: String(r.taskId), title: String(r.text ?? '').slice(0, 120), sub: String(task?.title || (task ? `Задача D-${task.seq}` : '')), due: iso(r.createdAt) || '9999-12-31',
-        actions: [{ id: 'answer', label: 'Ответить' }],
-        ...(task?.assigneeId ? { personId: String(task.assigneeId) } : {}),
-      };
-    });
+    const rows = await db.collection('designnotes').aggregate<OpenDesignQuestion>([
+      ...openDesignQuestionStages(),
+      { $sort: { createdAt: 1, _id: 1 } },
+      { $limit: 50 },
+      { $project: { taskId: 1, text: 1, createdAt: 1, 'task.seq': 1, 'task.title': 1, 'task.assigneeId': 1 } },
+    ]).toArray();
+    const items = rows.map((r) => ({
+      kind: 'question' as const, id: String(r._id), taskId: String(r.taskId), title: String(r.text ?? '').slice(0, 120), sub: String(r.task.title || `Задача D-${r.task.seq}`), due: iso(r.createdAt) || '9999-12-31',
+      actions: [{ id: 'answer', label: 'Ответить' }],
+      ...(r.task.assigneeId ? { personId: String(r.task.assigneeId) } : {}),
+    }));
     return { items };
   }
 

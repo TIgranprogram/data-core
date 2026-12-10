@@ -102,17 +102,15 @@ const toInitial = (r) => ({
 });
 
 // ---------- мультивыбор на доске (РУ-4) ----------
-/** Какие столбцы доски сейчас отмечены чекбоксами: выделение живёт внутри mountBoard (kit), читаем по DOM. */
-const pickedCols = () => [...document.querySelectorAll('.board .tcard.selected')].map((x) => x.closest('.col')?.dataset.key).filter(Boolean);
+const sameStatus = (rows) => rows.every((row) => row.status === rows[0]?.status);
 /** Чекбоксы в «Распределении» и «В работе»: из распределения — в работу одним исполнителем; из работы — завершить / пауза / отмена. */
 const boardMulti = {
-  get label() {
-    const ks = [...new Set(pickedCols())];
-    if (ks.length === 1 && ks[0] === 'queue') return 'Взять в работу';
-    if (ks.length === 1 && ks[0] === 'work') return 'Перевести…';
-    return 'Отметьте задачи в одном столбце';
-  },
-  run: (rows) => batchMoveTasks(rows, people),
+  hint: (rows) => sameStatus(rows) ? '' : 'Отметьте задачи в одном столбце',
+  actions: [{
+    label: (rows) => rows[0]?.status === 'queue' ? 'Взять в работу' : 'Перевести…',
+    visible: sameStatus,
+    run: (rows) => batchMoveTasks(rows, people),
+  }],
 };
 
 export const design = {
