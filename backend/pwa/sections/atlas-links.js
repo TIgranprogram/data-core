@@ -29,7 +29,7 @@ export const LINKS = [
   ['products', 'docs', 'общие сведения'], ['salesorders', 'docs', 'экземпляры заказа'],
   ['salesorders', 'work', 'позиции в работу'], ['products', 'work', 'состав и нормы'], ['modules', 'work', 'работы модуля'], ['parts', 'work', 'работы детали'],
   ['work', 'products', 'факт → норма'], ['staff', 'work', 'исполнители'], ['work', 'gantt', 'шаги и сроки'], ['staff', 'gantt', 'люди'],
-  ['suppliercatalog', 'parts', 'сырьё в деталь'], ['suppliercatalog', 'products', 'покупное в состав'], ['suppliercatalog', 'requests', 'что заказать'],
+  ['suppliercatalog', 'parts', 'сырьё в деталь'], ['suppliercatalog', 'products', 'покупное в состав'], ['suppliercatalog', 'requests', 'что заказать'], ['suppliercatalog', 'stock', 'открыть товар'],
   ['partners', 'requests', 'поставщик'], ['contracts', 'requests', 'договор поставки'],
   ['products', 'needs', 'состав изделия и количество к выпуску'], ['stock', 'needs', 'учтённое наличие материалов и покупных позиций'], ['needs', 'requests', 'перечень недостающих позиций для заявки'],
   ['products', 'stock', 'материалы к резервированию при запуске в работу'],
