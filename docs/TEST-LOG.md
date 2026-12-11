@@ -437,3 +437,7 @@
 11.12.2026 · Выложена v2.170, runtime d61f086a и release-v2.170-4000b740. TypeScript 0, серверные юниты 4507/4507, E2E 130/130 наборов и 1104/1104 тестов, штатный preflight ОК. Readiness, /db/app/, version.json и свежий вход HTTP 200, смоук 7/7.
 
 11.12.2026 · Выложена v2.171, runtime 5ff42661 и release-v2.171-a4f9a701. Приёмка на локальных данных: раскрытие 2 → 3 → 2 → 3 мышью и клавиатурой, 0 записей. Новая позиция с нулевым остатком сохранена и один раз добавлена в текущую корзину. Штатный preflight ОК, readiness, /db/app/, version.json, вход и смоук 7/7 подтверждены. [Раскрытие](crew/C309-requests-screen-audit/BASKET-GROUP-EXPAND-REPORT.md) · [Создание](crew/C309-requests-screen-audit/CATALOG-CREATE-REPORT.md).
+
+| Дата | Кандидат | Проверки | E2E | Доказательства |
+|---|---|---|---|---|
+| 2026-12-11 | 33d6dba30994ce83e9e289643729e02c0e7430f3 | Склад и прайсы: финальный локальный Chromium PASS, адресный HTTP 16/16 для прайсов | E2E 130/130 наборов, 1107/1107 тестов, MongoDB 4.4.30 :27409 | [Полный E2E](crew/C309-stock-prices-release/evidence/full-e2e.json) |
