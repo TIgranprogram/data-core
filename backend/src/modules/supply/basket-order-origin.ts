@@ -10,7 +10,7 @@ export interface BasketOrderPacket {
   materialIds: Types.ObjectId[];
 }
 
-export type BasketOriginSource = Pick<SupplyBasket, 'orderReceipts' | 'templateOrderReceipt' | 'returnReceipts' | 'materialIds'>
+export type BasketOriginSource = Pick<SupplyBasket, 'orderReceipts' | 'templateOrderReceipt' | 'returnReceipts' | 'materialIds' | 'orderDraftChanges'>
   & { _id: Types.ObjectId };
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
@@ -34,6 +34,25 @@ export function basketOrderPackets(source: BasketOriginSource): BasketOrderPacke
     if (!requestIds?.length || !invoiceIds || !validMaterials || new Set(requestIds).size !== requestIds.length
       || new Set(invoiceIds).size !== invoiceIds.length) return [];
     return [{ operationId: result.operationId.toLowerCase(), requestIds, invoiceIds, materialIds: materialIds.map(id => new Types.ObjectId(String(id))) }];
+  });
+}
+
+export const DRAFT_BASKET_RETURN_BLOCK = 'Состав счёта изменён в корзине — исходную операцию целиком вернуть нельзя';
+
+export function draftOrderChange(source: BasketOriginSource, operationId: string) {
+  return source.orderDraftChanges?.find(change => change.operationId === operationId);
+}
+
+/** Состав для чтения. Квитанция повтора заказа и условия её возврата остаются исходными. */
+export function currentBasketOrderPackets(source: BasketOriginSource): BasketOrderPacket[] {
+  return basketOrderPackets(source).map(packet => {
+    const change = draftOrderChange(source, packet.operationId);
+    if (!change) return packet;
+    const removed = new Set(change.removedRequestIds);
+    const requestIds = [...new Set([...packet.requestIds, ...change.added.map(line => line.requestId)])].filter(id => !removed.has(id));
+    const materialIds = [...new Set([...packet.materialIds, ...change.added.map(line => line.materialId)].map(String))]
+      .map(id => new Types.ObjectId(id));
+    return { ...packet, requestIds, materialIds };
   });
 }
 

@@ -10,6 +10,7 @@ import { supplierGroup } from './request-supplier-groups.js';
 import { serializeBasket, toFormation } from './request-baskets.js';
 import { saveCatalogBasket } from './request-basket-product.js';
 import { basketEditorActions, discardPendingFromBrowser, linkedBasketDraft, requestCartSection } from './request-cart-section.js';
+import { orderedBasketChanges } from './request-ordered-basket.js';
 import { catalogSelection } from './request-cart-selection.js';
 import { cartPickerSummary, cartPosition, cartReview, cartToolbar, quantityWithUnit } from './request-cart-layout.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
@@ -43,6 +44,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
   let catalog = catalogRows(items);
   if (!basket) restorePipeDraft(draft, catalog, numberOf);
   const supplierFor = row => {
+    if (basket?.orderedEditor) return { supplierId: basket.supplierId, supplierName: basket.supplierName };
     const saved = draft.rows.find(item => item.materialId === row.materialId && Object.hasOwn(item, 'supplierId'));
     const source = saved || items.find(item => String(item.materialId || item.id) === row.materialId);
     return source ? { supplierId: source.supplierId || null, supplierName: source.supplierName || '' } : {};
@@ -73,7 +75,8 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
   const feedback = h('div', { 'data-cart-feedback': '', role: 'status' });
   const body = h('div');
   el.append(stack(demo ? hint('Демонстрационный пример · бронь и заказ условные') : null, actionBar, feedback, body));
-  const valid = () => (basket || !!draft.rows.length) && draft.rows.every(row => {
+  const valid = () => (basket || !!draft.rows.length) &&
+    (!basket?.orderedEditor || linkedRows.size + draft.rows.length > 0) && draft.rows.every(row => {
     const qty = numberOf(row.qty);
     return qty != null && (draft.pending || !hasPipeOrder(row) || pipeOrder(row, qty)?.[row.pipe.unitMode] === qty);
   });
@@ -249,7 +252,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
     const count = draft.rows.length + linkedRows.size;
     const title = basket ? 'Позиции · ' + count : `Корзина · ${count} ${plural(count, 'позиция', 'позиции', 'позиций')}`;
     actionBar.replaceChildren(inCart ? cartToolbar(title,
-      button({ label: draft.pending ? 'К каталогу' : 'Добавить позицию', icon: draft.pending ? null : h('span', { 'aria-hidden': 'true' }, '+'),
+      basket?.orderedEditor && !basket.orderedCanAdd ? null : button({ label: draft.pending ? 'К каталогу' : 'Добавить позицию', icon: draft.pending ? null : h('span', { 'aria-hidden': 'true' }, '+'),
         onClick: toggle, disabled: sharing }), cartActions) : null);
     const waiting = demo || basket ? [] : unconfirmedCarts(key).filter(cart => cart.pending.clientUid !== draft.pending?.clientUid);
     for (const [i, cart] of waiting.entries()) actionBar.append(button({
@@ -336,7 +339,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       cartReview([...draft.rows, ...linkedRows.values()], {
         canEditLinked: session.canEdit && session.sees('requests'),
         pending: draft.pending, numberOf, persist: () => { persist(); paintBar(); }, repaint: paint,
-        suppliers: basket ? suppliers : undefined, catalogItems: items,
+        suppliers: basket && !basket.orderedEditor ? suppliers : undefined, catalogItems: items,
         assignSupplier: (rows, supplier) => {
           for (const row of rows) {
             row.supplierId = supplier?.id ?? null;
@@ -360,6 +363,11 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       if (basket) {
         const linkedEdits = collectLinkedEdits();
         if (linkedEdits.some(edit => edit.qty === null)) return { errors: true };
+        if (basket.orderedEditor) {
+          const values = orderedBasketChanges(basket, draft.rows, linkedEdits, numberOf);
+          if (!values) toast('Уточните раскрой или количество новых позиций', { error: true });
+          return values ? { values } : { errors: true };
+        }
         return { values: { revision: basket.revision,
           ...(draft.rows.length || basket.rows?.length ? { rows: serializeBasket(draft.rows, numberOf) } : {}),
           ...(linkedEdits.length ? { linkedEdits } : {}) } };

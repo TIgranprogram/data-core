@@ -22,7 +22,7 @@ import { CreateSupplyRequestDto, RestoreSupplyRequestDeliveryNoteDto, RestoreSup
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
-import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
+import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
 
@@ -104,6 +104,23 @@ export class SupplyController {
     }
     if (!canSeeMoney(user)) throw new ForbiddenException('Для изменения состава счёта нужен доступ к деньгам');
     return { version: Number(rawVersion), scope, fieldScope: invoiceFieldScope(user) };
+  }
+
+  @Patch('invoices/:id/draft-basket')
+  @Roles('admin', 'manager')
+  @AuditAction({ action: 'supply.invoice.updated', entityType: 'SupplyInvoice', idParam: 'id' })
+  @ApiOperation({ summary: 'Сохранить состав корзины в черновике её счёта одной транзакцией' })
+  @ApiOkResponse({ description: 'Обновлённая карточка счёта (как GET)' })
+  @ApiBadRequestResponse({ description: 'Неверный или пустой состав' })
+  @ApiForbiddenResponse({ description: 'Нет прав на состав или денежные операции' })
+  @ApiConflictResponse({ description: 'Состав, версия или состояние операции изменились' })
+  async patchInvoiceDraftBasket(@Param('id') id: string, @Body() dto: PatchInvoiceDraftBasketDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    const draft = this.draftLineEdit(String(dto.version), scope, user)!;
+    if (dto.items?.length && !canCreateRequestCart(user)) {
+      throw new ForbiddenException('Для роли выключено создание заявок из каталога');
+    }
+    await this.invoices.assertWhole(id, scope);
+    return this.invoices.patchDraftBasket(id, dto, draft, user!.id, user?.organizationId);
   }
 
   /** Добавить заявки в готовый счёт (группа по одному счёту). */

@@ -16,6 +16,32 @@ export class AddInvoiceRequestsDto {
   @IsOptional() @IsString() @Length(0, 500) reason?: string;
 }
 
+class DraftBasketQuantityDto {
+  @ApiProperty() @IsMongoId() requestId!: string;
+  @ApiProperty({ exclusiveMinimum: true, minimum: 0 }) @IsPositive() @IsNumber() expectedQty!: number;
+  @ApiProperty({ exclusiveMinimum: true, minimum: 0 }) @IsPositive() @IsNumber() qty!: number;
+}
+
+class DraftBasketNewLineDto {
+  @ApiProperty() @IsMongoId() materialId!: string;
+  @ApiProperty({ exclusiveMinimum: true, minimum: 0 }) @IsPositive() @IsNumber() qty!: number;
+  @ApiPropertyOptional({ maxLength: 2000 }) @IsOptional() @IsString() @Length(0, 2000) notes?: string;
+}
+
+export class PatchInvoiceDraftBasketDto {
+  @ApiProperty() @IsMongoId() basketId!: string;
+  @ApiProperty({ format: 'uuid' }) @IsUUID() operationId!: string;
+  @ApiProperty({ minimum: 0 }) @IsInt() @Min(0) version!: number;
+  @ApiPropertyOptional({ type: [DraftBasketQuantityDto], maxItems: 200 })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => DraftBasketQuantityDto)
+  edits?: DraftBasketQuantityDto[];
+  @ApiPropertyOptional({ type: [String], maxItems: 200 }) @IsOptional() @IsArray() @ArrayMaxSize(200) @IsMongoId({ each: true })
+  removeIds?: string[];
+  @ApiPropertyOptional({ type: [DraftBasketNewLineDto], maxItems: 200 })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => DraftBasketNewLineDto)
+  items?: DraftBasketNewLineDto[];
+}
+
 /** Обход блока администратором (ЗЯ-1b): без `confirm` — только план, с `confirm: true` и причиной — выполнение. */
 export class AdminOverrideDto {
   @ApiPropertyOptional({ description: 'Подтверждение выполнения (false/нет — вернуть план без изменений)' })

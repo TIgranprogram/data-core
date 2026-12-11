@@ -1,8 +1,10 @@
 import { api, canUseRequestCart } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { current } from '../core/router.js';
-import { button, confirmDlg, openPopMenu, toast, toastError } from '../ui/kit/index.js';
+import { current, patch } from '../core/router.js';
+import { button, confirmDlg, hint, openPopMenu, stack, toast, toastError } from '../ui/kit/index.js';
 import { basketActions, basketLines, basketPath, basketSubtitle, basketTitle, canEditBasket, canOrderBasket, hasPendingBasketOrder, loadSharedBasket, toFormation } from './request-baskets.js';
+import { orderedBasketRef, readOrderedBasket, saveOrderedBasket } from './request-ordered-basket.js';
+import { renderBasketLines } from './request-basket-lines.js';
 import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
 
@@ -18,6 +20,10 @@ export async function discardPendingFromBrowser(key, uid) {
 
 export function basketEditorActions(basket, ctx, numberOf, dirty, editedBasket) {
   function commands(source) {
+    if (source.orderedEditor) return [{
+      label: 'Открыть счёт',
+      run: () => patch({ of: 'invoicecard', open: source.invoiceId, fill: undefined, draftLines: undefined }, { replace: false }),
+    }];
     const linked = (source.linkedRequests || []).map(row => ({ ...row, status: 'requested' }));
     const movable = canMoveBasketRequests(linked);
     const perPosition = linked.some(row => canMoveBasketRequests([row])) ||
@@ -74,16 +80,26 @@ export function linkedBasketDraft(basket, numberOf) {
 export function requestCartSection(makeForm, numberOf, storageKey) {
   // При повторном открытии после правки фото не присоединяемся к более раннему пакетному запросу.
   const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' }, fresh: true })).items || [];
-  const editableBasket = basket => !!basket && !hasPendingBasketOrder(basket);
+  const editableBasket = basket => !!basket && (basket.orderedEditor ? basket.orderedEditable : !hasPendingBasketOrder(basket));
+  const subtitle = basket => basketSubtitle(basket.orderedEditor ? { ...basket, id: basket.basketId } : basket);
   return {
     id: 'requestcart', title: 'Корзина', newTitle: 'Корзина', noun: 'заявки',
+    kind: basket => basket?.orderedEditor ? 'Корзина' : '',
     canEdit: () => current().params.open ? canEditBasket() : canUseRequestCart(),
-    get: loadSharedBasket,
+    get: key => {
+      const ref = orderedBasketRef(key);
+      return ref ? readOrderedBasket(key, ref) : loadSharedBasket(key);
+    },
     card: {
-      heading: basketTitle, subheading: basketSubtitle, editTitle: basketTitle, editSub: basketSubtitle, view: () => [], noHistory: true,
+      heading: basketTitle, subheading: subtitle, editTitle: basketTitle, editSub: subtitle, view: () => [], noHistory: true,
       editLabel: 'Редактировать', editable: editableBasket,
-      extra: (basket, ctx) => basketLines(basket, Infinity, ctx, numberOf),
-      actions: basket => basketActions(basket, numberOf),
+      extra: (basket, ctx) => basket.orderedEditor
+        ? stack(basket.orderedEditable ? null : hint('Правка состава недоступна. Уточните состояние в карточке счёта.'),
+          renderBasketLines(basket, { movable: false, showInvoice: false }))
+        : basketLines(basket, Infinity, ctx, numberOf),
+      actions: basket => basket.orderedEditor
+        ? [{ label: 'Открыть счёт', run: () => patch({ of: 'invoicecard', open: basket.invoiceId, fill: undefined, draftLines: undefined }, { replace: false }) }]
+        : basketActions(basket, numberOf),
     },
     form: {
       saveLabel: 'Создать заявки',
@@ -97,8 +113,8 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
         }
         if (base?.id) {
           const shared = { rows: structuredClone(base.rows || []), pending: null };
-          const supplierLookup = api('/partners', { query: { type: 'supplier', limit: 500 } })
-            .then(({ items }) => items || [], () => null);
+          const supplierLookup = base.orderedEditor ? Promise.resolve(undefined)
+            : api('/partners', { query: { type: 'supplier', limit: 500 } }).then(({ items }) => items || [], () => null);
           const [catalog, suppliers] = await Promise.all([loadCatalog().catch(error => error), supplierLookup]);
           return makeForm(Array.isArray(catalog) ? catalog : [], '', shared,
             Array.isArray(catalog) ? null : catalog, false, base, ctx, suppliers);
@@ -116,7 +132,9 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
         }
       },
       toBody: values => values,
-      update: (id, body) => api(basketPath(id), { method: 'PATCH', body, noWait: true }),
+      update: (id, body, base) => base?.orderedEditor
+        ? saveOrderedBasket(base, body)
+        : api(basketPath(id), { method: 'PATCH', body, noWait: true }),
       async create({ request, key }) {
         const persisted = storedRequest(key, request.clientUid);
         if (!persisted || JSON.stringify(persisted.items) !== JSON.stringify(request.items)) throw new Error(storageUnavailable);

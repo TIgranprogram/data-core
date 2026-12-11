@@ -5226,6 +5226,49 @@
         ]
       }
     },
+    "/api/supply/invoices/{id}/draft-basket": {
+      "patch": {
+        "operationId": "SupplyController_patchInvoiceDraftBasket",
+        "summary": "Сохранить состав корзины в черновике её счёта одной транзакцией",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchInvoiceDraftBasketDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Обновлённая карточка счёта (как GET)"
+          },
+          "400": {
+            "description": "Неверный или пустой состав"
+          },
+          "403": {
+            "description": "Нет прав на состав или денежные операции"
+          },
+          "409": {
+            "description": "Состав, версия или состояние операции изменились"
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/supply/invoices/{id}/requests": {
       "post": {
         "operationId": "SupplyController_addInvoiceRequests",
@@ -24716,6 +24759,92 @@
           "reason",
           "version",
           "confirmed"
+        ]
+      },
+      "DraftBasketQuantityDto": {
+        "type": "object",
+        "properties": {
+          "requestId": {
+            "type": "string"
+          },
+          "expectedQty": {
+            "type": "number",
+            "exclusiveMinimum": true,
+            "minimum": 0
+          },
+          "qty": {
+            "type": "number",
+            "exclusiveMinimum": true,
+            "minimum": 0
+          }
+        },
+        "required": [
+          "requestId",
+          "expectedQty",
+          "qty"
+        ]
+      },
+      "DraftBasketNewLineDto": {
+        "type": "object",
+        "properties": {
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number",
+            "exclusiveMinimum": true,
+            "minimum": 0
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        },
+        "required": [
+          "materialId",
+          "qty"
+        ]
+      },
+      "PatchInvoiceDraftBasketDto": {
+        "type": "object",
+        "properties": {
+          "basketId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "number",
+            "minimum": 0
+          },
+          "edits": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftBasketQuantityDto"
+            }
+          },
+          "removeIds": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "items": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftBasketNewLineDto"
+            }
+          }
+        },
+        "required": [
+          "basketId",
+          "operationId",
+          "version"
         ]
       },
       "AddInvoiceRequestsDto": {

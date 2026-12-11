@@ -10,7 +10,7 @@ import { basketOrganizationFilter, type BasketDocument as Basket, type LinkedReq
 import { SupplyBasket } from './supply-basket.schema';
 import { ProductService } from '../product';
 import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
-import { basketOrderPackets } from './basket-order-origin';
+import { basketOrderPackets, draftOrderChange, DRAFT_BASKET_RETURN_BLOCK } from './basket-order-origin';
 import { AuditService } from '../audit/audit.service';
 import { SupplyService } from './supply.service';
 
@@ -464,6 +464,7 @@ export class SupplyBasketService implements OnModuleInit {
         if (saved.detachHash !== detachHash) throw new ConflictException('Партия уже возвращена по другому подтверждению');
         return { result: { basketId: String(_id), operationId, requestIds: saved.requestIds }, changed: false };
       }
+      if (draftOrderChange(basket, operationId)) throw new ConflictException(DRAFT_BASKET_RETURN_BLOCK);
       if (basket.state === 'removed') throw new ConflictException('Исходная корзина удалена — возврат невозможен');
       await this.supply.assertBasketReturnAllowed();
       if ((await this.links.membership(ids, session)).length) throw new ConflictException('Заявки уже находятся в корзине — обновите доску');

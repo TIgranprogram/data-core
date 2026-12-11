@@ -1,5 +1,6 @@
 import { session } from '../core/api.js';
 import { patch } from '../core/router.js';
+import { orderedBasketRoute } from './request-ordered-basket.js';
 import { supplyKey } from '../ui/kit/badges.js';
 import { requestInvoiceOperation, takeInvoiceOperation } from './invoice-workspace-state.js';
 
@@ -16,9 +17,10 @@ export function invoiceBasketAction(rows) {
     title: sameBasket ? 'Открыть исходную корзину' : 'Редактировать позиции черновика',
     run: () => {
       takeInvoiceOperation(id);
-      // После заказа черновой GET корзины отдаёт 404. Строки операции меняются
-      // через их действующий черновик счёта, а режим редактора читает исходную корзину по операции.
-      patch({ of: 'invoicecard', open: id, new: undefined, draftLines: '1', fill: undefined });
+      const target = sameBasket
+        ? orderedBasketRoute({ basketId: source.id, operationId: source.operationId }, id)
+        : { of: 'invoicecard', open: id, new: undefined, draftLines: '1', fill: undefined };
+      patch(target, { replace: false });
       return false;
     } };
 }

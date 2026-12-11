@@ -1,5 +1,7 @@
 # Карта роли architect
 
+коммит: 02bccfcf (база серверной дельты C309). `supply-invoice.service.ts:840` — атомарная правка черновика и защита суммы. `supply-basket-links.service.ts:189` — подтверждённая операция и актуальный состав без смены исходной квитанции. 28 HTTP-тестов, 0 новых циклов. [Архитектурная приёмка](../../crew/C309-supply-journey/ARCH-ORDERED-EDITOR.md).
+
 коммит: 030620a8 (база проверки уточнения C309). `purchase-line-details.ts:15` и `supply.service.ts:288` — без подстановки фото и цвета другого артикула. HTTP 12/12. [Отчёт](../../crew/C309-basket-line-details/ARCH-REVIEW.md).
 
 коммит: 9be56d07 (база серверной проверки фото и артикулов C309). `purchase-line-details.ts:19` — пакетное чтение по точной идентичности. `supply-basket.service.ts:153` — обогащение после проверки доступа. [Отчёт](../../crew/C309-basket-line-details/ARCH-REVIEW.md).

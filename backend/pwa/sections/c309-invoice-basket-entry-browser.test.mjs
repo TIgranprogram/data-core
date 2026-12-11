@@ -16,7 +16,10 @@ const rows = Array.from({ length: 7 }, (_, index) => ({
   id: oid(index + 1), invoiceId: invId, status: 'ordered', supplierId, supplierName: 'Учебный поставщик',
   num: 900 + index, title: 'Позиция ' + (index + 1), qty: index + 1, priceHint: (index + 1) * 100, unit: 'шт',
   invoiceStatus: 'draft', invoiceCanAttach: true,
+  basketOrder: { id: basketId, operationId, name: 'Заглушки', requestCount: 7 },
+  photo: { url: '/uploads/fixture.svg', thumb: '/uploads/fixture.svg' },
 }));
+const catalog = { id: oid(500), materialId: oid(500), name: 'Новый крепёж', categoryName: 'Метизы', typeName: 'Гайки', unit: 'шт' };
 
 test('Ссылка из карточки счёта открывает редактирование своих семи строк, защищённые состояния её скрывают', async t => {
   const browser = await chromium.launch({ executablePath: findBrowser() });
@@ -37,6 +40,9 @@ test('Ссылка из карточки счёта открывает реда�
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), path = url.pathname;
     if (url.origin !== origin) return route.abort();
+    if (path === '/uploads/fixture.svg') return route.fulfill({ contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="green"/></svg>' });
+    if (path === '/api/stock/lookup') return route.fulfill({ json: items([catalog]) });
     if (path === '/app/version.json') return route.fulfill({ json: { v: 'c309-test' } });
     if (path.startsWith('/app/')) {
       const file = path.slice(5) || 'index.html';
@@ -53,11 +59,14 @@ test('Ссылка из карточки счёта открывает реда�
     }
     const base = '/api/supply/invoices/' + invId;
     if (path === base) return route.fulfill({ json: invoice });
-    if (path === base + '/lines/' + rows[0].id && req.method() === 'PATCH') {
+    if (path === base + '/draft-basket' && req.method() === 'PATCH') {
       const body = req.postDataJSON();
-      writes.push({ path, draftVersion: url.searchParams.get('draftVersion'), body });
+      writes.push({ path, body });
       if (body.version !== invoice.version) return route.fulfill({ status: 409, json: { message: 'Счёт изменился' } });
-      invoice.requests[0] = { ...invoice.requests[0], qty: body.qty, lineAmount: body.lineAmount };
+      const qtyById = new Map(body.edits.map(edit => [edit.requestId, edit.qty]));
+      invoice.requests = invoice.requests.filter(row => !body.removeIds.includes(row.id))
+        .map(row => qtyById.has(row.id) ? { ...row, qty: qtyById.get(row.id) } : row);
+      for (const item of body.items) invoice.requests.push({ ...rows[0], id: oid(25), num: 925, title: catalog.name, ...item });
       invoice.version++;
       return route.fulfill({ json: invoice });
     }
@@ -78,39 +87,60 @@ test('Ссылка из карточки счёта открывает реда�
   await panel.getByRole('heading', { name: 'Заглушки', exact: true }).waitFor();
   assert.equal(await panel.locator('.drawer-kind').innerText(), 'Корзина');
   assert.deepEqual(reads, ['/api/supply/baskets/' + basketId + '/orders/' + operationId]);
-  assert.match(page.url(), /draftLines=1/);
+  assert.match(page.url(), /of=requestcart/);
   assert.equal(await link.count(), 0);
-  const table = panel.getByRole('table', { name: 'Позиции счёта' });
-  for (const row of rows) await table.getByText(row.title, { exact: false }).waitFor();
+  const table = panel.getByRole('table', { name: 'Корзина', exact: true });
+  const save = panel.getByRole('button', { name: 'Сохранить корзину', exact: true });
+  const qtyOf = title => panel.getByLabel('Количество: №900 · ' + title, { exact: true });
+  await save.waitFor();
+  await panel.getByRole('button', { name: 'Действия корзины', exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Добавить позицию', exact: true }).waitFor();
+  assert.equal(await panel.locator('[data-invoice-workspace]').count(), 0);
   assert.equal(await table.locator('tbody tr').count(), 7);
+  assert.equal(await table.locator('img').count(), 7);
+  assert.equal(await table.getByRole('checkbox').count(), 7);
   assert.deepEqual(writes, []);
   const evidence = process.env.C309_BASKET_ENTRY_EVIDENCE;
   if (evidence) {
     await mkdir(evidence, { recursive: true });
     for (const theme of ['light', 'dark']) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-      await page.screenshot({ path: join(evidence, 'invoice-basket-entry-' + theme + '.png'), animations: 'disabled' });
+      await page.screenshot({ path: join(evidence, 'ordered-basket-' + theme + '.png'), animations: 'disabled' });
     }
   }
-  const first = table.getByRole('row').filter({ hasText: 'Позиция 1' });
-  await first.click();
-  await panel.getByRole('button', { name: 'Изменить позицию', exact: true }).click();
-  const quantity = panel.locator('[name=qty]');
-  assert.equal(await quantity.isEditable(), true);
-  if (evidence) await page.screenshot({ path: join(evidence, 'invoice-basket-edit-dark.png'), animations: 'disabled' });
-  await quantity.fill('11');
-  await panel.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await first.getByText('11 шт', { exact: true }).waitFor();
-  assert.deepEqual(writes, [{ path: '/api/supply/invoices/' + invId + '/lines/' + rows[0].id, draftVersion: '3',
-    body: { qty: 11, lineAmount: 100, version: 3 } }]);
+  await qtyOf('Позиция 1').fill('10');
+  await table.getByRole('button', { name: 'Увеличить количество: №900 · Позиция 1', exact: true }).click();
+  await table.getByRole('button', { name: 'Убрать: №901 · Позиция 2', exact: true }).click();
+  await panel.getByRole('button', { name: 'Добавить позицию', exact: true }).click();
+  await panel.getByRole('button', { name: /^Метизы/ }).click();
+  await panel.getByRole('button', { name: /^Гайки/ }).click();
+  await panel.getByRole('button', { name: 'В корзину: ' + catalog.name, exact: true }).click();
+  await panel.getByRole('button', { name: 'Готово', exact: true }).click();
+  const saved = page.waitForResponse(response => response.url().endsWith('/draft-basket') && response.request().method() === 'PATCH');
+  await save.click();
+  assert.equal((await saved).status(), 200);
+  await save.waitFor({ state: 'hidden' });
+  assert.deepEqual(writes, [{ path: '/api/supply/invoices/' + invId + '/draft-basket',
+    body: { basketId, operationId, version: 3, edits: [{ requestId: rows[0].id, expectedQty: 1, qty: 11 }],
+      removeIds: [rows[1].id], items: [{ materialId: catalog.id, qty: 1 }] } }]);
   await page.reload();
-  await first.getByText('11 шт', { exact: true }).waitFor();
+  await qtyOf('Позиция 1').waitFor();
+  assert.equal(await qtyOf('Позиция 1').inputValue(), '11');
   assert.equal(await table.locator('tbody tr').count(), 7);
+  await table.getByText(catalog.name, { exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Действия корзины', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Открыть счёт', exact: true }).click();
+  await link.waitFor();
+  await panel.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
+  await ordered.getByRole('button', { name: 'Открыть в корзине', exact: true }).click();
+  await qtyOf('Позиция 1').waitFor();
+  assert.equal(await qtyOf('Позиция 1').inputValue(), '11');
   for (const extra of [{ partial: true }, { status: 'paid', no: 'Оплачен' }, { receiptBoundaryAt: '2026-12-11' }, { no: 'ФД-1' }, { paymentsTotal: 1 }]) {
     invoice = { ...structuredClone(draft), ...extra };
     await page.goto(href);
     await page.reload();
-    await table.waitFor();
+    await panel.getByRole('table', { name: 'Позиции счёта' }).waitFor();
     assert.equal(await link.count(), 0, JSON.stringify(extra));
   }
   invoice = { ...structuredClone(draft), basketContext: { kind: 'invoice' } };
@@ -123,11 +153,10 @@ test('Ссылка из карточки счёта открывает реда�
   Object.assign(user, { role: 'user', canMoney: false });
   await page.evaluate(user => localStorage.setItem('dca_user', JSON.stringify(user)), user);
   await page.reload();
-  await table.waitFor();
+  await panel.getByRole('table', { name: 'Позиции счёта' }).waitFor();
   assert.equal(await link.count(), 0);
   await page.goto(href + '&draftLines=1');
-  await table.waitFor();
-  await first.click();
+  await panel.getByRole('table', { name: 'Позиции счёта' }).waitFor();
   assert.equal(await link.count(), 0);
   assert.equal(await panel.getByRole('button', { name: 'Изменить позицию', exact: true }).count(), 0);
   assert.equal(writes.length, 1);

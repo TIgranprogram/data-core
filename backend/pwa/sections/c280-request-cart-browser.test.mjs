@@ -2109,19 +2109,21 @@ test('C307: черновик счёта привязывается из шапк
   const id = 'draft-attach';
   const row = { ...purchasedRow(731, 2, 'ordered', 0, operation), invoiceId: id, invoiceStatus: 'draft', invoiceCanAttach: true };
   const invoice = { id, status: 'draft', no: '', supplierId: row.supplierId, supplierName: row.supplierName,
-    payerCompanyId: 'payer', requests: [row], amount: 0 };
+    payerCompanyId: 'payer', requests: [row], amount: 0, basketContext: { kind: 'order', basketId: operation.id, operationId: operation.operationId } };
   const suppliers = [{ id: row.supplierId, name: row.supplierName }];
   const { page, invoiceWrites, errors } = await fixture(t, { canMoney: true, initialRequests: [row], suppliers, invoiceMocks: new Map([[id, invoice]]) });
+  await page.route('**/api/supply/baskets/' + operation.id + '/orders/' + operation.operationId,
+    route => route.fulfill({ json: { ...operation, requests: [row] } }));
   const supplierGroup = page.locator('[data-ordered-invoice="' + id + '"]');
   const attach = btn(supplierGroup.locator(':scope > .k-headbar'), 'Привязать счёт');
   await attach.waitFor();
   await btn(supplierGroup.locator(':scope > .k-headbar'), 'Открыть в корзине').click();
-  await page.waitForURL(/draftLines=1/);
+  await page.waitForURL(/of=requestcart/);
   const editor = page.getByRole('dialog');
-  const firstLine = editor.getByRole('row').filter({ hasText: row.title });
-  await firstLine.click();
-  await btn(editor, 'Изменить позицию').waitFor();
-  assert.equal(await editor.locator('[data-invoice-operation=attach]').count(), 0);
+  await editor.getByRole('table', { name: 'Корзина', exact: true }).waitFor();
+  await btn(editor, 'Сохранить корзину').waitFor();
+  assert.equal(await editor.locator('[data-invoice-workspace]').count(), 0);
+  await btn(editor, 'Отмена').click();
   await editor.getByRole('button', { name: 'Закрыть', exact: true }).click();
   assert.equal(await btn(supplierGroup, 'Добавить оплату').count(), 0);
   assert.equal(await btn(supplierGroup, 'Открыть счёт').count(), 0);
@@ -3866,7 +3868,7 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   const rows = Array.from({ length: 7 }, (_, index) => ({
     ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft', invoiceCanAttach: true,
   }));
-  const invoiceMock = { id: 'inv-fold', status: 'draft', no: '', supplierName: rows[0].supplierName,
+  const invoiceMock = { id: 'inv-fold', status: 'draft', no: '', supplierId: rows[0].supplierId, supplierName: rows[0].supplierName,
     requests: rows, basketContext: { kind: 'order', basketId: origin.id, operationId: origin.operationId } };
   const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows,
     testBrowser: foldingBrowser, invoiceMocks: new Map([[invoiceMock.id, invoiceMock]]) });
@@ -3907,10 +3909,11 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
   await btn(outer, 'Открыть в корзине').click();
   const drawer = page.getByRole('dialog');
-  await page.waitForURL(/draftLines=1/);
+  await page.waitForURL(/of=requestcart/);
   await drawer.getByRole('row').filter({ hasText: 'Позиция 1190' }).waitFor();
   assert.equal(await outerArrow.getAttribute('aria-expanded'), 'true');
   assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+  await btn(drawer, 'Отмена').click();
   await btn(drawer, 'Закрыть').click();
   assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(returns, []);
@@ -3927,7 +3930,7 @@ for (const width of [1155, 1440]) test('C309: стрелка поставщик�
     ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft', invoiceCanAttach: true,
     photo: { url: '/uploads/fold.svg', thumb: '/uploads/fold.svg' },
   }));
-  const invoiceMock = { id: 'inv-fold', status: 'draft', no: '', supplierName: rows[0].supplierName,
+  const invoiceMock = { id: 'inv-fold', status: 'draft', no: '', supplierId: rows[0].supplierId, supplierName: rows[0].supplierName,
     requests: rows, basketContext: { kind: 'order', basketId: origin.id, operationId: origin.operationId } };
   const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows,
     testBrowser: foldingBrowser, invoiceMocks: new Map([[invoiceMock.id, invoiceMock]]) });
@@ -3984,6 +3987,7 @@ for (const width of [1155, 1440]) test('C309: стрелка поставщик�
   const drawer = page.getByRole('dialog');
   await drawer.getByRole('heading', { name: 'Заглушки', exact: true }).waitFor();
   await drawer.getByRole('row').filter({ hasText: 'Позиция 1190' }).waitFor();
+  await btn(drawer, 'Отмена').click();
   await btn(drawer, 'Закрыть').click();
   const invoiceURL = new URL(page.url());
   invoiceURL.hash = '#requests?of=invoicecard&open=inv-fold';

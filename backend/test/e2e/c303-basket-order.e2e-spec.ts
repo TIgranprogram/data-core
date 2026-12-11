@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { Types } from 'mongoose';
+import { SupplyBasketLinksService } from '../../src/modules/supply/supply-basket-links.service';
 import { SupplyInvoiceService } from '../../src/modules/supply/supply-invoice.service';
 import { SupplyService } from '../../src/modules/supply/supply.service';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
@@ -211,4 +212,90 @@ describe('C303: перевод корзины в «Заказать»', () => {
     await db().collection('materials').updateOne({ _id: oid(materialA) }, { $set: { categoryId: other!.categoryId } });
     await order(basket.id, inScope, scoped).set('Idempotency-Key', inScope.operationId).expect(403);
   });
+  it('сохраняет правки в корзине выбранного счёта одной транзакцией и не меняет исходную квитанцию', async () => {
+    // Индекс нужен и при отключённом autoIndex. Его поднимает onModuleInit корзин.
+    expect(await db().collection('supplybaskets').indexes()).toContainEqual(expect.objectContaining({
+      key: { 'orderDraftChanges.added.requestId': 1 }, sparse: true,
+    }));
+    await db().collection('supplieritems').insertMany([
+      { materialId: oid(materialA), supplierId: oid(supplierA), article: 'C309-OVERFLOW-A', priceHint: 25 },
+      { materialId: oid(materialB), supplierId: oid(supplierA), article: 'C309-OVERFLOW-B', priceHint: 12 },
+    ]);
+    const items = [
+      { materialId: materialA, qty: 6, supplierId: supplierA },
+      { materialId: materialB, qty: 2, supplierId: supplierA },
+      { materialId: materialC, qty: 4, supplierId: supplierB },
+    ];
+    const basket = await create(items);
+    const operationId = randomUUID();
+    const orderBody = { revision: basket.revision, operationId, selection: 'all', items };
+    const { body: receipt } = await order(basket.id, orderBody).expect(200);
+    const invoicesBase = '/api/supply/invoices';
+    const invoices = await Promise.all(receipt.invoiceIds.map(async (id: string) =>
+      (await http().get(invoicesBase + '/' + id).set(admin).expect(200)).body));
+    const selected = invoices.find(inv => inv.supplierId === supplierA);
+    const adjacent = invoices.find(inv => inv.supplierId === supplierB);
+    const [edited, removed] = selected.requests;
+    const url = invoicesBase + '/' + selected.id + '/draft-basket';
+    const origin = { kind: 'order', basketId: basket.id, operationId };
+    const body = { basketId: basket.id, operationId, version: selected.version,
+      edits: [{ requestId: edited.id, expectedQty: edited.qty, qty: 13 }],
+      removeIds: [removed.id], items: [{ materialId: removed.materialId, qty: 19, notes: 'Добавлено в редакторе' }] };
+
+    await http().patch(url).set(admin).send({ ...body, removeIds: [adjacent.requests[0].id] }).expect(409);
+    await http().patch(url).set(admin).send({ ...body, edits: [{ ...body.edits[0], expectedQty: 999 }] }).expect(409);
+    const count = await db().collection('supplyrequests').countDocuments();
+    expect(edited.lineAmount).toBeGreaterThan(0);
+    for (const payload of [
+      { ...body, edits: [{ ...body.edits[0], qty: 1e308 }] },
+      { ...body, items: [{ ...body.items[0], qty: 1e308 }] },
+    ]) {
+      const badAmount = await http().patch(url).set(admin).send(payload).expect(400);
+      expect(badAmount.body.message).toMatch(/сумма корзины выходит за допустимый диапазон/);
+    }
+    const links = ctx!.app.get(SupplyBasketLinksService);
+    const originalWrite = links.writeInvoiceBasketDraft.bind(links);
+    const fail = jest.spyOn(links, 'writeInvoiceBasketDraft').mockImplementationOnce(async (...args) => {
+      await originalWrite(...args);
+      throw new Error('Проверочный сбой после правки состава черновика');
+    });
+    try {
+      await http().patch(url).set(admin).send(body).expect(500);
+    } finally { fail.mockRestore(); }
+    expect(await db().collection('supplyrequests').countDocuments()).toBe(count);
+    expect((await http().get(invoicesBase + '/' + selected.id).set(admin).expect(200)).body).toEqual(selected);
+    expect((await http().get(base + '/' + basket.id + '/orders/' + operationId).set(admin).expect(200)).body.requests)
+      .toHaveLength(3);
+    const replies = await Promise.all([body, body].map(payload => http().patch(url).set(admin).send(payload)));
+    expect(replies.map(result => result.status).sort()).toEqual([200, 409]);
+    const saved = replies.find(result => result.status === 200)!.body;
+    expect(saved).toMatchObject({ basketContext: origin, supplierId: supplierA, requests: [
+      expect.objectContaining({ id: edited.id, qty: 13, lineAmount: Math.round(edited.lineAmount / edited.qty * 1300) / 100 }),
+      expect.objectContaining({ materialId: removed.materialId, supplierId: supplierA, qty: 19 }),
+    ] });
+    const newId = saved.requests[1].id;
+    expect(saved.requests).toHaveLength(2);
+    expect(newId).not.toBe(removed.id);
+    expect((await http().get(invoicesBase + '/' + selected.id).set(admin).expect(200)).body).toMatchObject({
+      basketContext: origin, requests: [expect.objectContaining({ id: edited.id, qty: 13 }), expect.objectContaining({ id: newId })],
+    });
+    expect((await http().get(invoicesBase + '/' + adjacent.id).set(admin).expect(200)).body).toEqual(adjacent);
+    expect((await http().get(base + '/' + basket.id + '/orders/' + operationId).set(admin).expect(200)).body.requests.map((row: { id: string }) => row.id).sort())
+      .toEqual([edited.id, newId, adjacent.requests[0].id].sort());
+    expect((await http().get('/api/supply/requests?status=ordered&basketOrigins=1&limit=100').set(admin).expect(200)).body.items
+      .find((row: { id: string }) => row.id === newId)).toMatchObject({ basketOrder: {
+        id: basket.id, operationId, canReturn: false, returnBlockedReason: expect.stringMatching(/Состав счёта изменён/),
+      } });
+    expect((await http().get('/api/supply/requests/' + removed.id).set(admin).expect(200)).body).toMatchObject({ status: 'requested' });
+    expect(await db().collection('supplyrequests').countDocuments()).toBe(count + 1);
+    expect((await order(basket.id, orderBody).expect(200)).body).toEqual(receipt);
+    const returned = await http().post(base + '/' + basket.id + '/return-order').set(admin).send({ operationId }).expect(409);
+    expect(returned.body.message).toMatch(/Состав счёта изменён/);
+    await http().patch(url).set(admin).send({ ...body, edits: [], items: [], version: saved.version, removeIds: [edited.id, newId] }).expect(400);
+
+    await http().patch(invoicesBase + '/' + selected.id).set(admin).send({ no: 'Номер C309' }).expect(200);
+    const numbered = (await http().get(invoicesBase + '/' + selected.id).set(admin).expect(200)).body;
+    await http().patch(url).set(admin).send({ ...body, edits: [], items: [], version: numbered.version, removeIds: [newId] }).expect(409);
+  });
+
 });

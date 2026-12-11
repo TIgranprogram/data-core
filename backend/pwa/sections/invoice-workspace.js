@@ -11,10 +11,11 @@ import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
 import { permissions, canStartInvoiceEdit, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { askReason } from './admin-override.js';
-import { getInvoice, getInvoiceBasketOrder, getCandidates, getBusyRequests, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
+import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
 import { CORRECT_SUPPLIER_LABEL, buildSupplierCorrection, draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
 import { screenCard } from '../ui/kit/screens/card.js';
+import { orderedBasketRoute } from './request-ordered-basket.js';
 import { positionsTable } from '../ui/kit/screens/blocks.js';
 
 /** Router-only ссылка: сохраняет экран/фильтры/страницу; native hash проходит штатный guard. */
@@ -27,9 +28,7 @@ const fileUrl = (url) => /^https?:\/\//.test(url || '') ? url : PREFIX + (url ||
 const lineTitle = (r) => (r.num ? `№${r.num} · ` : '') + (r.title || r.materialName || 'Позиция');
 async function readInvoice(id, draftLines) {
   const invoice = await getInvoice(id);
-  if (!draftLines) return invoice;
-  const sourceBasket = await getInvoiceBasketOrder(invoice).catch(() => null);
-  return { ...invoice, _draftLines: true, sourceBasket };
+  return draftLines ? { ...invoice, _draftLines: true } : invoice;
 }
 async function refreshInvoice(invoice, ctx) {
   try { await ctx.setRow(await readInvoice(invoice.id, invoice._draftLines)); }
@@ -301,15 +300,12 @@ const invoiceFacts = (invoice) => [
   session.canMoney && needsPaymentDate(invoice) ? ['Подтверждено без даты', money(invoice.undatedConfirmedAmountRub)] : session.canMoney && invoice.reconciliationRequired ? ['Остаток', 'Требует сверки'] : session.canMoney && foreignInvoice(invoice) ? ['Остаток по документу', sourceMoney(invoice.sourceBalance, invoice)] : session.canMoney && invoice.balanceDue !== undefined ? ['Остаток, ₽', invoice.balanceDue == null ? 'Нужен пересчёт' : money(invoice.balanceDue)] : null,
 ].filter(Boolean);
 
-const workspaceTitle = invoice => invoice._draftLines
-  ? (invoice.sourceBasket?.name || (invoice.sourceBasket ? 'Корзина' : 'Позиции счёта'))
-  : invoiceCardTitle(invoice);
+const workspaceTitle = invoice => invoice._draftLines ? 'Позиции счёта' : invoiceCardTitle(invoice);
 const invoiceStage = (invoice) => invoice._refreshError ? null : needsPaymentDate(invoice) ? badge('Требует даты оплаты', 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? badge('Требует сверки', 'warn') : badge(INVOICE_STATUS, invoice.status);
 const invoiceAmount = (invoice) => session.canMoney && !invoice._refreshError ? h('b', null, invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount)) : null;
 
 export const invoiceCard = {
-  id: 'invoicecard', title: 'Счёт поставщика', noun: 'счёт', entityType: 'SupplyInvoice',
-  kind: (invoice) => invoice?.sourceBasket ? 'Корзина' : 'Счёт',
+  id: 'invoicecard', title: 'Счёт поставщика', kind: 'Счёт', noun: 'счёт', entityType: 'SupplyInvoice',
   canEdit: () => session.canEdit,
   get: async id => {
     const { open, draftLines } = current().params;
@@ -362,7 +358,10 @@ export const invoiceCard = {
     // Штатный wrap kit.actions сохраняет статус и полную сумму при длинном номере и в форме.
     headStats: invoice => invoice._refreshError ? null : actions(invoiceStage(invoice), invoiceAmount(invoice),
       !invoice._draftLines && permissions(invoice, session).basketEditable
-        ? link({ label: invoice.basketContext?.kind === 'order' ? 'Открыть в корзине' : 'Изменить позиции счёта', href: workspaceHref({ of: 'invoicecard', open: invoice.id, draftLines: '1', new: undefined }) }) : null),
+        ? link({ label: invoice.basketContext?.kind === 'order' ? 'Открыть в корзине' : 'Изменить позиции счёта',
+          href: workspaceHref(invoice.basketContext?.kind === 'order'
+            ? orderedBasketRoute(invoice.basketContext, invoice.id)
+            : { of: 'invoicecard', open: invoice.id, draftLines: '1', new: undefined }) }) : null),
     editTitle: invoice => invoice._operation === 'attach' ? 'Привязка счёта' : workspaceTitle(invoice),
     // Реквизиты и позиции — на одном экране в body; нижняя «Реквизиты счёта» не нужна.
     startEdit: invoice => canStartInvoiceEdit(invoice, session),

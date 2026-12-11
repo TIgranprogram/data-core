@@ -19,6 +19,12 @@ export interface BasketOrderReceipt {
   result: OrderBasketResultDto;
 }
 
+export interface BasketOrderDraftChange {
+  operationId: string;
+  added: Array<{ requestId: string; materialId: Types.ObjectId }>;
+  removedRequestIds: string[];
+}
+
 export interface BasketReturnReceipt {
   operationId: string;
   requestIds: string[];
@@ -53,6 +59,7 @@ export class SupplyBasket {
   @Prop() submitHash?: string;
   @Prop({ type: [MongoSchema.Types.Mixed], default: undefined }) receipt?: BasketReceiptLine[];
   @Prop({ type: [MongoSchema.Types.Mixed], default: undefined }) orderReceipts?: BasketOrderReceipt[];
+  @Prop({ type: [MongoSchema.Types.Mixed], default: undefined }) orderDraftChanges?: BasketOrderDraftChange[];
   @Prop({ type: [MongoSchema.Types.Mixed], default: undefined }) returnReceipts?: BasketReturnReceipt[];
   createdAt!: Date;
   updatedAt!: Date;
@@ -62,3 +69,4 @@ export const SupplyBasketSchema = SchemaFactory.createForClass(SupplyBasket);
 SupplyBasketSchema.index({ state: 1, updatedAt: -1, _id: -1 });
 SupplyBasketSchema.index({ 'orderReceipts.result.requestIds': 1 }, { sparse: true });
 SupplyBasketSchema.index({ 'templateOrderReceipt.requestIds': 1 }, { sparse: true });
+SupplyBasketSchema.index({ 'orderDraftChanges.added.requestId': 1 }, { sparse: true });
