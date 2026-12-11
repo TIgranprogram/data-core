@@ -80,6 +80,7 @@ const LAZY = {
   passports: [() => import('./sections/passports.js'), [['passports','passports']]],
   docs: [() => import('./sections/docs.js'), [['doctpl','doctpl'],['passarchive','passarchive'],['orderpass','orderpass'],['@mountDocs','mountDocs']]],
   kp: [() => import('./sections/kp.js'), [['kp','kp'],['catalogimport','catalogImport'],['fromorders','fromOrders'],['frompassports','fromPassports']]],
+  catalog: [() => import('./sections/request-catalog-screen.js'), [['catalog','requestCatalogScreen']]],
   suppliercatalog: [() => import('./sections/supplier-catalog.js'), [['suppliercatalog','supplierCatalog'],['pricelist','priceList']]],
   composition: [() => import('./sections/composition.js'), [['composition','composition']]],
   bulkedit: [() => import('./sections/bulk-edit.js'), [['bulkedit','bulkEdit']]],
@@ -135,15 +136,15 @@ function needed(section, params) {
   if (section === 'money' && params?.tab === 'debts') keys.add('orders'); // «Долги» — список из orders.js
   return [...keys].filter((k) => LAZY[k][1].some(([n]) => (n[0] === '@' ? !FN[n.slice(1)] : !SECTIONS[n])));
 }
-const NAV = [['desk', 'Рабочий стол', 'board'], ['home', 'Сегодня', 'home'], ['requests', 'Заявки', 'requests'], ['stock', 'Остатки', 'stock'], ['suppliercatalog', 'Каталог номенклатуры', 'partners'], ['contracts', 'Договоры поставщиков', 'orders'], ['salesorders', 'Заказы', 'orders'], ['matching', 'Сопоставление', 'orders'], ['design', 'Проектирование', 'board'], ['work', 'В работе', 'ops'], ['workschedule', 'Гант', 'ops'], ['products', 'Продукция', 'stock'], ['modules', 'Модули', 'gallery'], ['parts', 'Детали', 'table'], ['offers', 'КП', 'orders'], ['docs', 'Документация', 'orders'], ['partners', 'Контрагенты', 'partners'], ['money', 'Доходы и расходы', 'money'], ['expenses', 'Прочие расходы', 'money'], ['payroll', 'ФОТ', 'partners'], ['staff', 'Сотрудники', 'partners'], ['stock-mobile', 'Склад · мобильный', 'stock']];
+const NAV = [['desk', 'Рабочий стол', 'board'], ['home', 'Сегодня', 'home'], ['requests', 'Заявки', 'requests'], ['stock', 'Остатки', 'stock'], ['catalog', 'Каталог номенклатуры', 'partners'], ['contracts', 'Договоры поставщиков', 'orders'], ['salesorders', 'Заказы', 'orders'], ['matching', 'Сопоставление', 'orders'], ['design', 'Проектирование', 'board'], ['work', 'В работе', 'ops'], ['workschedule', 'Гант', 'ops'], ['products', 'Продукция', 'stock'], ['modules', 'Модули', 'gallery'], ['parts', 'Детали', 'table'], ['offers', 'КП', 'orders'], ['docs', 'Документация', 'orders'], ['partners', 'Контрагенты', 'partners'], ['money', 'Доходы и расходы', 'money'], ['expenses', 'Прочие расходы', 'money'], ['payroll', 'ФОТ', 'partners'], ['staff', 'Сотрудники', 'partners'], ['stock-mobile', 'Склад · мобильный', 'stock']];
 /** Стартовый экран: роль «Ассистент кладовщика» — сразу своя страница. */
 const defaultSection = () => session.onlyStockMobile ? 'stock-mobile' : isStockRole() && allowed('stock') ? 'stock' : 'home';
 // ЦВ-1: раздел данных → цвет (--sec-*)
-const SEC_OF = { requests: 'supply', suppliercatalog: 'supply', contracts: 'supply', stock: 'stock', movements: 'stock', salesorders: 'orders', matching: 'orders', design: 'orders', work: 'orders', workschedule: 'orders', docs: 'products', products: 'products', modules: 'products', parts: 'products', offers: 'products', orders: 'money', money: 'money', expenses: 'money' };
+const SEC_OF = { requests: 'supply', catalog: 'supply', suppliercatalog: 'supply', contracts: 'supply', stock: 'stock', movements: 'stock', salesorders: 'orders', matching: 'orders', design: 'orders', work: 'orders', workschedule: 'orders', docs: 'products', products: 'products', modules: 'products', parts: 'products', offers: 'products', orders: 'money', money: 'money', expenses: 'money' };
 // Группа меню по разделу — для хлебных крошек (те же группы, что в боковом меню)
 /** Куда ведёт группа в крошках: первый раздел по цепочке. */
 const GROUP_FIRST = { 'Производство': 'salesorders', 'Продукция': 'products', 'Склад': 'stock', 'Снабжение': 'requests', 'Деньги': 'money', 'Управление': 'staff' };
-const GROUP_OF = { salesorders: 'Производство', matching: 'Производство', design: 'Производство', work: 'Производство', workschedule: 'Производство', products: 'Продукция', modules: 'Продукция', parts: 'Продукция', offers: 'Продукция', docs: 'Продукция', stock: 'Склад', 'stock-mobile': 'Склад', requests: 'Снабжение', suppliercatalog: 'Снабжение', contracts: 'Снабжение', orders: 'Деньги', money: 'Деньги', expenses: 'Деньги', payroll: 'Деньги', staff: 'Управление' };
+const GROUP_OF = { salesorders: 'Производство', matching: 'Производство', design: 'Производство', work: 'Производство', workschedule: 'Производство', products: 'Продукция', modules: 'Продукция', parts: 'Продукция', offers: 'Продукция', docs: 'Продукция', stock: 'Склад', 'stock-mobile': 'Склад', requests: 'Снабжение', catalog: 'Снабжение', suppliercatalog: 'Снабжение', contracts: 'Снабжение', orders: 'Деньги', money: 'Деньги', expenses: 'Деньги', payroll: 'Деньги', staff: 'Управление' };
 const NAV_IDS = new Set(NAV.map(([id]) => id));
 const allowed = (route, screen, params) => canOpen(session, route, screen, params) && (!['payroll', 'payout'].includes(route) || FEATURES.payroll);
 const root = $('#root');
@@ -254,7 +255,7 @@ function shell() {
     group('Производство', navLinks.salesorders, navLinks.design, navLinks.work), // Гант — один: «В работе → Гант» (C053); #workschedule — для старых ссылок
     group('Продукция', navLinks.products, navLinks.modules, navLinks.parts, navLinks.offers, session.canEdit ? navLinks.docs : null),
     group('Склад', navLinks.stock, navLinks['stock-mobile'], ...(navLinks.stock && (session.isAdmin || !isStockRole()) ? [canViewStock(session, 'pipe') ? link('stock?view=pipe', 'Экран «Труборез»', 'stock') : null, canViewStock(session, 'sheet') ? link('stock?view=sheet', 'Экран «Лазер лист»', 'stock') : null, session.isAdmin ? link('stock?view=wood', 'Деревообработка', 'stock') : null] : [])),
-    group('Снабжение', navLinks.requests, navLinks.suppliercatalog, navLinks.contracts),
+    group('Снабжение', navLinks.requests, navLinks.catalog, navLinks.contracts),
     session.canMoney ? group('Деньги', navLinks.money, navLinks.expenses, FEATURES.payroll && session.canMoney && session.canPayroll ? navLinks.payroll : null) : null,
     group('Управление', navLinks.staff),
     h('div', { class: 'side-foot' }, settingsButton(), appVersion()));
@@ -467,7 +468,7 @@ function render(c) {
   // старый адрес #passports (ссылки из изделия, заказа, истории): «Архив паспортов» в «Документации», карточка — только просмотр и печать
   if (section === 'passports') { go('docs', { tab: 'archive', ...(params.open ? { of: 'passarchive', open: params.open } : {}) }, { replace: true }); return; }
   if (section === 'ops') { go('stock', { of: 'stockop', new: '1', op: { in: 'in', reserve: 'reserve', count: 'count' }[params.mode] || 'out' }, { replace: true }); return; }
-  for (const [id, a] of Object.entries(navLinks)) a.classList.toggle('active', id === (section === 'movements' ? 'stock' : section));
+  for (const [id, a] of Object.entries(navLinks)) a.classList.toggle('active', id === (section === 'movements' ? 'stock' : section === 'suppliercatalog' ? 'catalog' : section));
   if (SEC_OF[OWNER[section] || section]) document.body.dataset.sec = SEC_OF[OWNER[section] || section]; else delete document.body.dataset.sec;
   ui.gsb.set(section === 'search' ? params.q || '' : '', section !== 'search');
   // «Склад (телефон)» — чистый мобильный экран без шапки/меню сайта (DESIGN-MOBILE §1)
@@ -564,6 +565,7 @@ async function guardRoute(next) {
     }
     return false;
   }
+  if (mounted?.section !== next.section && mounted?.list?.canLeave && !(await mounted.list.canLeave())) return false;
   if (card?.handle?.isDirty?.()) {
     const ofName = next.params.of || (next.section === 'home' ? undefined : next.section);
     const want = next.params.new ? 'new' : next.params.open ? 'open:' + next.params.open : null;
@@ -606,6 +608,7 @@ function syncCard(section, params) {
     const initial = Promise.resolve(sec.form.initial ? sec.form.initial() : {}).then((b) => {
       const x = { ...b };
       for (const k of ['title', 'unit', 'categoryName', 'orderNo', 'productionNo', 'customer', 'companyName', 'orderId', 'article', 'supplierName', 'priceHint', 'productUrl', 'salesOrderRef', 'qty', 'supplierId', 'materialId']) if (params[k]) x[k] = params[k];
+      if (section === 'stock' && ofName === 'stock' && params.fromCatalog) delete x.article;
       return x;
     });
     card = { key, of: ofName, handle: FN.openCard(sec, { mode: 'create', initial }, ctx) };

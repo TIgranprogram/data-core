@@ -169,7 +169,7 @@ export class StockController {
   @ApiQuery({ name: 'createOnly', required: false, description: '1 — создать новую позицию; при совпадении имени вернуть 409' })
   create(@Body() dto: StockItemDto, @StockScoped() scope: StockScope | null, @Query('zoneId') zoneId?: string, @Query('createOnly') createOnly?: string) {
     const target = String(zoneId ?? '').trim();
-    return this.stock.createItem(dto, narrowToZone(scope, target), Boolean(target) || createOnly === '1');
+    return this.stock.createItem(dto, narrowToZone(scope, target), Boolean(target) || createOnly === '1', Boolean(target));
   }
 
   @Post('items/from-coordinate')
@@ -225,7 +225,7 @@ export class StockController {
   async update(@Param('id') id: string, @Body() dto: StockItemDto, @StockScoped() scope: StockScope | null) {
     await this.stock.assertInScope([id], scope);
     if (scope && (dto.categoryId || dto.categoryName)) await this.stock.scopeNewItem({ ...dto, name: dto.name ?? '' }, scope); // перенос в чужую категорию — 403
-    return this.stock.updateItem(id, dto);
+    return this.stock.updateItem(id, dto, scope);
   }
 
   @AppSection('stock', 'requests')

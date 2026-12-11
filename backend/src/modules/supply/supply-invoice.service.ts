@@ -1340,7 +1340,8 @@ export class SupplyInvoiceService {
     if (restored.modifiedCount !== requestIds.length) throw new ConflictException('Состав операции изменился — возврат невозможен');
     if (packet.invoiceIds.length) {
       const removed = await this.model.updateMany({ _id: { $in: packet.invoiceIds.map(id => oid(id, 'счёта')) },
-        status: 'draft', deletedAt: null, version: detachInvoice ? detachInvoice.version + 1 : 2 }, { $set: { deletedAt: new Date() } }, { session }).exec();
+        status: detachInvoice ? { $in: ['draft', 'issued'] } : 'draft',
+        deletedAt: null, version: detachInvoice ? detachInvoice.version + 1 : 2 }, { $set: { deletedAt: new Date() } }, { session }).exec();
       if (removed.modifiedCount !== packet.invoiceIds.length) throw new ConflictException('Счёт изменился — возврат невозможен');
     }
   }

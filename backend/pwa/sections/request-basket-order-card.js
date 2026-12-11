@@ -26,12 +26,10 @@ function attachInvoice(row) {
   openInvoice(row.invoiceId);
 }
 
-function returnNotice(rows, detach) {
-  const withNumber = rows.filter(row => row.invoiceId && row.invoiceNo);
-  if (!withNumber.length) return null;
-  const invoiceIds = [...new Set(withNumber.map(row => row.invoiceId))];
+function returnNotice(rows, detach, reason) {
+  const invoiceIds = [...new Set(rows.map(row => row.invoiceId).filter(Boolean))];
   const text = detach ? 'Перетащите корзину, чтобы отвязать счёт.'
-    : invoiceIds.length === 1 ? 'Возврат недоступен после внесения номера счёта.' : 'Возврат недоступен после внесения номеров счетов.';
+    : (reason || 'Возврат этой партии недоступен. Обновите доску и проверьте состав корзины.');
   return hint(invoiceIds.length === 1 ? [text, ' ', link({ label: 'Открыть счёт', onClick: () => openInvoice(invoiceIds[0]) })] : text);
 }
 
@@ -142,7 +140,7 @@ export function basketOrderGroup(row, rowFoot) {
       const canMoveBack = column.key === 'ordered' && session.canEdit && session.sees('requests') && canUseRequestCart();
       const returnable = canMoveBack && rows.every(item => item.basketOrder?.canReturn === true);
       const detachable = canMoveBack && !returnable ? origin.returnWithDetach : null;
-      const notice = canMoveBack && !returnable ? returnNotice(rows, detachable) : null;
+      const notice = canMoveBack && !returnable ? returnNotice(rows, detachable, origin.returnBlockedReason) : null;
       const returnAction = returnable || detachable ? returnControl(origin, changed, detachable) : null;
       const shell = basketShell(origin, { column: column.key, count: rows.length, total: origin.requestCount, metaDetail: notice,
         body: renderBasketLines(origin, {

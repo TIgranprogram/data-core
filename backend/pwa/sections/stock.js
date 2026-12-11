@@ -1,12 +1,12 @@
 import { stockCopyId } from './stock-copy.js';
+import { stockCreateName } from './stock-create-fields.js';
 import { stockCard } from './stock-card.js';
 import { stockTableColumns, stockRowClass } from './stock-table-columns.js';
-import { catalogueStockList, catalogueStockQuery, heldStockQuery, stockLookup, stockScopeKey } from '../core/stock-list.js';
+import { catalogueStockList, catalogueStockQuery, heldStockQuery, stockScopeKey } from '../core/stock-list.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
-import { normSearch } from '../core/facets.js';
 import { api, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { qty, plural } from '../core/format.js';
+import { newUid, qty, plural } from '../core/format.js';
 import { go, patch, current } from '../core/router.js';
 import { STOCK_STATUS } from '../ui/kit/badges.js';
 import { toast, toastError } from '../ui/kit/toast.js';
@@ -85,10 +85,20 @@ const stockMore = () => [
 ];
 
 /** Новая позиция: подсказка «уже есть на складе», иначе одно и то же заводится второй раз с другим написанием. */
-const similarOnStock = () => ({
-  suggestTitle: 'Уже есть на складе — проверьте, не дубль ли',
-  suggest: async () => (await stockLookup()).map((x) => ({ label: x.name, sub: `${qty(x.quantity ?? 0)} ${x.unit || ''}`.trim(), cat: x.categoryName || '', search: normSearch([x.name, x.assortment].filter(Boolean).join(' ')), values: { name: x.name } })),
-});
+async function linkSupplierOffer(offerId, materialId) {
+  await api(`/supply/catalog/items/${encodeURIComponent(offerId)}`, { method: 'PATCH', body: { materialId } });
+  toast('Позиция связана с прайсом');
+  go('suppliercatalog', { open: offerId });
+}
+
+async function useStockPosition({ value: id }) {
+  const offerId = catalogFromHash().id;
+  const requestId = requestFromHash().id;
+  if (offerId) return linkSupplierOffer(offerId, id);
+  if (requestId) await closeRequest(requestId, 'done', id);
+  go('stock', { open: id }, { replace: true, kind: 'card' });
+}
+
 
 /** Выборка «Остатков»: список и признаки получают одну зону с сервера. */
 async function balanceQuery(P) {
@@ -215,7 +225,8 @@ export const stock = {
 
   card: stockCard,
   form: {
-    fields: async (row) => {
+    focusSaveError: true,
+    fields: async (row, copyId = stockCopyId(), onUseExisting = useStockPosition, initial) => {
       const lk = await lookups().catch(() => ({ categories: [] }));
       const [ps, metal] = await Promise.all([passportSpecField(row), metalFields(lk.categories)]);
       const namesOpen = !!(row?.fullName || row?.invoiceName);
@@ -225,12 +236,12 @@ export const stock = {
         { section: 'Что за позиция', tone: 'main', fixed: true },
         { key: 'categoryName', label: 'Категория', type: 'combo', required: !row, options: lk.categories.map((c) => c.name), max: 100, hint: 'От категории зависят поля трубы или листа' },
         { key: 'unit', label: 'Ед. изм.', type: 'combo', required: true, options: unitList(lk), max: 30, hint: ' ' },
-        { key: 'name', label: 'Короткое название', required: true, max: 300, span: 3, ...(row ? {} : similarOnStock()), hint: 'Для списков и фильтров: «Болт мебельный, M8х40, DIN 603»' },
-        { key: 'article', label: 'Артикул (поставщика)', max: 100, span: 1, hint: 'Из счёта / заявки. Пусто — останется внутренний код' },
+        ...stockCreateName(row ? null : onUseExisting, initial),
+        { key: 'article', label: 'Артикул номенклатуры', max: 100, span: 1, hint: 'Общий артикул позиции. Артикулы поставщиков хранятся в прайсах.' },
         { section: 'Ещё названия', tone: 'info', collapsed: !namesOpen },
         { key: 'fullName', label: 'Длинное название', max: 500, span: 3, hint: 'Для документов и паспорта. Пусто — берётся короткое' },
         { key: 'invoiceName', label: 'Название в счёте', max: 500, span: 3, hint: 'Как пишет поставщик — поиск найдёт позицию и по нему' },
-        ...(row || stockCopyId() ? [] : [{ section: 'Начальный остаток', tone: 'info', fixed: true },
+        ...(row || copyId ? [] : [{ section: 'Начальный остаток', tone: 'info', fixed: true },
           { key: 'initial', type: 'widget', label: '', wide: true,
             widget: () => {
               const host = h('div');
@@ -259,8 +270,7 @@ export const stock = {
         ...(ps ? [{ section: 'Для паспорта', tone: 'neutral' }, ps] : []),
       ];
     },
-    initial: async () => {
-      const copyId = stockCopyId();
+    initial: async (copyId = stockCopyId()) => {
       if (copyId) {
         const r = await api('/stock/items/' + encodeURIComponent(copyId));
         return { name: r.name.slice(0, 292) + ' (копия)', categoryName: r.categoryName, unit: r.unit, fullName: r.fullName, invoiceName: r.invoiceName,
@@ -270,7 +280,7 @@ export const stock = {
       const fromReq = requestFromHash();
       const fromCat = catalogFromHash();
       const context = current().params;
-      return { unit: context.unit || 'шт', categoryName: context.categoryName || '', photos: [], name: fromReq.name || fromCat.name || '', article: fromCat.article || '' };
+      return { unit: context.unit || 'шт', categoryName: context.categoryName || '', photos: [], name: fromReq.name || fromCat.name || '' };
     },
     toInitial: (r) => ({ ...r, article: r.supplierArticle || '', ...metalInitial(r), weightG: r.weightG ?? null, photos: r.photos || [] }),
     toBody: (v, row) => {
@@ -284,32 +294,26 @@ export const stock = {
       const wasKind = row ? (row.metal || metalKindUi(row.categoryName, row.unit)) : null;
       return { ...b, ...metalBody(v, { wasKind, previous: row }) };
     },
-    create: async (body) => {
-      const copying = Boolean(stockCopyId());
-      const same = await api('/stock/items', { query: { search: body.name, limit: 20 } });
-      const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
-      const twin = same.items.find((i) => norm(i.name) === norm(body.name));
-      if (twin) throw new Error(`Позиция «${twin.name}» уже есть на складе — найдите её поиском`);
+    create: async (body, copying = Boolean(stockCopyId()), { linkSource = true } = {}) => {
       const { photoIds, initial, ...rest } = body;
-      let r = await api('/stock/items', { method: 'POST', query: copying ? { createOnly: 1 } : undefined, body: rest });
+      let r = await api('/stock/items', { method: 'POST', query: { createOnly: 1 }, body: rest });
+      if (!r?.id) throw new Error('Создание позиции не подтверждено. Проверьте её через поиск.');
       // начальный остаток — штуками или по весу (НО.2): приход в штуках, расчёт — в примечании
       if (!copying && (initial?.byWeight || initial?.qty > 0)) {
-        try { r = await api(`/stock/items/${r.id}/move`, { method: 'POST', body: { type: 'in', qty: initial.qty || 1, note: 'Ввод начального остатка', ...(initial.byWeight ? { byWeight: initial.byWeight } : {}) } }); }
-        catch (e) { toast(`Позиция создана, но начальный остаток не записан: ${errText(e)}. Сделайте «+ Принять» в карточке.`, { error: true }); }
+        try { r = await api(`/stock/items/${r.id}/move`, { method: 'POST', body: { type: 'in', qty: initial.qty || 1, note: 'Ввод начального остатка', clientUid: newUid(), ...(initial.byWeight ? { byWeight: initial.byWeight } : {}) } }); }
+        catch (e) { toast(`Позиция создана. Не удалось подтвердить начальный остаток: ${errText(e)}. Сверьте движения позиции перед ручной приёмкой.`, { error: true }); }
       }
       for (const photoId of photoIds || []) {
         try { r = await api(`/stock/items/${r.id}/photos`, { method: 'POST', body: { photoId } }); }
         catch (e) { toast(`Позиция создана, но фото не прикрепилось: ${errText(e)}. Добавьте фото в карточке.`, { error: true }); break; }
       }
       lookups.reset();
-      const fromReq = !copying && requestFromHash().id; // создано по заявке кладовщика — закрываем её
+      const fromReq = linkSource && !copying && requestFromHash().id; // создано по заявке кладовщика — закрываем её
       if (fromReq) await closeRequest(fromReq, 'done', r.id).catch(() => toast('Позиция создана, но заявка осталась открытой — отклоните или закройте её в списке', { error: true }));
-      const fromCat = !copying && catalogFromHash().id; // C009: из каталога — связать и вернуться, без второго «того же» имени
+      const fromCat = linkSource && !copying && catalogFromHash().id; // C009: из каталога — связать и вернуться, без второго «того же» имени
       if (fromCat) {
         try {
-          await api(`/supply/catalog/items/${fromCat}`, { method: 'PATCH', body: { materialId: r.id } });
-          toast('Позиция создана и связана с каталогом');
-          go('suppliercatalog', { open: fromCat, new: undefined, fromCatalog: undefined, name: undefined, article: undefined });
+          await linkSupplierOffer(fromCat, r.id);
         } catch (e) {
           toast(`Позиция создана, но связь с каталогом не записалась: ${errText(e)}. Откройте строку каталога и выберите её вручную.`, { error: true });
         }

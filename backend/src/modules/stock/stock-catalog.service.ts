@@ -106,6 +106,21 @@ export class StockCatalogService {
       : new CategoryResolver(this.connection).resolve(dto.categoryName);
   }
 
+  private async findStrictCategory(dto: StockItemInput, session: ClientSession) {
+    const categories = this.connection.db!.collection('categories');
+    const active = { type: 'material', deletedAt: null, isActive: { $ne: false } };
+    const options = { projection: { name: 1 }, session };
+    if (dto.categoryId) {
+      return Types.ObjectId.isValid(dto.categoryId)
+        ? categories.findOne({ ...active, _id: new Types.ObjectId(dto.categoryId) }, options)
+        : null;
+    }
+    const key = normText(dto.categoryName);
+    if (!key) return null;
+    const rows = await categories.find(active, options).toArray();
+    return rows.find((category) => normText(category.name) === key) ?? null;
+  }
+
   /** Новая позиция: материал + строка остатка (0). Позиция с тем же наименованием не дублируется. */
   /** СМ.4: все позиции — из категорий роли, иначе 403. */
   assertInScope(materialIds: string[], scope: StockScope | null | undefined) {
@@ -131,27 +146,27 @@ export class StockCatalogService {
     return this.saveItem(dto, scope, true, dto);
   }
 
-  createItem(dto: StockItemInput, scope?: StockScope | null, createOnly = false) {
-    return this.saveItem(dto, scope, createOnly);
+  createItem(dto: StockItemInput, scope?: StockScope | null, createOnly = false, categoryRequired = false) {
+    return this.saveItem(dto, scope, createOnly, undefined, categoryRequired);
   }
 
-  private async saveItem(dto: StockItemInput, scope?: StockScope | null, createOnly = false, coordinate?: StockCoordinateDto) {
+  private async saveItem(dto: StockItemInput, scope?: StockScope | null, createOnly = false, coordinate?: StockCoordinateDto, categoryRequired = false) {
     const name = String(dto.name ?? '').trim();
     if (!name) throw new BadRequestException('Укажите наименование');
     if (scope) dto = await this.scopeNewItem(dto, scope);
-    // Подготовка справочника вне повторяемого callback; не основание для решения create/reuse.
+    // Для старого режима сохраняем подготовку справочника вне повторяемой транзакции.
     const preliminary = coordinate ? null : await this.findMaterialByName(name);
     if (preliminary && !inScope(scope, preliminary)) throw new ForbiddenException('Эта позиция не из вашего склада');
-    const categoryId = await this.resolveItemCategory(dto);
+    const legacyCategoryId = createOnly ? undefined : await this.resolveItemCategory(dto);
+    const needsCategory = Boolean(dto.categoryId || normText(dto.categoryName) || categoryRequired || coordinate || (scope && !scope.noCategory));
     const locks = coordinate ? [name, coordinateGuard(coordinate)] : [name];
     const result = await this.names.run(locks, async (session) => {
-      if (createOnly && (categoryId || scope || coordinate)) {
-        const category = categoryId && await this.connection.db!.collection('categories').findOne({ _id: categoryId, type: 'material', deletedAt: null }, { projection: { name: 1 }, session });
-        if (!category) throw new BadRequestException('Выберите действующую категорию материалов этой зоны');
-        if (coordinate && categoryId && scope) {
-          if (metalKind(category.name) !== coordinate.kind) throw new BadRequestException('Вид материала не соответствует категории.');
-          await assertCoordinateFree(this.connection, coordinate, categoryId, scope, session);
-        }
+      const category = createOnly && needsCategory ? await this.findStrictCategory(dto, session) : null;
+      if (createOnly && needsCategory && !category) throw new BadRequestException('Выберите действующую категорию материалов этой зоны');
+      const categoryId = category?._id ?? legacyCategoryId;
+      if (coordinate && category && scope) {
+        if (metalKind(category.name) !== coordinate.kind) throw new BadRequestException('Вид материала не соответствует категории.');
+        await assertCoordinateFree(this.connection, coordinate, category._id, scope, session);
       }
       const saved = await this.persistItem(name, dto, categoryId, session, { scope, createOnly });
       if (createOnly) await this.ensureStorage(saved.id, dto, session);
@@ -199,7 +214,7 @@ export class StockCatalogService {
     if (existing) {
       if (!inScope(scope, existing)) throw new ForbiddenException('Эта позиция не из вашего склада');
       if (createOnly) throw new ConflictException('Материал с таким названием уже есть. Найдите его в списке.');
-      await this.patchMaterial(existing, { ...dto, name: undefined, ...(existing.invoiceName ? { invoiceName: undefined } : {}) }, categoryId, session);
+      await this.patchMaterial(existing, { ...dto, name: undefined, ...(existing.invoiceName ? { invoiceName: undefined } : {}) }, categoryId, session, scope);
       return { id: existing._id as Types.ObjectId, reused: true };
     }
     return this.insertItem(name, dto, categoryId, session, scope);
@@ -207,7 +222,7 @@ export class StockCatalogService {
 
   private async insertItem(name: string, dto: StockItemInput, categoryId: Types.ObjectId | undefined, session: ClientSession, scope?: StockScope | null) {
     if (!inScope(scope, { categoryId })) throw new ForbiddenException('Эта позиция не из вашего склада');
-    if (dto.article?.trim()) await this.assertArticleFree(dto.article.trim(), undefined, session);
+    if (dto.article?.trim()) await this.assertArticleFree(dto.article.trim(), undefined, session, scope);
     const [material] = await this.materials.create([{
       name, unit: dto.unit?.trim() || 'шт', article: dto.article?.trim() || (await this.autoArticle(session)),
       sku: await this.skuFor(categoryId, session), categoryId, notes: dto.notes, weightKg: dto.weightKg,
@@ -251,7 +266,7 @@ export class StockCatalogService {
     return this.names.run([], work, session => this.materials.collection.findOne({ _id }, { session, projection: { _id: 1 } }));
   }
 
-  async updateItem(materialId: string, dto: StockItemInput) {
+  async updateItem(materialId: string, dto: StockItemInput, scope?: StockScope | null) {
     if (!Types.ObjectId.isValid(materialId)) throw new BadRequestException('Некорректный id позиции');
     const _id = new Types.ObjectId(materialId);
     const categoryId = await this.resolveItemCategory(dto);
@@ -264,20 +279,20 @@ export class StockCatalogService {
         const twin = await this.findMaterialByName(dto.name.trim(), session);
         if (twin && String(twin._id) !== materialId) throw new ConflictException('Позиция с таким наименованием уже существует');
       }
-      await this.patchMaterial(mat, dto, categoryId, session);
+      await this.patchMaterial(mat, dto, categoryId, session, scope);
     });
     await this.finishItem(_id, dto, false, true);
     return this.search.getItem(materialId);
   }
 
-  private async patchMaterial(mat: MaterialDocument, dto: StockItemInput, categoryId: Types.ObjectId | undefined, session: ClientSession): Promise<void> {
+  private async patchMaterial(mat: MaterialDocument, dto: StockItemInput, categoryId: Types.ObjectId | undefined, session: ClientSession, scope?: StockScope | null): Promise<void> {
     const _id = mat._id as Types.ObjectId;
     const set: Record<string, unknown> = {};
     if (dto.name?.trim()) set.name = dto.name.trim();
     if (dto.unit?.trim()) set.unit = dto.unit.trim();
     if (dto.article?.trim() && dto.article.trim() !== mat.article) {
       // АР.3: артикул уникален; прежний автоартикул остаётся внутренним кодом; откуда — «вручную»
-      await this.assertArticleFree(dto.article.trim(), _id, session);
+      await this.assertArticleFree(dto.article.trim(), _id, session, scope);
       set.article = dto.article.trim();
       await this.connection.db!.collection('materials').updateOne({ _id }, { $set: { articleSource: 'вручную', articleSetAt: new Date(), ...(isAutoArticle(mat.article) && mat.article ? { internalArticle: mat.article } : {}) } }, { session });
     }
@@ -323,9 +338,10 @@ export class StockCatalogService {
     await this.core.markEdited(_id);
     return this.search.getItem(materialId);
   }
-  /** Артикул уже у другой позиции — 409 с её названием (АР.3: артикул уникален в общей схеме). */
-  private async assertArticleFree(article: string, self?: Types.ObjectId, session?: ClientSession) {
-    const twin = await this.materials.findOne({ article: new RegExp(`^\\s*${escapeRe(article)}\\s*$`, 'i'), deletedAt: null, ...(self ? { _id: { $ne: self } } : {}) }, { name: 1 }).session(session ?? null).lean().exec();
+  /** Артикул уже у другой позиции — 409 с названием доступной позиции (АР.3: артикул уникален в общей схеме). */
+  private async assertArticleFree(article: string, self?: Types.ObjectId, session?: ClientSession, scope?: StockScope | null) {
+    const twin = await this.materials.findOne({ article: new RegExp(`^\\s*${escapeRe(article)}\\s*$`, 'i'), deletedAt: null, ...(self ? { _id: { $ne: self } } : {}) }, { name: 1, categoryId: 1 }).session(session ?? null).lean().exec();
+    if (twin && !inScope(scope, twin)) throw new ConflictException(`Артикул «${article}» уже используется`);
     if (twin) throw new ConflictException(`Артикул «${article}» уже у позиции «${twin.name}» — это одна и та же позиция? Тогда объедините их или поправьте артикул`);
   }
 

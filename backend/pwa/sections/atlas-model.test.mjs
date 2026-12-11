@@ -102,7 +102,7 @@ test('в графе есть проверенные адреса экранов 
   const { nodes } = buildAtlasModel();
   const routes = new Set(nodes.filter(({ href, planned }) => href && !planned).map(({ href }) => href));
   const screens = [
-    'home', 'requests', 'stock', 'suppliercatalog', 'contracts', 'salesorders',
+    'home', 'requests', 'stock', 'catalog', 'suppliercatalog', 'contracts', 'salesorders',
     'design', 'work', 'workschedule', 'products', 'modules', 'parts', 'offers',
     'docs', 'partners', 'money', 'expenses', 'payroll', 'staff', 'stock-mobile',
     'dicts', 'fill', 'movements', 'search', 'trash', 'history',

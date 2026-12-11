@@ -3,7 +3,7 @@ import { h } from '../core/dom.js';
 import { PRIORITY, supplyKey } from '../ui/kit/badges.js';
 import { confirmDlg, field, modal, select, toast, withConfirm } from '../ui/kit/index.js';
 import { bulkOrder } from './request-step.js';
-import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
+import { canMoveBasketRequests, collectBasketAction } from './request-basket-moves.js';
 import { applyRequestRows } from './request-bulk-result.js';
 
 const forOrder = (row) => supplyKey(row) === 'requested' && !row.paid && !row.invoiceId;
@@ -60,7 +60,7 @@ export const requestBulk = {
   hint: (rows) => rows.some(forOrder) && rows.some(forReceipt) ? 'Выберите заявки одного статуса' : '',
   actions: [
     { label: 'Заказал у поставщика', visible: allForOrder, run: bulkOrder },
-    { label: 'Поместить в корзину', visible: canMoveBasketRequests, run: rows => chooseRequestBasket(rows) },
+    { label: rows => collectBasketAction(rows)?.label, visible: canMoveBasketRequests, run: rows => collectBasketAction(rows)?.run() },
     { label: 'Сменить приоритет', visible: allForOrder, run: changePriority },
     { label: 'Удалить в корзину', danger: true, visible: (rows) => session.isAdmin && allForOrder(rows), run: trashRequests },
     { label: 'Принять на склад', visible: allForReceipt, run: async (rows) => {

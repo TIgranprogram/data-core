@@ -31,7 +31,7 @@ import { needsRequestSupplier, pickRequestSupplier } from './request-supplier-pi
 import { advance, bulkOrder, linkedInvoiceNext, missingFor, nextStep } from './request-step.js';
 import { requestBulk } from './request-bulk.js';
 import { supplierGroup } from './request-supplier-groups.js';
-import { basketDropSelector, basketDropTarget, canMoveBasketRequests, chooseRequestBasket, moveBasketRequests } from './request-basket-moves.js';
+import { basketDropSelector, basketDropTarget, canMoveBasketRequests, chooseRequestBasket, collectBasketAction, moveBasketRequests } from './request-basket-moves.js';
 import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
 import { basketOrderGroup } from './request-basket-order-card.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
@@ -359,7 +359,11 @@ export const requests = {
       groupOpen: (_column, key) => key.startsWith('supplier:'),
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
       group: (r) => basketOrderGroup(r, stepFoot) || ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
-      groupActions: invoiceActions, groupSum: (r) => r.priceHint,
+      groupActions: (rows) => {
+        const collect = collectBasketAction(rows);
+        return collect ? [collect] : invoiceActions(rows);
+      },
+      groupSum: (r) => r.priceHint,
       cardMenu: (r) => canMoveBasketRequests([r])
         ? [{ label: 'Поместить в корзину', run: () => chooseRequestBasket([r]) }] : null,
       extraDrag: (rows, from, group) => {

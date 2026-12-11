@@ -7,12 +7,12 @@ import { pic } from '../ui/kit/stock-pic.js';
 import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
 import { reviewDisclosure } from './request-cart-review-disclosure.js';
 import { requestHref } from './request-basket-lines.js';
-import { basketGroups } from './request-supplier-groups.js';
+import { basketGroups, basketSupplierLabel } from './request-supplier-groups.js';
 
 export const quantityWithUnit = (input, unit) => input ? actions(input, h('span', { 'aria-hidden': 'true' }, unit)) : '—';
 
-export function cartToolbar(title, navigation, side) {
-  const heading = actions(navigation, h('h2', null, title));
+export function cartToolbar(title, navigation, side, secondary) {
+  const heading = actions(navigation, h('h2', null, title), secondary);
   heading.classList.add('k-cart-heading');
   const toolbar = headbar(heading, side);
   toolbar.classList.add('k-cart-toolbar');
@@ -77,9 +77,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
     if (suppliers === undefined) return null;
     const id = group.rows[0].supplierId || '';
     const unassigned = { value: '', label: 'Без поставщика' };
-    const previous = id
-      ? options.get(id) || { value: id, label: group.label }
-      : unassigned;
+    const previous = id ? { ...options.get(id), value: id, label: basketSupplierLabel(group, suppliers) } : unassigned;
     const list = [unassigned, ...(id && !options.has(id) ? [previous] : []), ...options.values()];
     const picker = textInput({ value: previous.label, cls: 'k-cart-supplier-input',
       hint: suppliers === null ? 'Список поставщиков не загрузился' : null });
@@ -120,7 +118,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
   }
   return disclosure.bind(stack(selection?.bar, ...groups.map(group => {
     const supplier = supplierPicker(group);
-    const panel = section({ title: supplier ? null : group.label, lead: supplier?.el, fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
+    const panel = section({ title: supplier ? null : basketSupplierLabel(group, suppliers), lead: supplier?.el, fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
     label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review', columns,
     rows: group.rows.map(row => {
       const locked = !!pending || row.linked && (!canEditLinked || row.cuttingLocked);

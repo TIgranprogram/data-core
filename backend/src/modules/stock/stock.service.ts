@@ -84,11 +84,11 @@ export class StockService {
   autoArticle() { return this.catalog.autoArticle(); }
   skuFor(categoryId?: Types.ObjectId) { return this.catalog.skuFor(categoryId); }
   createFromCoordinate(dto: StockCoordinateDto, scope: StockScope) { return this.catalog.createFromCoordinate(dto, scope); }
-  createItem(dto: StockItemInput, scope?: StockScope | null, createOnly = false) { return this.catalog.createItem(dto, scope, createOnly); }
+  createItem(dto: StockItemInput, scope?: StockScope | null, createOnly = false, categoryRequired = false) { return this.catalog.createItem(dto, scope, createOnly, categoryRequired); }
   /** Запись по чужой позиции — 403 (null — доступ полный). */
   assertInScope(materialIds: string[], scope: StockScope | null) { return this.catalog.assertInScope(materialIds, scope); }
   scopeNewItem(dto: StockItemInput, scope: StockScope) { return this.catalog.scopeNewItem(dto, scope); }
-  updateItem(materialId: string, dto: StockItemInput) { return this.catalog.updateItem(materialId, dto); }
+  updateItem(materialId: string, dto: StockItemInput, scope?: StockScope | null) { return this.catalog.updateItem(materialId, dto, scope); }
   addPhoto(materialId: string, photoId: string) { return this.catalog.addPhoto(materialId, photoId); }
   removePhoto(materialId: string, photoId: string) { return this.catalog.removePhoto(materialId, photoId); }
   mainPhoto(materialId: string, photoId: string) { return this.catalog.mainPhoto(materialId, photoId); }
