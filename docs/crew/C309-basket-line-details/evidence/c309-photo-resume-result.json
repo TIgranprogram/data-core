@@ -1,0 +1,247 @@
+{
+  "status": "PASS",
+  "evidence": [
+    {
+      "screen": "Остатки",
+      "source": "/api/stock/items/6b1bb38499b8641433c2fb05",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Каноническая карточка из каталога",
+      "source": "/api/stock/items/6b1bb38499b8641433c2fb05",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Заявка без своего фото",
+      "source": "/api/supply/requests/6b1bb38499b8641433c2fb2d",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Заявка со своим фото",
+      "source": "/api/supply/requests/6b1bb38499b8641433c2fb3d",
+      "ownerId": "6b1bb38499b8641433c2fb3d",
+      "photoId": "6b1bb38499b8641433c2fb94",
+      "path": "/uploads/other/2026-12/0c9a7fb7-f8a9-4283-9608-9cb6effc60bd.png",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Подбор из заявки",
+      "source": "/api/stock/lookup",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Черновая корзина",
+      "source": "/api/stock/lookup",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Черновая корзина, раскрытие",
+      "source": "/api/stock/lookup",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Черновая корзина после reload",
+      "source": "/api/stock/lookup",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Общая корзина, fallback",
+      "source": "/api/supply/baskets/6b1bb38499b8641433c2fbcb",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Общая корзина, фото заявки",
+      "source": "/api/supply/baskets/6b1bb38499b8641433c2fbcb",
+      "ownerId": "6b1bb38499b8641433c2fb3d",
+      "photoId": "6b1bb38499b8641433c2fb94",
+      "path": "/uploads/other/2026-12/d5124427-b884-4860-be0e-3ec304120d5f.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Общая корзина после reload",
+      "source": "/api/supply/baskets/6b1bb38499b8641433c2fbcb",
+      "ownerId": "6b1bb38499b8641433c2fb3d",
+      "photoId": "6b1bb38499b8641433c2fb94",
+      "path": "/uploads/other/2026-12/d5124427-b884-4860-be0e-3ec304120d5f.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Карточка счёта",
+      "source": "/api/supply/invoices/6b1bb38499b8641433c2fbdf",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "ui": "изображение источника не показано"
+    },
+    {
+      "screen": "Форма привязки счёта",
+      "source": "/api/supply/invoices/6b1bb38499b8641433c2fbdf",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp",
+      "http": 200,
+      "ui": "видимо"
+    },
+    {
+      "screen": "Предложение",
+      "source": "/api/supply/catalog/items/6b1bb38499b8641433c2fbeb",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "ui": "изображение источника не показано"
+    },
+    {
+      "screen": "Из предложения в карточку товара",
+      "source": "/api/stock/items/6b1bb38499b8641433c2fb05",
+      "ownerId": "6b1bb38499b8641433c2fb05",
+      "photoId": "6b1bb38399b8641433c2faf6",
+      "path": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+      "http": 200,
+      "ui": "видимо"
+    }
+  ],
+  "projections": [
+    {
+      "source": "/api/supply/requests/6b1bb38499b8641433c2fb2d",
+      "id": "6b1bb38499b8641433c2fb2d",
+      "materialId": "6b1bb38499b8641433c2fb05",
+      "article": null,
+      "color": null,
+      "pictureFields": {
+        "photo": {
+          "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+          "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+        },
+        "photos": [],
+        "materialPhoto": {
+          "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+          "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+        }
+      }
+    },
+    {
+      "source": "/api/stock/lookup?catalog=1",
+      "id": "6b1bb38499b8641433c2fb05",
+      "materialId": "6b1bb38499b8641433c2fb05",
+      "article": "0012451796977538172",
+      "color": null,
+      "pictureFields": {
+        "photo": {
+          "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+          "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+        },
+        "photos": [
+          {
+            "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+            "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+          }
+        ]
+      }
+    },
+    {
+      "source": "/api/supply/baskets/6b1bb38499b8641433c2fbcb",
+      "id": "6b1bb38499b8641433c2fb2d",
+      "materialId": "6b1bb38499b8641433c2fb05",
+      "article": "0012451796977538172",
+      "color": null,
+      "pictureFields": {
+        "photo": {
+          "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+          "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+        },
+        "photos": [
+          {
+            "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+            "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+          }
+        ]
+      }
+    },
+    {
+      "source": "/api/supply/baskets/6b1bb38499b8641433c2fbcb",
+      "id": "6b1bb38499b8641433c2fb3d",
+      "materialId": "6b1bb38499b8641433c2fb05",
+      "article": "0005411796977538172",
+      "color": "Синий",
+      "pictureFields": {
+        "photo": {
+          "url": "/uploads/other/2026-12/0c9a7fb7-f8a9-4283-9608-9cb6effc60bd.png",
+          "thumb": "/uploads/other/2026-12/d5124427-b884-4860-be0e-3ec304120d5f.webp"
+        },
+        "photos": [
+          {
+            "url": "/uploads/other/2026-12/0c9a7fb7-f8a9-4283-9608-9cb6effc60bd.png",
+            "thumb": "/uploads/other/2026-12/d5124427-b884-4860-be0e-3ec304120d5f.webp"
+          },
+          {
+            "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+            "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+          }
+        ]
+      }
+    },
+    {
+      "source": "/api/supply/invoices/6b1bb38499b8641433c2fbdf",
+      "id": "6b1bb38499b8641433c2fb4d",
+      "materialId": "6b1bb38499b8641433c2fb05",
+      "article": null,
+      "color": null,
+      "pictureFields": {
+        "photo": {
+          "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+          "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+        },
+        "photos": [],
+        "materialPhoto": {
+          "url": "/uploads/other/2026-12/88d52e99-4e22-4ad6-ba47-0d97c1ecabf2.png",
+          "thumb": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+        }
+      }
+    },
+    {
+      "source": "/api/supply/catalog/items/6b1bb38499b8641433c2fbeb",
+      "id": "6b1bb38499b8641433c2fbeb",
+      "materialId": "6b1bb38499b8641433c2fb05",
+      "article": "C309-PHOTO-1796977538172",
+      "color": "",
+      "pictureFields": {
+        "photos": [],
+        "thumb": ""
+      }
+    }
+  ],
+  "denied": []
+}

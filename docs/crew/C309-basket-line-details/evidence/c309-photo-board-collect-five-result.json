@@ -1,0 +1,168 @@
+{
+  "status": "PASS",
+  "targetId": "d57e478a31b87df5677bb102",
+  "evidence": [
+    {
+      "phase": "before",
+      "id": "6b1bb648c11d5795d533b5bd",
+      "num": 388,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 1",
+      "qty": 3,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "before",
+      "id": "6b1bb648c11d5795d533b5cd",
+      "num": 389,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 2",
+      "qty": 5,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "before",
+      "id": "6b1bb648c11d5795d533b5dd",
+      "num": 390,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 3",
+      "qty": 7,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "before",
+      "id": "6b1bb648c11d5795d533b5ed",
+      "num": 391,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 4",
+      "qty": 9,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "before",
+      "id": "6b1bb648c11d5795d533b5fd",
+      "num": 392,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 5",
+      "qty": 11,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "after",
+      "id": "6b1bb648c11d5795d533b5bd",
+      "num": 388,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 1",
+      "qty": 3,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "after",
+      "id": "6b1bb648c11d5795d533b5cd",
+      "num": 389,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 2",
+      "qty": 5,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "after",
+      "id": "6b1bb648c11d5795d533b5dd",
+      "num": 390,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 3",
+      "qty": 7,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "after",
+      "id": "6b1bb648c11d5795d533b5ed",
+      "num": 391,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 4",
+      "qty": 9,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "after",
+      "id": "6b1bb648c11d5795d533b5fd",
+      "num": 392,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 5",
+      "qty": 11,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "reload",
+      "id": "6b1bb648c11d5795d533b5bd",
+      "num": 388,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 1",
+      "qty": 3,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "reload",
+      "id": "6b1bb648c11d5795d533b5cd",
+      "num": 389,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 2",
+      "qty": 5,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "reload",
+      "id": "6b1bb648c11d5795d533b5dd",
+      "num": 390,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 3",
+      "qty": 7,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "reload",
+      "id": "6b1bb648c11d5795d533b5ed",
+      "num": 391,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 4",
+      "qty": 9,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    },
+    {
+      "phase": "reload",
+      "id": "6b1bb648c11d5795d533b5fd",
+      "num": 392,
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 5",
+      "qty": 11,
+      "article": "0012451796977538172",
+      "photo": "/uploads/other/2026-12/9e8c3447-88a7-48ff-a14a-fc334f008534.webp"
+    }
+  ],
+  "denied": [],
+  "seen": [
+    {
+      "path": "/api/supply/requests",
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 1"
+    },
+    {
+      "path": "/api/supply/requests",
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 2"
+    },
+    {
+      "path": "/api/supply/requests",
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 3"
+    },
+    {
+      "path": "/api/supply/requests",
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 4"
+    },
+    {
+      "path": "/api/supply/requests",
+      "title": "Учебная сборка пяти C309 1796978246145 · позиция 5"
+    },
+    {
+      "path": "/api/supply/baskets/request-move",
+      "requestCount": 5
+    }
+  ]
+}

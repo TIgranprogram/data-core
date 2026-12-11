@@ -1,0 +1,27 @@
+{
+  "status": "PASS",
+  "materialId": "6b1bb38499b8641433c2fb05",
+  "writes": [
+    {
+      "phase": "upload-replacement",
+      "method": "POST",
+      "path": "/api/photos/upload"
+    },
+    {
+      "phase": "replace-attach",
+      "method": "POST",
+      "path": "/api/stock/items/6b1bb38499b8641433c2fb05/photos"
+    },
+    {
+      "phase": "replace-main",
+      "method": "PUT",
+      "path": "/api/stock/items/6b1bb38499b8641433c2fb05/photos/6b1bb4b899b8641433c30102/main"
+    },
+    {
+      "phase": "replace-remove",
+      "method": "DELETE",
+      "path": "/api/stock/items/6b1bb38499b8641433c2fb05/photos/6b1bb4b899b8641433c30102"
+    }
+  ],
+  "denied": []
+}
