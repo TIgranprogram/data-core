@@ -1983,3 +1983,6 @@ body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s
 
 .k-catalog-disclosure::after, .k-pipe-disclosure::after { content: "›"; display: inline-block; margin-inline-start: var(--s2); }
 .k-catalog-disclosure[aria-expanded="true"]::after, .k-pipe-disclosure[aria-expanded="true"]::after { transform: rotate(90deg); }
+
+.drawer.k-embedded-card { position: relative; inset: auto; width: 100%; max-width: none; height: auto; max-height: none; z-index: auto; border: 0; box-shadow: none; }
+.drawer.k-embedded-card > .drawer-body { overflow: visible; }
