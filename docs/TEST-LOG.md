@@ -429,3 +429,7 @@
 11.12.2026 · v2.169 (847e7662), Excel из корзины. Chromium: два файла по 8 строк, сохранность текущих правок. Preflight ОК, смоук 7/7. Публичные readiness, /db/app/, version.json и штатный вход подтверждены. Тег release-v2.169-847e7662. [Приёмка](crew/C309-requests-screen-audit/CART-XLSX-REVIEW.md).
 
 11.12.2026 · Кандидат C309 сбор/возврат d61f086a. Выделенная MongoDB 4.4.30 на 127.0.0.1:27409, полный E2E 130/130 наборов, 1104 тестов, 0 ошибок и пропусков. Профильные HTTP 13/13, Chromium 9/9. Сбор, повтор, скачивание Excel и подтверждённая отвязка с перезагрузкой на изолированном стенде. [Полный E2E](crew/C309-basket-collect-return/evidence/full-e2e.json) · [Приёмка](crew/C309-requests-screen-audit/BASKET-COLLECT-REPORT.md).
+
+| Дата | Кандидат | Проверки | E2E | Доказательства |
+|---|---|---|---|---|
+| 2026-12-11 | d61f086a5cf414285af8151be2a3161008d677ac | HTTP 13/13, Chromium 9/9 | E2E 130/130 наборов, 1104/1104 тестов | [Полный E2E](crew/C309-basket-collect-return/evidence/full-e2e.json) |
