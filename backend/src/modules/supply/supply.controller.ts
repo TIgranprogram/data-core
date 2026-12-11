@@ -297,9 +297,9 @@ export class SupplyController {
   @Roles('admin', 'manager')
   @ApiQuery({ name: 'createOnly', required: false, description: '1 — создать предложение; при совпадении ключа 409' })
   catalogCreate(@Body() dto: CatalogItemDto, @StockScoped() scope: StockScope | null, @Query('createOnly') createOnly?: string, @CurrentUser() user?: AuthenticatedUser) {
-    noScoped(scope);
+    if (createOnly !== '1') noScoped(scope);
     this.assertCatalogPriceWrite([dto], user);
-    return createOnly === '1' ? this.catalog.createOnly(dto) : this.catalog.bulk([dto]);
+    return createOnly === '1' ? this.catalog.createOnly(dto, scope) : this.catalog.bulk([dto]);
   }
 
   /** Массовая запись (скрипты наполнения): source request|stock|manual, существующие данные Excel не перетираются. */

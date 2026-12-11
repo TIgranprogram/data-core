@@ -1,13 +1,13 @@
 import { catalogPipeGroup, pipeSource } from './catalog-pipe-group';
 import { photoToFront } from '../../common/photo-main';
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import * as ExcelJS from 'exceljs';
 import { Connection, Types } from 'mongoose';
 import { STOCK_VISIBLE, withPartsOf } from '../../common/catalog/stock-visible';
 import { oid, oids } from '../../common/list-query';
-import { scopeMatch, type StockScope } from '../../common/stock-scope';
+import { inScope, scopeMatch, type StockScope } from '../../common/stock-scope';
 import { assertDocInScope, docScopeMatch } from '../../common/supply-scope';
 import { normSearch } from '../../common/text/search-norm';
 import { SupplierAliases } from './supplier-aliases';
@@ -534,7 +534,7 @@ export class SupplierCatalogService {
   }
 
   /** Явное добавление к материалу: существующее предложение сохраняет свою связь. */
-  async createOnly(dto: CatalogItemDto) {
+  async createOnly(dto: CatalogItemDto, scope?: StockScope | null) {
     const supplierId = oid(dto.supplierId, 'поставщика');
     const materialId = oid(dto.materialId ?? '', 'материала');
     const article = dto.article?.trim() || 'manual:' + materialId;
@@ -547,6 +547,7 @@ export class SupplierCatalogService {
       this.coll('organizations').findOne({ _id: supplierId, deletedAt: null, isOurCompany: { $ne: true } }, { projection: { _id: 1 } }),
     ]);
     if (!material) throw new NotFoundException('Материал не найден');
+    if (!inScope(scope, material)) throw new ForbiddenException('Эта позиция не из вашего склада');
     if (!supplier) throw new NotFoundException('Поставщик не найден');
     const priceDate = parseDate(dto.priceDate);
     if (dto.priceDate && !priceDate) throw new BadRequestException('Укажите дату цены');

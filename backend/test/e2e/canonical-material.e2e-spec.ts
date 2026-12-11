@@ -64,6 +64,26 @@ describe('C309: материал, исходные заявки и предло�
       .send({ ...base, article: 'C309-NO-MONEY-POST', productUrl: url }).expect(201);
   });
 
+  it('менеджер склада строго создаёт предложение только для доступного материала', async () => {
+    const zone = (await http().post('/api/stockzones').set(admin)
+      .send({ name: 'Склад для POST C309', categoryIds: [first.categoryId] }).expect(201)).body;
+    const actor = await catalogManager('c309-catalog-create-scoped', [zone.id]);
+    const base = { name: 'Складское предложение C309', article: 'C309-SCOPED-POST', supplierId: String(suppliers[0]) };
+    const productUrl = 'https://market.example/scoped';
+    const create = (materialId: string, extra = {}) => http().post(offers).query({ createOnly: '1' }).set(actor)
+      .send({ ...base, materialId, productUrl, ...extra });
+    await create(second.id).expect(403);
+    await create(first.id, { priceDate: '2026-03-03' }).expect(403);
+    await http().post(offers).set(actor).send({ ...base, materialId: first.id }).expect(403);
+    await http().post('/api/supply/catalog/bulk').set(actor).send({ items: [{ ...base, materialId: first.id }] }).expect(403);
+    const results = await Promise.all([create(first.id), create(first.id)]);
+    expect(results.map(({ status }) => status).sort()).toEqual([201, 409]);
+    await create(first.id, { productUrl: 'https://market.example/rejected' }).expect(409);
+    const stored = await db().collection('supplieritems').find({ article: base.article }).toArray();
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({ materialId: id(first.id), categoryId: id(first.categoryId), productUrl });
+  });
+
   it('изменение связи после проверки склада блокирует PATCH URL атомарно', async () => {
     const zone = (await http().post('/api/stockzones').set(admin)
       .send({ name: 'Склад для PATCH C309', categoryIds: [first.categoryId] }).expect(201)).body;
