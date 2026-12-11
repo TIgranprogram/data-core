@@ -499,10 +499,13 @@ test('C309: справка заявок открывается по atlas и п�
     await help.locator('summary').filter({ hasText: 'Как работать — по шагам' }).click();
     const steps = help.locator('.g-chain');
     const invoiceStep = steps.locator('li').filter({ hasText: 'Откройте счёт поставщика' });
-    await invoiceStep.getByText(/У черновика нажмите «Привязать счёт»/).waitFor();
-    assert.match(await invoiceStep.innerText(), /выставленного документа выберите «Открыть счёт»/);
-    assert.match(await invoiceStep.innerText(), /без даты, нажмите «Заполнить дату»/);
-    assert.match(await invoiceStep.innerText(), /При частичной поставке.*«Принять часть»/);
+    await invoiceStep.getByText(/«Привязать счёт» открывает оформление документа/).waitFor();
+    const instructions = await invoiceStep.innerText();
+    assert.match(instructions, /«Изменить позиции» открывает состав/);
+    assert.match(instructions, /«Открыть в корзине».*доступную партию/);
+    assert.match(instructions, /выставленного документа выберите «Открыть счёт»/);
+    assert.match(instructions, /без даты, нажмите «Заполнить дату»/);
+    assert.match(instructions, /При частичной поставке.*«Принять часть»/);
     await steps.getByText('Меню: Заявки → Формировать → Заказал у поставщика', { exact: true }).waitFor();
     await steps.getByText(/Аванс и доплата — отдельные платежи/).waitFor();
     await steps.getByText(/Оплата не подтверждает получение товара/).waitFor();

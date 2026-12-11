@@ -116,13 +116,13 @@ async function fixture(t, { theme = 'light', rejectFirst = 0, canMoney = true, r
     return route.fulfill({ json: items([]) });
   });
   const board = () => page.goto(origin + '/app/#requests?view=board');
-  const group = name => page.locator('.request-basket-group').filter({ has: page.locator('summary').filter({ hasText: name }) });
+  const invoiceHeader = id => page.locator('[data-ordered-invoice="' + id + '"] > .k-headbar');
   async function open() {
-    await group(first.name).getByRole('button', { name: 'Привязать счёт', exact: true }).click();
+    await invoiceHeader(invoiceId).getByRole('button', { name: 'Привязать счёт', exact: true }).click();
     return page.getByRole('dialog');
   }
   await board();
-  return { page, open, board, group, invoices, originalOther, writes, errors };
+  return { page, open, board, invoiceHeader, invoices, originalOther, writes, errors };
 }
 
 async function fill(panel, page) {
@@ -303,8 +303,8 @@ test('C308: черновик с ранее заполненным номером
 });
 
 for (const role of ['manager', 'r-sklad1']) test('C308: финансовый ввод закрыт без доступа к деньгам — ' + role, async t => {
-  const { group, page, writes } = await fixture(t, { canMoney: false, role });
-  const firstGroup = group(first.name);
+  const { invoiceHeader, page, writes } = await fixture(t, { canMoney: false, role });
+  const firstGroup = invoiceHeader(invoiceId);
   await firstGroup.waitFor();
   const attach = firstGroup.getByRole('button', { name: 'Привязать счёт', exact: true });
   if (await attach.isVisible()) {

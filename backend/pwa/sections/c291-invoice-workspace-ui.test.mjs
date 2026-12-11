@@ -66,6 +66,10 @@ async function modules() {
     table: positionsTable,
     button: ({ label, onClick, disabled, kind }) => h('button', { onclick: onClick, disabled: !!disabled, 'data-kind': kind || '' }, label),
     actions: (...children) => h('div', { class: 'actions' }, children),
+    textInput: ({ label, value = '', type = 'text' }) => {
+      const input = h('input', { type, value });
+      return { input, el: h('label', null, label, input), get value() { return input.value; }, focus: () => input.focus() };
+    },
     link: ({ label, href, title }) => h('a', { href, title }, label),
     badge: (map, key) => h('span', null, typeof map === 'string' ? map : (map?.[key]?.label || key || '')),
     nextCard: ({ text, primary }) => h('div', { class: 'next-card' }, text || '', primary ? h('button', { onclick: () => primary.run(), 'data-kind': 'primary' }, primary.label) : null),
