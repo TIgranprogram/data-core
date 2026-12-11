@@ -501,7 +501,7 @@ test('C309: справка заявок открывается по atlas и п�
     const invoiceStep = steps.locator('li').filter({ hasText: 'Откройте счёт поставщика' });
     await invoiceStep.getByText(/«Привязать счёт» открывает оформление документа/).waitFor();
     const instructions = await invoiceStep.innerText();
-    assert.match(instructions, /«Открыть в корзине».*сразу открывает редактируемый состав выбранного черновика без номера, оплат и приёмок/);
+    assert.match(instructions, /«Открыть в корзине».*открывает исходную корзину и редактируемые позиции этого черновика без номера, оплат и приёмок/);
     assert.match(instructions, /Раскройте строку для правки или удаления/);
     assert.match(instructions, /выставленного документа выберите «Открыть счёт»/);
     assert.match(instructions, /без даты, нажмите «Заполнить дату»/);

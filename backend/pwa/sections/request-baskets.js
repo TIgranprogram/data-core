@@ -3,7 +3,7 @@ import { go, patch } from '../core/router.js';
 import { h } from '../core/dom.js';
 import { actions, card, confirmDlg, failBlock, hint, iconButton, stack, toast, toastError } from '../ui/kit/index.js';
 import { basketCode, basketCommandId, bindBasketRequestDrag } from './request-basket-moves.js';
-import { basketEntries, renderBasketLines } from './request-basket-lines.js';
+import { basketEntries, keepBasketScroll, renderBasketLines } from './request-basket-lines.js';
 import { basketPath, basketsPath, editBasketMetadata, productLabel, saveBasketForProduct } from './request-basket-product.js';
 import { bulkLines } from './request-cart-output.js';
 
@@ -41,7 +41,7 @@ export function basketShell(basket, { count, total = count, body, actions: actio
   function toggleBasket() {
     folded = !folded;
     setBasketFolded(preference, folded);
-    show();
+    keepBasketScroll(shell, show);
   }
   function show() {
     const label = (folded ? 'Раскрыть ' : 'Свернуть ') + foldLabel;

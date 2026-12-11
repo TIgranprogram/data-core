@@ -1,8 +1,8 @@
-import { api, session } from '../core/api.js';
+import { session } from '../core/api.js';
 import { current } from '../core/router.js';
 import { money } from '../core/format.js';
 import { hint, link, stack } from '../ui/kit/index.js';
-import { getInvoice } from './invoice-workspace-api.js';
+import { getInvoice, getInvoiceBasketOrder } from './invoice-workspace-api.js';
 import { invoiceCurrency, sourceMoney } from './invoice-workspace-state.js';
 import { renderBasketLines } from './request-basket-lines.js';
 import { basketShell } from './request-baskets.js';
@@ -20,7 +20,7 @@ async function getBasketView(id) {
   const source = invoice.basketContext;
   if (source?.kind === 'order') {
     try {
-      const basket = await api('/supply/baskets/' + encodeURIComponent(source.basketId) + '/orders/' + encodeURIComponent(source.operationId));
+      const basket = await getInvoiceBasketOrder(invoice);
       return { invoice, basket, id };
     } catch (error) {
       if (![403, 404].includes(error.status)) throw error;

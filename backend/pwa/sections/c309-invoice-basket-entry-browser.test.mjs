@@ -10,7 +10,8 @@ const assets = new URL('../', import.meta.url);
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp' };
 const items = rows => ({ items: rows, total: rows.length, page: 1, limit: 100, counts: {}, facets: {} });
 const oid = value => String(value).padStart(24, '0');
-const invId = oid(601), supplierId = oid(410);
+const invId = oid(601), supplierId = oid(410), basketId = oid(37);
+const operationId = '6a365d31-cd1b-4282-a35e-77313b80e700';
 const rows = Array.from({ length: 7 }, (_, index) => ({
   id: oid(index + 1), invoiceId: invId, status: 'ordered', supplierId, supplierName: 'Учебный поставщик',
   num: 900 + index, title: 'Позиция ' + (index + 1), qty: index + 1, priceHint: (index + 1) * 100, unit: 'шт',
@@ -23,9 +24,10 @@ test('Ссылка из карточки счёта открывает реда�
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   page.setDefaultTimeout(6500);
   const user = { id: oid(700), role: 'manager', sections: ['requests'], canMoney: true, requestCartCreate: true };
-  const draft = { id: invId, status: 'draft', version: 3, no: '', supplierId, supplierName: rows[0].supplierName, requests: structuredClone(rows), amount: 2800 };
+  const draft = { id: invId, status: 'draft', version: 3, no: '', supplierId, supplierName: rows[0].supplierName, requests: structuredClone(rows), amount: 2800,
+    basketContext: { kind: 'order', basketId, operationId } };
   let invoice = structuredClone(draft);
-  const writes = [], errors = [];
+  const writes = [], reads = [], errors = [];
   page.on('pageerror', err => errors.push(err.message));
   await page.addInitScript(user => {
     if (!localStorage.getItem('dca_user')) localStorage.setItem('dca_user', JSON.stringify(user));
@@ -40,6 +42,14 @@ test('Ссылка из карточки счёта открывает реда�
       const file = path.slice(5) || 'index.html';
       try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream', body: await readFile(new URL(file, assets)) }); }
       catch (err) { if (err.code !== 'ENOENT') throw err; return route.fulfill({ status: 404 }); }
+    }
+    if (path === '/api/supply/baskets/' + basketId + '/orders/' + operationId) {
+      reads.push(path);
+      return route.fulfill({ json: { id: basketId, name: 'Заглушки', operationId, requests: invoice.requests } });
+    }
+    if (path === '/api/supply/baskets/' + basketId) {
+      reads.push(path);
+      return route.fulfill({ status: 404 });
     }
     const base = '/api/supply/invoices/' + invId;
     if (path === base) return route.fulfill({ json: invoice });
@@ -63,7 +73,8 @@ test('Ссылка из карточки счёта открывает реда�
   await page.goto(href);
   const panel = page.getByRole('dialog'), link = panel.getByRole('link', { name: 'Открыть в корзине', exact: true });
   await link.click();
-  await panel.getByRole('heading', { name: 'Корзина', exact: true }).waitFor();
+  await panel.getByRole('heading', { name: 'Заглушки', exact: true }).waitFor();
+  assert.deepEqual(reads, ['/api/supply/baskets/' + basketId + '/orders/' + operationId]);
   assert.match(page.url(), /draftLines=1/);
   assert.equal(await link.count(), 0);
   const table = panel.getByRole('table', { name: 'Позиции счёта' });
@@ -99,6 +110,12 @@ test('Ссылка из карточки счёта открывает реда�
     await table.waitFor();
     assert.equal(await link.count(), 0, JSON.stringify(extra));
   }
+  invoice = { ...structuredClone(draft), basketContext: { kind: 'invoice' } };
+  await page.goto(href);
+  await page.reload();
+  await panel.getByRole('link', { name: 'Изменить позиции счёта', exact: true }).click();
+  await panel.getByRole('heading', { name: 'Позиции счёта', exact: true }).waitFor();
+  await page.goto(href);
   invoice = structuredClone(draft);
   Object.assign(user, { role: 'user', canMoney: false });
   await page.evaluate(user => localStorage.setItem('dca_user', JSON.stringify(user)), user);

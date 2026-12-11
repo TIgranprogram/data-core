@@ -9,8 +9,18 @@ export function invoiceBasketAction(rows) {
     && row.invoiceStatus === 'draft' && row.invoiceCanAttach === true && !row.invoicePartial
     && !String(row.invoiceNo ?? '').trim() && !row.invoiceRequiresPaymentDate && !row.invoicePaymentState
     && !row.paid && !row.paidAt && !(Number(row.receivedQty) > 0) && !(Number(row.receiptOrderedQty) > 0))) return null;
-  return { label: 'Открыть в корзине', kind: 'secondary', title: 'Редактировать позиции черновика',
-    run: () => { takeInvoiceOperation(id); patch({ of: 'invoicecard', open: id, new: undefined, draftLines: '1', fill: undefined }); return false; } };
+  const source = rows[0].basketOrder;
+  const sameBasket = source?.id && source.operationId && rows.every(row =>
+    row.basketOrder?.id === source.id && row.basketOrder.operationId === source.operationId);
+  return { label: sameBasket ? 'Открыть в корзине' : 'Изменить позиции счёта', kind: 'secondary',
+    title: sameBasket ? 'Открыть исходную корзину' : 'Редактировать позиции черновика',
+    run: () => {
+      takeInvoiceOperation(id);
+      // После заказа черновой GET корзины отдаёт 404. Строки операции меняются
+      // через их действующий черновик счёта, а режим редактора читает исходную корзину по операции.
+      patch({ of: 'invoicecard', open: id, new: undefined, draftLines: '1', fill: undefined });
+      return false;
+    } };
 }
 
 /** Любой вход оплаты ведёт в единую правую форму; переход сам деньги не записывает. */

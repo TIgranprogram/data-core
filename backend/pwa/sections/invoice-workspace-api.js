@@ -2,6 +2,11 @@ import { api } from '../core/api.js';
 import { assertOperation } from './invoice-workspace-state.js';
 
 export const getInvoice = (id) => api(`/supply/invoices/${id}`);
+export function getInvoiceBasketOrder({ basketContext }) {
+  if (basketContext?.kind !== 'order') return Promise.resolve(null);
+  const { basketId, operationId } = basketContext;
+  return api('/supply/baskets/' + encodeURIComponent(basketId) + '/orders/' + encodeURIComponent(operationId));
+}
 /** Переместить счёт в корзину. Сервер проверяет оплату, приёмку и видимость всех строк. */
 export const deleteInvoice = (id) => api(`/supply/invoices/${id}`, { noWait: true, method: 'DELETE' });
 export const getPayers = () => api('/incomes/lookups').then((r) => (r.companies || []).map((c) => ({ value: String(c.id), label: c.name })));

@@ -51,6 +51,36 @@ async function setLinkedSupplier(row, supplier, onRefresh) {
   catch (error) { toastError(error, 'обновить корзину'); }
 }
 
+function clearBasketScrollSpace(scroller) {
+  scroller.classList.remove('request-basket-scroll-held');
+  scroller.style.setProperty('--basket-scroll-space', '');
+  scroller.removeEventListener('scroll', releaseBasketScrollSpace);
+}
+
+function releaseBasketScrollSpace({ currentTarget }) {
+  if (currentTarget.scrollTop === 0) clearBasketScrollSpace(currentTarget);
+}
+
+/** Сохраняет точку клика, когда при сворачивании колонка становится короче. */
+export function keepBasketScroll(header, toggle) {
+  const scroller = header.closest('.board .col-body');
+  if (!scroller) return toggle();
+  const scrollTop = scroller.scrollTop;
+  toggle();
+  clearBasketScrollSpace(scroller);
+  const targetHeight = scrollTop + scroller.clientHeight;
+  if (scroller.scrollHeight < targetHeight) {
+    // scrollHeight никогда не меньше clientHeight. Сначала временно удлиняем
+    // содержимое, чтобы измерить высоту свёрнутого списка, затем оставляем только нужное место.
+    scroller.classList.add('request-basket-scroll-held');
+    scroller.style.setProperty('--basket-scroll-space', targetHeight + 'px');
+    const space = 2 * targetHeight - scroller.scrollHeight;
+    scroller.style.setProperty('--basket-scroll-space', space + 'px');
+    scroller.addEventListener('scroll', releaseBasketScrollSpace);
+  }
+  scroller.scrollTop = scrollTop;
+}
+
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
   supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney,
@@ -144,9 +174,16 @@ export function renderBasketLines(basket, {
     const panel = section({ title: group.label, cls: 'request-basket-group', tone: 'neutral', open: true, plain: true,
       side: invoice?.side || (orderGroup || moveGroup ? actions(orderGroup, moveGroup) : null),
       body: [invoice?.body, ...rows] });
-    bind(panel.querySelector('summary'), linked.length === group.rows.length ? linked : [],
-      onOrder ? () => onOrder({ group }) : undefined, '.k-sec-head');
-    stageDrag?.(panel.querySelector('summary'), group.rows, '.k-sec-head');
+    const summary = panel.querySelector('summary');
+    summary.addEventListener('click', event => {
+      if (!summary.closest('.board .col-body') || event.defaultPrevented ||
+          event.target.closest('button, a, input, select, textarea, label')) return;
+      event.preventDefault();
+      keepBasketScroll(summary, () => { panel.open = !panel.open; });
+    });
+    bind(summary, linked.length === group.rows.length ? linked : [],
+      onOrder ? () => onOrder({ group }) : undefined, '.form-sec-t');
+    stageDrag?.(summary, group.rows, '.form-sec-t');
     return paintOrder(panel, group.sortLast ? null : group.key);
   }));
 }
