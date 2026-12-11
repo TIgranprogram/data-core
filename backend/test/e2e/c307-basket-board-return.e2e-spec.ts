@@ -235,7 +235,7 @@ describe('C307: партии корзин на доске и возврат в �
     expect(await snapshot([a.id], receipt.invoiceIds)).toEqual(beforePayment);
   });
 
-  it('сохраняет принадлежность при позднем счёте и оплате, в том числе после удаления остатка корзины', async () => {
+  it('показывает поздний счёт отдельно после удаления остатка корзины', async () => {
     const a = await line('Поздний счёт C307', { priceHint: 125 });
     const b = { materialId: bolt, supplierId: supplierB, qty: 6 };
     const basket = await transfer(await create([b]), [a.id]);
@@ -248,11 +248,11 @@ describe('C307: партии корзин на доске и возврат в �
     expect((await board('ordered', 'Поздний счёт C307')).items[0].basketOrder).toMatchObject({ ...tag, canReturn: false });
     const leftover = await get(basket.id);
     await http().delete(`${baskets}/${basket.id}?revision=${leftover.revision}`).set(admin).expect(204);
-    expect((await board('ordered', 'Поздний счёт C307')).items[0].basketOrder).toMatchObject({ ...tag, canReturn: false });
+    expect((await board('ordered', 'Поздний счёт C307')).items[0]).not.toHaveProperty('basketOrder');
     const path = `${invoices}/${late.items[0].id}`;
     await http().patch(path).set(admin).send({ no: 'C307-LATER', date: '2026-10-22', payerCompanyId: payer, issue: true }).expect(200);
     await http().post(path + '/payments').set(admin).send({ clientUid: randomUUID(), date: '2026-10-22', amount: 125 }).expect(200);
-    expect((await board('paid', 'Поздний счёт C307')).items[0].basketOrder).toMatchObject({ ...tag, canReturn: false });
+    expect((await board('paid', 'Поздний счёт C307')).items[0]).not.toHaveProperty('basketOrder');
     const before = await snapshot([a.id], [late.items[0].id]);
     await back(basket.id, receipt.operationId).expect(409);
     expect(await snapshot([a.id], [late.items[0].id])).toEqual(before);
@@ -315,7 +315,7 @@ describe('C307: партии корзин на доске и возврат в �
     const body = { templateRevision: template.revision, qty: 2, mode: 'all', operationId: randomUUID() };
     const { body: receipt } = await http().post(url + '/order').set(admin).send(body).expect(200);
     const tagged = (await board('ordered', 'Труба C307')).items.find((row: { id: string }) => row.id === receipt.requestIds[0]);
-    expect(tagged.basketOrder).toEqual({ id: receipt.basketId, operationId: body.operationId, name: 'Шаблон C307', requestCount: 1, canReturn: true });
+    expect(tagged.basketOrder).toMatchObject({ id: receipt.basketId, operationId: body.operationId, name: 'Шаблон C307', productId, requestCount: 1, canReturn: true });
     const { body: returned } = await back(receipt.basketId, body.operationId).expect(200);
     const restored = await get(receipt.basketId);
     expect(restored).toMatchObject({ productId, templateId: template.id, linkedRequests: [{ id: receipt.requestIds[0], qty: 8 }] });

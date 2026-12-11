@@ -1,3 +1,4 @@
+import { SupplyBasketLinksService } from './supply-basket-links.service';
 import { supplyOrderedQty } from '../../common/supply-ordered-qty';
 import { prepareInvoiceExtras, visibleInvoiceExtras } from './invoice-extra-fields';
 import { attachmentFinancialLines, attachmentReceipt, checkAttachment } from './invoice-attachment';
@@ -30,10 +31,11 @@ import { guardLegacyInvoiceIdentity, INVOICE_IDENTITY_FIELDS, lockInvoiceIdentit
 import { SupplyInvoice, SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyRequest, SupplyRequestDocument } from './supply-request.schema';
 import { SupplyService } from './supply.service';
-import { type BasketOrderPacket, basketDetachPreview, basketReturnBlocker, readBasketReturnFacts } from './basket-order-origin';
+import { type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, basketReturnBlocker, readBasketReturnFacts } from './basket-order-origin';
 import type { ReturnBasketDetachInvoiceDto } from './dto-baskets';
 
 type Lean = Record<string, unknown>;
+export type DraftLineEdit = { version: number; scope: StockScope | null; fieldScope?: string };
 
 
 /**
@@ -53,6 +55,7 @@ export class SupplyInvoiceService {
     @Optional() private readonly audit?: AuditService,
     @Optional() private readonly ledger?: SupplyInvoicePaymentsService,
     @Optional() private readonly undated?: SupplyUndatedPaymentsService,
+    @Optional() private readonly basketLinks?: SupplyBasketLinksService,
   ) {}
 
   private async claimRequests(filter: Record<string, unknown>, session: ClientSession) {
@@ -115,6 +118,47 @@ export class SupplyInvoiceService {
       { $inc: { version: 1 } }, { session },
     ).exec();
     if (!result.matchedCount) throw new BadRequestException('По счёту уже началась приёмка — финансовые поля заблокированы');
+  }
+
+  private assertDraftVersion(inv: Lean, draft?: DraftLineEdit) {
+    if (!draft) return;
+    if (Number(inv.version ?? 0) !== draft.version) throw new ConflictException('Счёт изменился — обновите карточку');
+    if (inv.status !== 'draft') {
+      throw new ConflictException('Изменение состава доступно только для черновика');
+    }
+  }
+
+  private async touchLineEdit(inv: Lean, session: ClientSession, draft?: DraftLineEdit, added: Types.ObjectId[] = []) {
+    if (!draft) return this.touchFinancialInvoice(inv._id, session, inv.version);
+    const db = this.connection.db!;
+    const invoiceId = String(inv._id);
+    const lines = await this.requests.distinct('_id', { invoiceId: inv._id, deletedAt: null }).session(session).exec();
+    const ids = [...lines, ...added];
+    if (draft.scope) {
+      const match = await docScopeMatch(this.connection, draft.scope, session);
+      const visible = await this.requests.countDocuments({ _id: { $in: ids }, deletedAt: null, ...match }).session(session).exec();
+      if (!lines.length || visible !== ids.length) throw new ForbiddenException('Есть позиции не из вашего склада');
+    }
+    const packet = { invoiceIds: [invoiceId], requestIds: ids.map(String) };
+    const facts = await readBasketReturnFacts(db, [packet], session);
+    const current = facts.invoices.get(invoiceId);
+    if (!current || current.deletedAt) throw new ConflictException('Счёт изменился — обновите карточку');
+    this.assertDraftVersion(current, draft);
+    const historicalRows = [...(facts.byInvoice.get(invoiceId) ?? []), ...added.map(id => facts.requests.get(String(id)))];
+    if (historicalRows.some(row => row?.status === 'received' || Number(row?.receiptOrderedQty) > 0)) {
+      throw new ConflictException('По заявкам уже началась приёмка');
+    }
+    const blocker = basketDetachHistoryBlocker(packet, facts);
+    if (blocker) throw new ConflictException(blocker);
+    const touched = await this.model.updateOne({
+      _id: inv._id, deletedAt: null, status: 'draft', no: current.no ?? null,
+      version: current.version ?? null, receiptBoundaryAt: null,
+    }, { $set: { version: draft.version + 1 } }, { session }).exec();
+    if (!touched.matchedCount) throw new ConflictException('Счёт изменился — обновите карточку');
+  }
+
+  private getLineEditInvoice(id: string, draft?: DraftLineEdit) {
+    return draft ? this.get(id, draft.scope, draft.fieldScope) : this.get(id);
   }
 
   private async paymentLines(inv: Lean, session: ClientSession) {
@@ -296,7 +340,7 @@ export class SupplyInvoiceService {
   }
 
   /** Счёт + его заявки (с № заказа/договора), файлы с адресами, цепочка заказы → договоры. */
-  async get(id: string, scope: StockScope | null = null, fieldScope?: string) {
+  async get(id: string, scope: StockScope | null = null, fieldScope?: string, readOrigin?: { organizationId?: string | null }) {
     const inv = await this.load(id);
     const [all, names, contracts] = await Promise.all([this.supply.byInvoice(inv._id as Types.ObjectId), this.orgNames([inv.payerCompanyId]), this.contractInfo([inv.contractId])]);
     const vis = await this.visibleRequests((all as Lean[]).map((x) => new Types.ObjectId(String(x._id ?? x.id))), scope);
@@ -333,7 +377,9 @@ export class SupplyInvoiceService {
     if (!partial && financial.undatedPaymentEvidence) financial.undatedPaymentEvidence = { ...financial.undatedPaymentEvidence, files: filesFor(evidenceIds) };
     const extras = !partial && fieldScope
       ? await visibleInvoiceExtras(this.connection, fieldScope, inv._id as Types.ObjectId, inv.status === 'draft') : {};
-    return { ...inv, ...financial, ...extras, version: inv.version ?? 0, partial, ...(partial ? { amount: (financial.deliveryAmountRub || 0) + (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
+    const origin = readOrigin && !partial ? await this.basketLinks?.invoiceOrigin(String(inv._id),
+      (all as Lean[]).filter(row => row.status !== 'cancelled').map(row => String(row._id ?? row.id)), scope, readOrigin.organizationId) : undefined;
+    return { ...inv, ...financial, ...extras, ...(readOrigin ? { basketContext: origin ?? { kind: 'invoice' as const } } : {}), version: inv.version ?? 0, partial, ...(partial ? { amount: (financial.deliveryAmountRub || 0) + (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
   }
 
   /** Обычный приход или прямая поставка выбранных строк с явным назначением. */
@@ -778,12 +824,14 @@ export class SupplyInvoiceService {
   }
 
   /** Добавить заявки до первой приёмки (в том числе в paid); сумма и история цен пересчитываются в транзакции. */
-  async addRequests(id: string, requestIds: string[], reason?: string, actorId?: string) {
+  async addRequests(id: string, requestIds: string[], reason?: string, actorId?: string, draft?: DraftLineEdit) {
     const inv = await this.load(id);
+    this.assertDraftVersion(inv, draft);
     if (hasUndatedPayment(inv)) throw undatedLocked();
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     if (inv.paymentAccountingVersion === 1 && Number(inv.paidAmount) > 0) throw new ConflictException('Фактические платежи зафиксировали финансовую базу: добавление строк требует сверки');
     const lock = await this.lockReason(inv);
+    if (lock && draft) throw new ConflictException(lock);
     if (lock) throw new BadRequestException(`${lock}. Добавить позиции можно только до первой приёмки`);
     const ids = [...new Set(requestIds)].map((i) => oid(i, 'заявки'));
     const docs = await this.requests.find({ _id: { $in: ids }, deletedAt: null }).lean().exec() as Lean[];
@@ -805,12 +853,17 @@ export class SupplyInvoiceService {
     const addedPaidAt = inv.status === 'paid' ? (inv.paidAt as Date | undefined) ?? new Date() : undefined;
     const amount = await this.tx(async (session) => {
       await this.claimRequests({ $or: [{ invoiceId: inv._id }, { _id: { $in: ids } }] }, session);
-      await this.touchFinancialInvoice(inv._id, session, inv.version);
-      const attached = await this.requests.updateMany({ _id: { $in: ids }, deletedAt: null, invoiceId: null, paid: { $ne: true }, $or: docs.map(d => ({ _id: d._id, qty: d.qty, status: d.status ?? null })) },
+      await this.touchLineEdit(inv, session, draft, ids);
+      const attached = await this.requests.updateMany({ _id: { $in: ids }, deletedAt: null, invoiceId: null, paid: { $ne: true }, $or: docs.map(d => ({
+        _id: d._id, qty: d.qty, status: d.status ?? null,
+        ...(draft ? { supplierId: d.supplierId ?? null, unit: d.unit ?? null } : {}),
+      })) },
         { $set: { invoiceId: inv._id, status: 'ordered', editedInApp: true,
           ...(inv.supplierId ? { supplierId: inv.supplierId } : {}),
           ...(inv.status === 'paid' ? { paid: true, paidAt: addedPaidAt } : {}) } }, { session }).exec();
-      if (attached.matchedCount !== ids.length) throw new ConflictException('Количество, статус или привязка заявок изменились — обновите список');
+      if (attached.matchedCount !== ids.length) throw new ConflictException(draft
+        ? 'Данные заявок изменились — обновите список'
+        : 'Количество, статус или привязка заявок изменились — обновите список');
       const fresh = { ...inv } as Lean;
       const sum = await this.recalcAmount(fresh, session);
       await this.copyMetaToRequests({ ...inv, amount: sum }, session); // № и дата счёта — в новые строки и у черновика
@@ -820,7 +873,8 @@ export class SupplyInvoiceService {
       if (inv.status === 'paid') await this.recordPaymentAdjustment(inv, session, { reason, actorId, operation: 'lines_added', beforeAmount: Number(inv.amount) || 0, afterAmount: sum, requestIds: docs.map((d) => d._id as Types.ObjectId) });
       return sum;
     });
-    return { ...(await this.get(id)), amount };
+    const invoice = await this.getLineEditInvoice(id, draft);
+    return draft ? invoice : { ...invoice, amount };
   }
 
   /** Предпросмотр явного объединения: ничего не меняет, показывает строки, дубли и итоговые суммы. */
@@ -1004,18 +1058,20 @@ export class SupplyInvoiceService {
    * цену и сумму можно на любой стадии; количество принятой строки — нет (оно уже на складе, меняется отменой приёмки).
    * `auditFromRequest` включает запись обхода при правке через карточку заявки до приёмки.
    */
-  async updateLine(invoiceId: string, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor, auditFromRequest = false) {
+  async updateLine(invoiceId: string, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor, auditFromRequest = false, draft?: DraftLineEdit) {
     const document = await this.load(invoiceId);
+    this.assertDraftVersion(document, draft);
     if (hasUndatedPayment(document)) throw undatedLocked();
     if (document.paymentAccountingVersion === 1 && Number(document.paidAmount) > 0) {
-      if (isAdminActor(actor) && dto.reason?.trim()) return this.updatePaidRubLine(document, lineId, dto, actorId, actor);
+      if (!draft && isAdminActor(actor) && dto.reason?.trim()) return this.updatePaidRubLine(document, lineId, dto, actorId, actor);
       throw new ConflictException('Фактические платежи зафиксировали финансовую базу: требуется отдельная сверка корректировки');
     }
-    if (document.currency || document.vatMode || SOURCE_LINE_KEYS.some((k) => (dto as Lean)[k] !== undefined)) return this.updateFinancialLine(document, lineId, dto, auditFromRequest ? actor : undefined);
-    const inv = await this.load(invoiceId);
+    if (document.currency || document.vatMode || SOURCE_LINE_KEYS.some((k) => (dto as Lean)[k] !== undefined)) return this.updateFinancialLine(document, lineId, dto, auditFromRequest ? actor : undefined, draft);
+    const inv = draft ? document : await this.load(invoiceId);
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     const lock = await this.lockReason(inv);
     const adminAfterReceipt = !!lock && isAdminActor(actor);
+    if (lock && draft) throw new ConflictException(lock);
     if (lock && !adminAfterReceipt) throw new BadRequestException(`${lock}. Цену после приёмки исправляет администратор`);
     const line = await this.requests.findOne({ _id: oid(lineId, 'заявки'), invoiceId: inv._id, deletedAt: null }).exec() as Lean | null;
     if (!line) throw new NotFoundException('Строка не найдена в счёте');
@@ -1050,7 +1106,7 @@ export class SupplyInvoiceService {
         const guarded = await this.model.updateOne({ _id: inv._id, version: inv.version, 'undatedPaymentEvidence.state': { $ne: 'pending' } }, { $inc: { version: 1 } }, { session }).exec();
         if (!guarded.matchedCount) throw undatedLocked();
       }
-      else await this.touchFinancialInvoice(inv._id, session, inv.version);
+      else await this.touchLineEdit(inv, session, draft);
       await this.requests.updateOne({ _id: line._id }, { $set: { priceHint, ...(dto.qty !== undefined ? { qty } : {}), editedInApp: true } }, { session }).exec();
       // Снимок invoice_paid не перезаписываем: исправление — отдельная строка истории цены.
       const source: PriceSource = inv.status === 'draft' ? 'manual' : inv.status === 'paid' ? 'invoice_adjustment' : 'invoice_issued';
@@ -1065,7 +1121,11 @@ export class SupplyInvoiceService {
         before, after: { priceHint, qty, invoiceAmount: amount }, reason: auditReason, actor,
       });
     }
-    const invoice = await this.get(invoiceId);
+    const invoice = await this.getLineEditInvoice(invoiceId, draft);
+    if (draft) {
+      const line = (invoice.requests as Lean[]).find(row => String(row.id ?? row._id) === lineId);
+      return { invoice, line, amount: invoice.amount };
+    }
     return { invoice, line: { id: String(lineId), qty, unitPrice: Math.round((priceHint / qty) * 100) / 100, lineAmount: priceHint }, amount };
   }
 
@@ -1093,21 +1153,23 @@ export class SupplyInvoiceService {
   }
 
   /** Убрать строку из счёта, не удаляя заявку: до первой приёмки (в т. ч. оплаченный); вернуть в «Заказать», пересчитать сумму. */
-  async removeLine(invoiceId: string, lineId: string, actorId?: string, actor?: OverrideActor) {
+  async removeLine(invoiceId: string, lineId: string, actorId?: string, actor?: OverrideActor, draft?: DraftLineEdit) {
     const inv = await this.load(invoiceId);
+    this.assertDraftVersion(inv, draft);
     if (hasUndatedPayment(inv)) throw undatedLocked();
     if (inv.status === 'cancelled') throw new BadRequestException('Счёт отменён');
     // менеджер убирает позицию из неоплаченного счёта (иначе не отменить заявку); оплаченный — только администратор
     if (actor && !isAdminActor(actor) && inv.status === 'paid') throw new ForbiddenException('Счёт оплачен — убрать позицию может только администратор');
     const lock = await this.lockReason(inv);
+    if (lock && draft) throw new ConflictException(lock);
     if (lock) throw new BadRequestException(`${lock}. Убрать строку можно только до первой приёмки`);
     const line = await this.requests.findOne({ _id: oid(lineId, 'заявки'), invoiceId: inv._id, deletedAt: null }).exec() as Lean | null;
     if (!line) throw new NotFoundException('Строка не найдена в счёте');
     if (line.status === 'received') throw new BadRequestException('Строка уже принята на склад');
     const beforeAmount = Number(inv.amount) || 0;
     const amount = await this.tx(async (session) => {
-      await this.claimRequests({ _id: line._id }, session);
-      await this.touchFinancialInvoice(inv._id, session, inv.version);
+      await this.claimRequests(draft ? { invoiceId: inv._id } : { _id: line._id }, session);
+      await this.touchLineEdit(inv, session, draft);
       if (inv.deliveryAmount && !(await this.requests.exists({ _id: { $ne: line._id }, invoiceId: inv._id, deletedAt: null, status: { $ne: 'cancelled' } }).session(session))) {
         throw new ConflictException('В счёте останется только доставка. Для возврата всех товаров отмените неоплаченный счёт целиком');
       }
@@ -1123,7 +1185,8 @@ export class SupplyInvoiceService {
       }
       return afterAmount;
     });
-    return { invoice: await this.get(invoiceId), removed: String(line._id), amount };
+    const invoice = await this.getLineEditInvoice(invoiceId, draft);
+    return { invoice, removed: String(line._id), amount: draft ? invoice.amount : amount };
   }
 
   /** Явный админский обход RUB: факты и allocations неизменны, обязательство и история пересчитываются. */
@@ -1169,7 +1232,7 @@ export class SupplyInvoiceService {
     if (inv.confirmedAmountRub != null && !String(inv.conversionNote || '').trim() && !(inv.fileIds as unknown[] | undefined)?.length) throw new BadRequestException('Подтверждённой рублёвой сумме нужно основание: примечание или файл');
   }
 
-  private async updateFinancialLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto, auditActor?: OverrideActor) {
+  private async updateFinancialLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto, auditActor?: OverrideActor, draft?: DraftLineEdit) {
     const lock = await this.lockReason(inv);
     if (lock) throw new ConflictException(lock);
     const lines = await this.linesOf(inv), line = lines.find((x) => String(x._id) === lineId);
@@ -1188,7 +1251,7 @@ export class SupplyInvoiceService {
       await this.claimRequests({ invoiceId: inv._id }, session);
       const fresh = await this.load(String(inv._id));
       if (Number(fresh.version || 0) !== Number(dto.version ?? inv.version ?? 0)) throw new ConflictException('Счёт изменился — обновите карточку');
-      await this.touchFinancialInvoice(inv._id, session, inv.version);
+      await this.touchLineEdit(inv, session, draft);
       for (const row of valuation.requests) await this.requests.updateOne({ _id: row._id, invoiceId: inv._id }, { $set: { priceHint: row.accountingLineAmountRub ?? 0, ...(row.id === lineId ? { qty } : {}), editedInApp: true } }, { session }).exec();
       await this.model.updateOne({ _id: inv._id }, { $set: { financialLines: stored, amount: valuation.accountingAmountRub ?? 0 }, $inc: { version: 1 } }, { session }).exec();
     });
@@ -1200,8 +1263,8 @@ export class SupplyInvoiceService {
         reason: auditReason, actor: auditActor,
       });
     }
-    const invoice = await this.get(String(inv._id));
-    const output = (invoice.requests as Lean[]).find((x) => String(x.id || x._id) === lineId)!;
+    const invoice = await this.getLineEditInvoice(String(inv._id), draft);
+    const output = (invoice.requests as Lean[]).find((x) => String(x.id || x._id) === lineId);
     return { invoice, line: output, amount: invoice.amount };
   }
   async confirmUndatedPayment(id: string, dto: UndatedInvoicePaymentDto, actorId?: string) { await this.undated!.confirm(id, dto, actorId); return this.get(id); }

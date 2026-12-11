@@ -77,6 +77,110 @@ describe('C307-СЧЁТ: из корзины в счета, оплаты и по
   }, 120000);
   afterAll(async () => { await ctx?.cleanup(); });
 
+  it('читает исходную партию без остатка и другой партии, ограничивая деньги, изделие и склад', async () => {
+    const productName = 'Игровой комплекс «Геометрия»';
+    const productId = (await http().post('/api/products').set(admin)
+      .send({ sku: '6108', name: productName, kind: 'good', unit: 'шт' }).expect(201)).body.id;
+    const foreign = (await http().post(stock).set(admin)
+      .send({ name: 'Чужой материал партии', categoryName: 'Чужой склад партии', unit: 'шт' }).expect(201)).body;
+    const ownCategory = (await get(stock + '/' + materialA)).categoryId;
+    const actor = async (label: string, appSections: string[], stockCategoryIds: string[], organizationId?: string, money = false) => {
+      const role = (await http().post('/api/roles').set(admin)
+        .send({ label, baseRole: 'manager', stockCategoryIds, appSections, money }).expect(201)).body;
+      const creds = { username: label, password: 'local-c309-only' };
+      await http().post('/api/admin/users').set(admin).send({ ...creds, role: role.name }).expect(201);
+      if (organizationId) await db().collection('users').updateOne({ username: label },
+        { $set: { organizationId: new Types.ObjectId(organizationId) } });
+      return authHeader((await http().post('/api/auth/login').send(creds).expect(200)).body.access);
+    };
+    const limited = await actor('c309-order-limited', ['requests', 'products'], [ownCategory], undefined, true);
+    const hidden = await actor('c309-order-masked', ['requests'], []);
+    const orgActor = await actor('c309-order-other-org', ['requests', 'products'], [], supplierB);
+    const a = await createRequest('Исходная партия A C309', materialA, supplierA, 3, 300);
+    const b = await createRequest('Исходная партия Б C309', foreign.id, supplierB, 2, 200);
+    const later = await createRequest('Вторая партия C309', materialA, supplierA, 1, 100);
+    const laterB = await createRequest('Вторая партия Б C309', materialB, supplierA, 1, 150);
+    const rest = await createRequest('Остаток C309', materialA, supplierA, 1, 100);
+    const basket = (await http().post(baskets).set(admin).send({ rows: [], name: 'Поставка 6108', productId }).expect(201)).body;
+    const basketPath = baskets + '/' + basket.id;
+    await http().post(baskets + '/request-move').set(admin)
+      .send({ target: { id: basket.id, revision: basket.revision }, requestIds: [a.id, b.id, later.id, laterB.id, rest.id] }).expect(200);
+    const order = async (requestIds: string[]) => (await http().post(basketPath + '/order').set(admin)
+      .send({ revision: (await get(basketPath)).revision, operationId: randomUUID(), selection: 'requests', items: [], requestIds }).expect(200)).body;
+    const first = await order([a.id, b.id]);
+    const second = await order([later.id, laterB.id]);
+    const firstPath = basketPath + '/orders/' + first.operationId;
+    const secondPath = basketPath + '/orders/' + second.operationId;
+    const firstView = await get(firstPath);
+    expect(firstView).toMatchObject({ id: basket.id, operationId: first.operationId, name: 'Поставка 6108', productId, productName, productSku: '6108' });
+    expect(firstView.requests.map((row: { id: string }) => row.id).sort()).toEqual([a.id, b.id].sort());
+    expect(firstView.requests).toContainEqual(expect.objectContaining({ id: a.id, priceHint: 300, status: 'ordered' }));
+    expect((await get(secondPath)).requests.map((row: { id: string }) => row.id).sort()).toEqual([later.id, laterB.id].sort());
+    expect((await get(basketPath)).linkedRequests.map((row: { id: string }) => row.id)).toEqual([rest.id]);
+    expect(await get(firstPath)).toEqual(firstView);
+    const masked = (await http().get(firstPath).set(hidden).expect(200)).body;
+    expect(masked.productId).toBeNull();
+    expect(masked).not.toHaveProperty('productSku');
+    expect(masked.requests.every((row: object) => !('priceHint' in row))).toBe(true);
+    await http().get(firstPath).set(limited).expect(403);
+    await http().get(secondPath).set(limited).expect(200);
+    const tag = async (headers = admin) => (await http().get(requests).set(headers).query({ status: 'ordered', basketOrigins: '1', search: 'Исходная партия' })
+      .expect(200)).body.items.find((row: { id: string }) => row.id === a.id).basketOrder;
+    // Повторный GET доски сохраняет штатные id/name и видимый артикул изделия.
+    expect(await tag()).toMatchObject({ id: basket.id, name: 'Поставка 6108', operationId: first.operationId, productId, productSku: '6108', productName });
+    expect(await tag(hidden)).not.toHaveProperty('productId');
+    const orderInvoice = invoices + '/' + (await get(requests + '/' + a.id)).invoiceId;
+    const valid = { kind: 'order', basketId: basket.id, operationId: first.operationId };
+    expect((await get(orderInvoice)).basketContext).toEqual(valid);
+    expect((await http().get(orderInvoice).set(limited).expect(200)).body.basketContext).toEqual({ kind: 'invoice' });
+    const supplyRows = db().collection('supplyrequests');
+    const foreignRequest = new Types.ObjectId(b.id);
+    const originalForeignInvoice = (await supplyRows.findOne({ _id: foreignRequest }))!.invoiceId;
+    await supplyRows.updateOne({ _id: foreignRequest }, { $set: { invoiceId: new Types.ObjectId(orderInvoice.split('/').pop()) } });
+    const scopedBoard = (await http().get(requests).set(limited).query({ status: 'ordered', basketOrigins: '1', search: 'Исходная партия' })
+      .expect(200)).body.items;
+    expect(scopedBoard).toMatchObject([{ id: a.id, invoicePartial: true, invoiceAmount: null, invoiceCanAttach: false, invoiceCanReceive: false }]);
+    expect(JSON.stringify(scopedBoard)).not.toContain(b.id);
+    await supplyRows.updateOne({ _id: foreignRequest }, { $set: { invoiceId: originalForeignInvoice } });
+
+    const _id = new Types.ObjectId(basket.id);
+    const stored = db().collection('supplybaskets');
+    await stored.updateOne({ _id }, { $set: { organizationId: new Types.ObjectId(supplierA) } });
+    await http().get(firstPath).set(orgActor).expect(404);
+    expect((await http().get(orderInvoice).set(orgActor).expect(200)).body.basketContext).toEqual({ kind: 'invoice' });
+    const record = await stored.findOne({ _id });
+    const duplicate = await stored.insertOne({ state: 'submitted', materialIds: record!.materialIds, orderReceipts: [record!.orderReceipts[0]] });
+    expect((await get(orderInvoice)).basketContext).toEqual({ kind: 'invoice' });
+    for (const ambiguous of [firstPath, baskets + '/' + duplicate.insertedId + '/orders/' + first.operationId]) {
+      const denied = (await http().get(ambiguous).set(admin).expect(404)).body;
+      expect(denied).not.toHaveProperty('requests');
+      expect(denied).not.toHaveProperty('productId');
+      expect(denied).not.toHaveProperty('name');
+    }
+    await stored.deleteOne({ _id: duplicate.insertedId });
+    const aId = new Types.ObjectId(a.id);
+    const originalInvoiceId = (await db().collection('supplyrequests').findOne({ _id: aId }))!.invoiceId;
+    await db().collection('supplyrequests').updateOne({ _id: aId }, { $set: { invoiceId: new Types.ObjectId() } });
+    await http().get(firstPath).set(admin).expect(404);
+    await db().collection('supplyrequests').updateOne({ _id: aId }, { $set: { invoiceId: originalInvoiceId } });
+    await stored.updateOne({ _id }, { $set: { returnReceipts: [{ operationId: first.operationId, requestIds: first.requestIds }] } });
+    const returned = await stored.findOne({ _id });
+    expect(await tag()).toBeUndefined();
+    await http().get(firstPath).set(admin).expect(404);
+    expect((await get(orderInvoice)).basketContext).toEqual({ kind: 'invoice' });
+    expect((await get(secondPath)).operationId).toBe(second.operationId);
+    expect(await stored.findOne({ _id })).toEqual(returned);
+    const remaining = await get(basketPath);
+    await http().delete(basketPath).query({ revision: remaining.revision }).set(admin).expect(204);
+    await http().get(secondPath).set(admin).expect(404);
+    const laterInvoice = invoices + '/' + (await get(requests + '/' + later.id)).invoiceId;
+    expect((await get(laterInvoice)).basketContext).toEqual({ kind: 'invoice' });
+    const standalone = (await http().get(requests).set(admin).query({ status: 'ordered', basketOrigins: '1', search: 'Вторая партия' })
+      .expect(200)).body.items;
+    expect(standalone.map((row: { id: string }) => row.id).sort()).toEqual([later.id, laterB.id].sort());
+    expect(standalone.every((row: object) => !('basketOrder' in row))).toBe(true);
+  });
+
   it('проводит 400 и 600 ₽ вокруг приёмки 4 + 6 шт. и сохраняет независимый черновик второго поставщика', async () => {
     const a = await createRequest('А — C307-СЧЁТ', materialA, supplierA, 10, 1000);
     const b = await createRequest('Б — C307-СЧЁТ', materialB, supplierB, 3, 840);

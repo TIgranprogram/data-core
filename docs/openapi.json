@@ -4348,6 +4348,37 @@
         ]
       }
     },
+    "/api/supply/baskets/{id}/orders/{operationId}": {
+      "get": {
+        "operationId": "SupplyBasketController_getOrder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "operationId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/supply/baskets/request-move": {
       "post": {
         "operationId": "SupplyBasketController_moveRequests",
@@ -5206,6 +5237,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "draftVersion",
+            "required": false,
+            "in": "query",
+            "description": "Версия черновика. Чужой состав — 403, устаревшая версия или история оплаты/приёмки — 409",
+            "schema": {
+              "type": "number"
+            }
           }
         ],
         "requestBody": {
@@ -5247,6 +5287,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "draftVersion",
+            "required": false,
+            "in": "query",
+            "description": "Версия черновика. Чужой состав — 403, устаревшая версия или история оплаты/приёмки — 409",
+            "schema": {
+              "type": "number"
+            }
           }
         ],
         "requestBody": {
@@ -5285,6 +5334,15 @@
             "in": "path",
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "draftVersion",
+            "required": false,
+            "in": "query",
+            "description": "Версия черновика. Чужой состав — 403, устаревшая версия или история оплаты/приёмки — 409",
+            "schema": {
+              "type": "number"
             }
           }
         ],

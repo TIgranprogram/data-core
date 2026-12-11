@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, type OnModuleInit } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type ClientSession, Connection, Model, type PipelineStage, Types } from 'mongoose';
 import { scopeMatch, type StockScope } from '../../common/stock-scope';
@@ -6,6 +6,7 @@ import { docScopeMatch } from '../../common/supply-scope';
 import { oid } from '../../common/list-query';
 import { SupplyBasketLink } from './supply-basket-link.schema';
 import { SupplyBasket } from './supply-basket.schema';
+import { ProductService } from '../product';
 import { hasStoredCutting } from './template-cutting';
 import { type BasketDetachPreview, type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, basketOrderPackets, basketReturnBlocker, chooseOrderOrigin, readBasketReturnFacts } from './basket-order-origin';
 
@@ -26,6 +27,8 @@ export interface LinkedRequest {
   supplierId?: Types.ObjectId | string | null;
   supplierName?: string;
   priceHint?: number;
+  status?: string;
+  invoiceId?: Types.ObjectId | string | null;
   notes?: string;
 }
 
@@ -40,6 +43,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     @InjectConnection() private readonly connection: Connection,
     @InjectModel(SupplyBasketLink.name) private readonly links: Model<SupplyBasketLink>,
     @InjectModel(SupplyBasket.name) private readonly baskets: Model<SupplyBasket>,
+    private readonly products: ProductService,
   ) {}
 
   async onModuleInit() {
@@ -108,9 +112,9 @@ export class SupplyBasketLinksService implements OnModuleInit {
     };
   }
 
-  private async orderOriginsByRequest(requestIds: string[], session?: ClientSession) {
+  private async orderOriginsByRequest(requestIds: string[], session?: ClientSession, activeOnly = false) {
     // Квитанции вне видимой страницы тоже могут сделать принадлежность неоднозначной.
-    const sources = await this.baskets.find({ $or: [{ 'orderReceipts.result.requestIds': { $in: requestIds } },
+    const sources = await this.baskets.find({ ...(activeOnly ? { state: { $ne: 'removed' } } : {}), $or: [{ 'orderReceipts.result.requestIds': { $in: requestIds } },
       { 'templateOrderReceipt.requestIds': { $in: requestIds } }] }, {
       orderReceipts: 1, returnReceipts: 1, materialIds: 1, templateOrderReceipt: 1,
     }).session(session ?? null).lean().exec();
@@ -125,15 +129,94 @@ export class SupplyBasketLinksService implements OnModuleInit {
     return origins;
   }
 
+  async productSummaries(baskets: Array<{ productId?: Types.ObjectId | null }>, organizationId?: string | null) {
+    const ids = [...new Set(baskets.flatMap(basket => basket.productId ? [String(basket.productId)] : []))]
+      .map(id => new Types.ObjectId(id));
+    const rows = ids.length ? await this.products.purchaseProducts(ids, organizationId) : [];
+    return new Map(rows.map(row => [String(row._id), row]));
+  }
+
+  private async orderRows(packet: BasketOrderPacket) {
+    const ids = packet.requestIds.map(id => new Types.ObjectId(id));
+    const db = this.connection.db!;
+    const requests = await db.collection<LinkedRequest>('supplyrequests').find({
+      _id: { $in: ids }, deletedAt: null, status: { $in: ['ordered', 'received'] },
+    }, { projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, supplierId: 1, supplierName: 1,
+      priceHint: 1, notes: 1, status: 1, invoiceId: 1 } }).toArray();
+    const linked = await this.links.exists({ _id: { $in: ids } });
+    if (linked || requests.length !== ids.length || requests.some(row => row.invoiceId && !packet.invoiceIds.includes(String(row.invoiceId)))) {
+      throw new NotFoundException('Партия заказа больше не действует');
+    }
+    const byId = new Map(requests.map(row => [String(row._id), row]));
+    return packet.requestIds.map(id => byId.get(id)!);
+  }
+
+  private async assertOrderScope(packet: BasketOrderPacket, rows: LinkedRequest[], scope: StockScope | null) {
+    if (!scope) return;
+    await this.assertScope(rows.map(row => row._id), scope);
+    const materialIds = [...new Set([...packet.materialIds, ...rows.flatMap(row => row.materialId ? [row.materialId] : [])].map(String))]
+      .map(id => new Types.ObjectId(id));
+    const count = await this.connection.db!.collection('materials')
+      .countDocuments({ $and: [{ _id: { $in: materialIds }, deletedAt: null }, scopeMatch(scope)] });
+    if (count !== materialIds.length) throw new ForbiddenException('В партии есть позиции вне доступного склада');
+  }
+
+  async orderView(basket: BasketDocument, operationId: string, scope: StockScope | null, money: boolean, organizationId?: string | null, showProduct = false) {
+    const packets = basketOrderPackets(basket).filter(packet => packet.operationId === operationId);
+    if (packets.length !== 1 || basket.returnReceipts?.some(receipt => receipt.operationId === operationId)) {
+      throw new NotFoundException('Партия заказа не найдена');
+    }
+    const [packet] = packets;
+    const rows = await this.orderRows(packet);
+    const origins = await this.orderOriginsByRequest(packet.requestIds, undefined, true);
+    const isSource = rows.every(row => {
+      const origin = chooseOrderOrigin(origins.get(String(row._id)) ?? [], row.invoiceId);
+      return origin?.id === String(basket._id) && origin.packet.operationId === operationId;
+    });
+    if (!isSource) throw new NotFoundException('Партия заказа не найдена');
+    await this.assertOrderScope(packet, rows, scope);
+    const [requests, products] = await Promise.all([this.present(rows, money), showProduct ? this.productSummaries([basket], organizationId) : new Map()]);
+    const product = products.get(String(basket.productId));
+    return { id: String(basket._id), operationId, name: basket.name?.trim() || 'Корзина',
+      productId: product ? String(product._id) : null, ...(product ? { productName: product.name, productSku: product.sku } : {}),
+      requests: requests.map((row, i) => ({ ...row, status: rows[i].status })) };
+  }
+
+  async invoiceOrigin(invoiceId: string, requestIds: string[], scope: StockScope | null, organizationId?: string | null) {
+    if (!requestIds.length) return undefined;
+    const baskets = await this.baskets.find({ state: { $ne: 'removed' },
+      $or: [{ 'orderReceipts.result.requestIds': { $in: requestIds } }, { 'templateOrderReceipt.requestIds': { $in: requestIds } }],
+    }, { organizationId: 1, materialIds: 1, orderReceipts: 1, templateOrderReceipt: 1, returnReceipts: 1 }).lean().exec();
+    const ids = new Set(requestIds);
+    const candidates = baskets.flatMap(basket => basketOrderPackets(basket)
+      .filter(packet => !basket.returnReceipts?.some(receipt => receipt.operationId === packet.operationId)
+        && packet.requestIds.some(id => ids.has(id)))
+      .map(packet => ({ basket, packet })));
+    if (candidates.length !== 1) return undefined;
+    const [{ basket, packet }] = candidates;
+    if (!packet.invoiceIds.includes(invoiceId) || !requestIds.every(id => packet.requestIds.includes(id))
+      || (organizationId && basket.organizationId && String(basket.organizationId) !== organizationId)) return undefined;
+    try {
+      const rows = await this.orderRows(packet);
+      await this.assertOrderScope(packet, rows, scope);
+      const current = rows.filter(row => String(row.invoiceId) === invoiceId);
+      if (current.length !== requestIds.length || !current.every(row => ids.has(String(row._id)))) return undefined;
+    } catch (error) {
+      if (error instanceof ForbiddenException || error instanceof NotFoundException) return undefined;
+      throw error;
+    }
+    return { kind: 'order' as const, basketId: String(basket._id), operationId: packet.operationId };
+  }
+
   async orderOrigins(rows: Array<{ _id?: unknown; invoiceId?: unknown; supplierId?: unknown; status?: unknown; paid?: unknown }>,
-    scope: StockScope | null, organizationId?: string | null, allowReturn = false) {
+    scope: StockScope | null, organizationId?: string | null, allowReturn = false, showProduct = false) {
     const matching = new Map(rows.filter(row => row.status === 'ordered').map(row => [String(row._id), row]));
     const ids = [...matching.keys()];
-    const output = new Map<string, { id: string; operationId: string; name: string; requestCount: number; canReturn: boolean; returnWithDetach?: BasketDetachPreview; returnBlockedReason?: string }>();
+    const output = new Map<string, { id: string; operationId: string; name: string; requestCount: number; productId?: string; productName?: string; productSku?: string; canReturn: boolean; returnWithDetach?: BasketDetachPreview; returnBlockedReason?: string }>();
     if (!ids.length) return output;
-    const baskets = await this.baskets.find({ ...basketOrganizationFilter(organizationId),
+    const baskets = await this.baskets.find({ state: { $ne: 'removed' }, ...basketOrganizationFilter(organizationId),
       $or: [{ 'orderReceipts.result.requestIds': { $in: ids } }, { 'templateOrderReceipt.requestIds': { $in: ids } }] },
-    { state: 1, name: 1, materialIds: 1, orderReceipts: 1, templateOrderReceipt: 1, returnReceipts: 1 }).lean().exec();
+    { state: 1, name: 1, productId: 1, materialIds: 1, orderReceipts: 1, templateOrderReceipt: 1, returnReceipts: 1 }).lean().exec();
     const candidates = baskets.flatMap(basket => basketOrderPackets(basket)
       .filter(packet => !basket.returnReceipts?.some(receipt => receipt.operationId === packet.operationId))
       .map(packet => ({ basket, packet, matches: packet.requestIds.filter(id => matching.has(id)) }))
@@ -164,6 +247,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
       this.links.find({ _id: { $in: checkedIds.map(id => new Types.ObjectId(id)) } }, { _id: 1 }).lean().exec(),
       this.orderOriginsByRequest(checkedIds),
     ]) : [null, [], null];
+    const products = showProduct ? await this.productSummaries(visible.map(({ basket }) => basket), organizationId) : new Map();
     const knownLinks = new Set(linked.map(link => String(link._id)));
     const byRequest = new Map<string, typeof visible>();
     for (const entry of visible) for (const id of entry.matches) {
@@ -190,8 +274,10 @@ export class SupplyBasketLinksService implements OnModuleInit {
         allowed.set(key, { canReturn, ...(returnWithDetach ? { returnWithDetach } : {}),
           ...(returnBlockedReason ? { returnBlockedReason } : {}) });
       }
+      const product = products.get(String(basket.productId));
       output.set(id, { id: String(basket._id), operationId: packet.operationId,
         name: typeof basket.name === 'string' && basket.name.trim() ? basket.name.trim() : 'Корзина',
+        ...(product ? { productId: String(product._id), productName: product.name, productSku: product.sku } : {}),
         requestCount: packet.requestIds.length, ...(row?.paid ? { canReturn: false } : allowed.get(key)!) });
     }
     return output;

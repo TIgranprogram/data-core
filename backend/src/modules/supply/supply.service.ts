@@ -310,7 +310,8 @@ export class SupplyService {
       invoiceStatus: inv.get(String(d.invoiceId))?.status,
       invoiceNote: inv.get(String(d.invoiceId))?.note ?? null,
       invoiceDeliveryDate: inv.get(String(d.invoiceId))?.deliveryDate ?? null,
-      ...(boardReceipt && d.invoiceId ? { invoiceCanAttach: d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
+      ...(boardReceipt && d.invoiceId ? { ...(hiddenInvoices.has(String(d.invoiceId)) ? { invoicePartial: true } : {}),
+        invoiceCanAttach: d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
         invoiceCanReceive: d.deletedAt == null && d.status === 'ordered'
         && !hiddenInvoices.has(String(d.invoiceId)) && ['issued', 'paid'].includes(inv.get(String(d.invoiceId))?.status ?? '') } : {}),
       invoiceType: (d.sheetExtra as { invoiceType?: string } | undefined)?.invoiceType ?? null,
@@ -362,7 +363,7 @@ export class SupplyService {
    * Список (CANON §4): страницы, поиск, сортировка, фильтры; `sum` — сумма «Цены с НДС» по всему фильтру.
    * status — через запятую; `paid` — подпись «Оплачено» (status=ordered + paid). deleted=1 — корзина.
    */
-  async list(q: Record<string, unknown> = {}, scope: StockScope | null = null, organizationId?: string | null, allowBasketReturn = false, allowAttach = false) {
+  async list(q: Record<string, unknown> = {}, scope: StockScope | null = null, organizationId?: string | null, allowBasketReturn = false, allowAttach = false, showBasketProduct = false) {
     const p = parseList(q, { sortable: SUPPLY_SORT, defaultSort: '-requestDate', defaultLimit: 1000 });
     const filter: Record<string, unknown> = { deletedAt: p.deleted ? { $ne: null } : null };
     const excludeBaskets = !p.deleted && q.excludeBaskets === '1' && q.status === 'requested';
@@ -447,7 +448,7 @@ export class SupplyService {
     const [items, origins] = await Promise.all([
       this.present(docs as Array<Record<string, unknown>>, withOrigins ? { allowAttach } : undefined, scope ? sc : null),
       withOrigins ? this.basketLinks?.orderOrigins(docs, scope, organizationId,
-        allowBasketReturn && await this.flags?.isEnabled(SUPPLY_REQUEST_API_FLAG)) : undefined,
+        allowBasketReturn && await this.flags?.isEnabled(SUPPLY_REQUEST_API_FLAG), showBasketProduct) : undefined,
     ]);
     const out = { items: origins?.size ? items.map(item => {
       const basketOrder = origins.get(item.id);

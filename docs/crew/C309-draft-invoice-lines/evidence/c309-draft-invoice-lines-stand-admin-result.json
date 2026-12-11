@@ -1,0 +1,20 @@
+{
+  "status": "PASS",
+  "invoice": "6b1ba7d0e742fb7e37709101",
+  "fixture": {
+    "A": "6b1ba7d0e742fb7e377090cb",
+    "B": "6b1ba7d0e742fb7e377090db",
+    "C": "6b1ba7d0e742fb7e377090eb"
+  },
+  "amount": 260,
+  "originalVersion": 1,
+  "savedVersion": 7,
+  "staleAdd": null,
+  "staleRemove": null,
+  "staleVisibleInUi": false,
+  "removedStatus": "requested",
+  "material": "6b1ba7d0e742fb7e377090b3",
+  "stockQty": 0,
+  "writes": [],
+  "restrictedRole": "отдельный запуск manager"
+}

@@ -29,6 +29,168 @@ describe('Supply invoices', () => {
 
   let a = '', b = '', c = '', invId = '';
 
+  it('редактор черновика добавляет, меняет и убирает строки с общей проверкой версии', async () => {
+    const make = (title: string, priceHint: number) => mk({ title, supplierName: 'Черновик C309', qty: 2, priceHint });
+    const first = await make('Первая C309', 100), second = await make('Вторая C309', 200);
+    const initial = (await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [first] }).expect(201)).body.items[0];
+    const path = '/api/supply/invoices/' + initial.id;
+    const get = async () => (await http().get(path).set(auth()).expect(200)).body;
+    const patch = (version: unknown, qty: number) => http().patch(path + '/lines/' + first).query({ draftVersion: version }).set(auth()).send({ qty });
+    const add = (version: number) => http().post(path + '/requests').query({ draftVersion: version }).set(auth()).send({ requestIds: [second] });
+    const remove = (version: number) => http().delete(path + '/lines/' + second).query({ draftVersion: version }).set(auth());
+    const before = await get();
+    await patch('-1', 3).expect(400);
+    const results = await Promise.all([patch(before.version, 3), patch(before.version, 3)]);
+    expect(results.map(x => x.status).sort()).toEqual([200, 409]);
+    await add(before.version).expect(409);
+    const changed = await get();
+    expect(changed).toMatchObject({ status: 'draft', amount: 150 });
+    await add(changed.version).expect(200);
+    await remove(changed.version).expect(409);
+    const added = await get();
+    expect(added).toMatchObject({ status: 'draft', amount: 350 });
+    expect(added.requests).toHaveLength(2);
+    await remove(added.version).expect(200);
+    const removed = await get();
+    expect(removed).toMatchObject({ status: 'draft', amount: 150 });
+    expect(removed.requests).toHaveLength(1);
+    expect(removed.no || '').toBe('');
+    expect((await row(second))?.invoiceId ?? null).toBeNull();
+    expect(await db().collection('supplyinvoicepayments').countDocuments({ invoiceId: new Types.ObjectId(initial.id) })).toBe(0);
+  });
+
+  it('режим черновика блокирует выставленный счёт, историческую оплату и частичную приёмку во всех writers', async () => {
+    const supplierName = 'История C309';
+    const first = await mk({ title: 'История C309 первая', qty: 10, priceHint: 1000, supplierName });
+    const candidate = await mk({ title: 'История C309 новая', qty: 1, priceHint: 40, supplierName });
+    const initial = (await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [first] }).expect(201)).body.items[0];
+    const invoiceId = new Types.ObjectId(initial.id);
+    const invoices = db().collection('supplyinvoices'), rows = db().collection('supplyrequests');
+    const path = '/api/supply/invoices/' + initial.id;
+    const reject = async () => {
+      const current = await invoices.findOne({ _id: invoiceId });
+      const query = { draftVersion: current!.version };
+      await http().patch(path + '/lines/' + first).query(query).set(auth()).send({ qty: 5, reason: 'Корректировка для теста' }).expect(409);
+      await http().post(path + '/requests').query(query).set(auth()).send({ requestIds: [candidate] }).expect(409);
+      await http().delete(path + '/lines/' + first).query(query).set(auth()).expect(409);
+      expect(await invoices.findOne({ _id: invoiceId })).toEqual(current);
+      expect((await row(candidate))?.invoiceId ?? null).toBeNull();
+    };
+    await invoices.updateOne({ _id: invoiceId }, { $set: { status: 'issued', no: 'C309-ISSUED' } });
+    await reject();
+    await invoices.updateOne({ _id: invoiceId }, { $set: { status: 'draft', version: null } });
+    await http().patch(path + '/lines/' + first).query({ draftVersion: 0 }).set(auth()).send({ qty: 10 }).expect(200);
+    expect(await invoices.findOne({ _id: invoiceId })).toMatchObject({ no: 'C309-ISSUED', version: 1 });
+    // Аннулированный факт оплаты сохраняет историю, даже если на счёте paidAmount=0.
+    const payments = db().collection('supplyinvoicepayments');
+    const payment = await payments.insertOne({ invoiceId, state: 'voided', amount: 50, paidAt: new Date() });
+    await reject();
+    await payments.deleteOne({ _id: payment.insertedId });
+    const firstId = new Types.ObjectId(first);
+    // В старой записи частичная приёмка могла оставить ordered и остаток без receiptBoundaryAt счёта.
+    await rows.updateOne({ _id: firstId }, { $set: { qty: 6, status: 'ordered', receiptOrderedQty: 10 } });
+    await reject();
+    expect(await row(first)).toMatchObject({ qty: 6, receiptOrderedQty: 10, priceHint: 1000 });
+  });
+
+  it.each(['supplierId', 'unit'])('добавление черновика откатывается, если после чтения изменился %s', async (field) => {
+    const ids = [new Types.ObjectId(), new Types.ObjectId()];
+    await db().collection('organizations').insertMany(ids.map((id, idx) => ({
+      _id: id, inn: String(9900030910 + (field === 'supplierId' ? 0 : 2) + idx), name: `Поставщик гонки ${field} ${idx}`, type: ['supplier'],
+    })));
+    const make = (title: string) => mk({ title, supplierId: String(ids[0]), qty: 1, priceHint: 100 });
+    const first = await make(`Счёт ${field}`), candidate = await make(`Кандидат ${field}`);
+    const created = (await http().post('/api/supply/invoices').set(auth()).send({ requestIds: [first] }).expect(201)).body.items[0];
+    const _id = new Types.ObjectId(created.id);
+    const invoices = db().collection('supplyinvoices');
+    const before = await invoices.findOne({ _id });
+    const newValue = field === 'supplierId' ? ids[1] : 'кг';
+    const service = app.get(SupplyInvoiceService) as unknown as { claimRequests(...args: unknown[]): Promise<void> };
+    const claimRequests = service.claimRequests.bind(service);
+    const spy = jest.spyOn(service, 'claimRequests').mockImplementationOnce(async (...args) => {
+      await db().collection('supplyrequests').updateOne({ _id: new Types.ObjectId(candidate) }, { $set: { [field]: newValue } });
+      await claimRequests(...args);
+    });
+    try {
+      await http().post('/api/supply/invoices/' + created.id + '/requests').set(auth()).query({ draftVersion: created.version })
+        .send({ requestIds: [candidate] }).expect(409);
+    } finally { spy.mockRestore(); }
+    const after = await row(candidate);
+    expect(after?.invoiceId ?? null).toBeNull();
+    expect(after?.[field]).toEqual(newValue);
+    expect(await invoices.findOne({ _id })).toEqual(before);
+  });
+
+  it('режим черновика требует право на деньги и допуск ко всем строкам и добавлению', async () => {
+    const material = async (label: string) => (await http().post('/api/stock/items').set(auth())
+      .send({ name: label, categoryName: label, unit: 'шт' }).expect(201)).body;
+    const own = await material('Своя категория C309'), foreign = await material('Чужая категория C309');
+    const zone = (await http().post('/api/stockzones').set(auth())
+      .send({ name: 'Свои счета C309', categoryIds: [own.categoryId] }).expect(201)).body;
+    const actor = async (label: string, money: boolean, warehouseIds: string[]) => {
+      const role = (await http().post('/api/roles').set(auth())
+        .send({ label, baseRole: 'manager', appSections: ['requests', 'stock'], warehouseIds, money }).expect(201)).body;
+      const creds = { username: label, password: 'local-c309-only' };
+      await http().post('/api/admin/users').set(auth()).send({ ...creds, role: role.name }).expect(201);
+      return authHeader((await http().post('/api/auth/login').send(creds).expect(200)).body.access);
+    };
+    const limited = await actor('c309-draft-own', true, [zone.id]);
+    const noMoney = await actor('c309-draft-no-money', false, []);
+    const make = (title: string, materialId: string) => mk({ title, materialId, supplierName: 'Права черновика C309', qty: 1, priceHint: 100 });
+    const first = await make('Своя строка C309', own.id), second = await make('Чужая строка C309', foreign.id);
+    const invoice = async (requestIds: string[]) => (await http().post('/api/supply/invoices').set(auth()).send({ requestIds }).expect(201)).body.items[0];
+    const draft = await invoice([first]);
+    const path = '/api/supply/invoices/' + draft.id;
+    const query = { draftVersion: draft.version };
+    await http().patch(path + '/lines/' + first).query(query).set(noMoney).send({ qty: 2 }).expect(403);
+    await http().delete(path + '/lines/' + first).query(query).set(noMoney).expect(403);
+    await http().post(path + '/requests').query(query).set(noMoney).send({ requestIds: [second] }).expect(403);
+    await http().post(path + '/requests').query(query).set(limited).send({ requestIds: [second] }).expect(403);
+    await http().patch(path + '/lines/' + first).query(query).set(limited).send({ qty: 2 }).expect(200);
+    const ownMixed = await make('Своя в смешанном C309', own.id);
+    const mixed = await invoice([ownMixed, second]);
+    const mixedPath = '/api/supply/invoices/' + mixed.id + '/lines/' + ownMixed;
+    await http().patch(mixedPath).query({ draftVersion: mixed.version }).set(limited).send({ qty: 2 }).expect(403);
+    await http().delete(mixedPath).query({ draftVersion: mixed.version }).set(limited).expect(403);
+    expect(await row(ownMixed)).toMatchObject({ qty: 1, priceHint: 100 });
+
+    const service = app.get(SupplyInvoiceService);
+    const get = service.get.bind(service);
+    // Вставка вне видимости после commit, непосредственно перед чтением для ответа.
+    for (const action of ['add', 'edit', 'financial', 'remove']) {
+      const owned = await make(`Основная ${action}`, own.id);
+      const addition = await make(`Добавляемая ${action}`, own.id);
+      const hidden = await make(`Недоступная ${action}`, foreign.id);
+      const testDraft = await invoice(action === 'remove' ? [owned, addition] : [owned]);
+      const invoiceId = new Types.ObjectId(testDraft.id);
+      if (action === 'financial') await db().collection('supplyinvoices').updateOne({ _id: invoiceId }, { $set: { currency: 'RUB' } });
+      const endpoint = '/api/supply/invoices/' + testDraft.id;
+      const spy = jest.spyOn(service, 'get').mockImplementationOnce(async (...args) => {
+        await db().collection('supplyrequests').updateOne({ _id: new Types.ObjectId(hidden) },
+          { $set: { invoiceId, status: 'ordered', priceHint: 98765 } });
+        const rows = await db().collection('supplyrequests').find({ invoiceId }).toArray();
+        const amount = rows.reduce((sum, item) => sum + Number(item.priceHint || 0), 0);
+        await db().collection('supplyinvoices').updateOne({ _id: invoiceId }, { $set: { amount }, $inc: { version: 1 } });
+        return get(...args);
+      });
+      const command = action === 'add'
+        ? http().post(endpoint + '/requests').send({ requestIds: [addition] })
+        : action === 'remove'
+          ? http().delete(endpoint + '/lines/' + addition)
+          : http().patch(endpoint + '/lines/' + owned).send({ unitPrice: 125 });
+      try {
+        const response = (await command.query({ draftVersion: testDraft.version }).set(limited).expect(200)).body;
+        const visible = action === 'add' ? response : response.invoice;
+        const amount = action === 'add' ? 200 : action === 'remove' ? 100 : 125;
+        expect(visible).toMatchObject({ partial: true, amount });
+        expect(response.amount).toBe(amount);
+        expect(visible.requests.map((line: { id: string }) => line.id).sort()).toEqual((action === 'add' ? [owned, addition] : [owned]).sort());
+        expect(JSON.stringify(response)).not.toContain(hidden);
+      } finally { spy.mockRestore(); }
+    }
+
+  });
+
   it('строки первички: одновременный повтор, обычный счёт и отсутствие складских и платёжных записей', async () => {
     const supplierId = new Types.ObjectId();
     await db().collection('organizations').insertOne({ _id: supplierId, name: 'Сервис', inn: '9900008284', type: ['supplier'] });

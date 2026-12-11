@@ -95,14 +95,8 @@ export class SupplyBasketService implements OnModuleInit {
 
   private async presentOne(basket: Basket, linked: LinkedRequest[], money: boolean, organizationId?: string | null, showProduct = true) {
     const [photos, requests, products] = await Promise.all([this.photos([basket]), this.links.present(linked, money),
-      showProduct ? this.productSummaries([basket], organizationId) : new Map()]);
+      showProduct ? this.links.productSummaries([basket], organizationId) : new Map()]);
     return this.present(basket, photos, requests, products.get(String(basket.productId)));
-  }
-
-  private async productSummaries(baskets: Basket[], organizationId?: string | null) {
-    const ids = [...new Set(baskets.flatMap(basket => basket.productId ? [String(basket.productId)] : []))].map(id => new Types.ObjectId(id));
-    const rows = ids.length ? await this.products.purchaseProducts(ids, organizationId) : [];
-    return new Map(rows.map(row => [String(row._id), row]));
   }
 
   private async metadata(dto: CreateBasketDto | UpdateBasketDto, organizationId?: string | null, oldOwner?: Types.ObjectId) {
@@ -159,7 +153,7 @@ export class SupplyBasketService implements OnModuleInit {
     const { baskets, byBasket } = await this.links.visible(scope, organizationId);
     const rows = baskets.flatMap(basket => byBasket.get(String(basket._id)) ?? []);
     const [photos, requests, products] = await Promise.all([this.photos(baskets), this.links.present(rows, money),
-      showProduct ? this.productSummaries(baskets, organizationId) : new Map()]);
+      showProduct ? this.links.productSummaries(baskets, organizationId) : new Map()]);
     const named = new Map(requests.map(request => [request.id, request]));
     const items = baskets.map(basket => this.present(basket, photos,
       (byBasket.get(String(basket._id)) ?? []).map(row => named.get(String(row._id))!), products.get(String(basket.productId))));
@@ -169,6 +163,11 @@ export class SupplyBasketService implements OnModuleInit {
   async get(id: string, scope: StockScope | null, money: boolean, organizationId?: string | null, showProduct = true) {
     const { basket, linked } = await this.draft(id, scope, organizationId);
     return this.presentOne(basket, linked, money, organizationId, showProduct);
+  }
+
+  async getOrder(id: string, operationId: string, scope: StockScope | null, money: boolean, organizationId?: string | null, showProduct = false) {
+    const basket = await this.load(id, organizationId);
+    return this.links.orderView(basket, operationId.toLowerCase(), scope, money, organizationId, showProduct);
   }
 
   async create(dto: CreateBasketDto, actor: string, scope: StockScope | null, money: boolean, organizationId?: string | null, showProduct = true) {

@@ -52,7 +52,7 @@ export interface BasketReturnFacts {
   byInvoice: Map<string, FactsRow[]>;
 }
 
-export async function readBasketReturnFacts(db: NonNullable<Connection['db']>, packets: BasketOrderPacket[], session?: ClientSession): Promise<BasketReturnFacts> {
+export async function readBasketReturnFacts(db: NonNullable<Connection['db']>, packets: Pick<BasketOrderPacket, 'requestIds' | 'invoiceIds'>[], session?: ClientSession): Promise<BasketReturnFacts> {
   const requests = [...new Set(packets.flatMap(packet => packet.requestIds))].map(id => new Types.ObjectId(id));
   const invoiceKeys = [...new Set(packets.flatMap(packet => packet.invoiceIds))];
   const invoices = invoiceKeys.map(id => new Types.ObjectId(id));
@@ -60,7 +60,7 @@ export async function readBasketReturnFacts(db: NonNullable<Connection['db']>, p
   const loadRequests = () => db.collection<FactsRow>('supplyrequests').find({
     $or: [{ _id: { $in: requests } }, { invoiceId: { $in: [...invoices, ...invoiceKeys] } }],
   }, { session, projection: { invoiceId: 1, invoiceNo: 1, invoiceDate: 1, status: 1, deletedAt: 1, paid: 1, paidAt: 1,
-    receivedAt: 1, receivedQty: 1, receivedTo: 1, receiptSupplier: 1, supplierId: 1, priceHint: 1 } }).toArray();
+    receivedAt: 1, receivedQty: 1, receivedTo: 1, receiptSupplier: 1, receiptOrderedQty: 1, supplierId: 1, priceHint: 1 } }).toArray();
   const loadInvoices = () => db.collection<FactsRow>('supplyinvoices').find({ _id: { $in: invoices } }, { session }).toArray();
   const loadPayments = () => db.collection('supplyinvoicepayments').distinct('invoiceId', { invoiceId: { $in: [...invoices, ...invoiceKeys] } }, { session });
   const loadReceipts = () => db.collection('stockmovements').distinct('documentRef', { documentRef: { $in: refs }, type: 'in' }, { session });
@@ -99,7 +99,7 @@ function requestReturnBlocker(row: FactsRow | undefined, id: string, facts: Bask
   return null;
 }
 
-export function basketDetachHistoryBlocker(packet: BasketOrderPacket, facts: BasketReturnFacts): string | null {
+export function basketDetachHistoryBlocker(packet: Pick<BasketOrderPacket, 'requestIds' | 'invoiceIds'>, facts: BasketReturnFacts): string | null {
   for (const id of packet.requestIds) {
     const row = facts.requests.get(id);
     if (row?.paid || row?.paidAt) return 'По заявкам есть история оплаты';

@@ -1,3 +1,4 @@
+import { canReadBasketProduct } from './basket-product-access';
 import { invoiceFieldScope } from './invoice-extra-fields';
 import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-invoice';
 import { canCreateRequestCart, canSeeMoney, effectiveRoles } from '../../common/roles-hierarchy';
@@ -71,7 +72,7 @@ export class SupplyController {
   @Get('invoices/:id')
   @Roles('admin', 'director', 'manager', 'user')
   getInvoice(@Param('id') id: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
-    return this.invoices.get(id, scope, invoiceFieldScope(user));
+    return this.invoices.get(id, scope, invoiceFieldScope(user), { organizationId: user?.organizationId });
   }
 
   @Patch('invoices/:id')
@@ -96,33 +97,48 @@ export class SupplyController {
     return this.invoices.correctSupplier(id, dto, this.actorOf(user), scope);
   }
 
+  private draftLineEdit(rawVersion: unknown, scope: StockScope | null, user?: AuthenticatedUser) {
+    if (rawVersion === undefined) return undefined;
+    if (typeof rawVersion !== 'string' || !/^\d+$/.test(rawVersion) || (!Number.isSafeInteger(Number(rawVersion)) || Number(rawVersion) === Number.MAX_SAFE_INTEGER)) {
+      throw new BadRequestException('Укажите целую версию черновика');
+    }
+    if (!canSeeMoney(user)) throw new ForbiddenException('Для изменения состава счёта нужен доступ к деньгам');
+    return { version: Number(rawVersion), scope, fieldScope: invoiceFieldScope(user) };
+  }
+
   /** Добавить заявки в готовый счёт (группа по одному счёту). */
   @Post('invoices/:id/requests')
   @HttpCode(200)
   @Roles('admin', 'manager')
+  @ApiQuery({ name: 'draftVersion', required: false, type: Number, description: 'Версия черновика. Чужой состав — 403, устаревшая версия или история оплаты/приёмки — 409' })
   @AuditAction({ action: 'supply.invoice.requests_added', entityType: 'SupplyInvoice', idParam: 'id' })
-  async addInvoiceRequests(@Param('id') id: string, @Body() dto: AddInvoiceRequestsDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  async addInvoiceRequests(@Param('id') id: string, @Body() dto: AddInvoiceRequestsDto, @StockScoped() scope: StockScope | null, @Query('draftVersion') draftVersion: unknown, @CurrentUser() user?: AuthenticatedUser) {
+    const draft = this.draftLineEdit(draftVersion, scope, user);
     await this.invoices.assertWhole(id, scope);
     await this.invoices.assertRequests(dto.requestIds, scope);
-    return this.invoices.addRequests(id, dto.requestIds, dto.reason, user?.id);
+    return this.invoices.addRequests(id, dto.requestIds, dto.reason, user?.id, draft);
   }
 
   /** Правка цены строки счёта: unitPrice или lineAmount; amount пересчитывается из строк. */
   @Patch('invoices/:id/lines/:lineId')
   @Roles('admin', 'manager')
+  @ApiQuery({ name: 'draftVersion', required: false, type: Number, description: 'Версия черновика. Чужой состав — 403, устаревшая версия или история оплаты/приёмки — 409' })
   @AuditAction({ action: 'supply.invoice.line_updated', entityType: 'SupplyInvoice', idParam: 'id' })
-  async updateInvoiceLine(@Param('id') id: string, @Param('lineId') lineId: string, @Body() dto: PatchInvoiceLineDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  async updateInvoiceLine(@Param('id') id: string, @Param('lineId') lineId: string, @Body() dto: PatchInvoiceLineDto, @StockScoped() scope: StockScope | null, @Query('draftVersion') draftVersion: unknown, @CurrentUser() user?: AuthenticatedUser) {
+    const draft = this.draftLineEdit(draftVersion, scope, user);
     await this.invoices.assertWhole(id, scope);
-    return this.invoices.updateLine(id, lineId, dto, user?.id, { id: user?.id, role: user?.role, isOwner: user?.isOwner, username: user?.username });
+    return this.invoices.updateLine(id, lineId, dto, user?.id, { id: user?.id, role: user?.role, isOwner: user?.isOwner, username: user?.username }, false, draft);
   }
 
   /** Убрать строку из счёта до приёмки (заявка остаётся, возвращается в «Заказать»); из оплаченного — только админ. */
   @Delete('invoices/:id/lines/:lineId')
   @Roles('admin', 'manager')
+  @ApiQuery({ name: 'draftVersion', required: false, type: Number, description: 'Версия черновика. Чужой состав — 403, устаревшая версия или история оплаты/приёмки — 409' })
   @AuditAction({ action: 'supply.invoice.line_removed', entityType: 'SupplyInvoice', idParam: 'id' })
-  async removeInvoiceLine(@Param('id') id: string, @Param('lineId') lineId: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  async removeInvoiceLine(@Param('id') id: string, @Param('lineId') lineId: string, @StockScoped() scope: StockScope | null, @Query('draftVersion') draftVersion: unknown, @CurrentUser() user?: AuthenticatedUser) {
+    const draft = this.draftLineEdit(draftVersion, scope, user);
     await this.invoices.assertWhole(id, scope);
-    return this.invoices.removeLine(id, lineId, user?.id, { id: user?.id, role: user?.role, isOwner: user?.isOwner, username: user?.username });
+    return this.invoices.removeLine(id, lineId, user?.id, { id: user?.id, role: user?.role, isOwner: user?.isOwner, username: user?.username }, draft);
   }
 
   /** Предпросмотр объединения двух счетов: ничего не меняет. */
@@ -386,7 +402,7 @@ export class SupplyController {
     }
     const canReturn = canCreateRequestCart(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
     const allowAttach = canSeeMoney(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
-    return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach);
+    return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach, canReadBasketProduct(user));
   }
 
   @AppSection('requests', 'stock')

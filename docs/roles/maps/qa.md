@@ -1,5 +1,9 @@
 # Карта роли qa
 
+- C309 · Исходная корзина из двух счетов. `tools/logs/c309-invoice-origin-live.mjs:145` штатное создание учебной партии, `:200` сверка состава, `:225` перезагрузка, `:239` неизменность GET. [BASKET-ORIGIN-QA](../../crew/C309-draft-invoice-lines/BASKET-ORIGIN-QA.md). Коммит: база `f28c3078`, стендовый прогон ожидает окончательную сборку.
+
+- C309 · Состав черновика. `tools/logs/c309-draft-invoice-lines-live.mjs:296` отмена и повтор, `:335` добавление, `:365` устаревшие запросы, `:380` reload. [QA-REPORT](../../crew/C309-draft-invoice-lines/QA-REPORT.md). Коммит: база `f28c3078` плюс рабочая дельта C309.
+
 - C307, корзины в трёх колонках: `tools/logs/c307-qa-board.mjs:151`, `:285`, `:321`, [UI-REVIEW](../../crew/C307-basket-board-return/UI-REVIEW.md). Chromium 4/4, карандаш 36 × 36 px, раскрытие по шапке и свободной области, сохранение состояния после перезагрузки. Коммит: `747b91b8` плюс рабочая дельта C307.
 
 
@@ -46,3 +50,5 @@
 - C291: учебный HTTP на `datacore-test-c291` (mongo:4.4) — `backend/test/e2e/c291-supply-workflow.e2e-spec.ts:48`; Excel и ссылка карточки — `backend/pwa/sections/c291-invoice-supplier-xlsx.test.mjs:5`, `backend/pwa/sections/c291-invoice-workspace-ui.test.mjs:106`. Итог: [ACCEPTANCE](../../crew/C291-supply-workflow/ACCEPTANCE.md). Chromium и файл ПРОММЕТИЗ не открывались. Карта обновлена, коммит: нет.
 
 - C302: два исправления полностью оплаченного и полученного счёта, имя нового платежа и исторический снимок — `backend/test/e2e/supply-invoice-payments.e2e-spec.ts:45`, `:104`, `:112`; частичный приход — `backend/test/e2e/supply-invoices.e2e-spec.ts:273`. HTTP 59/59 на выделенной MongoDB 4.4.30. [Отчёт](../../crew/C302-received-invoice-supplier/REPORT.md). Карта обновлена, коммит: база d3b50481 плюс дельта C302.
+
+- C309: независимый Chromium-повтор C307 9/9 и самостоятельного черновика 4/4. Тесты: `backend/pwa/sections/c280-request-cart-browser.test.mjs:2185`, `:3393`. Внешняя группа пока по корзине и операции — `backend/pwa/sections/request-basket-order-card.js:138`. Для иерархии по счёту требуется отдельное доказательство на двух поставщиках после перезагрузки. Коммит: база f28c3078 + рабочая дельта C309.

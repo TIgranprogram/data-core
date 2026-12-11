@@ -30,6 +30,12 @@ export class SupplyBasketController {
     return this.baskets.get(id, scope, canSeeMoney(user), user.organizationId, canReadBasketProduct(user));
   }
 
+  @Get(':id/orders/:operationId')
+  @Roles('admin', 'director', 'manager', 'user')
+  getOrder(@Param('id') id: string, @Param('operationId') operationId: string, @StockScoped() scope: StockScope | null, @CurrentUser() user: AuthenticatedUser) {
+    return this.baskets.getOrder(id, operationId, scope, canSeeMoney(user), user.organizationId, canReadBasketProduct(user));
+  }
+
   @Post()
   @UseGuards(RequestCartCreateGuard)
   create(@Body() dto: CreateBasketDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {

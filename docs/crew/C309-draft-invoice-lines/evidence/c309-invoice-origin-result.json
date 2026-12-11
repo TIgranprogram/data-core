@@ -1,0 +1,45 @@
+{
+  "status": "PASS",
+  "product": {
+    "id": "6af2cd2fc7bb1cf477582b65",
+    "sku": "6104.0000.0000",
+    "name": "6104.0000.0000"
+  },
+  "exactSku6108": false,
+  "name": "Учебная корзина C309 1796975265915",
+  "basket": "6b1baaa2980db5432bafddb7",
+  "operationId": "1df70472-76dc-43e6-a97d-d35d13ac59e1",
+  "invoices": [
+    {
+      "id": "6b1baaa3980db5432bafddd7",
+      "amount": 360,
+      "requests": [
+        "6b1baaa2980db5432bafdd83",
+        "6b1baaa2980db5432bafdd96"
+      ]
+    },
+    {
+      "id": "6b1baaa3980db5432bafdddc",
+      "amount": 750,
+      "requests": [
+        "6b1baaa2980db5432bafdda9"
+      ]
+    }
+  ],
+  "sourceRows": [
+    "6b1baaa2980db5432bafdd83",
+    "6b1baaa2980db5432bafdd96",
+    "6b1baaa2980db5432bafdda9"
+  ],
+  "seedWrites": 7,
+  "viewWrites": 0,
+  "deniedViewWrites": 0,
+  "sourceReads": [
+    "verify-source",
+    "open-0",
+    "reload-0",
+    "open-1",
+    "reload-1",
+    "verify-unchanged"
+  ]
+}
