@@ -3544,7 +3544,7 @@ for (const theme of ['light', 'dark']) test('C309: отдельный черно
   await page.reload();
   await position.getByText('360').first().waitFor();
   await drawer.getByLabel('Добавить в счёт позицию из заявок').click();
-  await page.getByRole('option', { name: '№' + free.num, exact: true }).click();
+  await page.getByRole('option', { name: new RegExp(free.title) }).click();
   const added = drawer.getByRole('row').filter({ hasText: free.title });
   await added.waitFor();
   assert.equal(commands[1].version, 2);
@@ -3628,7 +3628,7 @@ test('C309: «Заказать» группирует счета, а просм�
     await view.getByText(/И-100 — Качели/).waitFor();
     await view.getByRole('link', { name: '№' + row.num, exact: true }).waitFor();
     assert.equal(await view.getByRole('link', { name: '№' + other.num, exact: true }).count(), 0);
-    assert.equal(await view.getByRole('link', { name: new RegExp(free.title) }).count(), 0);
+    assert.equal(await view.getByRole('link', { name: '№' + free.num, exact: true }).count(), 0);
   }
   assert.equal(await ordered.getByText('Перетащите исходную корзину, чтобы вернуть всю операцию.', { exact: true }).count(), 1);
   await btn(alphaCard, 'Свернуть корзину').click();
