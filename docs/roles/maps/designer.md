@@ -29,3 +29,5 @@
 
 - C303–C309 · корзина и счёт. [Независимая визуальная приёмка](../../crew/C309-requests-screen-audit/RELEASE-DESIGN-REVIEW.md). Раскрытие строки, состав и форма привязки проверены на настольных экранах в обеих темах.
 - C309, фото строк и раздельные артикулы. Якоря: `basket-line-details.js`, `basket-line-facts.js`, `request-cart-section.js`, `request-cart-pipe-variants.js`, `request-catalog-position.js`, `request-catalog-search.js`, `ui/kit/kit.css` / `.k-catalog-disclosure`. Снимки, проверяемая ревизия, ограничения стенда и замеры в [RELEASE-DESIGN.md](../../crew/C309-basket-line-details/RELEASE-DESIGN.md).
+
+- C309 · Позиция внутри корзины в «Заказать». Якоря: `renderBasketLines` и `directPositionLinks` в `request-basket-lines.js`, вызовы в `request-basket-order-card.js`. [Приёмка на BE7D1E и снимки двух тем](../../crew/C309-supply-journey/BOARD-POSITION-UI-REVIEW.md).

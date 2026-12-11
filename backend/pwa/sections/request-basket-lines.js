@@ -1,4 +1,4 @@
-import { api } from '../core/api.js';
+import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { paintOrder } from '../core/order-color.js';
 import { current } from '../core/router.js';
@@ -83,7 +83,7 @@ export function keepBasketScroll(header, toggle) {
 
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
-  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney,
+  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, directPositionLinks = false,
 } = {}) {
   const groups = basketGroups(entries);
   const source = { id: basket.id, revision: basket.revision };
@@ -111,6 +111,20 @@ export function renderBasketLines(basket, {
       const name = basketLineLabel(row);
       const canChange = supplierMenu && canChangeSupplier && canMoveBasketRequests([row]);
       const facts = basketLineFacts(row);
+      const body = title => stack(...requestPositionBody(row, {
+        title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts,
+      }));
+      if (directPositionLinks) {
+        const title = h('span', null,
+          facts.number ? link({ label: facts.number, href: requestHref(row) }) : null,
+          facts.number ? ' · ' : null,
+          row.materialId && session.sees('stock')
+            ? link({ label: facts.name, href: '#stock?open=' + encodeURIComponent(row.materialId) })
+            : h('strong', null, facts.name));
+        const line = body(title);
+        stageDrag?.(line, [row]);
+        return card({ size: 'M', variant: 'table', body: [line], actions: rowFoot?.(row) });
+      }
       const detail = stack();
       detail.hidden = true;
       detail.id = 'basket-details-' + crypto.randomUUID();
@@ -143,7 +157,7 @@ export function renderBasketLines(basket, {
         move([row], name),
         onOrder ? control('В «Заказать»', 'В «Заказать»: ' + name, () => onOrder({ linked: [row] })) : null,
       ] : rowFoot?.(row);
-      const line = stack(...requestPositionBody(row, { title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts }));
+      const line = body(title);
       const position = card({ size: 'M', variant: 'table', body: [line, detail], actions: foot });
       line.addEventListener('click', event => {
         if (!event.target.closest('button,a,input,label,select,textarea')) toggle.click();

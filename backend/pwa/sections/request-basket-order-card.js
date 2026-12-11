@@ -167,7 +167,7 @@ export function orderedInvoiceGroup(row) {
       const blocks = [...groups].map(([key, members]) => {
         const origin = members[0].basketOrder;
         const lines = renderBasketLines(origin || invoice, {
-          entries: members.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false,
+          entries: members.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, directPositionLinks: column.key === 'ordered',
         });
         if (!key) return lines;
         const isAnchor = boardReturn() && !members.some(row => row.invoicePartial) && returnAnchor(origin, columnRows) === first.invoiceId;
@@ -207,7 +207,7 @@ export function basketOrderGroup(row, rowFoot) {
       const returnAction = returnable || detachable ? returnControl(origin, changed, detachable) : null;
       const shell = basketShell(origin, { column: column.key, count: rows.length, total: origin.requestCount, metaDetail: notice,
         body: renderBasketLines(origin, {
-          entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false,
+          entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, directPositionLinks: column.key === 'ordered',
           groupInvoice: group => supplierInvoices(group, changed),
           stageDrag: (element, entries, handleSel) => bindStageDrag(element, invoiceRoutes(entries, column.key), handleSel),
           rowFoot: item => !item.invoiceId && session.canEdit ? rowFoot(item, { changed }) : null,

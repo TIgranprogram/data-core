@@ -3895,7 +3895,7 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
   assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
   assert.equal(await outerArrow.getAttribute('aria-expanded'), 'true');
-  await basket.getByRole('link', { name: '№1190 · Позиция 1190', exact: true }).waitFor({ state: 'hidden' });
+  await basket.getByRole('link', { name: '№1190', exact: true }).waitFor({ state: 'hidden' });
   const folded = await scrollSizes();
   assert.equal(folded.content, folded.height, 'в компактной колонке прокрутки нет');
   assert.equal(folded.width, opened.width, 'ширина колонки сохраняется');
@@ -3928,12 +3928,13 @@ for (const width of [1155, 1440]) test('C309: стрелка поставщик�
   const origin = { id: 'basket-BE7D1E', operationId: c307Op.active, name: 'Заглушки', requestCount: 7, canReturn: true };
   const rows = Array.from({ length: 7 }, (_, index) => ({
     ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft', invoiceCanAttach: true,
+    materialId: stock[0].materialId,
     photo: { url: '/uploads/fold.svg', thumb: '/uploads/fold.svg' },
   }));
   const invoiceMock = { id: 'inv-fold', status: 'draft', no: '', supplierId: rows[0].supplierId, supplierName: rows[0].supplierName,
     requests: rows, basketContext: { kind: 'order', basketId: origin.id, operationId: origin.operationId } };
-  const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows,
-    testBrowser: foldingBrowser, invoiceMocks: new Map([[invoiceMock.id, invoiceMock]]) });
+  const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows, sections: ['requests', 'stock'],
+    theme: width === 1155 ? 'dark' : 'light', testBrowser: foldingBrowser, invoiceMocks: new Map([[invoiceMock.id, invoiceMock]]) });
   await page.setViewportSize({ width, height: 720 });
   const col = page.getByRole('region', { name: 'Заказать', exact: true });
   const outer = col.locator('[data-ordered-invoice="inv-fold"]');
@@ -3960,7 +3961,11 @@ for (const width of [1155, 1440]) test('C309: стрелка поставщик�
     photos.forEach(photo => { photo.loading = 'eager'; });
     await Promise.all(photos.map(photo => photo.decode()));
   });
-  const position = group.getByRole('link', { name: '№1190 · Позиция 1190', exact: true });
+  const position = group.getByRole('link', { name: '№1190', exact: true });
+  const material = group.getByRole('link', { name: 'Позиция 1190', exact: true });
+  assert.equal(await material.getAttribute('href'), '#stock?open=' + stock[0].materialId);
+  assert.match(await position.getAttribute('href'), /#requests\?.*open=existing-1190/);
+  assert.equal(await group.getByRole('button', { name: /Подробности: Позиция 1190/ }).count(), 0);
   await scroller.evaluate(el => { el.style.maxHeight = '540px'; el.scrollTop = 42; });
   const start = await arrow.boundingBox();
   assert.equal(await scroller.evaluate(el => el.scrollTop), 42);
