@@ -1,3 +1,4 @@
+import { catalogPositionActions, refreshCatalogItems, regularCatalogLine } from './request-catalog-position.js';
 import { readCart, storeCart, freezeCart, storageUnavailable, unconfirmedCarts } from './request-cart-drafts.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -9,7 +10,7 @@ import { serializeBasket, toFormation } from './request-baskets.js';
 import { saveCatalogBasket } from './request-basket-product.js';
 import { basketEditorActions, discardPendingFromBrowser, linkedBasketDraft, requestCartSection } from './request-cart-section.js';
 import { catalogSelection } from './request-cart-selection.js';
-import { cartPickerSummary, cartPosition, cartReview, cartToolbar, quantityWithUnit } from './request-cart-layout.js';
+import { cartPickerSummary, cartReview, cartToolbar, quantityWithUnit } from './request-cart-layout.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
 import { catalogRows, metalArt, opensMetalList, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
 import { catalogFacetValue, catalogFilters, compareCatalog as compare, sortCatalogRows } from './request-cart-filters.js';
@@ -45,12 +46,10 @@ const rowButton = (label, row, onClick, disabled = false) => {
 function makeForm(items, key, draft, catalogError, demo = false, basket = null, ctx = null, suppliers = []) {
   let catalog = catalogRows(items);
   if (!basket) restorePipeDraft(draft, catalog, numberOf);
-  const supplierByMaterial = new Map(items.map(item => [String(item.materialId || item.id), {
-    supplierId: item.supplierId || null, supplierName: item.supplierName || '',
-  }]));
   const supplierFor = row => {
     const saved = draft.rows.find(item => item.materialId === row.materialId && Object.hasOwn(item, 'supplierId'));
-    return saved ? { supplierId: saved.supplierId, supplierName: saved.supplierName } : supplierByMaterial.get(row.materialId) || {};
+    const source = saved || items.find(item => String(item.materialId || item.id) === row.materialId);
+    return source ? { supplierId: source.supplierId || null, supplierName: source.supplierName || '' } : {};
   };
   if (!draft.pending) for (const row of draft.rows) {
     if (!Object.hasOwn(row, 'supplierId')) Object.assign(row, supplierFor(row));
@@ -63,7 +62,11 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
   let updateProfileOptions = null;
   const entered = new Map();
   const chosenVariant = new Map();
-  let openFamily = null;
+  let openFamily = null, openPosition = null;
+  const refreshCatalog = () => refreshCatalogItems(fresh => {
+    catalog = catalogRows(items = fresh);
+    paintCatalog();
+  }, error => feedback.replaceChildren(hint(error.message || 'Каталог не обновился', 'warn')));
   const el = h('div', { 'data-cart-basket': basket ? '' : null });
   const actionBar = h('div');
   const pickerSummary = basket ? cartPickerSummary() : null;
@@ -137,7 +140,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
   const catalogTable = h('div');
   catalogTable.addEventListener('click', event => {
     if (event.target.closest('button, input, select, textarea, label, a, .field')) return;
-    event.target.closest('tr')?.querySelector('.k-pipe-disclosure')?.click();
+    event.target.closest('tr')?.querySelector('.k-pipe-disclosure, [data-catalog-disclosure]')?.click();
   });
   function paintCatalog(focusTarget) {
     updateProfileOptions?.();
@@ -196,6 +199,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
             feedback.replaceChildren();
           },
         });
+        const quick = () => demo ? null : catalogPositionActions(row, { alternatives: variants.length > 1 && !chosenVariant.has(family) ? variants : [row], refreshed: refreshCatalog });
         const actionCell = stack(addButton, selection.el);
         actionCell.classList.add('k-cart-add-action');
         if (row.pipe) {
@@ -218,7 +222,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
             }
           } }) : null;
           const { trigger, detail, length } = pipeVariantView(variants, row, { expanded, colspan: columns.length,
-            signals,
+            signals: expanded ? [...signals, quick()] : signals,
             editor: pair?.length ? actions(pair.length.el, saveLength) : null,
             toggle: () => {
               openFamily = expanded ? null : family;
@@ -233,7 +237,9 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
             actionCell] };
           return detail ? [line, detail] : [line];
         }
-        return { cells: [stack(cartPosition(row), ...signals), row.unit || '—', input.el, actionCell] };
+        return regularCatalogLine(row, { openPosition, focusTarget, signals, input, actionCell, quick, columns,
+          toggle: value => { openPosition = value; paintCatalog({ position: row.materialId }); },
+          focus: el => { nextFocus = el; } });
       }),
     }) : empty({ title: 'Ничего не найдено', hint: 'Измените запрос или выберите другую категорию.' }),
     pages > 1 ? actions(
@@ -297,8 +303,9 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
     updateProfileOptions = null;
     paintBar();
     if (!inCart) {
-      const back = category ? actions(button({ label: 'Все категории', kind: 'ghost', onClick: () => choose('', null) }),
-        type !== null && category !== UNCATEGORIZED && !opensMetalList(category) ? button({ label: 'Подкатегории: ' + category, kind: 'ghost', onClick: () => choose(category, null) }) : null) : null;
+      const backButton = (label, onClick) => button({ label, onClick, cls: 'btn-gold', icon: h('span', { 'aria-hidden': 'true' }, '←') });
+      const back = category ? actions(backButton('Все категории', () => choose('', null)),
+        type !== null && category !== UNCATEGORIZED && !opensMetalList(category) ? backButton('Подкатегории: ' + category, () => choose(category, null)) : null) : null;
       if (catalogError || !catalog.length) {
         body.replaceChildren(empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' }));
         return;

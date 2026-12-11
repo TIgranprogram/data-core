@@ -5,7 +5,8 @@ import test, { after, before } from 'node:test';
 import { chromium } from '../../../tools/design-checks/node_modules/playwright-core/index.mjs';
 import { findBrowser } from '../../../tools/browser-path.mjs';
 
-const origin = 'http://localhost:4280';
+const serveFromStand = process.env.C280_LOCAL_ASSETS === '1';
+const origin = serveFromStand ? 'http://localhost:3102' : 'http://localhost:4280';
 const assets = new URL('../', import.meta.url);
 const list = '/api/supply/requests';
 const material = (id, name, unit, article, categoryName) => ({
@@ -33,7 +34,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
@@ -55,6 +56,7 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
     const path = url.pathname;
     if (url.origin !== origin) return route.abort();
     if (path.startsWith('/app/')) {
+      if (serveFromStand) return route.continue();
       const file = path.slice(5) || 'index.html';
       try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream', body: await readFile(new URL(file, assets)) }); }
       catch (error) { if (error.code !== 'ENOENT') throw error; return route.fulfill({ status: 404 }); }
@@ -72,12 +74,37 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
     if (path === '/api/incomes/lookups') return route.fulfill({ json: { companies: [{ id: 'payer', name: 'Плательщик' }] } });
     if (path === '/api/supply/contracts') return route.fulfill({ json: items([]) });
     if (path === '/api/auth/me') return route.fulfill({ json: user });
+    if (priceOffer && path === '/api/supply/catalog/counts') return route.fulfill({ json: {
+      suppliers: [], categories: [], noCategory: 1, unmatched: priceOffer.materialId ? 0 : 1,
+    } });
+    if (priceOffer && path === '/api/supply/catalog/items') return route.fulfill({ json: items([priceOffer]) });
+    if (priceOffer && path === '/api/supply/catalog/items/' + priceOffer.id) {
+      if (req.method() === 'PATCH') {
+        const update = req.postDataJSON();
+        patches.push({ offerId: priceOffer.id, body: update });
+        Object.assign(priceOffer, update);
+      }
+      return route.fulfill({ json: priceOffer });
+    }
+    if (priceOffer && path === '/api/stock/items' && req.method() === 'GET') return route.fulfill({ json: items(catalog) });
+    if (path === '/api/stock/items' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      const item = { ...material(8, body.name, body.unit, body.article, body.categoryName), quantity: 0 };
+      patches.push({ create: body, createOnly: url.searchParams.get('createOnly') });
+      catalog.push(item);
+      return route.fulfill({ json: item });
+    }
+    const stockItem = /^\/api\/stock\/items\/([^/]+)$/.exec(path);
+    if (stockItem && req.method() === 'GET') {
+      const item = catalog.find(row => (row.materialId || row.id) === stockItem[1]);
+      return route.fulfill(item ? { json: item } : { status: 404 });
+    }
     if (path.startsWith('/api/stock/items/') && req.method() === 'PATCH') {
       const id = path.slice('/api/stock/items/'.length), body = req.postDataJSON();
       patches.push({ id, body });
-      const material = catalog.find(row => row.materialId === id);
+      const material = catalog.find(row => (row.materialId || row.id) === id);
       if (!material) return route.fulfill({ status: 404 });
-      material.dims = { ...material.dims, ...body.dims };
+      Object.assign(material, { ...body, dims: { ...material.dims, ...body.dims } });
       return route.fulfill({ json: material });
     }
     if (path === '/api/stock/lookup') {
@@ -439,7 +466,7 @@ test('C309: профили · характеристики приоритетн�
   assert.deepEqual(errors, []);
 });
 
-test('C280: иллюстрации семейств металлопроката и расположение отрезного круга', async t => {
+for (const theme of ['light', 'dark']) test('C280: иллюстрации семейств металлопроката и расположение отрезного круга · ' + theme, async t => {
   const products = [
     ['Арматура', 'Арматура А240', 'rebar'], ['Балки', 'Балка двутавровая', 'beam'],
     ['Квадрат', 'Квадрат стальной', 'square'], ['Круг', 'Круг стальной', 'round'],
@@ -451,11 +478,29 @@ test('C280: иллюстрации семейств металлопроката
   const catalog = products.map(([, type], i) => ({ ...material(i + 1, type + ' 10', 'м', 'М-' + i, 'Металл'), typeName: type }));
   const consumable = material(20, 'Круг отрезной 125 мм', 'шт', 'Д-125', 'Расходники');
   catalog.push(consumable, stockPipe(21, false, 1, 6), { ...material(22, 'Лист ГК 2', 'шт', 'Л-2', 'Листовой металл'), metal: 'sheet' });
-  const { page, errors } = await fixture(t, {catalog});
+  for (const [i, category] of ['Крепёж', 'Фурнитура', 'Инструменты', 'Оснастка', 'Измерение', 'Безопасность'].entries()) {
+    catalog.push(material(40 + i, 'Образец ' + i, 'шт', 'К-' + i, category));
+  }
+  const { page, errors } = await fixture(t, { catalog, theme });
   const panel = await enter(page);
   const shelf = panel.locator('.k-catalog-shelves > section').filter({ has: page.getByRole('heading', { name: 'Металлопрокат', exact: true }) });
   await shelf.waitFor();
   assert.equal(await shelf.getByRole('button').count(), products.length + 2);
+  const shelves = panel.locator('.k-catalog-shelves');
+  for (const width of [1440, 900]) {
+    await page.setViewportSize({ width, height: 1000 });
+    const layout = await shelves.evaluate(root => Array.from(root.children, group => ({
+      width: group.getBoundingClientRect().width,
+      count: group.querySelector('.k-tilegrid').childElementCount,
+      overflow: group.scrollWidth > group.clientWidth + 1,
+      artHeight: group.querySelector('.k-tile-art').getBoundingClientRect().height,
+      total: root.clientWidth,
+    })));
+    assert.deepEqual(layout.map(group => group.count).sort((a, b) => a - b), [1, 2, 4, products.length + 2]);
+    assert.ok(layout.every(group => Math.abs(group.width - group.total) < 2 && !group.overflow && group.artHeight < 130));
+    if (width === 900) await shelves.locator('section').last().scrollIntoViewIfNeeded();
+    await shot(page, 'catalog-shelves-' + theme + '-' + width);
+  }
   for (const [family, , image] of products) {
     const tile = shelf.getByRole('button', { name: new RegExp('^' + family + '\\s') });
     const photo = tile.locator('img');
@@ -2626,5 +2671,152 @@ test('C309: перенос всех связанных заявок не зав�
   await prompt.waitFor({state:'hidden'});
   assert.deepEqual(moves, [{requestIds:rows.map(row=>row.id),source:{id:source.id,revision:1},target:{id:target.id,revision:1}}]);
   assert.deepEqual(shared.get(target.id).linkedRequests, rows);
+  assert.deepEqual(errors, []);
+});
+
+for (const role of ['manager', 'user']) test('C309: раскрытие номенклатуры и штатная дочерняя форма · ' + role, async t => {
+  const item = { ...material(3, 'Винт М6', 'шт', 'UNIQUE-6', 'Крепёж'), quantity: 12, reservedQty: 4 };
+  const { page, patches, errors } = await fixture(t, { role, sections: ['requests', 'stock'], catalog: [item] });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Крепёж/ }).click();
+  await btn(panel, 'Все позиции категории').click();
+  const line = btn(panel, item.name);
+  await line.press('Enter');
+  assert.equal(await line.getAttribute('aria-expanded'), 'true');
+  await panel.getByText('На складе 12 шт', { exact: false }).waitFor();
+  if (role === 'user') {
+    assert.equal(await btn(panel, 'Редактировать').count(), 0);
+    assert.equal(await btn(panel, 'Создать похожую').count(), 0);
+    return;
+  }
+  const search = panel.getByPlaceholder('Название или артикул');
+  await search.fill('Винт');
+  await add(panel, item);
+  await btn(panel, 'Редактировать').click();
+  const name = panel.getByRole('textbox', { name: /Короткое название/ });
+  await name.waitFor();
+  await btn(panel, 'Отмена').click();
+  await page.getByRole('button', { name: 'Закрыть', exact: true }).last().click();
+  assert.equal(patches.length, 0);
+  await btn(panel, 'Редактировать').click();
+  await name.fill('Винт М6 оцинкованный');
+  await btn(panel, 'Сохранить').click();
+  await btn(panel, 'Винт М6 оцинкованный').waitFor();
+  assert.equal(patches[0].id, item.materialId);
+  await btn(panel, 'Создать похожую').click();
+  await name.waitFor();
+  assert.equal(await panel.getByRole('textbox', { name: /Артикул/ }).inputValue(), '');
+  await name.fill('Винт М6 новый');
+  await btn(panel, 'Создать').click();
+  await btn(panel, 'Винт М6 новый').waitFor();
+  assert.equal(await search.inputValue(), 'Винт');
+  const created = patches.find(write => write.create);
+  assert.equal(created.createOnly, '1');
+  for (const key of ['article', 'initial', 'quantity', 'reservedQty', 'id', 'openPurchases']) assert.ok(!(key in created.create), key);
+  await add(panel, { name: 'Винт М6 новый' });
+  assert.ok(await panel.getByRole('button', { name: /Корзина \(2\)/ }).count());
+  await shot(page, 'catalog-position-edit-copy');
+  assert.deepEqual(errors, []);
+});
+
+test('C309: конкретный материал трубы 60×60 и раскрытие листа, металла и строки без категории', async t => {
+  const pipe = (id, thickness, length) => ({ ...stockPipe(id, false, 1, length),
+    name: 'Труба 60×60×' + thickness, assortment: '60×60×' + thickness, typeName: 'Профильная труба',
+    sectionProfile: { shape: 'square', label: '60×60×' + thickness, state: 'complete' },
+    dims: { width: 60, height: 60, thickness, length: length * 1000 } });
+  const selected = { ...pipe(52, 2, 6), id: 'alternate-stock-row-id' };
+  const catalog = [pipe(51, 2, 2), selected, pipe(53, 3, 6), pipe(54, 4, 6),
+    { ...material(55, 'Лист ГК 2', 'шт', 'Л2', 'Листы'), metal: 'sheet', dims: { thickness: 2 } },
+    { ...material(56, 'Балка 10', 'м', 'Б10', 'Металл'), materialGrade: 'Ст3' },
+    material(57, 'Деталь без категории', 'шт', 'Д1', '')];
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock'], catalog });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Трубы/ }).click();
+  await panel.getByRole('button', { name: /^Квадратные трубы/ }).click();
+  for (const thickness of [2, 3, 4]) await btn(panel, '60×60×' + thickness).waitFor();
+  await btn(panel, '60×60×2').press('Enter');
+  const selector = panel.getByLabel('Конкретная позиция склада');
+  assert.equal(await btn(panel, 'Редактировать').isDisabled(), true);
+  await selector.selectOption(selected.materialId);
+  const itemRead = page.waitForRequest(request => new URL(request.url()).pathname === '/api/stock/items/' + selected.materialId);
+  await btn(panel, 'Редактировать').click();
+  await itemRead;
+  await panel.getByRole('textbox', { name: /Короткое название/ }).waitFor();
+  await page.getByRole('button', { name: 'Закрыть', exact: true }).last().click();
+  for (const [category, title, detail] of [
+    ['Листы', 'Лист ГК 2', 'Толщина 2 мм'],
+    ['Балки', 'Балка 10', 'Марка Ст3'],
+    ['Без категории', 'Деталь без категории', 'Артикул Д1'],
+  ]) {
+    await btn(panel, 'Все категории').click();
+    await panel.getByRole('button', { name: new RegExp('^' + category) }).click();
+    if (await btn(panel, 'Все позиции категории').count()) await btn(panel, 'Все позиции категории').click();
+    await btn(panel, title).press('Space');
+    assert.equal(await btn(panel, title).getAttribute('aria-expanded'), 'true');
+    await panel.getByText(detail, { exact: false }).waitFor();
+  }
+  await shot(page, 'catalog-position-no-category');
+  assert.deepEqual(errors, []);
+});
+
+for (const requestCartCreate of [true, false]) test('C309: входы в каталог и старый прайс · ' + requestCartCreate, async t => {
+  const item = material(3, 'Винт М6', 'шт', '00006', 'Крепёж');
+  const offer = { id: 'existing-price', name: 'Винт М6 (прайс)', supplierId: 'vendor', supplierName: 'Поставщик', unit: 'шт', materialId: null };
+  const { page, patches, errors } = await fixture(t, { role: requestCartCreate ? 'manager' : 'user', requestCartCreate,
+    sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item], priceOffer: offer });
+  const primary = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
+  assert.equal(await primary.count(), Number(requestCartCreate));
+  if (requestCartCreate) {
+    await primary.click();
+    let panel = page.getByRole('dialog');
+    await panel.getByRole('button', { name: /^Крепёж/ }).click();
+    await btn(panel, 'Все позиции категории').click();
+    await add(panel, item);
+    await btn(panel, 'Отмена').click();
+    await page.getByRole('link', { name: 'Заявки', exact: true }).click();
+    panel = await enter(page);
+    await panel.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 1);
+    await btn(panel, 'Отмена').click();
+  }
+  await page.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
+  if (requestCartCreate) {
+    await page.getByRole('button', { name: 'Посмотреть несопоставленные строки' }).click();
+    assert.match(page.url(), /flag=unmatched/);
+    await page.getByRole('button', { name: 'Выбрать складскую позицию' }).waitFor();
+  }
+  await page.goto(origin + '/app/#suppliercatalog?flag=unmatched&open=' + offer.id);
+  const panel = page.getByRole('dialog');
+  await panel.getByText(offer.name, { exact: true }).first().waitFor();
+  if (!requestCartCreate) {
+    assert.equal(await page.getByRole('button', { name: 'Выбрать складскую позицию' }).count(), 0);
+    assert.equal(patches.length, 0);
+    return;
+  }
+  await page.goto(origin + '/app/#suppliercatalog?flag=unmatched&all=1&view=table');
+  const pick = page.getByRole('button', { name: 'Выбрать складскую позицию' });
+  await pick.click();
+  const search = panel.getByPlaceholder('Найти на складе: название или артикул');
+  await panel.getByText('Заполните:', { exact: false }).waitFor();
+  assert.equal(await panel.getByText('Это поле здесь не заполняется', { exact: false }).count(), 0);
+  await search.fill('Винт');
+  await page.getByRole('option', { name: /^Винт М6/ }).click();
+  await btn(panel, 'Отмена').click();
+  await page.getByRole('button', { name: 'Да, отменить', exact: true }).click();
+  assert.equal(patches.length, 0);
+  await page.goto(origin + '/app/#suppliercatalog?flag=unmatched&all=1&view=table');
+  await pick.click();
+  await search.fill('Винт');
+  await page.getByRole('option', { name: /^Винт М6/ }).click();
+  await panel.getByText('Выбрано: Винт М6', { exact: true }).waitFor();
+  await search.fill('Гайка неизвестная');
+  await search.press('Tab');
+  assert.equal(await search.inputValue(), '');
+  await panel.getByText('Выбрано: Винт М6', { exact: true }).waitFor();
+  await shot(page, 'catalog-supplier-price-selection');
+  await btn(panel, 'Сохранить').click();
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual(patches.map(write => [write.offerId, write.body.materialId]), [[offer.id, item.id]]);
+  await shot(page, 'catalog-supplier-price-link');
   assert.deepEqual(errors, []);
 });

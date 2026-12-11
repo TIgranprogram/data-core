@@ -136,7 +136,7 @@ async function catLanding() {
   if (!tops.length && !c.noCategory) { const box = empty({ title: 'Категорий пока нет — позиции покажутся списком.' }); box.append(button({ label: 'Показать таблицей', onClick: () => go({ all: '1' }) })); return box; }
   const queue = c.unmatched > 0 && canWrite()
     ? landing({ head: `Не связаны с позицией склада: ${qty(c.unmatched)} ${plural(c.unmatched, 'строка', 'строки', 'строк')} прайса. Свяжите их, чтобы цена и поставщик подставлялись в заявку.`,
-        action: button({ label: 'Связать', kind: 'primary', onClick: () => go({ flag: 'unmatched', all: '1' }) }) })
+        action: button({ label: 'Посмотреть несопоставленные строки', kind: 'primary', onClick: () => go({ flag: 'unmatched', all: '1' }) }) })
     : null;
   return landing({ head: `Выберите категорию · всего ${nPos(totalOf(c))}`, 
     body: [queue, tileGrid(
@@ -241,25 +241,36 @@ export const priceList = sideForm({
 /** Поле «Наш материал»: поиск только по складу (free:false). Новая позиция — явной кнопкой, без автодубля имени. */
 function materialWidget(v, row) {
   let id = v || null;
-  const input = h('input', { type: 'text', placeholder: 'Найти на складе: название или артикул', value: row?.materialName || '' });
+  const input = h('input', { type: 'text', name: 'material', placeholder: 'Найти на складе: название или артикул' });
   const wrap = h('div', null, input);
+  const chosen = h('strong', { role: 'status' });
+  const clear = button({ label: 'Снять связь', kind: 'ghost', size: 'S', onClick: () => choose(null, '') });
+  function choose(value, label) {
+    id = value;
+    chosen.textContent = id ? 'Выбрано: ' + label : 'Складская позиция не выбрана';
+    clear.hidden = !id;
+    input.value = '';
+    input.title = '';
+  }
+  choose(id, row?.materialName || id);
   let opts = [];
-  let last = null;
+  let lookupVersion = 0;
   let timer;
-  attachCombo(input, { options: () => opts, free: false, empty: () => 'Введите название — найду на складе',
-    onPick: (o) => { id = o.value; } });
+  const picker = attachCombo(input, { options: () => opts, free: false, empty: () => 'Введите название — найду на складе',
+    onPick: (o) => choose(o.value, o.label) });
   input.addEventListener('input', () => {
-    if (!input.value.trim()) { id = null; }
     clearTimeout(timer);
+    const version = ++lookupVersion;
     timer = setTimeout(async () => {
       const s = input.value.trim();
-      if (s === last || s.length < 2) return;
-      last = s;
+      if (s.length < 2) return;
       const res = await api('/stock/items', { query: { search: s, limit: 30 } }).catch(() => ({ items: [] }));
+      if (version !== lookupVersion || !input.isConnected) return;
       opts = (res.items || []).map((m) => ({ value: m.id, label: m.name, sub: [m.supplierArticle, m.categoryName].filter(Boolean).join(' · ') }));
-      input.dispatchEvent(new Event('focus'));
+      picker.refresh();
     }, 250);
   });
+  input.addEventListener('blur', () => { input.value = ''; input.title = ''; });
   const createBtn = row?.id && canWrite()
     ? button({ label: 'Создать позицию склада', kind: 'ghost', size: 'S', onClick: (e) => {
         e.preventDefault();
@@ -267,8 +278,8 @@ function materialWidget(v, row) {
         go('stock', { new: '1', name: row.name || '', article: art || undefined, fromCatalog: row.id, open: undefined });
       } })
     : null;
-  const hintEl = hint('Сначала найдите на складе. Нет такой — только кнопка «Создать позицию склада» (иначе появится дубль имени).');
-  return { el: h('div', null, wrap, createBtn, hintEl), get value() { return id ? JSON.stringify(id) : ''; }, set value(_) { /* только ввод */ } };
+  const hintEl = hint('Выберите существующую складскую позицию и нажмите «Сохранить». Если такой позиции нет, создайте её из этой строки прайса.');
+  return { el: h('div', null, chosen, clear, wrap, createBtn, hintEl), get value() { return id ? JSON.stringify(id) : ''; }, set value(_) { /* только ввод */ } };
 }
 
 /** «В заявку» / «Заказать у поставщика» над отмеченными: предложения — с поставщиком, материалы — без; строки без позиции склада пропускаются. */
@@ -285,7 +296,7 @@ const num = (x) => (x === null || x === undefined || x === '' ? null : Number(x)
 
 export const supplierCatalog = {
   id: 'suppliercatalog',
-  title: 'Каталог номенклатуры',
+  title: 'Прайсы поставщиков',
   kind: kindOf,
   newTitle: 'Новая позиция каталога',
   canEdit: canWrite,
@@ -327,7 +338,7 @@ export const supplierCatalog = {
     searchPlaceholder: 'Название, артикул, категория…',
     emptyText: 'В каталоге пока пусто.', emptyHint: 'Загрузите прайс поставщика по шаблону: шестерёнка → «⇩ Шаблон Excel», затем «Загрузить Excel…».',
     rowAction: (r) => (!r.materialId && canWrite()
-      ? { label: 'Связать с позицией', title: 'Выбрать позицию склада или создать новую', run: () => { patch({ open: r.id, fill: 'material' }); return false; } }
+      ? { label: 'Выбрать складскую позицию', title: 'Связать строку прайса с нашей номенклатурой', run: () => { patch({ open: r.id, fill: 'material' }); return false; } }
       : null),
     columns: [
       { key: 'photo', label: '', render: (r) => thumb(r) },

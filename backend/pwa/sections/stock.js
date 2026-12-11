@@ -215,7 +215,7 @@ export const stock = {
 
   card: stockCard,
   form: {
-    fields: async (row) => {
+    fields: async (row, copyId = stockCopyId()) => {
       const lk = await lookups().catch(() => ({ categories: [] }));
       const [ps, metal] = await Promise.all([passportSpecField(row), metalFields(lk.categories)]);
       const namesOpen = !!(row?.fullName || row?.invoiceName);
@@ -230,7 +230,7 @@ export const stock = {
         { section: 'Ещё названия', tone: 'info', collapsed: !namesOpen },
         { key: 'fullName', label: 'Длинное название', max: 500, span: 3, hint: 'Для документов и паспорта. Пусто — берётся короткое' },
         { key: 'invoiceName', label: 'Название в счёте', max: 500, span: 3, hint: 'Как пишет поставщик — поиск найдёт позицию и по нему' },
-        ...(row || stockCopyId() ? [] : [{ section: 'Начальный остаток', tone: 'info', fixed: true },
+        ...(row || copyId ? [] : [{ section: 'Начальный остаток', tone: 'info', fixed: true },
           { key: 'initial', type: 'widget', label: '', wide: true,
             widget: () => {
               const host = h('div');
@@ -259,8 +259,7 @@ export const stock = {
         ...(ps ? [{ section: 'Для паспорта', tone: 'neutral' }, ps] : []),
       ];
     },
-    initial: async () => {
-      const copyId = stockCopyId();
+    initial: async (copyId = stockCopyId()) => {
       if (copyId) {
         const r = await api('/stock/items/' + encodeURIComponent(copyId));
         return { name: r.name.slice(0, 292) + ' (копия)', categoryName: r.categoryName, unit: r.unit, fullName: r.fullName, invoiceName: r.invoiceName,
@@ -284,8 +283,7 @@ export const stock = {
       const wasKind = row ? (row.metal || metalKindUi(row.categoryName, row.unit)) : null;
       return { ...b, ...metalBody(v, { wasKind, previous: row }) };
     },
-    create: async (body) => {
-      const copying = Boolean(stockCopyId());
+    create: async (body, copying = Boolean(stockCopyId())) => {
       const same = await api('/stock/items', { query: { search: body.name, limit: 20 } });
       const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
       const twin = same.items.find((i) => norm(i.name) === norm(body.name));
