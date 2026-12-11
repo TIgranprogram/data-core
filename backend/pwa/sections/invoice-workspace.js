@@ -245,7 +245,7 @@ function body(invoice, ctx, notes = []) {
   if (invoice._draftLines && !p.draftEditable) {
     return h('div', { 'data-invoice-workspace': invoice.id, class: 'iw-screen' },
       section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
-        !p.reason ? h('p', { class: 'hint' }, 'Состав черновика сейчас доступен только для просмотра.') : null,
+        h('p', { class: 'hint' }, p.reason || 'Состав черновика сейчас доступен только для просмотра.'),
         positions(invoice, ctx, { editable: false }),
       ] }));
   }
@@ -321,7 +321,12 @@ export const invoiceCard = {
       side: (invoice) => [invoiceAmount(invoice), invoice.partial ? 'только видимые строки' : null],
       noHistory: true,
       bodyFirst: true,
-      warns: (invoice) => invoiceWarnings(invoice, session),
+      warns: (invoice) => {
+        const warnings = invoiceWarnings(invoice, session);
+        if (!invoice._draftLines) return warnings;
+        const { draftEditable, reason } = permissions(invoice, session);
+        return draftEditable ? warnings : warnings.filter(warning => warning.title !== reason);
+      },
       next: (invoice, ctx) => {
         if (invoice._refreshError || (invoice._draftLines && !permissions(invoice, session).draftEditable)) return null;
         const draft = draftSupplierNext(invoice);

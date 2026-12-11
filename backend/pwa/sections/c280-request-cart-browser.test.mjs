@@ -3571,7 +3571,9 @@ for (const theme of ['light', 'dark']) test('C309: отдельный черно
   await refresh.press('Enter');
   await btn(page.locator('.modal'), 'Выйти').click();
   await position.waitFor();
-  assert.equal(await drawer.getByText('По счёту уже есть приёмка. Состав доступен только для просмотра.', { exact: true }).count(), 1);
+  const lockedReason = drawer.getByText('По счёту уже есть приёмка. Состав доступен только для просмотра.', { exact: true });
+  await lockedReason.waitFor();
+  assert.equal(await lockedReason.count(), 1);
   assert.equal(await btn(drawer, 'Изменить позицию').count(), 0);
   assert.equal(await drawer.getByLabel('Добавить в счёт позицию из заявок').count(), 0);
   assert.equal(invoice.no, '');
