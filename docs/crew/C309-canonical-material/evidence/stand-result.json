@@ -1,0 +1,28 @@
+{
+  "stamp": "1796972647633",
+  "offers": [
+    {
+      "article": "C309-1796972647633-0",
+      "id": "6b1ba24b040547e5bdf7cfeb"
+    },
+    {
+      "article": "C309-1796972647633-1",
+      "id": "6b1ba24c040547e5bdf7d017"
+    }
+  ],
+  "material": "6b1ba0680b7d15d0778f1fc4",
+  "legacy": {
+    "id": "6b1ba0680b7d15d0778f1fd9",
+    "num": 377
+  },
+  "request": {
+    "id": "6b1ba0d20b7d15d0778f20e5",
+    "num": 378
+  },
+  "edited": {
+    "priceEdited": false
+  },
+  "category": "Метизы",
+  "writes": [],
+  "status": "PASS"
+}
