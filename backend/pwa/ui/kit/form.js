@@ -93,11 +93,12 @@ export function buildForm(fields, initial = {}) {
     if (f.type === 'pick') {
       let items = null; let catSel = ''; const picked = new Set();
       const load = async () => { items ??= await f.load().catch(() => []); return items; };
-      const cat = h('input', { placeholder: 'Выберите категорию', 'aria-label': 'Категория' });
+      const categoryLabel = f.categoryLabel || 'Категория';
+      const cat = h('input', { placeholder: 'Выберите категорию', 'aria-label': categoryLabel });
 const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиция из «${name}» — начните печатать или выберите` : 'Сначала выберите категорию'; };
       const item = h('input', { placeholder: 'Сначала выберите категорию', 'aria-label': 'Позиция из базы' });
       const clear = h('button', { type: 'button', class: 'btn btn-ghost btn-sm pick-clear', hidden: true, title: 'Не из базы — ввести вручную' }, '× вручную');
-      const row = h('div', { class: 'pick-row' }, h('label', { class: 'field' }, h('span', null, 'Категория'), cat), h('label', { class: 'field pick-item' }, h('span', null, 'Позиция из базы'), item), clear);
+      const row = h('div', { class: 'pick-row' }, h('label', { class: 'field' }, h('span', null, categoryLabel), cat), h('label', { class: 'field pick-item' }, h('span', null, 'Позиция из базы'), item), clear);
       const wrap = h('div', { class: 'field wide pick' }, row, h('div', { class: 'hint' }, f.hint || 'Уже заказывали или есть на складе — выберите, поля заполнятся сами. Нет в списке — заполните «Наименование» вручную.'));
       grid.append(wrap);
       const lock = (on) => {
@@ -119,7 +120,7 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
         });
       });
       // «× вручную» снимает и скрытые значения выбора (materialId): иначе ручное название сохранится со ссылкой на чужую позицию
-      clear.addEventListener('click', () => { lock(false); item.value = ''; for (const k of picked) { const xx = inputs.get(k); if (xx) xx.input.value = ''; } picked.clear(); const tg = inputs.get(f.target || 'title'); tg?.input.focus?.(); });
+      clear.addEventListener('click', () => { lock(false); item.value = ''; for (const k of picked) { const xx = inputs.get(k); if (xx) { xx.input.value = ''; if (f.notifyClear) xx.input.dispatchEvent(new Event('change', { bubbles: true })); } } picked.clear(); const tg = inputs.get(f.target || 'title'); tg?.input.focus?.(); });
       continue;
     }
     if (f.type === 'widget') {

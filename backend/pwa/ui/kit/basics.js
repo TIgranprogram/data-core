@@ -188,11 +188,14 @@ export function segmented({ items, value, onChange, label, cls, scroll, fit } = 
   return { el, set, buttons };
 }
 
-/** link({ label, href, onClick, title, target }) → <a> (переход, есть href) или <button> (действие), вид — ссылка-текст .link-btn */
-export function link({ label, href, onClick, title, target, cls } = {}) {
+/** Ссылка или действие. wrap переносит длинный адрес и показывает текст без ссылки, если href и onClick отсутствуют. */
+export function link({ label, href, onClick, title, target, cls, wrap = false } = {}) {
   const c = 'link-btn' + (cls ? ' ' + cls : '');
-  if (href) return mark(h('a', { class: c, href, title, target, rel: target ? 'noopener' : null, onclick: onClick }, label), 'link');
-  return mark(h('button', { type: 'button', class: c, title, onclick: onClick }, label), 'link');
+  const node = href
+    ? mark(h('a', { class: c, href, title, target, rel: target ? 'noopener' : null, onclick: onClick }, label), 'link')
+    : wrap && !onClick ? label
+      : mark(h('button', { type: 'button', class: c, title, onclick: onClick }, label), 'link');
+  return wrap ? h('span', { class: 'k-link-wrap' }, node) : node;
 }
 
 /** sku(text) → .k-sku: артикул изделия (моноширинные цифры, жирный, цвет текста); пусто → null. Без подписи «арт.» */
