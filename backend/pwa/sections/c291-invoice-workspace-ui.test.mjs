@@ -76,6 +76,7 @@ async function modules() {
     INVOICE_STATUS: { draft: { label: 'Запрос поставщику', tone: 'dim' }, issued: { label: 'Получен счёт', tone: 'info' }, paid: { label: 'Оплачен', tone: 'ok' } },
     SUPPLY_STATUS: { ordered: { label: 'В работе' }, paid: { label: 'Оплачено' }, requested: { label: 'Заказать' } },
     exportInvoiceForSupplier: (invoice) => downloads.push(invoice),
+    liveSupplierLines: (invoice) => (invoice.requests || []).filter(line => !line.deletedAt && line.status !== 'cancelled'),
     failBlock: (error) => h('fail', null, error?.message || ''),
     confirmDlg: async () => true, toast: (message) => toasts.push(message), toastError() {}, photoField: () => ({ el: h('div'), ids: () => [] }), attachCombo() {},
   };
@@ -107,7 +108,7 @@ const draft = (requests) => ({ id: 'inv-prommetiz', status: 'draft', version: 1,
 const liveLine = { id: 'req-1133', num: 1133, title: 'Фартук брезентовый', qty: 10, unit: 'шт', status: 'ordered' };
 const harness = await modules();
 
-test('C291: карточка запроса — кнопка Excel и ссылка позиции на заявку', () => {
+test('C291: карточка запроса — одна кнопка Excel у состава и ссылка позиции на заявку', async () => {
   downloads.length = 0; toasts.length = 0;
   const invoice = draft([liveLine]);
   const view = harness.workspace.invoiceCard.card.top(invoice, ctx);
@@ -116,17 +117,16 @@ test('C291: карточка запроса — кнопка Excel и ссылк
   const ghost = buttons.find((button) => button.dataset.kind === 'ghost');
   const primary = buttons.find((button) => button.dataset.kind === 'primary');
   assert.ok(ghost); assert.equal(ghost.disabled, false);
-  assert.ok(primary);
+  assert.equal(primary, undefined);
   const link = view.querySelectorAll('a').find((node) => node.attrs.href === '#requests?open=req-1133');
   assert.ok(link); assert.match(link.textContent, /№1133/); assert.match(link.textContent, /Фартук брезентовый/);
   assert.equal(link.attrs.title, 'Открыть исходную заявку');
-  ghost.attrs.onclick();
-  primary.attrs.onclick();
+  await ghost.attrs.onclick();
   const menu = harness.workspace.invoiceCard.card.actions(invoice, ctx).find((action) => action.label === 'Скачать Excel для поставщика');
-  assert.ok(menu); menu.run();
-  assert.equal(downloads.length, 3);
+  assert.ok(menu); await menu.run();
+  assert.equal(downloads.length, 2);
   assert.equal(downloads.every((row) => row.id === 'inv-prommetiz'), true);
-  assert.equal(toasts.filter((message) => message === 'Файл для поставщика скачан').length, 3);
+  assert.equal(toasts.filter((message) => message === 'Файл для поставщика скачан').length, 2);
 });
 
 test('C291: в позициях кнопка Excel выключена, если живых строк нет', () => {

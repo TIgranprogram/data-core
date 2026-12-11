@@ -1,9 +1,9 @@
+import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { exportInvoiceForSupplier } from './request-cart-output.js';
+import { exportInvoiceForSupplier, liveSupplierLines } from './request-cart-output.js';
 import { stack, button, actions, toast, toastError, buildForm } from '../ui/kit/index.js';
 import { adminAction } from './admin-override.js';
 
-const hasLiveLines = (invoice) => (invoice.requests || []).some((line) => !line.deletedAt && line.status !== 'cancelled');
 export const CORRECT_SUPPLIER_LABEL = 'Исправить поставщика';
 
 export async function buildSupplierCorrection(invoice, { suppliers, refresh }) {
@@ -53,10 +53,26 @@ export async function buildSupplierCorrection(invoice, { suppliers, refresh }) {
   };
 }
 
-export const downloadSupplierExcel = (invoice) => {
-  exportInvoiceForSupplier(invoice);
-  toast('Файл для поставщика скачан');
-};
+const supplierExports = new WeakMap();
+
+export function downloadSupplierExcel(invoice) {
+  if (!supplierExports.has(invoice)) {
+    const lines = liveSupplierLines(invoice);
+    if (!lines.length) return;
+    const needsCatalog = lines.some(line => line.materialId && (!String(line.article ?? '').trim() || !line.grade && !line.materialGrade));
+    const catalog = needsCatalog ? api('/stock/lookup', { query: { catalog: '1' }, fresh: true }).catch(error => {
+      if (error.status !== 403) throw error;
+      return { items: [] }; // Недоступные складские реквизиты остаются пустыми.
+    }) : Promise.resolve({ items: [] });
+    const pending = catalog.then(({ items }) => {
+      if (!Array.isArray(items)) throw new Error('Не удалось прочитать справочник номенклатуры');
+      exportInvoiceForSupplier(invoice, items);
+      toast('Файл для поставщика скачан');
+    }).catch(error => toastError(error, 'скачать Excel для поставщика')).finally(() => supplierExports.delete(invoice));
+    supplierExports.set(invoice, pending);
+  }
+  return supplierExports.get(invoice);
+}
 
 export const invoiceCardTitle = (invoice) => invoice.no
   ? `Счёт № ${invoice.no}`
@@ -72,20 +88,19 @@ export function draftSupplierNext(invoice) {
   if (!(invoice.status === 'draft' && !invoice.no)) return null;
   return {
     text: 'Скачайте Excel для поставщика, затем внесите номер и дату полученного счёта.',
-    primary: { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) },
   };
 }
 
 /** Кнопка Excel под позициями + приёмка; подсказка, если строк нет. */
 export function supplierExcelBar(invoice, receiveButtons = []) {
-  const hasLines = hasLiveLines(invoice);
+  const hasLines = liveSupplierLines(invoice).length > 0;
   return stack(
     actions(
       button({
         label: 'Скачать Excel для поставщика',
         kind: 'ghost',
         disabled: !hasLines,
-        title: hasLines ? 'Скачать наименование, количество и единицу для поставщика' : 'Добавьте позицию — тогда можно скачать файл для поставщика',
+        title: hasLines ? 'Скачать состав счёта для поставщика' : 'Добавьте позицию — тогда можно скачать файл для поставщика',
         onClick: () => downloadSupplierExcel(invoice),
       }),
       ...receiveButtons,

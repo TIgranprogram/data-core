@@ -48,7 +48,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, from) {
+async function fixture(t, from, sections = ['requests', 'salesorders', 'partners', 'stock']) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' });
   const errors = [], writes = [], reads = [];
   t.after(async () => {
@@ -56,7 +56,7 @@ async function fixture(t, from) {
     assert.deepEqual(errors, [], 'ошибки исполнения интерфейса');
     assert.deepEqual(writes, [], 'переходы по карточкам должны быть только чтением');
   });
-  const user = { id: id(900), role: 'manager', canMoney: false, sections: ['requests', 'salesorders', 'partners', 'stock'] };
+  const user = { id: id(900), role: 'manager', canMoney: false, sections };
   page.setDefaultTimeout(7500);
   page.on('pageerror', error => errors.push(error.message));
   await page.addInitScript(user => {
@@ -146,4 +146,20 @@ test('C309: складская бронь показывает остатки о
   await page.goBack();
   await page.waitForURL(url => url.hash === '#' + from);
   await group.waitFor();
+});
+
+for (const canSeeRequests of [true, false]) test('C309: материалы в заказе и права на «Заявки» · ' + canSeeRequests, async t => {
+  routes.set(api + '/production-orders', items([{ ...order, stage: 'production', lineCount: 1, counts: { requests: 1 } }]));
+  const { page } = await fixture(t, 'salesorders?view=board', canSeeRequests ? ['salesorders', 'requests'] : ['salesorders']);
+  const card = page.locator('article').filter({ hasText: orderNo }).first();
+  const action = card.getByRole('button', { name: 'Заявки', exact: true });
+  await card.waitFor();
+  if (!canSeeRequests) {
+    assert.equal(await action.count(), 0, 'кнопка не должна вести в недоступный раздел');
+    return;
+  }
+  await action.click();
+  await page.waitForURL(url => url.hash === '#requests?q=' + orderNo);
+  await page.goBack();
+  await action.waitFor();
 });

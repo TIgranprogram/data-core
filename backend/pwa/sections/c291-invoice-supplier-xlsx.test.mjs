@@ -20,10 +20,10 @@ test('C291: Excel для поставщика — 12 строк ПРОММЕТИ
     { num: 1146, title: 'Удалённая', qty: 1, unit: 'шт', status: 'ordered', deletedAt: '2026-12-07' },
   ];
   const rows = supplierRequestRows(requests);
-  assert.deepEqual(rows[0], ['Наименование', 'Единица', 'Количество']);
+  assert.deepEqual(rows[0], ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик']);
   assert.equal(rows.length, 13);
-  assert.deepEqual(rows[2], ['Перчатки трикотажные', 'уп', 200]);
-  assert.deepEqual(rows[6], ['Гайка с пластиковой вставкой, M6', 'шт', 200]);
+  assert.deepEqual(rows[2], ['Перчатки трикотажные', '', 'уп', 200, '', '', '', '', 'Без поставщика']);
+  assert.deepEqual(rows[6], ['Гайка с пластиковой вставкой, M6', '', 'шт', 200, '', '', 200, '', 'Без поставщика']);
   const flat = JSON.stringify(rows);
   assert.equal(flat.includes('ordered'), false);
   assert.equal(flat.includes('price'), false);
@@ -35,5 +35,5 @@ test('C291: Excel для поставщика — 12 строк ПРОММЕТИ
 test('C308: исходное количество поставщика после двух приёмок, исторически неизвестное пусто', () => {
   const base = { title: 'Болт', unit: 'шт', qty: 6, status: 'received' };
   const rows = supplierRequestRows([{ ...base, orderedQty: 10 }, { ...base, orderedQty: null }]);
-  assert.deepEqual(rows.slice(1), [['Болт', 'шт', 10], ['Болт', 'шт', '']]);
+  assert.deepEqual(rows.slice(1).map(row => [row[0], row[3], row[6]]), [['Болт', 10, 10], ['Болт', '', '']]);
 });

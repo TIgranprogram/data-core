@@ -1,5 +1,5 @@
-import { basketLineFacts, basketMaterialIndex } from './basket-line-facts.js';
-import { basketGroups, basketSupplierLabel } from './request-supplier-groups.js';
+import { basketArticleKey, basketLineFacts, basketMaterialIndex } from './basket-line-facts.js';
+import { basketGroups, basketSupplierLabel, supplierGroup } from './request-supplier-groups.js';
 import { downloadXlsx } from '../core/xlsx-write.js';
 import { pipeOrderFromMetres, pipeOrderFromPieces } from './request-cart-pipes.js';
 
@@ -12,48 +12,60 @@ function pipeOrder(row, quantity) {
   return row.pipe.unitMode === 'pieces' ? pipeOrderFromPieces(quantity, length) : pipeOrderFromMetres(quantity, length);
 }
 
+const columns = ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик'];
+
+function spreadsheetLine(row, qty, supplier, material) {
+  const { name, article } = basketLineFacts(row, material);
+  const ownArticle = basketArticleKey(row.article), sourceArticle = basketArticleKey(material?.article);
+  const matches = !ownArticle || !sourceArticle || ownArticle === sourceArticle;
+  const source = matches ? material : null;
+  const grade = row.grade || row.materialGrade || source?.materialGrade || '';
+  // Длина в заказе приоритетна. Несколько длин в сохранённом раскрое к одной величине не приводятся.
+  const mixed = row.linked && /^Хлысты:/i.test(row.note || row.notes || '');
+  const sourceLength = source?.metal === 'pipe' && Number(source.dims?.length) > 0 && !mixed ? Number(source.dims.length) / 1000 : '';
+  const length = orderLength(row) || sourceLength;
+  const unit = row.unit || '';
+  const mode = row.pipe?.unitMode || (unit === 'шт' ? 'pieces' : unit === 'м' ? 'metres' : null);
+  const order = pipeOrder({ orderLengthM: length, pipe: { unitMode: mode } }, qty);
+  const pieces = mode === 'pieces' ? qty : order?.metres === qty ? order.pieces : '';
+  const metres = mode === 'metres' ? qty : order?.metres ?? '';
+  return [name, article, unit, qty, grade, length, pieces, metres, supplier];
+}
+
 export function exportCart(rows, numberOf, suppliers, items = []) {
   const byMaterial = basketMaterialIndex(items);
   const lines = basketGroups(rows).flatMap(group => {
     const supplier = basketSupplierLabel(group, suppliers);
-    return group.rows.map(row => {
-      const qty = numberOf(row.qty);
-      const order = pipeOrder(row, row.qty);
-      const { name, article } = basketLineFacts(row, byMaterial.get(String(row.materialId || '')));
-      return [name, article, row.unit || '', qty, row.grade || '',
-        orderLength(row) || '', order?.pieces ?? (row.unit === 'шт' || row.pipe?.unitMode === 'pieces' ? qty : ''),
-        order?.metres ?? (row.unit === 'м' || row.pipe?.unitMode === 'metres' ? qty : ''), supplier];
-    });
+    return group.rows.map(row => spreadsheetLine(row, numberOf(row.qty), supplier, byMaterial.get(String(row.materialId || ''))));
   });
-  downloadXlsx('Корзина.xlsx', [
-    ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик'],
-    ...lines,
-  ], 'Заявки');
+  downloadXlsx('Корзина.xlsx', [columns, ...lines], 'Заявки');
 }
 
-/** Строки запроса поставщику из сохранённого счёта: только имя, количество и единица. */
-export function supplierRequestRows(requests = []) {
-  return [
-    ['Наименование', 'Единица', 'Количество'],
-    ...requests
-      .filter((line) => !line.deletedAt && line.status !== 'cancelled')
-      .map((line) => {
-        const ordered = 'orderedQty' in line ? line.orderedQty : line.qty;
-        const qty = ordered == null || ordered === '' ? NaN : Number(ordered);
-        return [
-          String(line.title || line.materialName || 'Позиция'),
-          String(line.unit || ''),
-          Number.isFinite(qty) ? qty : String(ordered ?? ''),
-        ];
-      }),
-  ];
+export function liveSupplierLines(invoice) {
+  return (invoice.requests || []).filter(line => !line.deletedAt && line.status !== 'cancelled'
+    && (!invoice.id || !line.invoiceId || String(invoice.id) === String(line.invoiceId)));
 }
 
-/** Excel для поставщика из карточки закупки; статусы и цены не попадают в файл. */
-export function exportInvoiceForSupplier(invoice) {
-  const supplier = String(invoice.supplierName || 'поставщик').replace(/[\\/:*?"<>|]+/g, ' ').trim();
-  const label = invoice.no ? `Счёт ${invoice.no}` : 'Запрос поставщику';
-  downloadXlsx(`${label} · ${supplier}.xlsx`, supplierRequestRows(invoice.requests), 'Запрос');
+function orderedQuantity(line) {
+  const ordered = 'orderedQty' in line ? line.orderedQty : line.qty;
+  return ordered == null || ordered === '' ? '' : Number.isFinite(Number(ordered)) ? Number(ordered) : String(ordered);
+}
+
+/** Сохраняем исходную величину заказа и используем те же графы, что у корзины. */
+export function supplierRequestRows(requests = [], { id, supplierId, supplierName, items } = {}) {
+  const byMaterial = basketMaterialIndex(items);
+  const invoice = { id, requests };
+  return [columns, ...liveSupplierLines(invoice).map(line => {
+    const supplier = supplierGroup(supplierId || supplierName ? { supplierId, supplierName } : line).label;
+    return spreadsheetLine({ ...line, linked: true }, orderedQuantity(line), supplier, byMaterial.get(String(line.materialId || '')));
+  })];
+}
+
+export function exportInvoiceForSupplier(invoice, items) {
+  const safe = value => String(value).replace(/[\\/:*?"<>|]+/g, ' ').trim();
+  const supplier = safe(invoice.supplierName || 'поставщик');
+  const label = invoice.no ? 'Счёт ' + safe(invoice.no) : 'Запрос поставщику';
+  downloadXlsx(label + ' · ' + supplier + '.xlsx', supplierRequestRows(invoice.requests, { ...invoice, items }), 'Заявки');
 }
 
 const russian = value => value.toLocaleString('ru-RU', { maximumFractionDigits: 6 });

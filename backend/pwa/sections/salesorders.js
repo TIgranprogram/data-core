@@ -8,6 +8,7 @@ import { api, session, writeHooks } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, isoDay, money, qty } from '../core/format.js';
 import { current, go, patch } from '../core/router.js';
+import { canFollow } from '../core/route-access.js';
 import { badge, ORDER_PRIORITY } from '../ui/kit/badges.js';
 import { actions, badge as kbadge, button, link, row as kitRow, readonlyGroup, section, select, stack, toolbar } from '../ui/kit/index.js';
 import { toast, toastError } from '../ui/kit/toast.js';
@@ -378,7 +379,7 @@ function boardBody(r) {
   const un = unmatchedOrders(r)[0];
   const sub = [names(r.customers), (r.orderNos || []).length ? 'договоры ' + names(r.orderNos) : '', `${r.lineCount} поз.`, r.stagesDiffer ? 'разные этапы' : '', r.amount && session.canMoney ? money(r.amount) : ''].filter(Boolean).join(' · ');
   const b = s.btn;
-  const canBtn = b && (b.href || session.canEditOrders);
+  const canBtn = b && (b.href ? canFollow(session, b.href) : session.canEditOrders);
   const flags = [warn ? kbadge(warn, 'warn') : null, !n.unassigned && un ? unmatchedFlag(un.id) : null].filter(Boolean);
   return {
     body: [...boardCard({ title: heading(r), sub, flags, meta: [deadline(r) ? due(r) : null, prio(r)] }),
