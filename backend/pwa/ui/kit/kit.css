@@ -252,6 +252,9 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 .request-basket-shell > .k-headbar { flex-wrap: nowrap; align-items: center; }
 .request-basket-shell > .k-headbar > :first-child { flex-basis: auto; }
 .request-basket-shell > .k-headbar > .request-basket-head-controls.k-actions { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; }
+[data-ordered-invoice].request-basket-shell > .k-headbar { flex-wrap: wrap; }
+[data-ordered-invoice].request-basket-shell > .k-headbar > :first-child { flex-basis: min(9rem, 100%); }
+[data-ordered-invoice].request-basket-shell > .k-headbar > .request-basket-head-controls { margin-inline-start: auto; }
 .request-basket-shell:has(.request-basket-fold) > :is(.k-headbar, .t-meta) { cursor: pointer; }
 .request-basket-fold .form-sec-chev { margin-left: 0; transform: none; }
 .request-basket-fold[aria-expanded='true'] .form-sec-chev { transform: rotate(90deg); }
