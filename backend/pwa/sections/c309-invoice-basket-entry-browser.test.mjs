@@ -98,6 +98,10 @@ test('Ссылка из карточки счёта открывает реда�
   assert.equal(await panel.locator('[data-invoice-workspace]').count(), 0);
   assert.equal(await table.locator('tbody tr').count(), 7);
   assert.equal(await table.locator('img').count(), 7);
+  assert.ok(await table.locator('img').evaluateAll(async images => {
+    await Promise.all(images.map(image => image.decode()));
+    return images.every(image => image.naturalWidth > 0);
+  }), 'миниатюры действительно загрузились');
   assert.equal(await table.getByRole('checkbox').count(), 7);
   assert.deepEqual(writes, []);
   const evidence = process.env.C309_BASKET_ENTRY_EVIDENCE;
@@ -126,6 +130,8 @@ test('Ссылка из карточки счёта открывает реда�
   await page.reload();
   await qtyOf('Позиция 1').waitFor();
   assert.equal(await qtyOf('Позиция 1').inputValue(), '11');
+  assert.equal(await panel.getByLabel('Количество: №902 · Позиция 3', { exact: true }).inputValue(), '3',
+    'соседняя строка счёта не изменена');
   assert.equal(await table.locator('tbody tr').count(), 7);
   await table.getByText(catalog.name, { exact: true }).waitFor();
   await panel.getByRole('button', { name: 'Действия корзины', exact: true }).click();
@@ -136,6 +142,8 @@ test('Ссылка из карточки счёта открывает реда�
   await ordered.getByRole('button', { name: 'Открыть в корзине', exact: true }).click();
   await qtyOf('Позиция 1').waitFor();
   assert.equal(await qtyOf('Позиция 1').inputValue(), '11');
+  assert.equal(await panel.getByLabel('Количество: №902 · Позиция 3', { exact: true }).inputValue(), '3',
+    'повторный вход с доски сохраняет соседнюю строку');
   for (const extra of [{ partial: true }, { status: 'paid', no: 'Оплачен' }, { receiptBoundaryAt: '2026-12-11' }, { no: 'ФД-1' }, { paymentsTotal: 1 }]) {
     invoice = { ...structuredClone(draft), ...extra };
     await page.goto(href);

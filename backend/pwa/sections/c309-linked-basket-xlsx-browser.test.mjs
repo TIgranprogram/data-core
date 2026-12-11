@@ -17,7 +17,8 @@ test('Excel корзины сохраняет исходные названия 
     [1149, 'm10', 'Колпачок М10', 'КЧ38СК'],
     [1148, 'm8', 'Колпачок М8', ''],
     [1150, 'm10', 'Колпачок М10', 'КЧ38ЧК'],
-  ].map(([num, materialId, title, article]) => ({ id: 'r' + num, num, materialId, title, article, qty: 1000, unit: 'шт' }));
+  ].map(([num, materialId, title, article]) => ({ id: 'r' + num, num, materialId, title, article,
+    qty: num === 1150 ? 1001 : 1000, unit: 'шт' }));
   const browser = await chromium.launch({ executablePath: findBrowser() });
   t.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: 'block' });
@@ -51,4 +52,7 @@ test('Excel корзины сохраняет исходные названия 
     ['№7 · Ковш для каната', '001245'], ['Колпачок М10', 'КЧ38СК'],
     ['Колпачок М8', 'КЧ28СС'], ['Колпачок М10', 'КЧ38ЧК'],
   ].sort());
+  assert.deepEqual(rows.filter(row => row[0] === 'Колпачок М10').map(row => [row[1], row[3]]).sort(),
+    [['КЧ38СК', '1000'], ['КЧ38ЧК', '1001']],
+    'одинаковое название и материал не склеивают количество разных артикулов');
 });
