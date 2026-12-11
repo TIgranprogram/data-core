@@ -12,6 +12,12 @@ const label = (value: unknown) => typeof value === 'string' ? value.trim() || un
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const key = (id: unknown) => String(id ?? '').toLowerCase();
 
+export function allowsMaterialAppearance(requestArticle: unknown, materialArticle: unknown) {
+  const request = label(requestArticle)?.toLocaleUpperCase('ru');
+  const material = label(materialArticle)?.toLocaleUpperCase('ru');
+  return !request || !material || request === material;
+}
+
 export function materialPhotoIds(material: Pick<MaterialSource, 'mainPhotoId' | 'photoIds'>) {
   return photoObjectIds([...new Set([material.mainPhotoId, ...list(material.photoIds)].map(key))]);
 }
@@ -38,11 +44,12 @@ export async function loadBasketLineDetails(db: Db, requests: RequestSource[], m
   }));
   const byRequest = new Map(requests.map((request): [string, BasketLineDetails] => {
     const material = byMaterial.get(key(request.materialId));
+    const appearance = allowsMaterialAppearance(request.article, material?.article) ? material : undefined;
     const own = photosOf(list(request.photoIds));
     const known = new Set(own.map(photo => photo.url));
-    const photos = [...own, ...(material?.photos ?? []).filter(photo => !known.has(photo.url))];
+    const photos = [...own, ...(appearance?.photos ?? []).filter(photo => !known.has(photo.url))];
     return [key(request._id), { article: label(request.article) ?? material?.article,
-      color: label(request.color) ?? material?.color, ...imageFields(photos) }];
+      color: label(request.color) ?? appearance?.color, ...imageFields(photos) }];
   }));
   return { byMaterial, byRequest };
 }

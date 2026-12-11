@@ -101,17 +101,19 @@ describe('C307: партии корзин на доске и возврат в �
     await materials.updateOne({ _id: oid(empty) }, { $unset: { article: '' }, $set: { mainPhotoId: deleted, photoIds: [missing] } });
     const withOwn = await line('C309 своя фотография', { materialId: exact, unit: 'шт', supplierId: supplierA });
     const withFallback = await line('C309 точный fallback', { materialId: exact, unit: 'шт', supplierId: supplierA });
+    const conflict = await line('C309 другой артикул без своего фото', { materialId: exact, unit: 'шт', supplierId: supplierA });
     const old = await line('C309 соседнее название', { materialId: empty, unit: 'шт', supplierId: supplierA });
     const docs = db().collection('supplyrequests');
     await docs.updateOne({ _id: oid(withOwn.id) }, { $set: { article: '000523', color: 'Чёрный', photoIds: [missing, own] } });
+    await docs.updateOne({ _id: oid(conflict.id) }, { $unset: { color: '' }, $set: { article: '000524', photoIds: [missing] } });
     await docs.updateOne({ _id: oid(withFallback.id) }, { $unset: { article: '', color: '' }, $set: { photoIds: [deleted, missing] } });
     await docs.updateOne({ _id: oid(old.id) }, { $unset: { article: '', color: '' }, $set: { photoIds: [missing] } });
     const start = await create([{ materialId: exact, qty: 1, unit: 'шт', article: '000123' },
       { materialId: other, qty: 1, unit: 'шт' }]);
-    const basket = await transfer(start, [withOwn.id, withFallback.id, old.id]);
+    const basket = await transfer(start, [withOwn.id, withFallback.id, conflict.id, old.id]);
     const rawBaskets = db().collection('supplybaskets');
     const rawBefore = await rawBaskets.findOne({ _id: oid(basket.id) });
-    const rawRequests = await snapshot([withOwn.id, withFallback.id, old.id], []);
+    const rawRequests = await snapshot([withOwn.id, withFallback.id, conflict.id, old.id], []);
     const materialPhoto = { url: '/uploads/c309-exact.png', thumb: '/uploads/c309-exact-thumb.png' };
     const galleryPhoto = { url: '/uploads/c309-gallery.png', thumb: '/uploads/c309-gallery.png' };
     const neighborPhoto = { url: '/uploads/c309-neighbor.png', thumb: '/uploads/c309-neighbor.png' };
@@ -123,10 +125,14 @@ describe('C307: партии корзин на доске и возврат в �
     ]));
     expect(sequential.rows.find((row: { materialId: string }) => row.materialId === other)).not.toHaveProperty('color');
     expect(sequential.linkedRequests).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: withOwn.id, article: '000523', color: 'Чёрный', photo: requestPhoto, photos: [requestPhoto, materialPhoto, galleryPhoto] }),
+      expect.objectContaining({ id: withOwn.id, article: '000523', color: 'Чёрный', photo: requestPhoto, photos: [requestPhoto] }),
       expect.objectContaining({ id: withFallback.id, article: '001245', color: 'Серый', photo: materialPhoto }),
+      expect.objectContaining({ id: conflict.id, article: '000524', photo: null }),
       expect.objectContaining({ id: old.id, photo: null }),
     ]));
+    const conflictView = sequential.linkedRequests.find((row: { id: string }) => row.id === conflict.id);
+    expect(conflictView).not.toHaveProperty('color');
+    expect(conflictView).not.toHaveProperty('photos');
     const oldView = sequential.linkedRequests.find((row: { id: string }) => row.id === old.id);
     expect(oldView).not.toHaveProperty('article');
     expect(oldView).not.toHaveProperty('color');
@@ -141,12 +147,15 @@ describe('C307: партии корзин на доске и возврат в �
     expect(masked.find((row: { id: string }) => row.id === withOwn.id)).toMatchObject({ article: '000523', photo: requestPhoto });
     expect(masked.find((row: { id: string }) => row.id === withOwn.id)).not.toHaveProperty('priceHint');
     expect(await rawBaskets.findOne({ _id: oid(basket.id) })).toEqual(rawBefore);
-    expect(await snapshot([withOwn.id, withFallback.id, old.id], [])).toEqual(rawRequests);
+    expect(await snapshot([withOwn.id, withFallback.id, conflict.id, old.id], [])).toEqual(rawRequests);
     const otherRow = await line('C309 своя карточка без фотографии', { materialId: other, unit: 'шт', supplierId: supplierA });
     const standalone = (await http().get(requests + '/' + otherRow.id).set(admin).expect(200)).body;
     expect(standalone.materialPhoto).toMatchObject(neighborPhoto);
     const ownStandalone = (await http().get(requests + '/' + withOwn.id).set(admin).expect(200)).body;
     expect(ownStandalone.photo).toMatchObject(requestPhoto);
+    expect(ownStandalone.materialPhoto).toBeNull();
+    const conflictStandalone = (await http().get(requests + '/' + conflict.id).set(admin).expect(200)).body;
+    expect(conflictStandalone).toMatchObject({ photo: null, materialPhoto: null, photos: [] });
     const stockItems = (await http().get('/api/stock/items').set(admin).query({ search: 'Деталь C309' }).expect(200)).body.items;
     expect(stockItems.find((row: { materialId: string }) => row.materialId === exact).photos[0]).toMatchObject(materialPhoto);
     expect(stockItems.find((row: { materialId: string }) => row.materialId === other).photos).toEqual([
@@ -162,13 +171,19 @@ describe('C307: партии корзин на доске и возврат в �
     const catalogMaterial = (await http().get(offers + '/m:' + exact).set(admin).expect(200)).body;
     expect(catalogMaterial.photos[0]).toMatchObject(materialPhoto);
 
-    const receipt = await order(basket, [], [withOwn.id, withFallback.id], { selection: 'requests' });
+    const receipt = await order(basket, [], [withOwn.id, withFallback.id, conflict.id], { selection: 'requests' });
     const ordered = (await http().get(`${baskets}/${basket.id}/orders/${receipt.operationId}`).set(admin).expect(200)).body.requests;
     expect(ordered).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: withOwn.id, article: '000523', color: 'Чёрный', photo: requestPhoto }),
       expect.objectContaining({ id: withFallback.id, article: '001245', color: 'Серый', photo: materialPhoto }),
     ]));
-    expect(ordered).toHaveLength(2);
+    expect(ordered).toHaveLength(3);
+    const invoice = (await http().get(invoices + '/' + receipt.invoiceIds[0]).set(admin).expect(200)).body;
+    expect(invoice.requests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: withOwn.id, photo: expect.objectContaining(requestPhoto), materialPhoto: null }),
+      expect.objectContaining({ id: withFallback.id, photo: materialPhoto, materialPhoto }),
+      expect.objectContaining({ id: conflict.id, photo: null, materialPhoto: null }),
+    ]));
   });
 
   it('сохраняет количество и поставщика в корзине только со связанными заявками, отсоединяет строку и сохраняет исходные номера', async () => {

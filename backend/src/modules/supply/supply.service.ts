@@ -1,4 +1,4 @@
-import { materialPhotoIds } from '../../common/catalog/purchase-line-details';
+import { allowsMaterialAppearance, materialPhotoIds } from '../../common/catalog/purchase-line-details';
 import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { productUrl } from './product-url';
 import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
@@ -248,16 +248,16 @@ export class SupplyService {
   private async materialInfo(ids: unknown[]) {
     const names = new Map<string, string>();
     const oidsList = [...new Set(ids.filter(Boolean).map(String))].filter((i) => Types.ObjectId.isValid(i)).map((i) => new Types.ObjectId(i));
-    if (!oidsList.length) return { names, photos: new Map<string, { url: string; thumb: string }>() };
-    const mats = await this.connection.db!.collection<{ _id: Types.ObjectId; name?: string; shortName?: string; mainPhotoId?: unknown; photoIds?: unknown; deletedAt?: Date | null }>('materials').find({ _id: { $in: oidsList } },
-      { projection: { name: 1, shortName: 1, mainPhotoId: 1, photoIds: 1, deletedAt: 1 } }).toArray();
+    const photos = new Map<string, { article?: string; image: { url: string; thumb: string } }>();
+    if (!oidsList.length) return { names, photos };
+    const mats = await this.connection.db!.collection<{ _id: Types.ObjectId; name?: string; shortName?: string; article?: string; mainPhotoId?: unknown; photoIds?: unknown; deletedAt?: Date | null }>('materials').find({ _id: { $in: oidsList } },
+      { projection: { name: 1, shortName: 1, article: 1, mainPhotoId: 1, photoIds: 1, deletedAt: 1 } }).toArray();
     for (const m of mats) names.set(String(m._id), String(m.shortName || m.name));
     const liveMaterials = mats.filter(material => material.deletedAt == null);
     const loaded = await loadLivePhotos(this.connection.db!, liveMaterials.flatMap(materialPhotoIds));
-    const photos = new Map<string, { url: string; thumb: string }>();
     for (const material of liveMaterials) {
       const first = materialPhotoIds(material).map(id => loaded.get(String(id))).find(Boolean);
-      if (first) photos.set(String(material._id), { url: first.url, thumb: first.thumb });
+      if (first) photos.set(String(material._id), { article: material.article, image: { url: first.url, thumb: first.thumb } });
     }
     return { names, photos };
   }
@@ -285,6 +285,10 @@ export class SupplyService {
         deletedAt: null, status: { $ne: 'cancelled' }, $or: [{ paid: true }, { status: 'received' }, { receivedQty: { $gt: 0 } }] }).exec();
       for (const id of blocked) drafts.delete(String(id));
     }
+    const materialPhoto = (d: Record<string, unknown>) => {
+      const match = d.materialId ? photo.get(String(d.materialId)) : undefined;
+      return match && allowsMaterialAppearance(d.article, match.article) ? match.image : null;
+    };
     return docs.map((d) => ({
       ...d,
       id: String(d._id), _id: String(d._id),
@@ -314,9 +318,9 @@ export class SupplyService {
         return image ? [{ id: image.id, url: image.url, thumb: image.thumb }] : [];
       }),
       /** Главное фото для списка: первое своё, иначе главное фото позиции склада. */
-      photo: own.get(String(ownIds(d).find((p) => own.has(String(p))))) ?? (d.materialId ? photo.get(String(d.materialId)) : undefined) ?? null,
+      photo: own.get(String(ownIds(d).find((p) => own.has(String(p))))) ?? materialPhoto(d),
       /** Фото позиции склада (если заявка к ней привязана) — показывается, когда своих нет. */
-      materialPhoto: (d.materialId ? photo.get(String(d.materialId)) : undefined) ?? null,
+      materialPhoto: materialPhoto(d),
     }));
   }
 

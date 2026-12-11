@@ -1,5 +1,7 @@
 # Карта роли architect
 
+коммит: 030620a8 (база проверки уточнения C309). `purchase-line-details.ts:15` и `supply.service.ts:288` — без подстановки фото и цвета другого артикула. HTTP 12/12. [Отчёт](../../crew/C309-basket-line-details/ARCH-REVIEW.md).
+
 коммит: 9be56d07 (база серверной проверки фото и артикулов C309). `purchase-line-details.ts:19` — пакетное чтение по точной идентичности. `supply-basket.service.ts:153` — обогащение после проверки доступа. [Отчёт](../../crew/C309-basket-line-details/ARCH-REVIEW.md).
 
 коммит: 4af6ae9c (база выпуска C303–C309, 10.12.2026). `supply-basket.service.ts:443` — транзакционный возврат с защитой повтора. `supply-invoice.service.ts:698` — ревизия и повтор привязки. `invoice-amounts.ts:67` — видимая доля доставки. [Сверка выпуска](../../crew/C309-requests-screen-audit/RELEASE-ARCH.md).
