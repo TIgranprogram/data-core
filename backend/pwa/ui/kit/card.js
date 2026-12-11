@@ -320,11 +320,12 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       } catch (e) {
         // ОШ2.4: сбой — «Не удалось сохранить: нет связи… Проверьте интернет…»; ответ сервера — «Не сохранено: Укажите…»
         reportError(e, { action: isNew ? 'создать запись' : 'сохранить' });
-        err.textContent = isFailure(e) ? actionText(isNew ? 'создать запись' : 'сохранить', e) : 'Не сохранено: ' + errText(e); err.hidden = false;
         unlock();
-        if (e?.fields) form.markErrors?.(e.fields);
-        else if (section.form.focusSaveError) form.revealSaveError?.(err);
-        form.onError?.(e);
+        const handled = form.onError?.(e) === true;
+        err.hidden = handled;
+        if (!handled) err.textContent = isFailure(e) ? actionText(isNew ? 'создать запись' : 'сохранить', e) : 'Не сохранено: ' + errText(e);
+        if (!handled && e?.fields) form.markErrors?.(e.fields);
+        else if (!handled && section.form.focusSaveError) form.revealSaveError?.(err);
         saving = false; cancel.disabled = false;
         done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
         return;

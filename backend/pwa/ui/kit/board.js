@@ -200,7 +200,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     const groupOrder = ([key, { g }]) => (key ? Number(!!g.sortLast) : 2);
     const list = [...by.entries()].sort((a, b) => groupOrder(a) - groupOrder(b));
     return list.flatMap(([k, { g, rows: rs }]) => {
-      if (g?.render) return [g.render(rs, c, onChanged)];
+      if (g?.render) return [g.render(rs, c, onChanged, rows)];
       // одна позиция — обычная карточка с цветной полосой счёта; внутри карточки счёта полосы нет (цвет уже у счёта)
       if (!k || (rs.length < 2 && !g?.open && !g?.alwaysGroup)) return rs.map((row) => { const el = cardEl(row, c); if (k) { paintOrder(el, k); el.classList.add('t-grouped'); } return el; });
       col.gkeys.push(k);
