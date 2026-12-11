@@ -2,13 +2,15 @@ import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { paintOrder } from '../core/order-color.js';
 import { current } from '../core/router.js';
-import { actions, button, card, confirmDlg, hint, link, section, stack, toast, toastError } from '../ui/kit/index.js';
+import { actions, button, card, confirmDlg, link, section, stack, toast, toastError } from '../ui/kit/index.js';
 import { busyBtn } from '../ui/kit/busy.js';
 import { bindBasketRequestDrag, canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { purchasePositionButton } from './request-basket-purchase-menu.js';
 import { requestHeading, requestPositionBody } from './request-position-card.js';
 import { pipeOrder } from './request-cart-pipe-input.js';
 import { basketGroups } from './request-supplier-groups.js';
+
+let overflowSequence = 0;
 
 export function basketEntries(basket) {
   const catalog = (basket.rows || []).map((row, basketRowIndex) => ({ ...row, basketRowIndex }));
@@ -72,7 +74,7 @@ export function renderBasketLines(basket, {
     const orderGroup = details && onOrder && groups.length > 1
       ? control('В «Заказать»', 'В «Заказать»: ' + group.label, () => onOrder({ group })) : null;
     const moveGroup = details && linked.length > 1 && canMove(linked) ? move(linked, group.label) : null;
-    const rows = group.rows.slice(0, limit).map(row => {
+    const renderRow = row => {
       const pair = pipeOrder(row, row.qty);
       const quantity = pair ? `${pair.pieces} шт · ${pair.metres} м` : undefined;
       const name = requestHeading(row);
@@ -97,11 +99,28 @@ export function renderBasketLines(basket, {
       bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined);
       stageDrag?.(line, [row]);
       return position;
-    });
+    };
+    const rows = group.rows.slice(0, limit).map(renderRow);
+    if (group.rows.length > limit) {
+      const remaining = group.rows.slice(limit);
+      const label = `Показать ещё ${remaining.length}`;
+      const overflow = stack();
+      overflow.id = 'basket-group-overflow-' + (++overflowSequence);
+      overflow.hidden = true;
+      const toggle = button({ label, kind: 'ghost', size: 'S', onClick: () => {
+        if (!overflow.firstChild) overflow.append(...remaining.map(renderRow));
+        overflow.hidden = !overflow.hidden;
+        toggle.textContent = overflow.hidden ? label : 'Свернуть';
+        toggle.setAttribute('aria-expanded', String(!overflow.hidden));
+      } });
+      toggle.setAttribute('aria-controls', overflow.id);
+      toggle.setAttribute('aria-expanded', 'false');
+      rows.push(actions(toggle), overflow);
+    }
     const invoice = groupInvoice?.(group);
     const panel = section({ title: group.label, cls: 'request-basket-group', tone: 'neutral', open: true, plain: true,
       side: invoice?.side || (orderGroup || moveGroup ? actions(orderGroup, moveGroup) : null),
-      body: [invoice?.body, ...rows, group.rows.length > limit ? hint(`Ещё ${group.rows.length - limit} поз.`) : null] });
+      body: [invoice?.body, ...rows] });
     bind(panel.querySelector('summary'), linked.length === group.rows.length ? linked : [],
       onOrder ? () => onOrder({ group }) : undefined, '.k-sec-head');
     stageDrag?.(panel.querySelector('summary'), group.rows, '.k-sec-head');

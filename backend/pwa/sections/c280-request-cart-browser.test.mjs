@@ -2993,3 +2993,134 @@ test('C309: отмеченные заявки разных поставщико�
   assert.deepEqual([...requests.values()], rows);
   assert.deepEqual(posts, []);
 });
+
+
+test('C309: раскрытие остальных позиций поставщика сохраняет фокус и состояние соседних групп', async t => {
+  const entry = (index, supplier) => ({ ...boardOrderRow(stock[index % stock.length], supplier),
+    name: 'Каталог · позиция ' + index, qty: index });
+  const linked = { id: 'existing-expansion-883', num: 883, title: 'Позиция из заявки', status: 'requested',
+    qty: 17, unit: 'шт', ...orderSuppliers[0] };
+  const basket = { ...boardBasket([entry(1, 0), entry(2, 0), ...Array.from({ length: 10 }, (_, index) => entry(10 + index, 1)), entry(3)]),
+    linkedRequests: [linked] };
+  const shared = new Map([[basket.id, basket]]);
+  const { page, errors } = await fixture(t, { shared, initialRequests: [linked] });
+  const writes = [];
+  page.on('request', request => {
+    if (/\/api\/supply\//.test(request.url()) && request.method() !== 'GET') writes.push(request.method());
+  });
+  const shell = page.locator(`[data-supply-basket="${basket.id}"]`);
+  const supplierGroup = label => shell.locator('details.request-basket-group').filter({ has: page.locator('summary').getByText(label, { exact: true }) });
+  const mixed = supplierGroup(orderSuppliers[0].supplierName);
+  const large = supplierGroup(orderSuppliers[1].supplierName);
+  const unassigned = supplierGroup('Без поставщика');
+  const shown = group => group.locator('article.tcard:visible');
+  await shown(mixed).first().waitFor();
+  assert.equal(await shown(mixed).count(), 2);
+  assert.equal(await shown(large).count(), 2);
+  assert.equal(await unassigned.getByRole('button', { name: /Показать ещё/ }).count(), 0);
+  await unassigned.locator('summary').click();
+  await btn(large, 'Показать ещё 8').click();
+  assert.equal(await shown(large).count(), 10);
+
+  const more = btn(mixed, 'Показать ещё 1');
+  const id = await more.getAttribute('aria-controls');
+  await more.focus();
+  const top = (await more.boundingBox()).y;
+  await page.keyboard.press('Enter');
+  const less = btn(mixed, 'Свернуть');
+  assert.equal(await less.getAttribute('aria-expanded'), 'true');
+  assert.equal(await less.getAttribute('aria-controls'), id);
+  assert.equal((await less.boundingBox()).y, top);
+  assert.ok(await less.evaluate(element => element === document.activeElement));
+  assert.equal(await shown(mixed).count(), 3);
+  await mixed.getByRole('link', { name: '№883 · Позиция из заявки' }).waitFor();
+  await mixed.getByText('17 шт', { exact: true }).waitFor();
+  await page.keyboard.press('Space');
+  assert.equal(await more.getAttribute('aria-expanded'), 'false');
+  assert.ok(await more.evaluate(element => element === document.activeElement));
+  assert.equal(await shown(mixed).count(), 2);
+  assert.equal(await shown(large).count(), 10);
+  assert.equal(await shown(unassigned).count(), 0);
+  await btn(large, 'Свернуть').click();
+  assert.equal(await shown(large).count(), 2);
+  assert.equal(await shell.getByRole('button', { name: 'Свернуть корзину' }).count(), 1);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
+
+
+test('C309: основной каталог создаёт позицию с нуля и сохраняет контекст корзины', async t => {
+  const item = { ...material(3, 'Винт М6', 'шт', 'UNIQUE-6', 'Крепёж'), quantity: 0 };
+  const { page, patches, posts, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item] });
+  const picker = await enter(page);
+  assert.equal(await btn(picker, '+ Создать позицию').count(), 0);
+  await btn(picker, 'Отмена').click();
+  await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+  const work = page.locator('#page');
+  const create = btn(work, '+ Создать позицию');
+  const dialog = page.getByRole('dialog', { name: 'Новая позиция склада' });
+  const name = dialog.getByRole('textbox', { name: /Короткое название/ });
+  const category = dialog.getByRole('combobox', { name: /Категория/ });
+  await create.click();
+  await name.waitFor();
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await category.inputValue(), '');
+  await btn(dialog, 'Отмена').click();
+  await dialog.waitFor({ state: 'hidden' });
+
+  await work.getByRole('button', { name: /^Крепёж/ }).click();
+  await btn(work, 'Все позиции категории').click();
+  await add(work, item);
+  const search = work.getByPlaceholder('Название или артикул');
+  await search.fill('Винт новый');
+  await work.getByText('Ничего не найдено', { exact: true }).waitFor();
+  await work.getByLabel('Наличие', { exact: true }).selectOption('out');
+  await create.click();
+  await name.waitFor();
+  assert.equal(await name.inputValue(), '');
+  assert.equal(await category.inputValue(), 'Крепёж');
+  await btn(dialog, 'Отмена').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.equal(await search.inputValue(), 'Винт новый');
+  assert.equal(await work.getByLabel('Наличие', { exact: true }).inputValue(), 'out');
+  assert.deepEqual(patches, []);
+  await create.click();
+  await name.fill('Винт новый');
+  await shot(page, 'catalog-create-position-form');
+  await btn(dialog, 'Создать').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await btn(work, 'Винт новый').waitFor();
+  assert.equal(await search.inputValue(), 'Винт новый');
+  assert.equal(await work.getByLabel('Наличие', { exact: true }).inputValue(), 'out');
+  await add(work, { name: 'Винт новый' });
+  await btn(work, 'Корзина (2)').click();
+  await work.getByRole('heading', { name: 'Корзина · 2 позиции' }).waitFor();
+  assert.equal(await btn(work, item.name).count(), 1);
+  assert.equal(await btn(work, 'Винт новый').count(), 1);
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].create.name, 'Винт новый');
+  assert.equal(patches[0].create.categoryName, 'Крепёж');
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+for (const [role, requestCartCreate] of [['manager', true], ['user', true], ['manager', false]]) {
+  test(`C309: создание в пустом каталоге · ${role} / ${requestCartCreate}`, async t => {
+    const { page, patches } = await fixture(t, { role, requestCartCreate, sections: ['requests', 'stock', 'suppliercatalog'], catalog: [] });
+    const work = page.locator('#page');
+    await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+    if (requestCartCreate) await work.getByText('В каталоге пока нет позиций', { exact: true }).waitFor();
+    else await work.getByText('Для вашей роли доступен просмотр прайсов.', { exact: true }).waitFor();
+    const create = btn(work, '+ Создать позицию');
+    if (role === 'user') {
+      assert.equal(await create.count(), 0);
+    } else {
+      await create.click();
+      const dialog = page.getByRole('dialog', { name: 'Новая позиция склада' });
+      await dialog.getByRole('textbox', { name: /Короткое название/ }).waitFor();
+      await btn(dialog, 'Отмена').click();
+      await dialog.waitFor({ state: 'hidden' });
+    }
+    assert.deepEqual(patches, []);
+  });
+}

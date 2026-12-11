@@ -1,4 +1,4 @@
-import { catalogPositionActions, refreshCatalogItems, regularCatalogLine, supplierPricesLink } from './request-catalog-position.js';
+import { catalogHeader, catalogPositionActions, catalogShelfGroups, refreshCatalogItems, regularCatalogLine, supplierPricesLink } from './request-catalog-position.js';
 import { readCart, storeCart, freezeCart, storageUnavailable, unconfirmedCarts } from './request-cart-drafts.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -17,15 +17,10 @@ import { catalogFacetValue, catalogFilters, compareCatalog as compare, sortCatal
 import { canCountPipe, hasPipeOrder, orderLineKey, pipeInputs, pipeOrder, restorePipeDraft } from './request-cart-pipe-input.js';
 import { groupPipeVariants, pipeFamilyKey, pipeVariantView, uniquePurchaseRows } from './request-cart-pipe-variants.js';
 import { purchaseSignals } from './request-cart-open-orders.js';
-import { actions, badge, button, card, catalogShelves, catArt, empty, hint, searchBox, stack, table, textInput, tileGrid, toast, toastError, typeArt } from '../ui/kit/index.js';
+import { actions, badge, button, card, catArt, empty, hint, stack, table, textInput, tileGrid, toast, toastError, typeArt } from '../ui/kit/index.js';
 const CAP = 200;
 const PAGE = 30;
 const MIN = 0.000001;
-const shelves = [
-  ['Металлопрокат', /труб|лист|металл|прокат|швеллер|балк|арматур|уголок/i],
-  ['Крепёж и комплектующие', /креп|метиз|фурнит|комплект|подшип/i],
-  ['Расходники и материалы', /расход|краск|хими|древ|пиломат|пласт|электр|резин|упаков/i],
-];
 const storageKey = () => 'dc-requestcart:' + (session.user?.id || session.user?._id || 'local');
 
 const numberOf = value => {
@@ -43,7 +38,7 @@ const rowButton = (label, row, onClick, disabled = false) => {
   el.setAttribute('aria-label', name);
   return el;
 };
-function makeForm(items, key, draft, catalogError, demo = false, basket = null, ctx = null, suppliers = []) {
+function makeForm(standalone, items, key, draft, catalogError, demo = false, basket = null, ctx = null, suppliers = []) {
   let catalog = catalogRows(items);
   if (!basket) restorePipeDraft(draft, catalog, numberOf);
   const supplierFor = row => {
@@ -65,7 +60,9 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
   let openFamily = null, openPosition = null;
   const refreshCatalog = () => refreshCatalogItems(fresh => {
     catalog = catalogRows(items = fresh);
-    paintCatalog();
+    catalogError = null;
+    if (!category || type === null || !catalogTable.isConnected) paint();
+    else paintCatalog();
   }, error => feedback.replaceChildren(hint(error.message || 'Каталог не обновился', 'warn')));
   const el = h('div', { 'data-cart-basket': basket ? '' : null });
   const actionBar = h('div');
@@ -127,14 +124,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
     };
     const sorted = [...counts].sort(([a], [b]) => compare(a, b));
     if (key !== 'category') return tileGrid({ compact: true }, ...sorted.map(makeTile));
-    const groups = new Map();
-    for (const entry of sorted) {
-      const shelf = opensMetalList(entry[0]) ? 'Металлопрокат' : shelves.find(([, pattern]) => pattern.test(entry[0]))?.[0] || 'Другие категории';
-      if (!groups.has(shelf)) groups.set(shelf, []);
-      groups.get(shelf).push(entry);
-    }
-    return catalogShelves([...shelves.map(([title]) => title), 'Другие категории']
-      .filter(title => groups.has(title)).map(title => [title, groups.get(title).map(makeTile)]));
+    return catalogShelfGroups(sorted, makeTile);
   }
 
   const catalogTable = h('div');
@@ -307,15 +297,16 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
       const backButton = (label, onClick) => button({ label, onClick, cls: 'btn-gold', icon: h('span', { 'aria-hidden': 'true' }, '←') });
       const back = category ? actions(backButton('Все категории', () => choose('', null)),
         type !== null && category !== UNCATEGORIZED && !opensMetalList(category) ? backButton('Подкатегории: ' + category, () => choose(category, null)) : null) : null;
+      const location = [category, type].filter(Boolean).join(' → ');
+      const header = catalogHeader({ title: basket ? ['Подбор позиций', location].filter(Boolean).join(' → ') : location || 'Категории номенклатуры',
+        back, query, blank: catalogError || !catalog.length, showPrices: !basket && !demo, allowCreate: standalone && !demo,
+        category: category === UNCATEGORIZED ? '' : category, refresh: refreshCatalog,
+        onSearch: value => { query = value; page = 0; if (!category || type === null) paintTiles(); else paintCatalog(); } });
       if (catalogError || !catalog.length) {
-        body.replaceChildren(stack(!basket && !demo ? supplierPricesLink() : null, empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' })));
+        body.replaceChildren(stack(header, empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' })));
         return;
       }
       const navigation = h('div');
-      const catalogSearch = searchBox({ label: 'Поиск по каталогу', placeholder: 'Название или артикул', value: query,
-        onSearch: value => { query = value; page = 0; if (!category || type === null) paintTiles(); else paintCatalog(); } }).el;
-      const location = [category, type].filter(Boolean).join(' → ');
-      const header = cartToolbar(basket ? ['Подбор позиций', location].filter(Boolean).join(' → ') : location || 'Категории номенклатуры', back, catalogSearch, !basket && !demo ? supplierPricesLink() : null);
       const paintTiles = () => {
         const found = (category ? groupRows() : catalog).filter(matchesQuery);
         navigation.replaceChildren(found.length ? (category ? tiles(found, 'type', value => choose(category, value))
@@ -395,4 +386,5 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
     },
   };
 }
-export const requestCart = requestCartSection(makeForm, numberOf, storageKey);
+export const requestCart = requestCartSection(makeForm.bind(null, false), numberOf, storageKey);
+export const standaloneRequestCart = requestCartSection(makeForm.bind(null, true), numberOf, storageKey);
