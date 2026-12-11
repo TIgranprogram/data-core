@@ -323,6 +323,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
         err.textContent = isFailure(e) ? actionText(isNew ? 'создать запись' : 'сохранить', e) : 'Не сохранено: ' + errText(e); err.hidden = false;
         unlock();
         if (e?.fields) form.markErrors?.(e.fields);
+        else if (section.form.focusSaveError) form.revealSaveError?.(err);
         form.onError?.(e);
         saving = false; cancel.disabled = false;
         done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
