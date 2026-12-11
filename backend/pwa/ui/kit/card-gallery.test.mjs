@@ -16,7 +16,7 @@ function fixture() {
     .replace(/^import .*;\r?\n/gm, '').replaceAll('export function ', 'function ');
   const context = vm.createContext({ h, PREFIX: '/db', openZoom: (...args) => zooms.push(args) });
   const photoSource = readFileSync(new URL('../../core/photo-url.js', import.meta.url), 'utf8')
-    .replace(/^import .*;\r?\n/gm, '').replace('export function ', 'function ');
+    .replace(/^import .*;\r?\n/gm, '').replaceAll('export function ', 'function ');
   vm.runInContext(photoSource, context);
   vm.runInContext(source + '\nglobalThis.subject = gallery;', context);
   const pics = [{ id: 'first', url: '/uploads/first.png' }, { id: 'second', url: '/uploads/second.png' }];
