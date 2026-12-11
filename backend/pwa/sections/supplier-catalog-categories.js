@@ -3,23 +3,41 @@ function catalogCategories(c) {
   return [...(c.categories || []).filter(x => !sources.has(x.id)), ...(c.pipeCategories || [])];
 }
 export const catTops = (c) => { const all = catalogCategories(c); const ids = new Set(all.map((x) => String(x.id))); return all.filter((x) => !x.parentId || !ids.has(String(x.parentId))); };
-export const totalOf = (c) => (c.suppliers || []).reduce((a, s) => a + (s.count || 0), 0) + (c.noSupplier || 0);
-export function catalogChoices(c, P) {
-  const tops = catTops(c).map((x) => ({ value: x.id, label: x.name, n: x.count }));
-  if (c.noCategory) tops.push({ value: 'none', label: 'Без категории', n: c.noCategory });
-  const categories = catalogCategories(c);
-  const subs = P.catId ? categories.filter((x) => String(x.parentId) === P.catId).map((x) => ({ value: x.id, label: x.name, n: x.count })) : [];
-  // поставщики — только те, у кого есть позиции в выбранной ветке категорий (не весь список пачкой)
-  const pick = P.subId || P.catId;
-  let branch = null;
-  if (pick === 'none') branch = new Set(['none']);
-  else if (pick) {
-    branch = new Set([pick]);
-    for (let grew = true; grew;) { grew = false; for (const x of categories) if (branch.has(String(x.parentId)) && !branch.has(x.id)) { branch.add(x.id); grew = true; } }
+
+export function catalogChoices(c, branchId) {
+  const all = catalogCategories(c);
+  const byId = new Map(all.map(item => [String(item.id), item]));
+  const options = [];
+  const parents = new Map();
+  for (const item of all) {
+    const parent = String(item.parentId ?? '');
+    if (!parents.has(parent)) parents.set(parent, []);
+    parents.get(parent).push(item);
   }
-  const pipe = (c.pipeCategories || []).find(x => x.id === pick);
-  const sups = (c.suppliers || []).filter((s) => !branch || (s.cats || []).some((k) => branch.has(k))).map((s) => ({ value: s.id, label: s.name, n: pipe ? s.pipeCounts[pick] : s.count }));
-  const noSupplier = pipe ? pipe.noSupplier : c.noSupplier;
-  if (noSupplier > 0) sups.push({ value: 'none', label: 'Без предложений', n: noSupplier });
-  return { catId: tops, subId: subs, supplierId: sups };
+  const visited = new Set();
+  function add(item, parentLabel) {
+    const value = String(item.id);
+    if (visited.has(value)) return;
+    visited.add(value);
+    const label = parentLabel ? parentLabel + ' → ' + item.name : item.name;
+    options.push({ value, label });
+    for (const child of parents.get(value) || []) add(child, label);
+  }
+  for (const item of catTops(c)) add(item, '');
+  for (const item of all) add(item, '');
+  options.push({ value: 'none', label: 'Без категории' });
+
+  function inBranch(value) {
+    if (!branchId) return true;
+    if (branchId === 'none') return value == null || value === 'none';
+    for (let id = String(value ?? ''), depth = 0; id && depth < 20; depth++) {
+      if (id === branchId) return true;
+      id = String(byId.get(id)?.parentId ?? '');
+    }
+    return false;
+  }
+  const pipe = (c.pipeCategories || []).find(item => item.id === branchId);
+  const suppliers = (c.suppliers || []).filter(item => pipe ? item.pipeCounts?.[branchId] > 0 : (item.cats || []).some(inBranch) || !branchId)
+    .map(item => ({ value: String(item.id), label: item.name }));
+  return { categories: options, suppliers };
 }

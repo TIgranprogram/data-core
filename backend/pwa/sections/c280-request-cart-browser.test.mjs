@@ -34,7 +34,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, supplyContract, rejectStockCreate = false } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, priceListMock, supplyContract, rejectStockCreate = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
@@ -75,6 +75,8 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
     if (supplyContract && path === '/api/supply/contracts/' + supplyContract.id) return route.fulfill({ json: supplyContract });
     if (path === '/api/supply/contracts') return route.fulfill({ json: items(supplyContract ? [supplyContract] : []) });
     if (path === '/api/auth/me') return route.fulfill({ json: user });
+    if (priceListMock && path === '/api/supply/catalog/counts') return route.fulfill({ json: priceListMock.counts });
+    if (priceListMock && path === '/api/supply/catalog/items') return route.fulfill({ json: priceListMock.list(url.searchParams) });
     if (priceOffer && path === '/api/supply/catalog/counts') return route.fulfill({ json: {
       suppliers: [], categories: [], noCategory: 1, unmatched: priceOffer.materialId ? 0 : 1,
     } });
@@ -3232,4 +3234,121 @@ for (const fromPrice of [false, true]) test(`C309: склад открывает
   }
   assert.equal(patches.filter(write => write.create).length, 0);
   assert.deepEqual(stockMoves, []);
+});
+
+for (const theme of ['light', 'dark']) test('C309: условия и независимая сортировка прайсов · ' + theme, async t => {
+  const cat = 'category-fasteners', vendor = 'vendor-price';
+  const zero = { id: 'zero', name: 'Винт нулевой', categoryId: cat, supplierId: vendor, supplierName: 'Поставщик А', priceHint: 0, priceDate: null };
+  const top = { ...zero, id: 'high', name: 'Винт дорогой', priceHint: 25, priceDate: '2026-09-10' };
+  const unknown = { ...zero, id: 'unknown', name: 'Винт без цены', priceHint: null, priceDate: '2026-10-17' };
+  const noOffer = { id: 'm:stock', kind: 'material', materialId: 'stock', name: 'Винт складской', categoryId: cat };
+  const observed = [];
+  const priceListMock = {
+    counts: { categories: [{ id: cat, name: 'Метизы', count: 147 }], suppliers: [
+      { id: vendor, name: 'Поставщик А', count: 987, cats: [cat] },
+    ], noSupplier: 543, noPrice: 56 },
+    list(q) {
+      let rows = [zero, top, unknown, noOffer];
+      if (q.get('supplierId') === 'none') rows = [noOffer];
+      else if (q.get('supplierId') || q.get('view') === 'offers') rows = rows.filter(row => row.supplierId === vendor);
+      if (q.get('noPrice')) rows = rows.filter(row => row.id === unknown.id);
+      if (q.get('search')) rows = rows.filter(row => row.name.toLowerCase().includes(q.get('search').toLowerCase()));
+      if (q.get('sort')?.includes('price')) rows.sort((a, b) => {
+        const col = q.get('sort').includes('Date') ? 'priceDate' : 'priceHint';
+        if (a[col] == null && b[col] == null) return a.name.localeCompare(b.name, 'ru');
+        if (a[col] == null) return 1;
+        if (b[col] == null) return -1;
+        const compare = typeof a[col] === 'number' ? a[col] - b[col] : a[col].localeCompare(b[col]);
+        return compare * (q.get('dir') === 'desc' || q.get('sort').startsWith('-') ? -1 : 1);
+      });
+      const limit = Number(q.get('limit')) || 100, pageNo = Number(q.get('page')) || 1;
+      const slice = rows.slice((pageNo - 1) * limit, pageNo * limit);
+      observed.push({ query: Object.fromEntries(q), ids: slice.map(row => row.id), total: rows.length });
+      return { ...items(slice), total: rows.length, limit, page: pageNo };
+    },
+  };
+  const { page, errors } = await fixture(t, { theme, canMoney: true, sections: ['requests', 'stock', 'suppliercatalog'], priceListMock });
+  await page.goto(origin + '/app/#suppliercatalog?catId=' + cat + '&supplierId=' + vendor + '&flag=noPrice&sort=-priceDate&view=table');
+  const work = page.locator('#page');
+  const sort = work.getByRole('combobox', { name: 'Сортировка' });
+  const panel = work.getByRole('complementary', { name: 'Фильтры' });
+  const row = value => work.locator('tbody').getByText(value, { exact: true });
+  const first = value => work.locator('tbody tr').first().getByText(value, { exact: true }).waitFor();
+  await row(unknown.name).waitFor();
+  assert.equal(await sort.inputValue(), '-priceDate');
+  assert.equal(observed.at(-1).query.noPrice, '1');
+  await sort.selectOption('price');
+  await row(unknown.name).waitFor();
+  await btn(work, 'Фильтры · 3').click();
+  assert.equal(await panel.getByRole('combobox', { name: 'Категория' }).inputValue(), cat);
+  assert.equal(await panel.getByRole('combobox', { name: 'Поставщик' }).inputValue(), vendor);
+  assert.equal(await panel.getByRole('combobox', { name: 'Цена' }).inputValue(), 'noPrice');
+  assert.doesNotMatch(await panel.innerText(), /543|987|147|Показано/);
+  await panel.getByRole('combobox', { name: 'Цена' }).selectOption('');
+  await first(zero.name);
+  const ids = ['zero', 'high', 'unknown'];
+  assert.deepEqual(observed.at(-1).ids, ids);
+  assert.equal(observed.at(-1).total, 3);
+  assert.match(await work.locator('tbody tr').first().innerText(), /0/);
+  assert.doesNotMatch(await work.locator('tbody tr').first().innerText(), /устарела/);
+  await sort.selectOption('priceDate');
+  await first(top.name);
+  assert.deepEqual(observed.at(-1).ids, ['high', 'unknown', 'zero']);
+  await sort.selectOption('-priceDate');
+  await first(unknown.name);
+  assert.deepEqual(observed.at(-1).ids, ['unknown', 'high', 'zero']);
+  await sort.selectOption('price');
+  await first(zero.name);
+  if (theme === 'light') await shot(page, 'c309-prices-filters-' + theme);
+  await btn(work, 'Галерея').click();
+  await work.locator('.gcard').first().waitFor();
+  assert.deepEqual(await work.locator('.gcard').evaluateAll(cards => cards.map(card => card.dataset.id)), ids);
+  assert.equal(observed.at(-1).total, 3);
+  await panel.getByRole('combobox', { name: 'Предложения' }).selectOption('none');
+  await work.locator('.gcard[data-id="m:stock"]').waitFor();
+  assert.equal(observed.at(-1).query.supplierId, 'none');
+  assert.deepEqual(observed.at(-1).ids, ['m:stock']);
+  assert.equal(observed.at(-1).query.noPrice, undefined);
+  const search = work.getByPlaceholder('Название, артикул, категория…');
+  await search.fill('несуществующая позиция');
+  await work.getByText('По «несуществующая позиция» ничего не найдено.', { exact: true }).filter({ visible: true }).waitFor();
+  assert.equal(observed.at(-1).total, 0);
+  assert.equal(await btn(work, 'Сбросить всё').count(), 1);
+  assert.equal(await btn(work, 'Сбросить поиск').count(), 0);
+  if (theme === 'dark') await shot(page, 'c309-prices-empty-' + theme);
+  await btn(work.locator('.filter-tools'), 'Сбросить всё').click();
+  await work.locator('.gcard').first().waitFor();
+  assert.equal(await sort.inputValue(), 'price');
+  assert.deepEqual(observed.at(-1).ids, [...ids, 'm:stock']);
+  assert.equal(observed.at(-1).total, 4);
+  const reset = new URL(page.url()).hash;
+  assert.match(reset, /view=gallery/);
+  assert.match(reset, /ord=price/);
+  assert.doesNotMatch(reset, /supplierId|catId|flag=|q=/);
+  await work.getByRole('link', { name: 'К подбору в каталог' }).click();
+  await page.waitForURL(/#catalog$/);
+  await page.goBack();
+  await page.waitForURL(url => url.hash === reset);
+  await work.locator('.gcard').first().waitFor();
+  assert.equal(await sort.inputValue(), 'price');
+
+  await page.goto(origin + '/app/#suppliercatalog?catId=category-root&subId=' + cat + '&view=table');
+  await btn(work, 'Фильтры · 1').waitFor();
+  assert.equal(observed.at(-1).query.categoryId, cat);
+  await btn(work.locator('.filter-tools'), 'Сбросить всё').click();
+  await page.waitForURL(url => !/catId|subId/.test(url.hash));
+
+  const startPaging = observed.length;
+  await page.goto(origin + '/app/#suppliercatalog?ord=price&view=table&all=1&limit=2&page=2');
+  await page.reload();
+  await row(noOffer.name).waitFor();
+  assert.deepEqual(observed.slice(startPaging).find(response => response.query.page === '2'), {
+    query: { view: 'all', page: '2', limit: '2', sort: 'price' }, ids: ['unknown', 'm:stock'], total: 4,
+  });
+  const from = observed.length;
+  await sort.selectOption('-price');
+  await first(top.name);
+  assert.doesNotMatch(new URL(page.url()).hash, /page=/);
+  assert.deepEqual(observed.slice(from).find(response => response.query.page === '1')?.ids, ['high', 'zero']);
+  assert.deepEqual(errors, []);
 });

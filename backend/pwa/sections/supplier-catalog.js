@@ -1,10 +1,11 @@
 import { canOpen } from '../core/route-access.js';
-import { catTops, totalOf, catalogChoices } from './supplier-catalog-categories.js';
+import { catTops } from './supplier-catalog-categories.js';
+import { catalogFilterControls, catalogFilterCount, catalogFilterKeys, catalogOrder, catalogQuery, catalogSortControl, hasCatalogFilters } from './supplier-catalog-filters.js';
 import { compareCatalogRows } from './supplier-catalog-compare.js';
 import { api, apiFile, canUseRequestCart, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money, qty, plural } from '../core/format.js';
-import { stepFunnel, attachCombo, enhanceSelect, button, iconButton } from '../ui/kit/index.js';
+import { attachCombo, button, iconButton } from '../ui/kit/index.js';
 import { catArt } from '../ui/cat-art.js';
 import { current, patch, go } from '../core/router.js';
 import { openSide, noteField, sideForm } from '../ui/kit/side-form.js';
@@ -20,18 +21,17 @@ import { openStockBulk } from './stock-bulk.js';
 import { cardActions, createButton } from './supplier-catalog-actions.js';
 import { isMaterial, isStale, staleBadge, kindOf, subheading, cardTop, cardExtra, dropSummary } from './supplier-catalog-card.js';
 
-import { section, card, badge, empty, hint, landing, tileGrid, navList, posPic, toolbar, link } from '../ui/kit/index.js';
+import { section, card, badge, empty, hint, landing, tileGrid, posPic, toolbar, link } from '../ui/kit/index.js';
 
 
 /**
  * Каталог номенклатуры (SUPPLIER-CATALOG.md §8): один список как везде (ui/list.js).
- * Слева: воронка категория → подкатегория → поставщик (только поставщики выбранной ветки) и быстрые отборы «Без связи / Без цены / Цена устарела» (toolbarExtra) — из GET /supply/catalog/counts.
+ * Категории и поставщики берём из GET /supply/catalog/counts. Активные условия и сортировка сохраняются в адресе.
  * Справа: таблица GET /supply/catalog/items. Сверху: крошки и шестерёнка (шаблон, импорт, выгрузка).
  * Правка, добавление, импорт — только admin / manager; остальные — просмотр и выгрузка.
  */
 
 const canWrite = () => session.canEdit;
-const FLAGS = [['unmatched', 'Не связаны со складом'], ['noPrice', 'Предложения без цены'], ['stale', 'Цена предложения устарела']];
 
 // ---------- данные ----------
 let countsP = null;
@@ -68,70 +68,16 @@ async function photoCall(r, tail, opts) {
   return x;
 }
 
-/** Параметры адреса → запрос к серверу (список и выгрузка). */
-function queryOf(P) {
-  const q = { view: 'all' }; // вся номенклатура: и предложения, и материалы без поставщика
-  if (P.q) q.search = P.q;
-  if (P.supplierId) q.supplierId = P.supplierId;
-  if (P.subId || P.catId) q.categoryId = P.subId || P.catId; // 'none' — без категории
-  if (P.ord && P.ord.startsWith('-')) q.dir = 'desc';
-  if (FLAGS.some(([k]) => k === P.flag)) q[P.flag] = '1';
-  return q;
-}
-
-// ---------- левая панель: категории и быстрые отборы ----------
-const ORDERS = [['', 'По названию'], ['price', 'Цена: сначала дешёвые'], ['-price', 'Цена: сначала дорогие'], ['-priceDate', 'Дата цены: сначала свежие'], ['priceDate', 'Дата цены: сначала старые']];
-const exportQuery = (P) => { const { view, ...q } = queryOf(P); return q; }; // выгрузка — по предложениям
-
-/** Слева: воронка Категория → Подкатегория (поставщики — плитки списка), быстрые отборы, порядок, «Сбросить», «Показано N из M». */
-function sideFilters() {
-  const el = h('div');
-  const funnel = stepFunnel({
-    title: 'Категория',
-    steps: [{ key: 'catId', label: 'Категория' }, { key: 'subId', label: 'Подкатегория', when: (P) => !!P.catId && P.catId !== 'none' }, { key: 'supplierId', label: 'Поставщик' }],
-    load: async (P) => {
-      const c = await getCounts();
-      return catalogChoices(c, P);
-    },
-  });
-  const quickBox = h('div');
-  const orderBox = h('div');
-  const rest = h('div');
-  let P = {};
-  let seq = 0;
-  const ordKey = (o) => (ORDERS.find(([k]) => k === (o || '')) || [''])[0] || 'name';
-  async function paint() {
-    const my = ++seq;
-    let c;
-    try { c = await getCounts(); } catch { return; }
-    const flagN = { unmatched: c.unmatched, noPrice: c.noPrice, stale: c.stale };
-    quickBox.replaceChildren(navList({ label: 'Быстрые отборы', value: P.flag || null, // отборы/порядок — navList, пересборка для свежих счётчиков
-      groups: [{ title: 'Быстро', items: FLAGS.map(([k, label]) => ({ key: k, label, count: flagN[k] })) }],
-      onPick: (k) => patch({ flag: P.flag === k ? undefined : k, page: undefined }) }).el);
-    orderBox.replaceChildren(navList({ label: 'Порядок', value: ordKey(P.ord),
-      groups: [{ title: 'Порядок', items: ORDERS.map(([k, label]) => ({ key: k || 'name', label })) }],
-      onPick: (k) => patch({ ord: k === 'name' ? undefined : k, page: undefined }) }).el);
-    const shown = h('p', { class: 'muted small' });
-    api('/supply/catalog/items', { query: { ...queryOf(P), limit: 1 } }).then((r) => {
-      if (my === seq) shown.textContent = `Показано ${qty(r.total)} из ${qty(totalOf(c))}`;
-    }).catch(() => {});
-    rest.replaceChildren(
-      shown,
-      button({ label: 'Сбросить', kind: 'ghost', onClick: () => patch({ supplierId: undefined, catId: undefined, subId: undefined, flag: undefined, ord: undefined, q: undefined, all: undefined, page: undefined }) }));
-  }
-  el.append(funnel.el, quickBox, orderBox, rest);
-  return { el, update(next) { P = next; funnel.update(next); paint(); } };
-}
+const exportQuery = (P) => { const { view, dir, ...q } = catalogQuery(P); return q; }; // выгрузка по предложениям в порядке шаблона
 
 // ---------- первая страница: плитки главных категорий ----------
-const nPos = (n) => `${qty(n)} ${plural(n, 'позиция', 'позиции', 'позиций')}`;
 async function catLanding() {
   const c = await getCounts();
-  const go = (p) => patch({ ...p, view: 'table', page: undefined });
-  const tile = (name, n, pick) => {
+  const go = (p) => patch({ ...p, all: '1', view: 'table', page: undefined }, { replace: false });
+  const tile = (name, pick) => {
     const art = h('span');
     art.innerHTML = catArt(name); // предметная иллюстрация из набора приложения
-    return card({ size: 'S', artCover: true, art, title: name, meta: nPos(n || 0), onClick: pick });
+    return card({ size: 'S', artCover: true, art, title: name, onClick: pick });
   };
   const tops = catTops(c);
   if (!tops.length && !c.noCategory) { const box = empty({ title: 'Категорий пока нет — позиции покажутся списком.' }); box.append(button({ label: 'Показать таблицей', onClick: () => go({ all: '1' }) })); return box; }
@@ -139,29 +85,30 @@ async function catLanding() {
     ? landing({ head: `Не связаны с позицией склада: ${qty(c.unmatched)} ${plural(c.unmatched, 'строка', 'строки', 'строк')} прайса. Свяжите их, чтобы цена и поставщик подставлялись в заявку.`,
         action: button({ label: 'Посмотреть несопоставленные строки', kind: 'primary', onClick: () => go({ flag: 'unmatched', all: '1' }) }) })
     : null;
-  return landing({ head: `Выберите категорию · всего ${nPos(totalOf(c))}`, 
+  return landing({ head: 'Выберите категорию',
     body: [queue, tileGrid(
-      ...tops.map((x) => tile(x.name, x.count, () => go({ catId: x.id }))),
-      c.noCategory ? tile('Без категории', c.noCategory, () => go({ catId: 'none' })) : null)] });
+      ...tops.map((x) => tile(x.name, () => go({ catId: x.id }))),
+      c.noCategory ? tile('Без категории', () => go({ catId: 'none' })) : null)] });
 }
 
 // ---------- шапка: крошки и шестерёнка ----------
-function topBlock(reload) {
+function topBlock() {
+  const sorter = catalogSortControl();
   const gear = iconButton({ icon: icon('settings'), label: 'Действия с Excel', title: 'Шаблон, загрузка и выгрузка Excel', menu: true,
     onClick: () => openPopMenu({ anchor: gear, side: 'down', groups: [
       { items: [
         { label: '⇩ Шаблон Excel', onSelect: () => download('/supply/catalog/template', {}, 'Шаблон_каталога.xlsx') },
         canWrite() ? { label: 'Загрузить Excel…', onSelect: () => openSide('pricelist', current().params.supplierId || 'x') } : null,
-        { label: 'Выгрузить в Excel', onSelect: () => download('/supply/catalog/export', exportQuery(current().params), 'Каталог_поставщиков.xlsx') },
+        current().params.supplierId !== 'none' ? { label: 'Выгрузить в Excel', onSelect: () => download('/supply/catalog/export', exportQuery(current().params), 'Каталог_поставщиков.xlsx') } : null,
       ] }] }) });
-  // выход к плиткам категорий и сброс — всегда на виду сверху (жалоба 2026-10-29: «зашёл в категорию — назад не выйти»)
-  const ALL = { supplierId: undefined, catId: undefined, subId: undefined, flag: undefined, ord: undefined, q: undefined, all: undefined, page: undefined };
-  const back = button({ label: '← Все категории', onClick: () => patch(ALL) });
-  const el = toolbar(back, canUseRequestCart() && canOpen(session, 'requestcart') ? link({ label: 'К подбору в каталог', href: '#catalog' }) : null, h('span', { class: 'spacer' }), gear);
+  const categories = { ...Object.fromEntries(catalogFilterKeys.map(key => [key, undefined])), q: undefined, all: undefined, page: undefined, view: 'gallery' };
+  const back = button({ label: '← Все категории', onClick: () => patch(categories, { replace: false }) });
+  const el = toolbar(back, canUseRequestCart() && canOpen(session, 'requestcart') ? link({ label: 'К подбору в каталог', href: '#catalog' }) : null, h('span', { class: 'spacer' }), sorter.el, gear);
   el.onParams = async (P) => {
-    back.hidden = !(P.supplierId || P.catId || P.subId || P.q || P.flag || P.all || P.ord);
+    sorter.update(P);
+    back.hidden = !P.all && !P.q && !hasCatalogFilters(P) && P.view !== 'table';
     setCrumbTail(null);
-    if (!P.supplierId) return;
+    if (!P.supplierId || P.supplierId === 'none') return;
     const c = await getCounts().catch(() => null);
     const s = c?.suppliers?.find((x) => x.id === P.supplierId);
     if (s && P.supplierId === current().params.supplierId) setCrumbTail(s.name);
@@ -326,18 +273,18 @@ export const supplierCatalog = {
       ],
     },
     export: false, // выгрузка — в шестерёнке (формат шаблона, можно править и загружать обратно)
-    extraKeys: ['catId', 'subId', 'flag', 'ord', 'all'],
-    toolbarExtra: sideFilters,
+    extraKeys: catalogFilterKeys, countExtraFilters: catalogFilterCount,
+    toolbarExtra: () => catalogFilterControls(getCounts),
     top: topBlock,
-    query: queryOf,
-    // порядок — из адреса (?ord=price|-price|priceDate|…): список шлёт sort, направление (dir) добавляет queryOf
-    get sortDefault() { return (current().params.ord || '').replace(/^-/, ''); },
+    query: catalogQuery,
+    sortFor: (params) => catalogOrder(params).replace(/^-/, ''),
     gallery: { default: true, limit: 100, card: (r) => ({ pic: r.thumb ? PREFIX + r.thumb : null, title: r.name, meta: [r.supplierName, r.article && !r.article.startsWith('manual:') ? 'арт. ' + r.article : ''].filter(Boolean).join(' · '), price: r.priceHint != null ? money(r.priceHint) : null }) },
-    landing: { when: (P) => !P.supplierId && !P.catId && !P.subId && !P.q && !P.flag && !P.all, render: catLanding },
+    landing: { when: (P) => !hasCatalogFilters(P) && !P.q && !P.all, render: catLanding },
     createLabel: false, // «+ Создать» — меню позиция / предложение (headActions)
     headActions: () => (canWrite() ? [createButton()] : []),
     searchPlaceholder: 'Название, артикул, категория…',
-    emptyText: 'В каталоге пока пусто.', emptyHint: 'Загрузите прайс поставщика по шаблону: шестерёнка → «⇩ Шаблон Excel», затем «Загрузить Excel…».',
+    emptyText: 'Позиции не найдены.',
+    emptyReset: false, // общий сброс уже стоит рядом с фильтрами
     rowAction: (r) => (!r.materialId && canWrite()
       ? { label: 'Выбрать складскую позицию', title: 'Связать строку прайса с нашей номенклатурой', run: () => { patch({ open: r.id, fill: 'material' }); return false; } }
       : null),
@@ -349,7 +296,7 @@ export const supplierCatalog = {
       { key: 'material', label: 'Наш материал', cls: 'clip md-hide', render: (r) => r.materialId ? h('span', { title: r.materialArticle }, r.materialName) : h('span', { class: 'badge warn', title: 'Не связана с позицией склада' }, 'нет связи') },
       { key: 'unit', label: 'Ед. изм.', cls: 'md-hide', render: (r) => r.unit || '' },
       { key: 'priceHint', money: true, label: 'Цена предложения, ₽', cls: 'num right', render: (r) => r.priceHint != null ? money(r.priceHint) : h('span', { class: 'muted' }, '—') },
-      { key: 'priceDate', label: 'Дата цены предложения', cls: 'nowrap md-hide muted', render: (r) => (isStale(r) ? staleBadge(r.priceDate) : r.priceDate ? date(r.priceDate) : '') },
+      { key: 'priceDate', label: 'Дата цены предложения', cls: 'nowrap md-hide muted', render: (r) => (!r.priceDate ? '—' : isStale(r) ? staleBadge(r.priceDate) : date(r.priceDate)) },
       { key: 'stockQty', label: 'Остаток', cls: 'num right md-hide', render: (r) => r.stockQty != null ? qty(r.stockQty) : '' },
     ],
     card: {
