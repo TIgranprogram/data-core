@@ -644,7 +644,7 @@ test('C301: другой сотрудник открывает точную ко
   await quantity(editor, stock[0]).fill('7');
   await btn(editor, 'Убрать: ' + stock[1].name).click();
   await btn(editor, 'Сохранить корзину').click();
-  await editor.getByText('7 м', { exact: true }).waitFor();
+  await editor.getByText(/^7 м(?: · |$)/).waitFor();
   assert.deepEqual([...shared.values()][0].rows.map(row => [row.materialId, row.qty]), [[stock[0].materialId, 7]]);
   await btn(editor, 'Создать заявки').click();
   await btn(partner.page.locator('.modal'), 'Создать заявки').click();
@@ -1325,7 +1325,7 @@ test('C303: новая ревизия после конфликта и отде�
   assert.equal(await btn(panel, 'В «Заказать» всю корзину').isEnabled(), true);
   shared.set(basket.id, { ...basket, revision: 2, rows: [{ ...alpha, qty: 7 }, withoutSupplier] });
   await btn(panel, 'В «Заказать»: Альфа').click();
-  await panel.getByText('7 м', { exact: true }).waitFor();
+  await panel.getByText(/^7 м(?: · |$)/).waitFor();
   await btn(panel, 'В «Заказать»: Альфа').click();
   await panel.getByText('Альфа', { exact: true }).waitFor({ state: 'hidden' });
   assert.deepEqual(orders.map(order => order.revision), [1, 2]);
@@ -1522,11 +1522,12 @@ test('C304: корзина переводит исходные номера бе
   await panel.getByRole('heading', { name: 'Корзина', exact: true }).waitFor();
   const position = btn(panel, '№451 · Винт из заявки');
   await position.click();
-  const menu = page.getByRole('menu');
-  assert.match(await menu.getByRole('menuitem', { name: 'Открыть заявку', exact: true }).getAttribute('href'), /open=existing-451/);
-  await page.keyboard.press('Escape');
-  await menu.waitFor({ state: 'hidden' });
-  await panel.getByText('7 шт', { exact: true }).waitFor();
+  const detail = panel.getByRole('region', { name: 'Подробности: №451 · Винт из заявки' });
+  assert.match(await detail.getByRole('link', { name: 'Открыть заявку', exact: true }).getAttribute('href'), /open=existing-451/);
+  await position.press('Enter');
+  await detail.waitFor({ state: 'hidden' });
+  assert.equal(await position.evaluate(el => el === document.activeElement), true);
+  await panel.getByText(/^7 шт(?: · |$)/).waitFor();
   await shot(page, 'basket-linked-original-requests');
   await btn(panel, 'В «Заказать»: №451 · Винт из заявки').click();
   await position.waitFor({ state: 'hidden' });
@@ -1689,7 +1690,7 @@ test('C304: связанная заявка и каталог редактиру
   assert.deepEqual(requestPatches, []);
   assert.equal(requests.get(row.id).qty, row.qty);
   await btn(panel, 'Сохранить корзину').click();
-  await panel.getByText('9 м', { exact: true }).waitFor();
+  await panel.getByText(/^9 м(?: · |$)/).waitFor();
   assert.equal(shared.get(basket.id).rows[0].qty, 9);
   assert.equal(requests.get(row.id).qty, 8);
   assert.equal(requests.get(row.id).supplierId, beta.supplierId);
@@ -1815,7 +1816,7 @@ test('C304: группа сворачивается, а перетаскиван
   const locate = page.locator('[data-supply-basket="' + basket.id + '"]');
   const group = locate.locator('details').filter({ hasText: 'Без поставщика' });
   const title = group.locator('summary');
-  const row = group.getByText('6 м', { exact: true });
+  const row = group.getByText(/^6 м(?: · |$)/);
   await row.waitFor();
   await title.click();
   await row.waitFor({ state: 'hidden' });
@@ -3690,4 +3691,161 @@ test('C309: один поставщик в двух корзинах, непол
   assert.equal(await drawer.getByText('Вторая корзина', { exact: true }).count(), 0);
   assert.deepEqual(invoiceWrites, []);
   assert.deepEqual(errors, []);
+});
+
+test('C309: обычная строка каталога показывает фото точного товара после reload', async t => {
+  const item = { ...material(8, 'Коуш контрольный', 'шт', 'С13-16СС', 'Крепёж'),
+    photo: { url: '/uploads/catalog-exact.svg', thumb: '/uploads/catalog-exact.svg' }, color: 'Серый' };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item] });
+  await page.route('**/uploads/catalog-exact.svg', route => route.fulfill({
+    contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"></svg>',
+  }));
+  await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await page.getByRole('button', { name: /^Крепёж/ }).click();
+    await btn(page, 'Все позиции категории').click();
+    const row = page.getByRole('row').filter({ has: btn(page, item.name) });
+    await row.locator('img').waitFor();
+    await row.locator('img').evaluate(img => img.decode());
+    assert.match(await row.locator('img').getAttribute('src'), /catalog-exact[.]svg$/);
+    if (!attempt) await page.reload();
+  }
+  await btn(page, item.name).click();
+  await page.getByRole('link', { name: 'Открыть товар' }).click();
+  await page.getByRole('heading', { name: item.name, exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+for (const theme of ['light', 'dark']) test('C309: одна строка корзины показывает точные фото, цвет и артикул без поштучной загрузки — ' + theme, async t => {
+  const img = (name) => '/uploads/c309-line-' + name + '.svg';
+  const picture = (name, thumb = name) => ({ url: img(name), thumb: img(thumb) });
+  const a = { ...material(1, 'Товар каталога', 'шт', '001245', 'Комплектующие'), color: 'Синий', photo: picture('catalog') };
+  const b = { ...material(2, 'Материал заявки', 'шт', 'КЧ38СК', 'Комплектующие'), color: 'Серый', photo: picture('wrong') };
+  const c = { ...material(3, 'Материал старой заявки', 'шт', 'КЧ28СС', 'Комплектующие'), photo: picture('stock') };
+  const localRow = { name: a.name, materialId: a.id, qty: 2, unit: a.unit };
+  const own = { id: 'existing-1150', num: 1150, materialId: b.id, title: 'Колпачок по заявке', qty: 10, unit: 'шт', status: 'requested',
+    article: 'КЧ38ЧК', color: 'Чёрный', photo: picture('own', 'broken-thumb') };
+  const fallback = { id: 'existing-1148', num: 1148, materialId: c.id, title: 'Строка без своих реквизитов', qty: 1, unit: 'шт', status: 'requested',
+    article: c.article, photo: picture('first-missing', 'thumb-missing'), photos: [picture('stock')] };
+  const none = { id: 'existing-1147', num: 1147, title: 'Без материала и фотографии', qty: 1, unit: 'шт', status: 'requested' };
+  const missing = { id: 'existing-1151', num: 1151, title: 'Битое вложение', qty: 1, unit: 'шт', status: 'requested', photo: picture('total-missing') };
+  const basket = { ...boardBasket([{ ...localRow, article: a.article, color: a.color, photo: a.photo }]),
+    linkedRequests: [own, fallback, none, missing] };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock'], theme, catalog: [a, b, c],
+    shared: new Map([[basket.id, basket]]) });
+  const fetched = [], photos = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/')) fetched.push(url);
+    if (url.pathname.startsWith('/uploads/')) photos.push(url.pathname);
+  });
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><rect width="72" height="72" fill="#087e8b"/></svg>';
+  await page.route('**/uploads/c309-line-*.svg', route => /missing|broken/.test(new URL(route.request().url()).pathname)
+    ? route.fulfill({ status: 404 }) : route.fulfill({ contentType: 'image/svg+xml', body: svg }));
+  await page.evaluate(row => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify({ rows: [row], pending: null })), localRow);
+  const local = await enter(page);
+  await local.getByText('Арт. 001245 · Цвет: Синий', { exact: true }).waitFor();
+  await local.locator('img[src="' + img('catalog') + '"]').waitFor();
+  await btn(local, a.name).click();
+  const localDetails = local.getByRole('region', { name: 'Подробности: ' + a.name });
+  await localDetails.getByText('Артикул', { exact: true }).waitFor();
+  await localDetails.getByText('Синий', { exact: true }).waitFor();
+  await local.getByRole('button', { name: 'Закрыть', exact: true }).click();
+
+  await btn(page, 'Открыть и редактировать корзину').click();
+  const panel = page.getByRole('dialog');
+  const ownName = '№1150 · ' + own.title;
+  const fallbackName = '№1148 · ' + fallback.title;
+  await panel.getByText('Арт. КЧ38ЧК · Цвет: Чёрный', { exact: true }).waitFor();
+  await panel.locator('img[src="' + img('own') + '"]').waitFor();
+  await panel.locator('img[src="' + img('stock') + '"]').waitFor();
+  assert.ok(photos.includes(img('broken-thumb')));
+  assert.ok(photos.includes(img('first-missing')));
+  assert.equal(photos.includes(img('wrong')), false);
+  assert.equal(fetched.filter(url => url.pathname === '/api/materials/' + b.id + '/prices').length, 0);
+  await btn(panel, ownName).click();
+  const details = panel.getByRole('region', { name: 'Подробности: ' + ownName });
+  await details.getByText('КЧ38ЧК', { exact: true }).waitFor();
+  await details.getByText('Чёрный', { exact: true }).waitFor();
+  await details.getByRole('link', { name: 'Открыть заявку', exact: true }).waitFor();
+  assert.equal(fetched.filter(url => url.pathname === '/api/materials/' + b.id + '/prices').length, 1);
+  await shot(page, 'basket-details-editor-' + theme);
+  await btn(panel, '№1151 · ' + missing.title).click();
+  const broken = panel.getByRole('region', { name: 'Подробности: №1151 · ' + missing.title });
+  await broken.getByText('нет фото', { exact: true }).waitFor();
+  await broken.getByRole('link', { name: 'Открыть заявку', exact: true }).waitFor();
+  await btn(panel, '№1147 · ' + none.title).click();
+  const empty = panel.getByRole('region', { name: 'Подробности: №1147 · ' + none.title });
+  await empty.getByText('Позиция без связи с номенклатурой', { exact: true }).waitFor();
+  assert.equal(await empty.locator('img').count(), 0);
+  const download = page.waitForEvent('download');
+  await btn(panel, 'Скачать Excel').click();
+  const xml = await sheetFrom(await download);
+  assert.match(xml, /КЧ38ЧК/);
+  assert.doesNotMatch(xml, /КЧ38СК/);
+
+  await page.goto(origin + '/app/#requests?of=requestcart&open=' + basket.id);
+  const readonly = page.getByRole('dialog');
+  await readonly.getByText(/Арт\. КЧ38ЧК · Цвет: Чёрный/).waitFor();
+  await btn(readonly, fallbackName).click();
+  const viewed = readonly.getByRole('region', { name: 'Подробности: ' + fallbackName });
+  await viewed.getByText('КЧ28СС', { exact: true }).waitFor();
+  await viewed.locator('img[src="' + img('stock') + '"]').waitFor();
+  await viewed.getByRole('link', { name: 'Открыть заявку', exact: true }).waitFor();
+  await shot(page, 'basket-details-readonly-' + theme);
+  await page.reload();
+  await readonly.getByText(/Арт\. КЧ38ЧК · Цвет: Чёрный/).waitFor();
+  await btn(readonly, ownName).click();
+  await readonly.getByRole('region', { name: 'Подробности: ' + ownName }).locator('img[src="' + img('own') + '"]').waitFor();
+  assert.equal(fetched.filter(url => url.pathname.startsWith('/api/stock/items/')).length, 0);
+  assert.deepEqual(errors, []);
+});
+
+test('C309: повторное открытие корзины после смены фото не берёт уже начатый ответ', async t => {
+  const img = name => '/uploads/c309-fresh-' + name + '.svg';
+  const picture = name => ({ url: img(name), thumb: img(name) });
+  const item = { ...material(3, 'Позиция с новым фото', 'шт', '001245', 'Комплектующие'), photo: picture('before') };
+  const draft = { rows: [{ name: item.name, materialId: item.id, qty: 1, unit: 'шт' }], pending: null };
+  const { page } = await fixture(t, { sections: ['requests', 'stock'], catalog: [item] });
+  let holdNext = false;
+  let observed, release;
+  const held = new Promise(resolve => { release = resolve; });
+  const started = new Promise(resolve => { observed = resolve; });
+  t.after(() => release());
+  await page.route('**/api/stock/lookup?*', async route => {
+    if (new URL(route.request().url()).searchParams.get('catalog') !== '1') return route.fallback();
+    const snapshot = structuredClone(item);
+    if (holdNext) {
+      holdNext = false;
+      observed();
+      await held;
+    }
+    await route.fulfill({ json: items([snapshot]) });
+  });
+  await page.route('**/api/stock/items/' + item.id + '/photos/*/main', route => {
+    assert.equal(route.request().method(), 'PUT');
+    item.photo = picture('after');
+    return route.fulfill({ json: item });
+  });
+  await page.route('**/uploads/c309-fresh-*.svg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"/>' }));
+  await page.evaluate(draft => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify(draft)), draft);
+  const old = await enter(page);
+  await old.locator('img[src="' + img('before') + '"]').waitFor();
+  await old.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  holdNext = true;
+  await page.evaluate(async () => {
+    const { api } = await import('/app/core/api.js');
+    void api('/stock/lookup', { query: { catalog: '1' } });
+  });
+  await started;
+  await page.evaluate(async id => {
+    const { api } = await import('/app/core/api.js');
+    await api('/stock/items/' + id + '/photos/test-photo/main', { method: 'PUT' });
+  }, item.id);
+  try {
+    const reopened = await enter(page);
+    await reopened.locator('img[src="' + img('after') + '"]').waitFor();
+    assert.equal(await reopened.locator('img[src="' + img('before') + '"]').count(), 0);
+  } finally { release(); }
 });

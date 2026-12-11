@@ -1,3 +1,5 @@
+import { materialPhotoIds } from '../../common/catalog/purchase-line-details';
+import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { catalogPipeGroup, pipeSource } from './catalog-pipe-group';
 import { photoToFront } from '../../common/photo-main';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
@@ -194,12 +196,15 @@ export class SupplierCatalogService {
       matIds.length ? this.coll('storageitems').aggregate([{ $match: { materialId: { $in: matIds }, deletedAt: null } }, { $group: { _id: '$materialId', qty: { $sum: '$quantity' } } }]).toArray() : [],
     ]);
     const sq = new Map(stock.map((x) => [String(x._id), Number(x.qty) || 0]));
-    const pu = await this.photoUrls(docs.flatMap((d) => (d.photoIds as Types.ObjectId[] | undefined) ?? []));
+    const pu = await loadLivePhotos(this.conn.db!, docs.flatMap(d => photoObjectIds(d.photoIds)));
     const on = new Map(orgs.map((o) => [String(o._id), o]));
     const mn = new Map(mats.map((m) => [String(m._id), m]));
     // Между выбором ID и чтением карточки материал мог перейти на другой склад.
     return docs.filter((d) => !scope || !d.materialId || mn.has(String(d.materialId))).map((d) => {
-      const ph = ((d.photoIds as Types.ObjectId[] | undefined) ?? []).filter((p) => pu.has(String(p))).map((p) => ({ id: String(p), ...pu.get(String(p))! }));
+      const ph = photoObjectIds(d.photoIds).flatMap(p => {
+        const photo = pu.get(String(p));
+        return photo ? [{ id: photo.id, url: photo.url, thumb: photo.thumb }] : [];
+      });
       const o =on.get(String(d.supplierId)), m = d.materialId ? mn.get(String(d.materialId)) : undefined;
       const last = Array.isArray(d.priceHistory) && d.priceHistory.length ? d.priceHistory[d.priceHistory.length - 1] : null;
       const priceDate = d.priceDate ?? last?.date ?? null;
@@ -217,20 +222,6 @@ export class SupplierCatalogService {
         updatedAt: d.updatedAt instanceof Date ? d.updatedAt.toISOString() : null,
       };
     });
-  }
-
-  /** id фото → { url, thumb } (превью — вариант thumb, иначе оригинал). */
-  private async photoUrls(ids: Types.ObjectId[]) {
-    const out = new Map<string, { url: string; thumb: string }>();
-    if (!ids.length) return out;
-    const photos = this.coll('photos');
-    const [orig, thumbs] = await Promise.all([
-      photos.find({ _id: { $in: ids } }, { projection: { storageUrl: 1 } }).toArray(),
-      photos.find({ parentPhotoId: { $in: ids }, variant: 'thumb' }, { projection: { storageUrl: 1, parentPhotoId: 1 } }).toArray(),
-    ]);
-    const th = new Map(thumbs.map((t) => [String(t.parentPhotoId), String(t.storageUrl)]));
-    for (const p of orig) out.set(String(p._id), { url: String(p.storageUrl), thumb: th.get(String(p._id)) ?? String(p.storageUrl) });
-    return out;
   }
 
   private async one(id: string) {
@@ -347,9 +338,12 @@ export class SupplierCatalogService {
     const stock = ids.length ? await this.coll('storageitems').aggregate([{ $match: { materialId: { $in: ids }, deletedAt: null } }, { $group: { _id: '$materialId', qty: { $sum: '$quantity' } } }]).toArray() : [];
     const sq = new Map(stock.map((x) => [String(x._id), Number(x.qty) || 0]));
     // фото позиции склада: без них карточка «без поставщика» не показывала только что добавленное фото (владелец 2026-11-12)
-    const pu = await this.photoUrls(mats.flatMap((m) => (m.photoIds as Types.ObjectId[] | undefined) ?? []));
+    const pu = await loadLivePhotos(this.conn.db!, mats.flatMap(materialPhotoIds));
     return mats.map((m) => {
-      const photos = ((m.photoIds as Types.ObjectId[] | undefined) ?? []).filter((p) => pu.has(String(p))).map((p) => ({ id: String(p), ...pu.get(String(p))! }));
+      const photos = materialPhotoIds(m).flatMap(p => {
+        const photo = pu.get(String(p));
+        return photo ? [{ id: photo.id, url: photo.url, thumb: photo.thumb }] : [];
+      });
       return { ...materialRow(m, sq.get(String(m._id)) ?? (typeof m.stockQty === 'number' ? m.stockQty : null)), photos, thumb: photos[0]?.thumb ?? '' };
     });
   }

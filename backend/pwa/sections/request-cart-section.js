@@ -73,7 +73,8 @@ export function linkedBasketDraft(basket, numberOf) {
 }
 
 export function requestCartSection(makeForm, numberOf, storageKey) {
-  const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' } })).items || [];
+  // При повторном открытии после правки фото не присоединяемся к более раннему пакетному запросу.
+  const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' }, fresh: true })).items || [];
   const editableBasket = basket => !!basket && !hasPendingBasketOrder(basket);
   return {
     id: 'requestcart', title: 'Корзина', newTitle: 'Заявки из каталога', noun: 'заявки',

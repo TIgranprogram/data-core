@@ -7,6 +7,7 @@ import { oid } from '../../common/list-query';
 import { SupplyBasketLink } from './supply-basket-link.schema';
 import { SupplyBasket } from './supply-basket.schema';
 import { ProductService } from '../product';
+import { loadBasketLineDetails, type BasketLineDetails } from '../../common/catalog/purchase-line-details';
 import { hasStoredCutting } from './template-cutting';
 import { type BasketDetachPreview, type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, basketOrderPackets, basketReturnBlocker, chooseOrderOrigin, readBasketReturnFacts } from './basket-order-origin';
 
@@ -30,6 +31,9 @@ export interface LinkedRequest {
   status?: string;
   invoiceId?: Types.ObjectId | string | null;
   notes?: string;
+  article?: string;
+  color?: string;
+  photoIds?: unknown;
 }
 
 export const ACTIVE_BASKET_REQUEST = {
@@ -54,7 +58,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     if (!ids.length) return [];
     const db = this.connection.db!;
     const requests = await db.collection<LinkedRequest>('supplyrequests').find({ _id: { $in: ids }, ...ACTIVE_BASKET_REQUEST }, {
-      session, projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, categoryId: 1, supplierId: 1, supplierName: 1, priceHint: 1, notes: 1 },
+      session, projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, categoryId: 1, supplierId: 1, supplierName: 1, priceHint: 1, notes: 1, article: 1, color: 1, photoIds: 1 },
     }).toArray();
     const refs = requests.map(request => `SupplyRequest:${String(request._id)}`);
     if (!refs.length) return requests;
@@ -142,7 +146,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     const requests = await db.collection<LinkedRequest>('supplyrequests').find({
       _id: { $in: ids }, deletedAt: null, status: { $in: ['ordered', 'received'] },
     }, { projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, supplierId: 1, supplierName: 1,
-      priceHint: 1, notes: 1, status: 1, invoiceId: 1 } }).toArray();
+      priceHint: 1, notes: 1, status: 1, invoiceId: 1, article: 1, color: 1, photoIds: 1 } }).toArray();
     const linked = await this.links.exists({ _id: { $in: ids } });
     if (linked || requests.length !== ids.length || requests.some(row => row.invoiceId && !packet.invoiceIds.includes(String(row.invoiceId)))) {
       throw new NotFoundException('Партия заказа больше не действует');
@@ -297,14 +301,18 @@ export class SupplyBasketLinksService implements OnModuleInit {
     throw new ConflictException('Исходную корзину для всех заявок не удалось однозначно определить');
   }
 
-  async present(rows: LinkedRequest[], money: boolean) {
+  async present(rows: LinkedRequest[], money: boolean, details?: Promise<Map<string, BasketLineDetails>>) {
     const suppliers = [...new Set(rows.map(row => String(row.supplierId ?? '').toLowerCase()).filter(id => Types.ObjectId.isValid(id)))];
-    const orgs = suppliers.length ? await this.connection.db!.collection('organizations').find({
-      _id: { $in: suppliers.map(id => new Types.ObjectId(id)) },
-    }, { projection: { name: 1, shortName: 1 } }).toArray() : [];
+    const db = this.connection.db!;
+    const [orgs, lineDetails] = await Promise.all([
+      suppliers.length ? db.collection('organizations').find({
+        _id: { $in: suppliers.map(id => new Types.ObjectId(id)) },
+      }, { projection: { name: 1, shortName: 1 } }).toArray() : [],
+      details ?? loadBasketLineDetails(db, rows).then(result => result.byRequest),
+    ]);
     const names = new Map(orgs.map(org => [String(org._id), org.shortName || org.name]));
     return rows.map(({ _id, num, title, qty, unit, materialId, supplierId, supplierName, priceHint, notes }) => ({
-      id: String(_id), num, title, qty, unit, cuttingLocked: hasStoredCutting(notes), supplierId: supplierId ? String(supplierId).toLowerCase() : null,
+      id: String(_id), num, title, qty, unit, ...lineDetails.get(String(_id)), cuttingLocked: hasStoredCutting(notes), supplierId: supplierId ? String(supplierId).toLowerCase() : null,
       ...(materialId ? { materialId: String(materialId) } : {}),
       supplierName: names.get(String(supplierId).toLowerCase()) || supplierName || null, ...(money && priceHint !== undefined ? { priceHint } : {}),
     }));

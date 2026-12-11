@@ -1,7 +1,7 @@
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money } from '../core/format.js';
-import { button, openPopMenu, stack, toastError } from '../ui/kit/index.js';
+import { stack, toastError } from '../ui/kit/index.js';
 
 async function purchasePrices(path) {
   const suppliers = new Map();
@@ -66,19 +66,4 @@ export async function purchasePositionItems(row, { suppliers, chooseOther, setSu
   const empty = !row.materialId ? 'Позиция без связи с номенклатурой'
     : unavailable ? 'История закупок не загрузилась' : 'Поставщиков в истории пока нет';
   return { items, actions, empty };
-}
-
-export function purchasePositionButton(row, options) {
-  const control = button({ label: row.name || row.title, kind: 'ghost', size: 'S', cls: 'k-cart-position-menu',
-    onClick: async () => {
-      const { items, actions, empty } = await purchasePositionItems(row, options);
-      if (!control.isConnected) return;
-      openPopMenu({ anchor: control, side: 'down', align: 'start', cls: 'k-cart-supplier-history',
-        head: items.length ? null : h('div', { class: 'pm-title' }, empty),
-        groups: [{ title: 'Поставщики из закупок', items }, { sep: items.length > 0, items: actions }] });
-    },
-  });
-  control.setAttribute('aria-haspopup', 'menu');
-  control.setAttribute('aria-expanded', 'false');
-  return control;
 }

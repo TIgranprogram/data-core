@@ -66,7 +66,7 @@ export function catalogRows(items) {
       lastPurchase: item.lastPurchase, openPurchases: item.openPurchases || [], grade: item.materialGrade, size: item.assortment, thickness: item.dims?.thickness, quantity: item.quantity,
       ...(group === 'Профили' ? catalogProfile(item, name) : {}) };
     if (group === 'Трубы') addPurchasePipe(pipes, item, row);
-    else rows.push(row);
+    else rows.push({ ...row, color: item.color, photo: item.photo, photos: item.photos });
   }
   for (const { row } of pipes.values()) rows.push(row);
   return rows.sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }) || (a.pipe?.lengthM ?? 0) - (b.pipe?.lengthM ?? 0));

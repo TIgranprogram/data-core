@@ -3,7 +3,7 @@ import { paintOrder } from '../core/order-color.js';
 import { actions, attachCombo, button, empty, headbar, hint, section, stack, table, textInput } from '../ui/kit/index.js';
 import { qty } from '../core/format.js';
 import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
-import { pic } from '../ui/kit/stock-pic.js';
+import { basketLineCaption, basketLineDetails, basketLinePicture, basketMaterialIndex } from './basket-line-details.js';
 import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
 import { reviewDisclosure } from './request-cart-review-disclosure.js';
 import { requestHref } from './request-basket-lines.js';
@@ -19,7 +19,7 @@ export function cartToolbar(title, navigation, side, secondary) {
   return toolbar;
 }
 
-export function cartPickerSummary() {
+export function cartPickerSummary(positionTitle) {
   const count = h('span', { class: 'num', role: 'status', 'aria-label': 'Позиций в составе' });
   const list = h('ul', { 'aria-label': 'Позиции в составе', tabindex: 0 });
   const blank = hint('Пока нет позиций');
@@ -31,25 +31,21 @@ export function cartPickerSummary() {
     blank.hidden = !!rows.length;
     const scroll = list.scrollTop;
     list.replaceChildren(...rows.map(row => h('li', null,
-      h('span', null, row.name), h('span', { class: 'num' }, [qty(row.qty), row.unit].filter(Boolean).join(' ')))));
+      positionTitle(row), h('span', { class: 'num' }, [qty(row.qty), row.unit].filter(Boolean).join(' ')))));
     list.scrollTop = scroll;
     if (container.firstChild !== el) container.replaceChildren(el);
     container.hidden = false;
   };
 }
 
-export function cartPosition(row, selected, title = h('strong', null, row.name)) {
-  const secondary = actions(row.pipe ? pipeDescription(row) : row.article ? h('small', { class: 'muted' }, 'Арт. ' + row.article) : null, selected);
+export function cartPosition(row, selected, title = h('strong', null, row.name), details = basketLineDetails(row)) {
+  const caption = basketLineCaption(details);
+  const secondary = actions(row.pipe ? pipeDescription(row) : null, caption ? h('small', { class: 'muted' }, caption) : null, selected);
   secondary.classList.add('k-cart-row-meta');
-  const label = stack(title, secondary);
-  const photo = row.photo?.thumb || row.photo?.url ? pic(row.photo) : null;
-  if (!photo) return label;
-  const item = actions(photo, label);
-  item.classList.add('k-cart-position');
-  return item;
+  return basketLinePicture(details, stack(title, secondary));
 }
 
-export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, assignSupplier, canEditLinked = false }) {
+export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, canEditLinked = false }) {
   if (!rows.length) return empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' });
   const removable = pending ? [] : rows.filter(row => !row.linked || canEditLinked);
   const selection = removable.length && removeMany ? reviewSelection(removable, removeMany) : null;
@@ -60,6 +56,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
   const columns = ['Наименование', ...(hasPairs ? ['Штуки', 'Метры'] : []), ...(hasOther ? ['Количество'] : []),
     ...(pending ? [] : ['Действие'])].map(label => ({ label }));
   const disclosure = reviewDisclosure(columns.length);
+  const materials = basketMaterialIndex(catalogItems);
   const groups = basketGroups(rows);
   const options = new Map();
   const names = new Map();
@@ -108,7 +105,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
     });
     picker.el.addEventListener('focusout', event => { if (!picker.el.contains(event.relatedTarget)) restore(); });
     picker.input.addEventListener('keydown', event => { if (event.key === 'Escape') restore(); });
-    const position = row => disclosure.control(row, {
+    const position = (row, details) => disclosure.control(row, details, {
       suppliers,
       chooseOther: editable.includes(row) ? () => setTarget(editable.length > 1 ? row : null) : undefined,
       setSupplier: editable.includes(row) ? supplier => assignSupplier([row], supplier) : undefined,
@@ -134,11 +131,12 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
         } }) : null;
       const removeButton = pending || row.linked && !canEditLinked ? null : button({ label: 'Убрать', title: row.linked ? 'Убрать из корзины, сохранив заявку' : 'Убрать: ' + row.name, kind: 'ghost', size: 'S', onClick: () => remove(row) });
       removeButton?.setAttribute('aria-label', 'Убрать: ' + row.name);
-      const title = supplier?.position(row) || disclosure.control(row, {
+      const details = basketLineDetails(row, materials.get(String(row.materialId || '')));
+      const title = supplier?.position(row, details) || disclosure.control(row, details, {
         extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],
       });
       const note = row.cuttingLocked ? h('small', { class: 'muted' }, 'Количество задано раскроем в заявке') : null;
-      const position = cartPosition(row, note, title);
+      const position = cartPosition(row, note, title, details);
       const length = pending ? null : pair?.length?.el;
       const item = length ? stack(position, length) : position;
       const amount = input ? reviewQuantity(input, row, numberOf, remove, nativeColumn(row) ? null : row.unit) : null;

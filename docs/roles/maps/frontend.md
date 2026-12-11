@@ -50,3 +50,5 @@
 - C309 · счёт и исходная корзина: `backend/pwa/sections/request-basket-order-card.js:150` группирует внешний блок по ID счёта, `backend/pwa/sections/invoice-basket-view.js:59` открывает состав без записи, `backend/pwa/sections/invoice-workspace.js:345` выводит переход из шапки. Опора f28c3078, коммит фиксирует координатор. [Проверка](../../crew/C309-draft-invoice-lines/UI-REVIEW.md).
 
 - C309 · Excel корзины: `backend/pwa/sections/request-cart-output.js:14` сопоставляет точный ID, `backend/pwa/sections/request-cart-excel.js:7` повторяет пакетную загрузку после ошибки, `backend/pwa/sections/request-cart-pipe-input.js:79` сохраняет точные варианты и прежние пакеты отправки. Опора b6ad53be, коммит фиксирует координатор. [Проверка](../../crew/C309-cart-export-article/REPORT-FRONTEND.md).
+
+- C309 · фото и реквизиты строки закупки: `backend/pwa/sections/basket-line-details.js:18,38` — общие данные и раскрытие, `backend/pwa/sections/request-cart-catalog.js:47` — точная каталожная строка, `backend/pwa/core/photo-url.js:10` — запасной источник фото. Коммит фиксирует координатор. [Проверка](../../crew/C309-basket-line-details/UI-REVIEW.md).

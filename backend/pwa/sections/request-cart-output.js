@@ -12,6 +12,7 @@ function pipeOrder(row, quantity) {
 }
 
 function articleOf(row, byMaterial) {
+  if (row.linked && String(row.article ?? '').trim()) return String(row.article);
   const id = String(row.materialId || '');
   const source = id ? byMaterial.get(id) : null;
   if (source) return String(source.article ?? '');

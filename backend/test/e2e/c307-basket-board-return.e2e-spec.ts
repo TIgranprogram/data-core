@@ -77,6 +77,100 @@ describe('C307: партии корзин на доске и возврат в �
   }, 120000);
   afterAll(async () => { await ctx?.cleanup(); });
 
+  it('обогащает строки корзины по точному ID без записи и сохраняет артикул с нулями', async () => {
+    const make = async (name: string, article: string) => (await http().post('/api/stock/items').set(admin)
+      .send({ name, article, categoryName: 'Металл C307', unit: 'шт' }).expect(201)).body.id as string;
+    const exact = await make('Деталь C309 точная', '001245');
+    const other = await make('Деталь C309 соседняя', '001246');
+    const empty = await make('Деталь C309 пустая', '001247');
+    const [main, thumb, fallback, own, ownThumb, deleted, neighbor, missing, deletedThumb] = Array.from({ length: 9 }, () => new Types.ObjectId());
+    const photos = db().collection('photos');
+    await photos.insertMany([
+      { _id: main, storageUrl: '/uploads/c309-exact.png' },
+      { _id: thumb, parentPhotoId: main, variant: 'thumb', storageUrl: '/uploads/c309-exact-thumb.png' },
+      { _id: fallback, storageUrl: '/uploads/c309-gallery.png' },
+      { _id: own, storageUrl: '/uploads/c309-own.png' },
+      { _id: ownThumb, parentPhotoId: own, variant: 'thumb', storageUrl: '/uploads/c309-own-thumb.png' },
+      { _id: deleted, deletedAt: new Date(), storageUrl: '/uploads/c309-deleted.png' },
+      { _id: neighbor, storageUrl: '/uploads/c309-neighbor.png' },
+      { _id: deletedThumb, deletedAt: new Date(), parentPhotoId: neighbor, variant: 'thumb', storageUrl: '/uploads/c309-neighbor-deleted-thumb.png' },
+    ]);
+    const materials = db().collection('materials');
+    await materials.updateOne({ _id: oid(exact) }, { $set: { mainPhotoId: main, photoIds: [fallback], colors: ['Серый'] } });
+    await materials.updateOne({ _id: oid(other) }, { $set: { mainPhotoId: deleted, photoIds: [missing, neighbor], colors: ['Чёрный', 'Белый'] } });
+    await materials.updateOne({ _id: oid(empty) }, { $unset: { article: '' }, $set: { mainPhotoId: deleted, photoIds: [missing] } });
+    const withOwn = await line('C309 своя фотография', { materialId: exact, unit: 'шт', supplierId: supplierA });
+    const withFallback = await line('C309 точный fallback', { materialId: exact, unit: 'шт', supplierId: supplierA });
+    const old = await line('C309 соседнее название', { materialId: empty, unit: 'шт', supplierId: supplierA });
+    const docs = db().collection('supplyrequests');
+    await docs.updateOne({ _id: oid(withOwn.id) }, { $set: { article: '000523', color: 'Чёрный', photoIds: [missing, own] } });
+    await docs.updateOne({ _id: oid(withFallback.id) }, { $unset: { article: '', color: '' }, $set: { photoIds: [deleted, missing] } });
+    await docs.updateOne({ _id: oid(old.id) }, { $unset: { article: '', color: '' }, $set: { photoIds: [missing] } });
+    const start = await create([{ materialId: exact, qty: 1, unit: 'шт', article: '000123' },
+      { materialId: other, qty: 1, unit: 'шт' }]);
+    const basket = await transfer(start, [withOwn.id, withFallback.id, old.id]);
+    const rawBaskets = db().collection('supplybaskets');
+    const rawBefore = await rawBaskets.findOne({ _id: oid(basket.id) });
+    const rawRequests = await snapshot([withOwn.id, withFallback.id, old.id], []);
+    const materialPhoto = { url: '/uploads/c309-exact.png', thumb: '/uploads/c309-exact-thumb.png' };
+    const galleryPhoto = { url: '/uploads/c309-gallery.png', thumb: '/uploads/c309-gallery.png' };
+    const neighborPhoto = { url: '/uploads/c309-neighbor.png', thumb: '/uploads/c309-neighbor.png' };
+    const requestPhoto = { url: '/uploads/c309-own.png', thumb: '/uploads/c309-own-thumb.png' };
+    const sequential = await get(basket.id);
+    expect(sequential.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ materialId: exact, article: '000123', color: 'Серый', photo: materialPhoto, photos: [materialPhoto, galleryPhoto] }),
+      expect.objectContaining({ materialId: other, article: '001246', photo: neighborPhoto, photos: [neighborPhoto] }),
+    ]));
+    expect(sequential.rows.find((row: { materialId: string }) => row.materialId === other)).not.toHaveProperty('color');
+    expect(sequential.linkedRequests).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: withOwn.id, article: '000523', color: 'Чёрный', photo: requestPhoto, photos: [requestPhoto, materialPhoto, galleryPhoto] }),
+      expect.objectContaining({ id: withFallback.id, article: '001245', color: 'Серый', photo: materialPhoto }),
+      expect.objectContaining({ id: old.id, photo: null }),
+    ]));
+    const oldView = sequential.linkedRequests.find((row: { id: string }) => row.id === old.id);
+    expect(oldView).not.toHaveProperty('article');
+    expect(oldView).not.toHaveProperty('color');
+    const list = (await http().get(baskets).set(admin).expect(200)).body.items;
+    expect(list.find((row: { id: string }) => row.id === basket.id)).toEqual(sequential);
+    const catalog = (await http().get('/api/stock/lookup').query({ catalog: '1' }).set(scoped).expect(200)).body.items;
+    expect(catalog.find((row: { materialId: string }) => row.materialId === exact))
+      .toMatchObject({ article: '001245', color: 'Серый', photo: materialPhoto });
+    const defaultLookup = (await http().get('/api/stock/lookup').set(scoped).expect(200)).body.items;
+    expect(defaultLookup.find((row: { materialId: string }) => row.materialId === exact)).not.toHaveProperty('photo');
+    const masked = (await http().get(baskets + '/' + basket.id).set(observer).expect(200)).body.linkedRequests;
+    expect(masked.find((row: { id: string }) => row.id === withOwn.id)).toMatchObject({ article: '000523', photo: requestPhoto });
+    expect(masked.find((row: { id: string }) => row.id === withOwn.id)).not.toHaveProperty('priceHint');
+    expect(await rawBaskets.findOne({ _id: oid(basket.id) })).toEqual(rawBefore);
+    expect(await snapshot([withOwn.id, withFallback.id, old.id], [])).toEqual(rawRequests);
+    const otherRow = await line('C309 своя карточка без фотографии', { materialId: other, unit: 'шт', supplierId: supplierA });
+    const standalone = (await http().get(requests + '/' + otherRow.id).set(admin).expect(200)).body;
+    expect(standalone.materialPhoto).toMatchObject(neighborPhoto);
+    const ownStandalone = (await http().get(requests + '/' + withOwn.id).set(admin).expect(200)).body;
+    expect(ownStandalone.photo).toMatchObject(requestPhoto);
+    const stockItems = (await http().get('/api/stock/items').set(admin).query({ search: 'Деталь C309' }).expect(200)).body.items;
+    expect(stockItems.find((row: { materialId: string }) => row.materialId === exact).photos[0]).toMatchObject(materialPhoto);
+    expect(stockItems.find((row: { materialId: string }) => row.materialId === other).photos).toEqual([
+      { id: String(neighbor), ...neighborPhoto },
+    ]);
+    const offers = '/api/supply/catalog/items';
+    const offer = (await http().post(offers).set(admin).query({ createOnly: '1' })
+      .send({ name: 'Фото оффера C309', article: 'C309-PHOTO-OFFER', materialId: exact, supplierId: supplierA }).expect(201)).body;
+    await db().collection('supplieritems').updateOne({ _id: oid(offer.id) }, { $set: { photoIds: [deleted, neighbor] } });
+    const offerView = (await http().get(offers + '/' + offer.id).set(admin).expect(200)).body;
+    expect(offerView.photos).toEqual([{ id: String(neighbor), ...neighborPhoto }]);
+    expect(offerView.thumb).toBe(neighborPhoto.thumb);
+    const catalogMaterial = (await http().get(offers + '/m:' + exact).set(admin).expect(200)).body;
+    expect(catalogMaterial.photos[0]).toMatchObject(materialPhoto);
+
+    const receipt = await order(basket, [], [withOwn.id, withFallback.id], { selection: 'requests' });
+    const ordered = (await http().get(`${baskets}/${basket.id}/orders/${receipt.operationId}`).set(admin).expect(200)).body.requests;
+    expect(ordered).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: withOwn.id, article: '000523', color: 'Чёрный', photo: requestPhoto }),
+      expect.objectContaining({ id: withFallback.id, article: '001245', color: 'Серый', photo: materialPhoto }),
+    ]));
+    expect(ordered).toHaveLength(2);
+  });
+
   it('сохраняет количество и поставщика в корзине только со связанными заявками, отсоединяет строку и сохраняет исходные номера', async () => {
     const a = await line('Редактор C307 A', { supplierId: supplierA, priceHint: 125 });
     const b = await line('Редактор C307 B');

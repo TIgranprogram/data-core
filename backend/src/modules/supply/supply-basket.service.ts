@@ -3,7 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'node:crypto';
 import { type ClientSession, Connection, Model, Types } from 'mongoose';
 import { oid } from '../../common/list-query';
-import { loadLinePhotos } from '../../common/photos';
+import { loadBasketLineDetails, type BasketLineDetails } from '../../common/catalog/purchase-line-details';
 import { scopeMatch, type StockScope } from '../../common/stock-scope';
 import { MAX_BASKET_QTY, type BasketRequestMoveDto, type BasketRowDto, type CreateBasketDto, type OrderBasketDto, type OrderBasketResultDto, type ReturnBasketDetachInvoiceDto, type SubmitBasketDto, type UpdateBasketDto } from './dto-baskets';
 import { basketOrganizationFilter, type BasketDocument as Basket, type LinkedRequest, SupplyBasketLinksService } from './supply-basket-links.service';
@@ -78,25 +78,26 @@ export class SupplyBasketService implements OnModuleInit {
     await this.model.createIndexes();
   }
 
-  private present(basket: Basket, photos?: Awaited<ReturnType<typeof loadLinePhotos>>, linkedRequests: Awaited<ReturnType<SupplyBasketLinksService['present']>> = [],
+  private present(basket: Basket, details?: Map<string, BasketLineDetails>, linkedRequests: Awaited<ReturnType<SupplyBasketLinksService['present']>> = [],
     product?: { _id: Types.ObjectId; name?: string; sku?: string }) {
     const { _id, state, rows, revision, createdAt, updatedAt, createdBy, updatedBy, name, templateId, templateRevision, templateQty, templateScale, salesOrderLineId } = basket;
-    return { id: String(_id), state, rows: photos ? rows.map(row => ({ ...row, photo: photos.get(row.materialId) ?? null })) : rows,
+    return { id: String(_id), state, rows: details ? rows.map(row => {
+      const material = details.get(String(row.materialId).toLowerCase());
+      return { ...(material?.color ? { color: material.color } : {}), ...row,
+        ...(!(typeof row.article === 'string' && row.article.trim()) && material?.article ? { article: material.article } : {}),
+        photo: material?.photo ?? null, ...(material?.photos ? { photos: material.photos } : {}) };
+    }) : rows,
       revision, createdAt, updatedAt, createdBy, updatedBy, linkedRequests, name: name ?? null, productId: product ? String(product._id) : null,
       productName: product?.name, productSku: product?.sku, templateId, templateRevision, templateQty, templateScale, salesOrderLineId };
   }
 
-  private async photos(baskets: Basket[]) {
-    const ids = [...new Set(baskets.flatMap(basket => basket.materialIds.map(String)))].map(id => new Types.ObjectId(id));
-    const db = this.connection.db!;
-    const materials = ids.length ? await db.collection('materials').find({ _id: { $in: ids }, deletedAt: null }, { projection: { photoIds: 1 } }).toArray() : [];
-    return loadLinePhotos(db, materials);
-  }
-
   private async presentOne(basket: Basket, linked: LinkedRequest[], money: boolean, organizationId?: string | null, showProduct = true) {
-    const [photos, requests, products] = await Promise.all([this.photos([basket]), this.links.present(linked, money),
-      showProduct ? this.links.productSummaries([basket], organizationId) : new Map()]);
-    return this.present(basket, photos, requests, products.get(String(basket.productId)));
+    const details = loadBasketLineDetails(this.connection.db!, linked, basket.materialIds);
+    const [{ byMaterial }, requests, products] = await Promise.all([
+      details, this.links.present(linked, money, details.then(result => result.byRequest)),
+      showProduct ? this.links.productSummaries([basket], organizationId) : new Map(),
+    ]);
+    return this.present(basket, byMaterial, requests, products.get(String(basket.productId)));
   }
 
   private async metadata(dto: CreateBasketDto | UpdateBasketDto, organizationId?: string | null, oldOwner?: Types.ObjectId) {
@@ -152,10 +153,13 @@ export class SupplyBasketService implements OnModuleInit {
   async list(scope: StockScope | null, money: boolean, organizationId?: string | null, showProduct = true) {
     const { baskets, byBasket } = await this.links.visible(scope, organizationId);
     const rows = baskets.flatMap(basket => byBasket.get(String(basket._id)) ?? []);
-    const [photos, requests, products] = await Promise.all([this.photos(baskets), this.links.present(rows, money),
-      showProduct ? this.links.productSummaries(baskets, organizationId) : new Map()]);
+    const details = loadBasketLineDetails(this.connection.db!, rows, baskets.flatMap(basket => basket.materialIds));
+    const [{ byMaterial }, requests, products] = await Promise.all([
+      details, this.links.present(rows, money, details.then(result => result.byRequest)),
+      showProduct ? this.links.productSummaries(baskets, organizationId) : new Map(),
+    ]);
     const named = new Map(requests.map(request => [request.id, request]));
-    const items = baskets.map(basket => this.present(basket, photos,
+    const items = baskets.map(basket => this.present(basket, byMaterial,
       (byBasket.get(String(basket._id)) ?? []).map(row => named.get(String(row._id))!), products.get(String(basket.productId))));
     return { items, total: items.length };
   }

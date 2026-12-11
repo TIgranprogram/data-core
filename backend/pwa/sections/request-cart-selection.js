@@ -7,7 +7,8 @@ export function catalogSelection({ row, numberOf, draft, linkedRows, length, edi
   const name = row.name;
   const lines = () => [...draft.rows, ...linkedRows.values()].filter(line => {
     const chosenLength = length?.();
-    return line.materialId === row.materialId && (!chosenLength || Number(line.orderLengthM || line.pipe?.lengthM) === chosenLength);
+    const matchesVariant = !row.linkedIds || (line.linked ? row.linkedIds.has(line.id) : !row.variantOnly);
+    return matchesVariant && line.materialId === row.materialId && (!chosenLength || Number(line.orderLengthM || line.pipe?.lengthM) === chosenLength);
   });
   let active;
   const choose = select({ label: 'Позиция в корзине: ' + name, onChange: index => {
@@ -30,9 +31,9 @@ export function catalogSelection({ row, numberOf, draft, linkedRows, length, edi
   function refresh() {
     const current = lines();
     if (!current.includes(active)) active = current.length === 1 ? current[0] : undefined;
-    addButton.hidden = current.length > 0;
+    addButton.hidden = row.variantOnly || current.length > 0;
     el.hidden = !current.length;
-    if (input) input.el.hidden = current.length > 0;
+    if (input) input.el.hidden = row.variantOnly || current.length > 0;
     choose.hidden = current.length < 2;
     if (!choose.hidden) {
       choose.replaceChildren(new Option('Выберите позицию (' + current.length + ')', ''), ...current.map((line, i) => new Option([

@@ -2,10 +2,10 @@ import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { paintOrder } from '../core/order-color.js';
 import { current } from '../core/router.js';
-import { actions, button, card, confirmDlg, link, section, stack, toast, toastError } from '../ui/kit/index.js';
+import { actions, button, card, confirmDlg, iconButton, link, section, stack, toast, toastError } from '../ui/kit/index.js';
 import { busyBtn } from '../ui/kit/busy.js';
 import { bindBasketRequestDrag, canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
-import { purchasePositionButton } from './request-basket-purchase-menu.js';
+import { basketDetailsBody, basketLineDetails } from './basket-line-details.js';
 import { requestHeading, requestPositionBody } from './request-position-card.js';
 import { pipeOrder } from './request-cart-pipe-input.js';
 import { basketGroups } from './request-supplier-groups.js';
@@ -79,22 +79,43 @@ export function renderBasketLines(basket, {
       const quantity = pair ? `${pair.pieces} шт · ${pair.metres} м` : undefined;
       const name = requestHeading(row);
       const canChange = supplierMenu && canChangeSupplier && canMoveBasketRequests([row]);
-      const title = !row.linked ? name : supplierMenu
-        ? purchasePositionButton({ ...row, name }, {
+      const facts = basketLineDetails(row);
+      const detail = stack();
+      detail.hidden = true;
+      detail.id = 'basket-details-' + crypto.randomUUID();
+      detail.setAttribute('role', 'region');
+      detail.setAttribute('aria-label', 'Подробности: ' + name);
+      async function reveal() {
+        detail.hidden = !detail.hidden;
+        toggle.setAttribute('aria-expanded', String(!detail.hidden));
+        if (detail.hidden || detail.firstChild) return;
+        const { el, load } = basketDetailsBody(row, facts, {
           suppliers,
           extraActions: [
             canChange ? { label: 'Другой поставщик', href: requestHref(row, 'edit') } : null,
-            { label: 'Открыть заявку', href: requestHref(row) },
+            row.linked ? { label: 'Открыть заявку', href: requestHref(row) } : null,
           ],
           setSupplier: canChange ? supplier => setLinkedSupplier(row, supplier, onRefresh) : undefined,
-        })
-        : link({ label: name, href: requestHref(row) });
+        });
+        detail.append(el);
+        await load();
+      }
+      const toggle = row.linked && supplierMenu
+        ? button({ label: name, kind: 'ghost', size: 'S', cls: 'k-cart-position-menu', onClick: reveal })
+        : iconButton({ icon: h('span', { class: 'form-sec-chev', 'aria-hidden': 'true' }, '›'), label: 'Подробности: ' + name, size: 'S', onClick: reveal });
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('aria-controls', detail.id);
+      const title = row.linked && supplierMenu ? toggle
+        : actions(row.linked ? link({ label: name, href: requestHref(row) }) : h('strong', null, name), toggle);
       const foot = details && row.linked && canMove([row]) ? [
         move([row], name),
         onOrder ? control('В «Заказать»', 'В «Заказать»: ' + name, () => onOrder({ linked: [row] })) : null,
       ] : rowFoot?.(row);
-      const line = stack(...requestPositionBody(row, { title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row) }));
-      const position = card({ size: 'M', variant: 'table', body: line, actions: foot });
+      const line = stack(...requestPositionBody(row, { title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts }));
+      const position = card({ size: 'M', variant: 'table', body: [line, detail], actions: foot });
+      line.addEventListener('click', event => {
+        if (!event.target.closest('button,a,input,label,select,textarea')) toggle.click();
+      });
       const command = row.linked ? { linked: [row] } : { catalog: row };
       bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined);
       stageDrag?.(line, [row]);

@@ -72,7 +72,7 @@ export function stockLookup() {
 /** Сбросить кэш (после правок склада из других мест). */
 export const resetStock = () => { cached = null; cachedLookup = null; resetHeldStock(); };
 
-writeHooks.push((path) => { if (/^\/(stock|supply)\//.test(path)) resetStock(); });
-writeHooks.push((path) => { if (/^\/(materials|stockzones|categories)(\/|$)/.test(path)) resetHeldStock(); });
+writeHooks.push((path) => { if (/^\/(stock|supply|materials)(\/|$)/.test(path)) resetStock(); });
+writeHooks.push((path) => { if (/^\/(stockzones|categories)(\/|$)/.test(path)) resetHeldStock(); });
 // C022: data-changed больше не сбрасывает кэш — иначе ftLoad и смена склада снова качают 10 000 позиций.
 // Свежесть после записи — writeHooks выше; принудительно: resetStock().

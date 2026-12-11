@@ -1,3 +1,5 @@
+import { materialPhotoIds } from '../../common/catalog/purchase-line-details';
+import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { productUrl } from './product-url';
 import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
 import type { CreateSupplyRequestDto } from './dto';
@@ -247,32 +249,23 @@ export class SupplyService {
     const names = new Map<string, string>();
     const oidsList = [...new Set(ids.filter(Boolean).map(String))].filter((i) => Types.ObjectId.isValid(i)).map((i) => new Types.ObjectId(i));
     if (!oidsList.length) return { names, photos: new Map<string, { url: string; thumb: string }>() };
-    const mats = await this.connection.db!.collection('materials').find({ _id: { $in: oidsList } }, { projection: { name: 1, shortName: 1, mainPhotoId: 1, photoIds: 1 } }).toArray();
+    const mats = await this.connection.db!.collection<{ _id: Types.ObjectId; name?: string; shortName?: string; mainPhotoId?: unknown; photoIds?: unknown; deletedAt?: Date | null }>('materials').find({ _id: { $in: oidsList } },
+      { projection: { name: 1, shortName: 1, mainPhotoId: 1, photoIds: 1, deletedAt: 1 } }).toArray();
     for (const m of mats) names.set(String(m._id), String(m.shortName || m.name));
-    const main = new Map(mats.map((m) => [String(m._id), (m.mainPhotoId ?? (m.photoIds as Types.ObjectId[] | undefined)?.[0]) as Types.ObjectId | undefined]).filter(([, p]) => p) as Array<[string, Types.ObjectId]>);
-    return { names, photos: await this.photoUrls(main) };
-  }
-
-  /** ключ → id фото  ⇒  ключ → { url, thumb } (превью — вариант thumb, иначе оригинал). */
-  private async photoUrls(byKey: Map<string, Types.ObjectId>) {
-    const out = new Map<string, { url: string; thumb: string }>();
-    if (!byKey.size) return out;
-    const db = this.connection.db!;
-    const pids = [...byKey.values()];
-    const [orig, thumbs] = await Promise.all([
-      db.collection('photos').find({ _id: { $in: pids } }, { projection: { storageUrl: 1 } }).toArray(),
-      db.collection('photos').find({ parentPhotoId: { $in: pids }, variant: 'thumb' }, { projection: { storageUrl: 1, parentPhotoId: 1 } }).toArray(),
-    ]);
-    const url = new Map(orig.map((p) => [String(p._id), String(p.storageUrl)]));
-    const th = new Map(thumbs.map((t) => [String(t.parentPhotoId), String(t.storageUrl)]));
-    for (const [k, p] of byKey) { const u = url.get(String(p)); if (u) out.set(k, { url: u, thumb: th.get(String(p)) ?? u }); }
-    return out;
+    const liveMaterials = mats.filter(material => material.deletedAt == null);
+    const loaded = await loadLivePhotos(this.connection.db!, liveMaterials.flatMap(materialPhotoIds));
+    const photos = new Map<string, { url: string; thumb: string }>();
+    for (const material of liveMaterials) {
+      const first = materialPhotoIds(material).map(id => loaded.get(String(id))).find(Boolean);
+      if (first) photos.set(String(material._id), { url: first.url, thumb: first.thumb });
+    }
+    return { names, photos };
   }
 
   /** Вид для клиента: ObjectId → названия, статус и приоритет — подписями. */
   private async present(docs: Array<Record<string, unknown>>, boardReceipt?: { allowAttach: boolean }, scopeCriteria?: Record<string, unknown> | null) {
     // Свои фото заявки (загружены в приложении или из «Справочника») — photoIds, вне схемы CRM
-    const ownIds = (d: Record<string, unknown>) => (d.photoIds as Types.ObjectId[] | undefined) ?? [];
+    const ownIds = (d: Record<string, unknown>) => photoObjectIds(d.photoIds);
     // позиции склада читаются один раз (названия + главное фото); все чтения независимы — разом
     const [sup, cat, art, { names: mat, photos: photo }, inv, own, hiddenInvoices] = await Promise.all([
       this.names('organizations', docs.flatMap((d) => [d.supplierId, d.companyId])),
@@ -280,7 +273,7 @@ export class SupplyService {
       this.names('expensearticles', docs.map((d) => d.articleId)),
       this.materialInfo(docs.map((d) => d.materialId)),
       this.invoiceInfo(docs.map((d) => d.invoiceId)),
-      this.photoUrls(new Map(docs.flatMap((d) => ownIds(d)).map((p) => [String(p), p] as [string, Types.ObjectId]))),
+      loadLivePhotos(this.connection.db!, docs.flatMap(ownIds)),
       this.scopedOutInvoices(docs.map((d) => d.invoiceId), scopeCriteria),
     ]);
     const drafts = new Set(boardReceipt?.allowAttach ? [...inv].filter(([id, header]) =>
@@ -316,7 +309,10 @@ export class SupplyService {
         && !hiddenInvoices.has(String(d.invoiceId)) && ['issued', 'paid'].includes(inv.get(String(d.invoiceId))?.status ?? '') } : {}),
       invoiceType: (d.sheetExtra as { invoiceType?: string } | undefined)?.invoiceType ?? null,
       /** Свои фото заявки: [{ id, url, thumb }] — их можно добавлять и убирать. */
-      photos: ownIds(d).filter((p) => own.has(String(p))).map((p) => ({ id: String(p), ...own.get(String(p))! })),
+      photos: ownIds(d).flatMap((p) => {
+        const image = own.get(String(p));
+        return image ? [{ id: image.id, url: image.url, thumb: image.thumb }] : [];
+      }),
       /** Главное фото для списка: первое своё, иначе главное фото позиции склада. */
       photo: own.get(String(ownIds(d).find((p) => own.has(String(p))))) ?? (d.materialId ? photo.get(String(d.materialId)) : undefined) ?? null,
       /** Фото позиции склада (если заявка к ней привязана) — показывается, когда своих нет. */

@@ -1,3 +1,5 @@
+import { loadLivePhotos } from '../../common/product-photos';
+import { loadBasketLineDetails, materialPhotoIds } from '../../common/catalog/purchase-line-details';
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Connection, Model } from 'mongoose';
@@ -35,19 +37,6 @@ export class StockSearchService {
     private readonly core: StockCoreService,
     @Optional() private readonly versions?: DataVersionService,
   ) {}
-
-  private async photoMap(ids: Types.ObjectId[]) {
-    const map = new Map<string, { id: string; url: string; thumb: string }>();
-    if (!ids.length) return map;
-    const coll = this.connection.db!.collection('photos');
-    const [originals, thumbs] = await Promise.all([
-      coll.find({ _id: { $in: ids } }, { projection: { storageUrl: 1 } }).toArray(),
-      coll.find({ parentPhotoId: { $in: ids }, variant: 'thumb' }, { projection: { storageUrl: 1, parentPhotoId: 1 } }).toArray(),
-    ]);
-    const thumbOf = new Map(thumbs.map((t) => [String(t.parentPhotoId), String(t.storageUrl)]));
-    for (const p of originals) map.set(String(p._id), { id: String(p._id), url: String(p.storageUrl), thumb: thumbOf.get(String(p._id)) ?? String(p.storageUrl) });
-    return map;
-  }
 
   /**
    * Позиции склада: материалы + остаток на складе по умолчанию (материал без остатка → 0).
@@ -100,7 +89,7 @@ export class StockSearchService {
     // «висящая» бронь (СК-6): сколько в брони под отгруженный / аннулированный заказ — считаем только для строк страницы с бронью
     // фото и «висящая» бронь независимы — читаем разом
     const [photos, hang] = await Promise.all([
-      this.photoMap(page.flatMap((r) => r.photoIds)),
+      loadLivePhotos(this.connection.db!, page.flatMap((r) => r.photoIds)),
       hangingQtyByMaterial(this.connection.db!, page.filter((r) => r.reservedQty > 0).map((r) => new Types.ObjectId(r.materialId))),
     ]);
     // isProfile нужен только для отсева технических сортаментов в lookup и в ответ списка не попадает.
@@ -109,7 +98,10 @@ export class StockSearchService {
       ...r,
       offcuts: offcuts.filter((o) => !(held || hideParts) || inScope(scope, o)).map(({ id, name, qty, length }) => ({ id, name, qty, length })),
       hangingQty: hang.get(r.materialId) ?? 0,
-      photos: photoIds.map((id) => photos.get(String(id))).filter(Boolean),
+      photos: photoIds.flatMap((id) => {
+        const photo = photos.get(String(id));
+        return photo ? [{ id: photo.id, url: photo.url, thumb: photo.thumb }] : [];
+      }),
     }));
     return { items, total: rows.length, page: p.page, limit: p.limit, counts, warehouseId: String(wh._id), warehouseName: wh.name };
   }
@@ -125,15 +117,19 @@ export class StockSearchService {
     const visible = rows
       .filter((r) => !scope || inScope(scope, r))
       .filter((r) => !catalog || r.metal !== 'pipe' || (!r.isProfile && !r.offcutOf));
-    const [purchases, suppliers] = catalog ? await Promise.all([
+    const [purchases, suppliers, details] = catalog ? await Promise.all([
       catalogPurchases(this.connection.db!, visible),
       this.purchaseSuppliers(visible.map(r => new Types.ObjectId(r.materialId)), true),
-    ]) : [null, null];
+      loadBasketLineDetails(this.connection.db!, [], visible.map(row => row.materialId)),
+    ]) : [null, null, null];
     const items = visible.map((r) => {
       const supplier = topSupplier(suppliers?.get(r.materialId) ?? []);
+      const detail = details?.byMaterial.get(r.materialId);
       return { id: r.id, materialId: r.materialId, name: r.name, article: r.article ?? null, unit: r.unit ?? null, categoryName: r.categoryName, quantity: r.quantity, free: r.free,
         ...(catalog ? { reservedQty: r.reservedQty, ...(purchases?.get(r.materialId) ?? { openPurchases: [], lastPurchase: null }), typeName: r.typeName, assortment: r.assortment, materialGrade: r.materialGrade, dims: r.dims, metal: r.metal,
+          fullName: r.fullName, invoiceName: r.invoiceName,
           supplierId: supplier?.supplierId ? String(supplier.supplierId) : null, supplierName: supplier?.name ?? '',
+          photo: detail?.photo ?? null, ...(detail?.photos ? { photos: detail.photos } : {}), ...(detail?.color ? { color: detail.color } : {}),
           ...(r.metal === 'pipe' ? { washed: r.washed, standardRef: r.standardRef } : {}) } : {}) };
     })
       .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru'));
@@ -214,7 +210,7 @@ export class StockSearchService {
         weightKg: st?.weightKg ?? m.weightKg, weightG: weightGOf(m as { weightKg?: unknown; weightUnit?: unknown }), zoneName: st?.zoneName ?? null, storageItemId: st?.id ?? null,
         countMode: st?.countMode ?? 'single',
         lastCountedAt: st?.lastCountedAt ?? null,
-        photoIds: (m.photoIds ?? []) as Types.ObjectId[],
+        photoIds: materialPhotoIds(m),
         status: quantity <= 0 ? 'none' : minQuantity > 0 && quantity - reservedQty < minQuantity ? 'low' : 'ok',
         updatedAt: (m as { updatedAt?: Date }).updatedAt,
         deletedAt: (m as { deletedAt?: Date | null }).deletedAt ?? null,

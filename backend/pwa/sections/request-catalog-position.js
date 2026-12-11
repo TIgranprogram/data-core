@@ -54,18 +54,18 @@ export function catalogPositionActions(row, { alternatives, refreshed, useExisti
 }
 
 export function regularCatalogLine(row, { openPosition, focusTarget, signals, input, actionCell, quick, columns, toggle, focus }) {
-  const expanded = openPosition === row.materialId;
+  const position = row.catalogKey || row.materialId;
+  const expanded = openPosition === position;
   const trigger = button({ label: row.name, kind: 'ghost', size: 'S', cls: 'k-catalog-disclosure',
-    onClick: () => toggle(expanded ? null : row.materialId) });
+    onClick: () => toggle(expanded ? null : position) });
   trigger.replaceChildren(h('strong', null, row.name));
   trigger.setAttribute('aria-label', row.name);
   trigger.setAttribute('data-catalog-disclosure', '');
   trigger.setAttribute('aria-expanded', String(expanded));
-  if (focusTarget?.position === row.materialId) focus(trigger);
+  if (focusTarget?.position === position) focus(trigger);
   const line = { cells: [stack(cartPosition(row, null, trigger), ...signals), row.unit || '—', input.el, actionCell] };
   if (!expanded) return line;
   const details = [
-    row.article && 'Артикул ' + row.article,
     row.grade && 'Марка ' + row.grade,
     row.thickness != null && 'Толщина ' + row.thickness + ' мм',
     Number.isFinite(row.quantity) && 'На складе ' + row.quantity.toLocaleString('ru-RU') + ' ' + (row.unit || ''),
