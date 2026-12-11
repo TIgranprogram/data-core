@@ -11,13 +11,23 @@ function pipeOrder(row, quantity) {
   return row.pipe.unitMode === 'pieces' ? pipeOrderFromPieces(quantity, length) : pipeOrderFromMetres(quantity, length);
 }
 
-export function exportCart(rows, numberOf, suppliers) {
+function articleOf(row, byMaterial) {
+  const id = String(row.materialId || '');
+  const source = id ? byMaterial.get(id) : null;
+  if (source) return String(source.article ?? '');
+  if (!row.pipe) return String(row.article ?? '');
+  const variant = id ? row.pipe.sourceMaterials?.find(item => String(item.materialId) === id) : null;
+  return String(variant?.article ?? '');
+}
+
+export function exportCart(rows, numberOf, suppliers, items = []) {
+  const byMaterial = new Map(items.filter(item => item.materialId || item.id).map(item => [String(item.materialId || item.id), item]));
   const lines = basketGroups(rows).flatMap(group => {
     const supplier = basketSupplierLabel(group, suppliers);
     return group.rows.map(row => {
       const qty = numberOf(row.qty);
       const order = pipeOrder(row, row.qty);
-      return [row.name, row.pipe ? '' : String(row.article || ''), row.unit || '', qty, row.grade || '',
+      return [row.name, articleOf(row, byMaterial), row.unit || '', qty, row.grade || '',
         orderLength(row) || '', order?.pieces ?? (row.unit === 'шт' || row.pipe?.unitMode === 'pieces' ? qty : ''),
         order?.metres ?? (row.unit === 'м' || row.pipe?.unitMode === 'metres' ? qty : ''), supplier];
     });

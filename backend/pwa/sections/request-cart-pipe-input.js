@@ -82,20 +82,21 @@ export function restorePipeDraft(draft, catalog, numberOf) {
   // подтверждает вводом, прежде чем отправить или выгрузить заказ.
   if (!draft.pending && draft.rows.length) {
     const byMaterial = new Map(catalog.filter(row => row.pipe).flatMap(row =>
-      (row.pipe.sourceMaterials || [row]).map(source => [source.materialId, row])));
+      (row.pipe.sourceMaterials || [row]).map(source => [String(source.materialId), { row, source }])));
     const incomplete = new Set(draft.rows.filter(line => numberOf(line.qty) == null)
-      .map(line => byMaterial.get(line.materialId)?.materialId));
+      .map(line => String(line.materialId)));
     const canonical = new Map();
     draft.rows = draft.rows.filter(line => {
-      const current = byMaterial.get(line.materialId);
-      if (!current || incomplete.has(current.materialId)) return true;
-      const key = orderLineKey({ ...line, materialId: current.materialId });
+      const current = byMaterial.get(String(line.materialId));
+      if (!current || incomplete.has(String(line.materialId))) return true;
+      const key = JSON.stringify([orderLineKey(line), line.supplierId || null]);
       const same = canonical.get(key);
       if (same) {
         same.qty = Number((numberOf(line.qty) + numberOf(same.qty)).toPrecision(15));
         return false;
       }
-      Object.assign(line, current);
+      const { materialId, article, unit } = current.source;
+      Object.assign(line, current.row, { materialId, article, unit });
       canonical.set(key, line);
       return true;
     });

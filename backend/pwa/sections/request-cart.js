@@ -4,7 +4,8 @@ import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { normSearch } from '../core/facets.js';
 import { parseNum, plural } from '../core/format.js';
-import { bulkLines, exportCart } from './request-cart-output.js';
+import { bulkLines } from './request-cart-output.js';
+import { cartExcelButton } from './request-cart-excel.js';
 import { supplierGroup } from './request-supplier-groups.js';
 import { serializeBasket, toFormation } from './request-baskets.js';
 import { saveCatalogBasket } from './request-basket-product.js';
@@ -255,7 +256,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       inCart && basket && ctx ? basketEditorActions(basket, ctx, numberOf, () => changed, () => ({ ...basket, rows: draft.rows, linkedRequests: [...linkedRows.values()] })) : null,
       inCart && !draft.pending && !basket && !demo ? button({ label: 'Сохранить на доске', disabled: sharing || !valid(), onClick: saveShared }) : null,
       inCart && draft.pending && !demo ? button({ label: 'Убрать из списка', kind: 'ghost', disabled: sharing, onClick: async () => { if (await discardPendingFromBrowser(key, draft.pending.clientUid)) toggle(); } }) : null,
-      inCart ? button({ label: 'Скачать Excel', disabled: !valid(), onClick: () => exportCart([...draft.rows, ...linkedRows.values()], numberOf, basket ? suppliers : undefined) }) : null,
+      inCart ? cartExcelButton(!valid(), () => [...draft.rows, ...linkedRows.values()], numberOf, basket ? suppliers : undefined, catalogError ? null : items) : null,
     );
     const count = draft.rows.length + linkedRows.size;
     const title = basket ? 'Позиции · ' + count : `Корзина · ${count} ${plural(count, 'позиция', 'позиции', 'позиций')}`;

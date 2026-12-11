@@ -2904,19 +2904,38 @@ test('C309: навигация снабжения — заявки, счета �
   assert.deepEqual(errors, []);
 });
 
-for (const sharedMode of [false, true]) test('C309: Excel восемь строк с текущими поставщиками · ' + (sharedMode ? 'общая' : 'черновик'), async t => {
+for (const sharedMode of [false, true]) test('C309: Excel сохраняет артикулы и текущих поставщиков · ' + (sharedMode ? 'общая' : 'черновик'), async t => {
   const suppliers = [{ id: 'vendor1', name: 'ПРОММЕТИЗ' }, { id: 'vendor2', name: 'Метизы Север', shortName: 'Север' }];
   const rings = [1, 2, 3].map(i => ({ ...material(i, 'Круг ' + i, 'м', 'К' + i, 'Круг'),
     qty: i + 1, grade: 'Ст3', supplierId: 'vendor1', supplierName: 'ПРОММЕТИЗ' }));
   const pipes = [4, 5, 6].map(i => ({ ...material(i, 'Раскрой трубы ' + i, 'м', 'Т' + i, 'Трубы'),
-    qty: 6, grade: 'Ст3', orderLengthM: i - 2, pipe: { unitMode: 'metres', lengthM: 6, material: 'Сталь' } }));
+    qty: 6, article: 'Артикул произвольного варианта', grade: 'Ст3', orderLengthM: i - 2,
+    pipe: { unitMode: 'metres', lengthM: 6, material: 'Сталь' } }));
   pipes[2].qty = 8;
   const hexes = [7, 8].map(i => ({ ...material(i, 'Шестигранник ' + i, 'шт', 'Ш' + i, 'Шестигранник'),
     qty: 2, supplierName: 'Старое неподтверждённое имя' }));
+  const pipeCodes = ['Т001', 'Т002', 'Т003'];
+  pipes[2].pipe.sourceMaterials = [
+    { materialId: pipes[0].materialId, article: 'Чужой вариант' },
+    { materialId: pipes[2].materialId, article: pipeCodes[2] },
+  ];
+  delete hexes[0].article;
+  delete hexes[1].article;
   const rows = [...rings, ...pipes, ...hexes];
-  const basket = boardBasket(rows);
+  const original = material(9, 'Номенклатура заявки', 'шт', 'Л001', 'Крепёж');
+  const linked = { id: 'existing-899', materialId: original.materialId, num: 899, title: 'Связанная строка', qty: 4, unit: 'шт', supplierId: 'vendor2', supplierName: 'Север' };
+  const catalog = [
+    ...pipes.slice(0, 2).map((pipe, index) => ({ ...pipe, materialGrade: 'Ст3', article: pipeCodes[index] })),
+    { ...hexes[0], article: '001245' }, hexes[1], original,
+  ];
+  const basket = { ...boardBasket(rows), linkedRequests: [linked] };
   const shared = sharedMode ? new Map([[basket.id, basket]]) : undefined;
-  const { page, errors, basketPatches } = await fixture(t, { shared, suppliers });
+  const { page, errors, basketPatches } = await fixture(t, { shared, suppliers, catalog });
+  const catalogReads = [];
+  page.on('request', request => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/stock/') && request.method() === 'GET') catalogReads.push(url);
+  });
   if (!sharedMode) await page.evaluate(rows => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify({ rows, pending: null })), rows);
   if (sharedMode) await btn(page, 'Открыть и редактировать корзину').click();
   const panel = sharedMode ? page.getByRole('dialog') : await enter(page);
@@ -2936,8 +2955,9 @@ for (const sharedMode of [false, true]) test('C309: Excel восемь стро�
       return cells;
     }), xml);
     assert.deepEqual(values.shift(), ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик']);
-    assert.equal(values.length, 8);
-    assert.equal(new Set(values.map(row => row[0])).size, 8);
+    const count = sharedMode ? 9 : 8;
+    assert.equal(values.length, count);
+    assert.equal(new Set(values.map(row => row[0])).size, count);
     const dir = process.env.C280_EVIDENCE;
     if (dir && file) { await mkdir(dir, { recursive: true }); await download.saveAs(join(dir, file)); }
     return Object.fromEntries(values.map(([name, ...values]) => [name, values]));
@@ -2945,8 +2965,9 @@ for (const sharedMode of [false, true]) test('C309: Excel восемь стро�
 
   const before = await downloadRows(sharedMode ? null : 'cart-draft-suppliers.xlsx');
   for (const [i, row] of rings.entries()) assert.deepEqual(before[row.name], [row.article, 'м', i + 2, 'Ст3', '', '', i + 2, 'ПРОММЕТИЗ']);
-  for (const row of pipes) assert.deepEqual(before[row.name], ['', 'м', row.qty, 'Ст3', row.orderLengthM, row.qty / row.orderLengthM, row.qty, 'Без поставщика']);
-  for (const row of hexes) assert.deepEqual(before[row.name], [row.article, 'шт', 2, '', '', 2, '', 'Без поставщика']);
+  for (const [i, row] of pipes.entries()) assert.deepEqual(before[row.name], [pipeCodes[i], 'м', row.qty, 'Ст3', row.orderLengthM, row.qty / row.orderLengthM, row.qty, 'Без поставщика']);
+  for (const [i, row] of hexes.entries()) assert.deepEqual(before[row.name], [i === 0 ? '001245' : '', 'шт', 2, '', '', 2, '', 'Без поставщика']);
+  if (sharedMode) assert.deepEqual(before['№899 · Связанная строка'], ['Л001', 'шт', 4, '', '', 4, '', 'Север']);
   if (sharedMode) {
     await basketSupplierInput(panel, 'ПРОММЕТИЗ').click();
     await panel.getByRole('option', { name: /^Север/ }).click();
@@ -2957,8 +2978,63 @@ for (const sharedMode of [false, true]) test('C309: Excel восемь стро�
   assert.deepEqual(after[rings[0].name], ['К1', 'м', 7, 'Ст3', '', '', 7, sharedMode ? 'Север' : 'ПРОММЕТИЗ']);
   assert.equal(after[rings[1].name].at(-1), sharedMode ? 'Север' : 'ПРОММЕТИЗ');
   assert.equal(after[pipes[0].name].at(-1), 'Без поставщика');
+  assert.equal(catalogReads.filter(url => url.pathname === '/api/stock/lookup' && url.searchParams.get('catalog') === '1').length, 1);
+  assert.equal(catalogReads.filter(url => url.pathname.startsWith('/api/stock/items/')).length, 0);
   assert.equal(basketPatches.length, 0);
   assert.deepEqual(errors, []);
+});
+
+
+test('C309: Excel сообщает об ошибке пакетного каталога и повторяет загрузку по клику', async t => {
+  const item = material(8, 'Старая строка для экспорта', 'шт', '001245', 'Крепёж');
+  const basket = boardBasket([{ ...item, article: undefined, qty: 2 }]);
+  const { page } = await fixture(t, { shared: new Map([[basket.id, basket]]) });
+  let blocked = true, attempts = 0, downloads = 0;
+  page.on('download', () => downloads++);
+  await page.route('**/api/stock/lookup?*', route => {
+    if (new URL(route.request().url()).searchParams.get('catalog') !== '1') return route.fallback();
+    attempts++;
+    return blocked ? route.fulfill({ status: 403, json: { message: 'Не удалось прочитать каталог' } })
+      : route.fulfill({ json: items([item]) });
+  });
+  await btn(page, 'Открыть и редактировать корзину').click();
+  const panel = page.getByRole('dialog'), excel = btn(panel, 'Скачать Excel');
+  await excel.focus();
+  await page.keyboard.press('Enter');
+  await page.getByText('Не удалось скачать Excel', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.textContent.trim() === 'Скачать Excel');
+  assert.equal(downloads, 0);
+  assert.equal(attempts, 2);
+  blocked = false;
+  const pending = page.waitForEvent('download');
+  await page.keyboard.press('Enter');
+  assert.match(await sheetFrom(await pending), /001245/);
+  assert.equal(attempts, 3);
+});
+
+for (const pendingMode of [false, true]) test('C309: Excel сохраняет два точных ID одного сортамента · ' + (pendingMode ? 'пакет' : 'черновик'), async t => {
+  const sources = [
+    { ...stockPipe(4, false, 24, 6), article: '00041' },
+    { ...stockPipe(5, true, 12, 6), article: '00052' },
+  ];
+  const rows = sources.map((row, i) => ({ ...row, article: 'Старая подпись', qty: 6 + i * 6, orderLengthM: 6,
+    pipe: { unitMode: 'metres', lengthM: 6 } }));
+  const pending = pendingMode ? { clientUid: 'article-basket-pending', items: rows.map(row => ({ materialId: row.materialId, qty: row.qty })) } : null;
+  const { page, posts } = await fixture(t, { catalog: sources });
+  await page.evaluate(draft => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify(draft)), { rows, pending });
+  const panel = await enter(page);
+  const event = page.waitForEvent('download');
+  await btn(panel, 'Скачать Excel').click();
+  const xml = await sheetFrom(await event);
+  const articles = await page.evaluate(xml => [...new DOMParser().parseFromString(xml, 'application/xml').querySelectorAll('c[r^=B] t')]
+    .map(cell => cell.textContent), xml);
+  assert.deepEqual(articles, ['Артикул', '00041', '00052']);
+  if (pending) {
+    const packet = await page.evaluate(uid => JSON.parse(localStorage.getItem('dc-requestcart:c280-user:send:' + uid)), pending.clientUid);
+    assert.deepEqual(packet.pending, pending);
+    assert.deepEqual(packet.rows, rows);
+  }
+  assert.equal(posts.length, 0);
 });
 
 test('C309: группа собирается в одну корзину с повтором после потери ответа и с отменой', async t => {
