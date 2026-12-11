@@ -1,4 +1,4 @@
-import { catalogHeader, catalogPositionActions, catalogShelfGroups, refreshCatalogItems, regularCatalogLine, supplierPricesLink } from './request-catalog-position.js';
+import { catalogHeader, catalogMaterialMatches, catalogPositionActions, catalogShelfGroups, refreshCatalogItems, openStockMaterial, regularCatalogLine, supplierPricesLink } from './request-catalog-position.js';
 import { readCart, storeCart, freezeCart, storageUnavailable, unconfirmedCarts } from './request-cart-drafts.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -95,17 +95,25 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
   };
   const groupRows = () => catalog.filter(row => row.category === category);
   const typeRows = () => groupRows().filter(row => !type || row.type === type);
-  const matchesQuery = row => normSearch(query).split(/\s+/).every(part =>
+  let pickedMaterial;
+  const matchesQuery = row => pickedMaterial ? catalogMaterialMatches(row, pickedMaterial) : normSearch(query).split(/\s+/).every(part =>
     normSearch([row.name, row.article, row.category, row.type, row.size, row.grade, row.length,
       (opensMetalList(row.category) || row.pipe || row.category === 'Листы') ? 'Металлопрокат' : '',
       ...(row.pipe?.sourceMaterials || []).map(source => source.name + ' ' + (source.article || ''))].filter(Boolean).join(' ')).includes(part));
   const matchesFilters = (row, except) => Object.entries(filters).every(([key, value]) => key === except || !value || (key === 'availability'
     ? (Number(row.quantity) > 0) === (value === 'in') : String(catalogFacetValue(row, key)) === value));
   const filterRows = () => sortCatalogRows(typeRows().filter(row => matchesQuery(row) && matchesFilters(row)), category, sort);
-  const clear = () => { query = ''; page = 0; sort = 'name'; filters = {}; };
+  const clear = () => { pickedMaterial = null; query = ''; page = 0; sort = 'name'; filters = {}; };
   const choose = (nextCategory, nextType) => {
-    category = nextCategory; type = nextType; page = 0; sort = 'name'; filters = {}; feedback.replaceChildren(); paint();
+    pickedMaterial = null; category = nextCategory; type = nextType; page = 0; sort = 'name'; filters = {}; feedback.replaceChildren(); paint();
   };
+  function useExisting({ value, label }) {
+    const row = catalog.find(item => catalogMaterialMatches(item, value));
+    if (!row || row.materialId !== value) return openStockMaterial(value);
+    pickedMaterial = value; query = label; category = row.category; type = ''; page = 0; filters = {};
+    if (row.pipe) chosenVariant.set(pipeFamilyKey(row), row.materialId);
+    paint();
+  }
   function tiles(rows, key, onPick) {
     const counts = new Map();
     for (const row of uniquePurchaseRows(rows)) counts.set(row[key], (counts.get(row[key]) || 0) + 1);
@@ -189,7 +197,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
             feedback.replaceChildren();
           },
         });
-        const quick = () => demo ? null : catalogPositionActions(row, { alternatives: variants.length > 1 && !chosenVariant.has(family) ? variants : [row], refreshed: refreshCatalog });
+        const quick = () => demo ? null : catalogPositionActions(row, { alternatives: variants.length > 1 && !chosenVariant.has(family) ? variants : [row], refreshed: refreshCatalog, useExisting });
         const actionCell = stack(addButton, selection.el);
         actionCell.classList.add('k-cart-add-action');
         if (row.pipe) {
@@ -300,8 +308,8 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       const location = [category, type].filter(Boolean).join(' → ');
       const header = catalogHeader({ title: basket ? ['Подбор позиций', location].filter(Boolean).join(' → ') : location || 'Категории номенклатуры',
         back, query, blank: catalogError || !catalog.length, showPrices: !basket && !demo, allowCreate: standalone && !demo,
-        category: category === UNCATEGORIZED ? '' : category, refresh: refreshCatalog,
-        onSearch: value => { query = value; page = 0; if (!category || type === null) paintTiles(); else paintCatalog(); } });
+        category: category === UNCATEGORIZED ? '' : category, refresh: refreshCatalog, useExisting,
+        onSearch: value => { pickedMaterial = null; query = value; page = 0; if (!category || type === null) paintTiles(); else paintCatalog(); } });
       if (catalogError || !catalog.length) {
         body.replaceChildren(stack(header, empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' })));
         return;

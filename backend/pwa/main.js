@@ -608,6 +608,7 @@ function syncCard(section, params) {
     const initial = Promise.resolve(sec.form.initial ? sec.form.initial() : {}).then((b) => {
       const x = { ...b };
       for (const k of ['title', 'unit', 'categoryName', 'orderNo', 'productionNo', 'customer', 'companyName', 'orderId', 'article', 'supplierName', 'priceHint', 'productUrl', 'salesOrderRef', 'qty', 'supplierId', 'materialId']) if (params[k]) x[k] = params[k];
+      if (section === 'stock' && ofName === 'stock' && params.fromCatalog) delete x.article;
       return x;
     });
     card = { key, of: ofName, handle: FN.openCard(sec, { mode: 'create', initial }, ctx) };

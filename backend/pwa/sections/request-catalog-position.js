@@ -7,37 +7,41 @@ import { stock } from './stock.js';
 import { opensMetalList } from './request-cart-catalog.js';
 import { cartPosition, cartToolbar } from './request-cart-layout.js';
 
-function openCatalogPosition(event, { id, copy = false, category, refreshed, closed }) {
+function openCatalogPosition(event, { id, copy = false, category, refreshed, closed, useExisting }) {
   const parent = event.currentTarget.closest('.drawer');
-  let saved;
+  let saved, card;
   const form = {
     ...stock.form,
     closeAfterCreate: true,
     initial: () => copy ? stock.form.initial(id) : { name: '', unit: 'шт', categoryName: category || '', photos: [] },
-    fields: record => stock.form.fields(record, copy ? id : null),
-    create: async body => (saved = await stock.form.create(body, copy)),
+    fields: record => stock.form.fields(record, copy ? id : null, useExisting && (async candidate => {
+      await useExisting(candidate);
+      card.close();
+      closed?.();
+    }), { categoryName: category }),
+    create: async body => (saved = await stock.form.create(body, copy, { linkSource: false })),
     update: async (key, body, record) => (saved = await stock.form.update(key, body, record)),
   };
-  return openCard({ ...stock, newTitle: copy ? 'Создать похожую позицию' : stock.newTitle, form },
+  return card = openCard({ ...stock, newTitle: copy ? 'Создать похожую позицию' : stock.newTitle, form },
     { id: copy ? undefined : id, mode: id && !copy ? 'view' : 'create', fill: id && !copy ? 'edit' : undefined, parent },
     { changed() {}, close() { closed?.(); if (saved) void refreshed?.(); } });
 }
 
-export function catalogCreatePosition(category, { refreshed, opened, closed } = {}) {
+export function catalogCreatePosition(category, { refreshed, opened, closed, useExisting } = {}) {
   if (!canOpen(session, 'stock') || !canEditSection(stock)) return null;
   return button({ label: '+ Создать позицию', kind: 'primary', size: 'S',
     onClick: event => {
-      const card = openCatalogPosition(event, { category, refreshed, closed });
+      const card = openCatalogPosition(event, { category, refreshed, closed, useExisting });
       opened?.(card);
     } });
 }
 
-export function catalogPositionActions(row, { alternatives, refreshed }) {
+export function catalogPositionActions(row, { alternatives, refreshed, useExisting }) {
   if (!session.sees('stock') || !session.canEdit || !row.materialId) return null;
   const sources = alternatives.flatMap(variant => (variant.pipe?.sourceMaterials || [variant]).map(item => ({ ...item, length: variant.pipe?.lengthM })));
   const choose = sources.length > 1;
   let id = choose ? '' : row.materialId;
-  const open = (copy, event) => openCatalogPosition(event, { id, copy, refreshed });
+  const open = (copy, event) => openCatalogPosition(event, { id, copy, refreshed, useExisting });
   const edit = button({ label: 'Редактировать', size: 'S', disabled: !id, onClick: event => open(false, event) });
   const copy = button({ label: 'Создать похожую', size: 'S', disabled: !id, onClick: event => open(true, event) });
   const source = choose ? select({ label: 'Конкретная позиция склада', options: [
@@ -78,9 +82,9 @@ export function supplierPricesLink() {
   return canOpen(session, 'suppliercatalog') ? link({ label: 'Прайсы поставщиков', href: '#suppliercatalog' }) : null;
 }
 
-export function catalogHeader({ title, back, query, onSearch, blank, showPrices, allowCreate, category, refresh }) {
+export function catalogHeader({ title, back, query, onSearch, blank, showPrices, allowCreate, category, refresh, useExisting }) {
   const prices = showPrices ? supplierPricesLink() : null;
-  const create = allowCreate ? catalogCreatePosition(category, { refreshed: refresh }) : null;
+  const create = allowCreate ? catalogCreatePosition(category, { refreshed: refresh, useExisting }) : null;
   const search = blank ? null : searchBox({ label: 'Поиск по каталогу', placeholder: 'Название или артикул', value: query, onSearch }).el;
   return cartToolbar(title, back, search, create || prices ? actions(create, prices) : null);
 }
@@ -101,3 +105,7 @@ export function catalogShelfGroups(sorted, makeTile) {
   return catalogShelves([...shelves.map(([title]) => title), 'Другие категории']
     .filter(title => groups.has(title)).map(title => [title, groups.get(title).map(makeTile)]));
 }
+
+export const catalogMaterialMatches = (row, id) => row.materialId === id || row.pipe?.sourceMaterials?.some(source => source.materialId === id);
+
+export const openStockMaterial = id => stock.open(id);

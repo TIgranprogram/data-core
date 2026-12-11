@@ -110,5 +110,62 @@ describe('C191 — физический остаток в своей зоне', 
     expect(needs.items).toEqual(expect.arrayContaining([expect.objectContaining({ materialId: String(zero._id) })]));
     const movements = (await http().get('/api/stock/movements').set(admin).query({ materialId: String(part._id) }).expect(200)).body;
     expect(movements.total).toBeGreaterThan(0);
+
+    const mainZone = await createZone('Основная зона C191', { isDefault: true });
+    const mainRole = (await http().post('/api/roles').set(admin)
+      .send({ label: 'Кладовщик основной зоны C191', baseRole: 'manager', warehouseIds: [mainZone] }).expect(201)).body;
+    const mainCredentials = { username: 'stock-main-c191', password: 'stock-main-c191-test' };
+    await http().post('/api/admin/users').set(admin).send({ ...mainCredentials, role: mainRole.name }).expect(201);
+    const mainKeeper = authHeader((await http().post('/api/auth/login').send(mainCredentials).expect(200)).body.access);
+    const item = { name: 'Винт ISO 7380 A2, M6×25 C191', article: '001245', invoiceName: 'Винт ISO7380  A2 M6×25' };
+    const strict = (body: object) => http().post('/api/stock/items').query({ createOnly: '1' }).set(mainKeeper).send(body);
+    const race = await Promise.all(['шт', 'упак'].map(unit => strict({ ...item, unit })));
+    expect(race.map(r => r.status).sort()).toEqual([201, 409]);
+    const winner = race.find(r => r.status === 201)!.body;
+    expect(winner).toMatchObject({ name: item.name, article: '001245', invoiceName: item.invoiceName, quantity: 0 });
+    expect(await materials.countDocuments({ name: item.name })).toBe(1);
+    expect(await connection.collection('storageitems').countDocuments({ materialId: new Types.ObjectId(winner.id) })).toBe(1);
+    const snapshot = () => http().get('/api/stock/items/' + winner.id).set(mainKeeper).expect(200);
+    await strict({ ...item, unit: 'м', invoiceName: 'Другой текст' }).expect(409);
+    expect((await snapshot()).body).toMatchObject({ unit: winner.unit, article: '001245', invoiceName: item.invoiceName, quantity: 0 });
+    await http().post('/api/stock/items').query({ zoneId: mainZone }).set(mainKeeper)
+      .send({ name: 'Явная зона требует категорию C191' }).expect(400);
+
+    const receipt = () => http().post('/api/stock/items/' + winner.id + '/move').set(mainKeeper)
+      .send({ type: 'in', qty: 4, clientUid: 'c191-opening-receipt-001245' }).expect(201);
+    await Promise.all([receipt(), receipt()]);
+    expect((await snapshot()).body.quantity).toBe(4);
+    expect(await connection.collection('stockmovements').countDocuments({ clientUid: 'c191-opening-receipt-001245' })).toBe(1);
+
+    const categories = connection.collection('categories');
+    const unknownCategory = 'Несуществующая категория C191';
+    const categoryCount = await categories.countDocuments({});
+    const strictAsAdmin = (body: object) => http().post('/api/stock/items').query({ createOnly: '1' }).set(admin).send(body);
+    await strictAsAdmin({ name: item.name, categoryName: unknownCategory }).expect(400);
+    await strictAsAdmin({ name: 'Позиция неизвестной категории C191', categoryName: unknownCategory }).expect(400);
+    expect(await categories.countDocuments({})).toBe(categoryCount);
+    expect(await materials.countDocuments({ name: 'Позиция неизвестной категории C191' })).toBe(0);
+    const namedCategory = await strictAsAdmin({ name: 'Позиция известной категории C191', categoryName: '  ЗОНА  КРЕПЕЖА C191  ' }).expect(201);
+    expect(namedCategory.body.categoryId).toBe(purchased.categoryId);
+    expect(await categories.countDocuments({})).toBe(categoryCount);
+
+    const archivedId = new Types.ObjectId(String(purchased.categoryId));
+    await categories.updateOne({ _id: archivedId }, { $set: { isActive: false } });
+    try {
+      await strictAsAdmin({ name: 'Позиция закрытой категории C191', categoryId: String(archivedId) }).expect(400);
+      await strictAsAdmin({ name: 'Позиция закрытой категории C191', categoryName: 'Зона крепежа C191' }).expect(400);
+      expect(await materials.countDocuments({ name: 'Позиция закрытой категории C191' })).toBe(0);
+    } finally {
+      await categories.updateOne({ _id: archivedId }, { $unset: { isActive: '' } });
+    }
+
+    const other = (await http().post('/api/stock/items').query({ createOnly: '1' }).set(admin)
+      .send({ name: 'Скрытый материал C191', article: '001246', categoryId: foreign.categoryId }).expect(201)).body;
+    const articleConflict = { message: 'Артикул «001246» уже используется' };
+    expect((await strict({ name: 'Другой винт C191', article: other.article }).expect(409)).body).toMatchObject(articleConflict);
+    expect((await http().patch('/api/stock/items/' + winner.id).set(mainKeeper).send({ name: item.name, article: other.article }).expect(409)).body)
+      .toMatchObject(articleConflict);
+    const existing = (await http().post('/api/stock/items').set(mainKeeper).send({ name: item.name, notes: 'Старый POST C191' }).expect(201)).body;
+    expect(existing).toMatchObject({ id: winner.id, notes: 'Старый POST C191', quantity: 4 });
   });
 });

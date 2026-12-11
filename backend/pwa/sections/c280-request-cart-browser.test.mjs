@@ -34,14 +34,14 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, supplyContract } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, supplyContract, rejectStockCreate = false } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
   const requests = new Map(initialRequests.map(row => [row.id, row])), posts = [], patches = [], errors = [];
   const receipts = new Map(), submits = [], orders = [], moves = [], requestPatches = [];
   const templateSaves = [], templateCommands = [], templateReceipts = new Map();
-  const invoiceWrites = [], basketPatches = [], receiptWrites = [];
+  const invoiceWrites = [], basketPatches = [], receiptWrites = [], stockMoves = [];
   const returns = [], returnReceipts = new Map(), originsQueries = [];
   const user = { id: userId, role, requestCartCreate, displayName: 'Проверка корзины', sections, canMoney };
   page.on('pageerror', error => errors.push(error.message));
@@ -92,7 +92,13 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       const body = req.postDataJSON();
       const item = { ...material(8, body.name, body.unit, body.article, body.categoryName), quantity: 0 };
       patches.push({ create: body, createOnly: url.searchParams.get('createOnly') });
+      if (rejectStockCreate) return route.fulfill({ status: 409, json: { message: 'Позиция уже существует' } });
       catalog.push(item);
+      return route.fulfill({ json: item });
+    }
+    if (/^\/api\/stock\/items\/[^/]+\/move$/.test(path) && req.method() === 'POST') {
+      stockMoves.push({ path, ...req.postDataJSON() });
+      const item = catalog.find(row => path.endsWith(`/${row.id}/move`));
       return route.fulfill({ json: item });
     }
     const stockItem = /^\/api\/stock\/items\/([^/]+)$/.exec(path);
@@ -357,7 +363,7 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
     return route.fulfill({ json: items([]) });
   });
   await page.goto(origin + '/app/#requests');
-  return { page, requests, posts, patches, errors, invoiceWrites, basketPatches, receiptWrites, submits, orders, moves, requestPatches, templateSaves, templateCommands, returns, originsQueries };
+  return { page, requests, posts, patches, errors, invoiceWrites, basketPatches, receiptWrites, stockMoves, submits, orders, moves, requestPatches, templateSaves, templateCommands, returns, originsQueries };
 }
 
 async function enter(page) {
@@ -3124,3 +3130,106 @@ for (const [role, requestCartCreate] of [['manager', true], ['user', true], ['ma
     assert.deepEqual(patches, []);
   });
 }
+
+
+const sampleFastener = () => ({ ...material(3, 'Винт ISO 7380 A2, M6×25', 'шт', '001245', 'Крепёж'), quantity: 12 });
+
+test('C309: поиск по артикулу и выбор точного ID возвращают к подбору без создания', async t => {
+  const item = sampleFastener();
+  const { page, patches, stockMoves, posts } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item] });
+  await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+  const work = page.locator('#page');
+  await btn(work, '+ Создать позицию').click();
+  const dialog = page.getByRole('dialog', { name: 'Новая позиция склада' });
+  const similar = dialog.getByRole('combobox', { name: 'Похожие позиции' });
+  await similar.fill('001245');
+  const option = dialog.getByRole('option', { name: /001245/ });
+  await option.waitFor();
+  await similar.press('ArrowDown');
+  await similar.press('Enter');
+  await btn(dialog, 'Использовать существующую').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await add(work, item);
+  await btn(work, 'Корзина (1)').waitFor();
+  assert.deepEqual(patches, []);
+  assert.deepEqual(stockMoves, []);
+  assert.deepEqual(posts, []);
+});
+
+for (const rejectStockCreate of [false, true]) test(`C309: шаблон сохраняет новый размер и строгий POST с остатком · ${rejectStockCreate}`, async t => {
+  const item = sampleFastener();
+  const { page, patches, stockMoves } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item], rejectStockCreate });
+  await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+  await btn(page.locator('#page'), '+ Создать позицию').click();
+  const dialog = page.getByRole('dialog', { name: 'Новая позиция склада' });
+  const name = dialog.getByRole('textbox', { name: /Короткое название/ });
+  const article = dialog.getByRole('textbox', { name: /Артикул номенклатуры/ });
+  const invoiceName = dialog.getByRole('textbox', { name: /Название в счёте/ });
+  await name.fill('Винт ISO 7380 A2, M6×30');
+  await article.fill('000731');
+  await dialog.getByText('Ещё названия', { exact: true }).click();
+  await invoiceName.fill('ВИНТ A2 M6x30 шаг 1,0');
+  await dialog.getByRole('combobox', { name: 'Похожие позиции' }).fill('ISO 7380 М6x25');
+  await dialog.getByRole('option', { name: /001245/ }).click();
+  await btn(dialog, 'Заполнить из шаблона').click();
+  assert.equal(await dialog.getByRole('listbox').filter({ visible: true }).count(), 0);
+  assert.equal(await dialog.getByRole('combobox', { name: /Категория/ }).inputValue(), 'Крепёж');
+  assert.equal(await name.inputValue(), 'Винт ISO 7380 A2, M6×30');
+  assert.equal(await article.inputValue(), '000731');
+  assert.equal(await invoiceName.inputValue(), 'ВИНТ A2 M6x30 шаг 1,0');
+  await dialog.getByPlaceholder('0', { exact: true }).fill('7');
+  await shot(page, 'stock-create-template');
+  await btn(dialog, 'Создать').click();
+  if (rejectStockCreate) {
+    const alert = dialog.getByRole('alert').filter({ hasText: /Позиция уже существует/ });
+    await alert.waitFor();
+    assert.equal(await alert.evaluate(el => document.activeElement === el), true);
+    assert.ok(await alert.evaluate(el => {
+      const area = el.closest('.drawer-body').getBoundingClientRect();
+      const bounds = el.getBoundingClientRect();
+      return bounds.top >= area.top && bounds.bottom <= area.bottom;
+    }));
+    assert.ok(await dialog.isVisible());
+    assert.deepEqual(stockMoves, []);
+  } else {
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(stockMoves.length, 1);
+    assert.equal(stockMoves[0].path, `/api/stock/items/${material(8).id}/move`);
+    assert.equal(stockMoves[0].qty, 7);
+    assert.match(stockMoves[0].clientUid, /^[a-f0-9-]{36}$/i);
+  }
+  assert.equal(patches.length, 1);
+  assert.equal(patches[0].createOnly, '1');
+  assert.equal(patches[0].create.article, '000731');
+  assert.equal(patches[0].create.invoiceName, 'ВИНТ A2 M6x30 шаг 1,0');
+  assert.equal(item.quantity, 12);
+});
+
+
+for (const fromPrice of [false, true]) test(`C309: склад открывает существующий ID или связывает только исходную строку прайса · ${fromPrice}`, async t => {
+  const item = sampleFastener();
+  const priceOffer = { id: 'existing-price', name: 'Винт из прайса A2', supplierId: 'vendor', supplierName: 'Поставщик', unit: 'шт', article: '009999' };
+  const { page, patches, stockMoves } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item], priceOffer });
+  const initial = fromPrice ? '?new=1&fromCatalog=existing-price&name=Винт%20из%20прайса%20A2&article=009999' : '?new=1';
+  await page.goto(origin + '/app/#stock' + initial);
+  const dialog = page.getByRole('dialog', { name: 'Новая позиция склада' });
+  assert.equal(await dialog.getByRole('textbox', { name: /Артикул номенклатуры/ }).inputValue(), '');
+  await dialog.getByRole('combobox', { name: 'Похожие позиции' }).fill('001245');
+  await dialog.getByRole('option', { name: /001245/ }).click();
+  await btn(dialog, 'Использовать существующую').click();
+  await dialog.waitFor({ state: 'hidden' });
+  if (fromPrice) {
+    await page.waitForURL(url => {
+      const [route, query] = url.hash.split('?');
+      const params = new URLSearchParams(query);
+      return (route === '#suppliercatalog' || params.get('of') === 'suppliercatalog') && params.get('open') === priceOffer.id;
+    });
+    assert.deepEqual(patches.filter(write => write.offerId), [{ offerId: priceOffer.id, body: { materialId: item.materialId } }]);
+    assert.equal(priceOffer.materialId, item.materialId);
+    assert.equal(priceOffer.article, '009999');
+  } else {
+    await page.waitForURL(new RegExp('#stock\\?open=' + item.materialId + '$'));
+  }
+  assert.equal(patches.filter(write => write.create).length, 0);
+  assert.deepEqual(stockMoves, []);
+});
