@@ -5757,7 +5757,17 @@
       },
       "post": {
         "operationId": "SupplyController_catalogCreate",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "createOnly",
+            "required": false,
+            "in": "query",
+            "description": "1 — создать предложение; при совпадении ключа 409",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -6180,6 +6190,43 @@
         },
         "responses": {
           "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/requests/product-links/{materialId}": {
+      "get": {
+        "operationId": "SupplyController_productLinks",
+        "summary": "Ссылки на товар из связанных заявок",
+        "parameters": [
+          {
+            "name": "materialId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "До 100, по умолчанию 20",
+            "schema": {}
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          }
+        ],
+        "responses": {
+          "200": {
             "description": ""
           }
         },
@@ -24850,7 +24897,14 @@
       },
       "CatalogItemDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "productUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ссылка на товар у этого поставщика, HTTP(S)",
+            "maxLength": 1000
+          }
+        }
       },
       "CatalogBulkDto": {
         "type": "object",
@@ -24858,7 +24912,23 @@
       },
       "CatalogItemPatchDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "article": {
+            "type": "string",
+            "description": "Артикул предложения поставщика",
+            "maxLength": 100
+          },
+          "priceDate": {
+            "type": "string",
+            "description": "Дата цены, ГГГГ-ММ-ДД"
+          },
+          "productUrl": {
+            "type": "string",
+            "nullable": true,
+            "description": "Ссылка HTTP(S); null или пустая строка очищает",
+            "maxLength": 1000
+          }
+        }
       },
       "SupplyPhotoDto": {
         "type": "object",

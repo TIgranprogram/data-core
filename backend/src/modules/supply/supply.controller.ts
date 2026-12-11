@@ -295,9 +295,11 @@ export class SupplyController {
   @AppSection('requests', 'suppliercatalog')
   @Post('catalog/items')
   @Roles('admin', 'manager')
-  catalogCreate(@Body() dto: CatalogItemDto, @StockScoped() scope: StockScope | null) {
+  @ApiQuery({ name: 'createOnly', required: false, description: '1 — создать предложение; при совпадении ключа 409' })
+  catalogCreate(@Body() dto: CatalogItemDto, @StockScoped() scope: StockScope | null, @Query('createOnly') createOnly?: string, @CurrentUser() user?: AuthenticatedUser) {
     noScoped(scope);
-    return this.catalog.bulk([dto]);
+    this.assertCatalogPriceWrite([dto], user);
+    return createOnly === '1' ? this.catalog.createOnly(dto) : this.catalog.bulk([dto]);
   }
 
   /** Массовая запись (скрипты наполнения): source request|stock|manual, существующие данные Excel не перетираются. */
@@ -305,18 +307,25 @@ export class SupplyController {
   @Post('catalog/bulk')
   @HttpCode(200)
   @Roles('admin', 'manager')
-  catalogBulk(@Body() dto: CatalogBulkDto, @StockScoped() scope: StockScope | null) {
+  catalogBulk(@Body() dto: CatalogBulkDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     noScoped(scope);
+    this.assertCatalogPriceWrite(dto.items, user);
     return this.catalog.bulk(dto.items);
   }
 
   @AppSection('requests', 'suppliercatalog')
   @Patch('catalog/items/:id')
   @Roles('admin', 'manager')
-  async catalogPatch(@Param('id') id: string, @Body() dto: CatalogItemPatchDto, @StockScoped() scope: StockScope | null) {
-    await this.catalog.assertItem(id, scope);
+  catalogPatch(@Param('id') id: string, @Body() dto: CatalogItemPatchDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    this.assertCatalogPriceWrite([dto], user);
     if (scope && dto.materialId !== undefined) noScoped(scope); // смена связи с позицией склада
-    return this.catalog.patch(id, dto);
+    return this.catalog.patch(id, dto, scope);
+  }
+
+  private assertCatalogPriceWrite(items: readonly { price?: number; priceDate?: string }[], user?: AuthenticatedUser) {
+    if (!canSeeMoney(user) && items.some(({ price, priceDate }) => price !== undefined || priceDate !== undefined)) {
+      throw new ForbiddenException('Для изменения цены нужен доступ к деньгам');
+    }
   }
 
   /** Добавить фото позиции каталога (photoId из POST /api/photos/upload). */
@@ -378,6 +387,16 @@ export class SupplyController {
     const canReturn = canCreateRequestCart(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
     const allowAttach = canSeeMoney(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
     return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach);
+  }
+
+  @AppSection('requests', 'stock')
+  @Get('requests/product-links/:materialId')
+  @Roles('admin', 'director', 'manager', 'user')
+  @ApiOperation({ summary: 'Ссылки на товар из связанных заявок' })
+  @ApiQuery({ name: 'page', required: false })
+  @ApiQuery({ name: 'limit', required: false, description: 'До 100, по умолчанию 20' })
+  productLinks(@Param('materialId') materialId: string, @Query() q: Record<string, string>, @StockScoped() scope: StockScope | null) {
+    return this.supply.listProductLinks(materialId, q, scope);
   }
 
   /** «Как называется у поставщика» (МВ.2): найти наши позиции для строк из таблицы поставщика. */

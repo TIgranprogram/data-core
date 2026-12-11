@@ -1,6 +1,6 @@
 import { catalogPipeGroup, pipeSource } from './catalog-pipe-group';
 import { photoToFront } from '../../common/photo-main';
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
 import * as ExcelJS from 'exceljs';
@@ -14,6 +14,7 @@ import { SupplierAliases } from './supplier-aliases';
 import {
   CatRow, ExistingItem, MAX_IMPORT_ROWS, RowStatus, TEMPLATE_COLUMNS, classifyRow, itemKey, normColor, parseDate, parseSheet,
 } from './supplier-catalog-import';
+import { productUrl } from './product-url';
 import { CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
 
 type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -22,7 +23,7 @@ type Source = 'excel' | 'request' | 'stock' | 'manual';
 /** Данные для записи одной позиции каталога. */
 export interface UpsertData {
   supplierId: Types.ObjectId; article: string; color: string; name: string; unit?: string; price?: number | null;
-  priceDate?: Date | null; optGroup?: string; note?: string; materialId?: Types.ObjectId | null; categoryId?: Types.ObjectId | null; source: Source;
+  priceDate?: Date | null; optGroup?: string; note?: string; materialId?: Types.ObjectId | null; categoryId?: Types.ObjectId | null; productUrl?: string; source: Source;
 }
 
 /** Строка каталога для материала без предложения (view=all): те же поля, что у предложения, поставщика нет. */
@@ -30,7 +31,7 @@ export function materialRow(m: Doc, stockQty: number | null) {
   return {
     id: 'm:' + String(m._id), kind: 'material', materialId: String(m._id), materialName: String(m.name ?? ''), materialArticle: String(m.article ?? ''),
     name: String(m.name ?? ''), article: String(m.article ?? ''), unit: m.unit ? String(m.unit) : '', categoryId: m.categoryId ? String(m.categoryId) : null,
-    stockQty, supplierId: null, supplierName: '', supplierInn: '', color: '', priceHint: null, priceDate: null, optGroup: '', note: '', source: 'material',
+    stockQty, supplierId: null, supplierName: '', supplierInn: '', color: '', priceHint: null, priceDate: null, optGroup: '', note: '', productUrl: null, source: 'material',
     inStock: null, photoUrl: '', photos: [], thumb: '', priceHistory: [], updatedAt: null,
   };
 }
@@ -208,7 +209,7 @@ export class SupplierCatalogService {
         article: String(d.article ?? ''), name: String(d.name ?? ''), color: d.color ? String(d.color) : '', unit: d.unit ? String(d.unit) : '',
         priceHint: typeof d.priceHint === 'number' && Number.isFinite(d.priceHint) ? d.priceHint : null,
         priceDate: priceDate instanceof Date ? priceDate.toISOString() : null,
-        optGroup: d.optGroup ? String(d.optGroup) : '', note: d.note ? String(d.note) : '', source: d.source ?? 'excel',
+        optGroup: d.optGroup ? String(d.optGroup) : '', note: d.note ? String(d.note) : '', productUrl: typeof d.productUrl === 'string' ? d.productUrl : null, source: d.source ?? 'excel',
         materialId: d.materialId ? String(d.materialId) : null, materialName: m ? String(m.name) : '', materialArticle: m ? String(m.article ?? '') : '',
         stockQty: d.materialId && sq.has(String(d.materialId)) ? sq.get(String(d.materialId))! : m && typeof m.stockQty === 'number' ? m.stockQty : null,
         categoryId: d.categoryId ? String(d.categoryId) : null, inStock: d.inStock ?? null, photoUrl: d.photoUrl ?? '',
@@ -453,28 +454,36 @@ export class SupplierCatalogService {
 
   // ───────── запись ─────────
 
+  private insertOffer(d: UpsertData) {
+    const now = new Date();
+    const date = d.priceDate ?? now;
+    const hasPrice = typeof d.price === 'number';
+    return this.items.insertOne({
+      // vendorArticle — старый уникальный индекс (supplierId, vendorArticle, organizationId) на проде: без него вторая позиция поставщика даёт дубль null
+      supplierId: d.supplierId, article: d.article, vendorArticle: d.article, name: d.name, ...(d.color ? { color: d.color } : {}),
+      ...(d.productUrl ? { productUrl: d.productUrl } : {}),
+      ...(d.unit ? { unit: d.unit } : {}), ...(d.optGroup ? { optGroup: d.optGroup } : {}), ...(d.note ? { note: d.note } : {}),
+      ...(d.materialId ? { materialId: d.materialId } : {}), ...(d.categoryId ? { categoryId: d.categoryId } : {}),
+      ...(hasPrice ? { priceHint: d.price, priceDate: date } : {}),
+      source: d.source, priceHistory: hasPrice ? [{ price: d.price, date, source: d.source }] : [],
+      deletedAt: null, createdAt: now, updatedAt: now,
+    });
+  }
+
   /** Записать одну позицию. Для stock/request существующую не перетираем — только дополняем пустое. */
   async upsertOne(ex: Doc | undefined, d: UpsertData): Promise<'created' | 'updated' | 'same'> {
     const now = new Date();
     const date = d.priceDate ?? now;
     const hasPrice = typeof d.price === 'number';
     if (!ex) {
-      await this.items.insertOne({
-        // vendorArticle — старый уникальный индекс (supplierId, vendorArticle, organizationId) на проде: без него вторая позиция поставщика даёт дубль null
-        supplierId: d.supplierId, article: d.article, vendorArticle: d.article, name: d.name, ...(d.color ? { color: d.color } : {}),
-        ...(d.unit ? { unit: d.unit } : {}), ...(d.optGroup ? { optGroup: d.optGroup } : {}), ...(d.note ? { note: d.note } : {}),
-        ...(d.materialId ? { materialId: d.materialId } : {}), ...(d.categoryId ? { categoryId: d.categoryId } : {}),
-        ...(hasPrice ? { priceHint: d.price, priceDate: date } : {}),
-        source: d.source, priceHistory: hasPrice ? [{ price: d.price, date, source: d.source }] : [],
-        deletedAt: null, createdAt: now, updatedAt: now,
-      });
+      await this.insertOffer(d);
       return 'created';
     }
     const fillOnly = d.source === 'stock' || d.source === 'request';
     const set: Doc = {};
     const put = (k: string, v: unknown) => { if (v !== undefined && v !== null && v !== '' && (!fillOnly || ex[k] === undefined || ex[k] === null || ex[k] === '') && String(ex[k] ?? '') !== String(v)) set[k] = v; };
     if (!fillOnly) put('name', d.name);
-    put('unit', d.unit); put('optGroup', d.optGroup); put('note', d.note); put('materialId', d.materialId); put('categoryId', d.categoryId);
+    put('unit', d.unit); put('optGroup', d.optGroup); put('note', d.note); put('productUrl', d.productUrl); put('materialId', d.materialId); put('categoryId', d.categoryId);
     const push: Doc = {};
     if (hasPrice && (!fillOnly || ex.priceHint == null) && d.price !== ex.priceHint) {
       set.priceHint = d.price; set.priceDate = date;
@@ -508,7 +517,7 @@ export class SupplierCatalogService {
       const ex = await this.items.findOne({ supplierId, article, color: color || { $in: [null, ''] } as any }); // eslint-disable-line @typescript-eslint/no-explicit-any
       const r = await this.upsertOne(ex ?? undefined, {
         supplierId, article, color, name: it.name, unit: it.unit || (m?.unit as string), price: it.price ?? null, priceDate: parseDate(it.priceDate),
-        note: it.note, materialId: m ? m._id : null, categoryId: m?.categoryId ?? null, source: it.source ?? 'manual',
+        note: it.note, productUrl: it.productUrl === ex?.productUrl ? undefined : productUrl(it.productUrl), materialId: m ? m._id : null, categoryId: m?.categoryId ?? null, source: it.source ?? 'manual',
       });
       res[r]++;
       } catch (e) { res.errors.push(`#${i + 1} ${article}: ${(e as Error).message}`); } // строка с ошибкой не роняет весь пакет
@@ -516,13 +525,70 @@ export class SupplierCatalogService {
     return res;
   }
 
+  private offerKey(supplierId: Types.ObjectId, article: string, color: string) {
+    return { supplierId, $or: [{ article }, { vendorArticle: article }], color: color || { $in: [null, ''] } };
+  }
+
+  private duplicateOffer() {
+    return new ConflictException('Предложение с таким артикулом и цветом у поставщика уже есть');
+  }
+
+  /** Явное добавление к материалу: существующее предложение сохраняет свою связь. */
+  async createOnly(dto: CatalogItemDto) {
+    const supplierId = oid(dto.supplierId, 'поставщика');
+    const materialId = oid(dto.materialId ?? '', 'материала');
+    const article = dto.article?.trim() || 'manual:' + materialId;
+    const name = dto.name.trim();
+    if (!name) throw new BadRequestException('Укажите название предложения');
+    const url = productUrl(dto.productUrl);
+    const color = normColor(dto.color);
+    const [material, supplier] = await Promise.all([
+      this.coll('materials').findOne({ _id: materialId, deletedAt: null }, { projection: { categoryId: 1, unit: 1 } }),
+      this.coll('organizations').findOne({ _id: supplierId, deletedAt: null, isOurCompany: { $ne: true } }, { projection: { _id: 1 } }),
+    ]);
+    if (!material) throw new NotFoundException('Материал не найден');
+    if (!supplier) throw new NotFoundException('Поставщик не найден');
+    const priceDate = parseDate(dto.priceDate);
+    if (dto.priceDate && !priceDate) throw new BadRequestException('Укажите дату цены');
+    if (await this.items.findOne(this.offerKey(supplierId, article, color), { projection: { _id: 1 } })) throw this.duplicateOffer();
+    try {
+      const { insertedId } = await this.insertOffer({
+        supplierId, article, color, name, unit: dto.unit || material.unit, price: dto.price, priceDate,
+        note: dto.note, materialId, categoryId: material.categoryId, productUrl: url, source: dto.source ?? 'manual',
+      });
+      return this.one(String(insertedId));
+    } catch (e) {
+      if ((e as { code?: number }).code === 11000) throw this.duplicateOffer();
+      throw e;
+    }
+  }
+
   /** Правка позиции из панели. */
-  async patch(id: string, dto: CatalogItemPatchDto) {
+  async patch(id: string, dto: CatalogItemPatchDto, scope: StockScope | null) {
     const ex = await this.items.findOne({ _id: oid(id), deletedAt: null });
     if (!ex) throw new NotFoundException('Позиция каталога не найдена');
+    await assertDocInScope(this.conn, scope, ex, 'Эта позиция каталога не из вашего склада');
     const set: Doc = { updatedAt: new Date() };
     const unset: Doc = {};
-    for (const k of ['name', 'unit', 'color', 'note', 'optGroup', 'inStock'] as const) if (dto[k] !== undefined) set[k] = dto[k];
+    for (const k of ['name', 'unit', 'note', 'optGroup', 'inStock'] as const) if (dto[k] !== undefined) set[k] = dto[k];
+    if (dto.productUrl !== undefined && dto.productUrl !== ex.productUrl) {
+      const url = productUrl(dto.productUrl);
+      if (url) set.productUrl = url;
+      else unset.productUrl = '';
+    }
+    const article = dto.article === undefined ? String(ex.article ?? ex.vendorArticle ?? '') : dto.article?.trim() ?? '';
+    const color = dto.color === undefined ? ex.color ?? '' : normColor(dto.color);
+    if (dto.article !== undefined && !article) throw new BadRequestException('Укажите артикул предложения');
+    if ((dto.article !== undefined || dto.color !== undefined) && (article !== ex.article || color !== (ex.color ?? ''))) {
+      if (await this.items.findOne({ ...this.offerKey(ex.supplierId, article, color), _id: { $ne: ex._id } }, { projection: { _id: 1 } })) {
+        throw this.duplicateOffer();
+      }
+      if (dto.article !== undefined) { set.article = article; set.vendorArticle = article; }
+      if (dto.color !== undefined) {
+        if (color) set.color = color;
+        else unset.color = '';
+      }
+    }
     if (dto.name !== undefined && !dto.name.trim()) throw new BadRequestException('Название не может быть пустым');
     if (dto.materialId !== undefined) {
       if (dto.materialId === null) { unset.materialId = ''; unset.categoryId = ''; }
@@ -536,14 +602,24 @@ export class SupplierCatalogService {
     }
     const upd: Doc = { $set: set };
     if (Object.keys(unset).length) upd.$unset = unset;
+    const priceDate = dto.priceDate === undefined ? null : parseDate(dto.priceDate);
+    if (dto.priceDate !== undefined && !priceDate) throw new BadRequestException('Укажите дату цены');
+    if (priceDate) set.priceDate = priceDate;
     if (dto.price !== undefined && dto.price !== ex.priceHint) {
-      const now = new Date();
-      set.priceHint = dto.price; set.priceDate = now;
-      upd.$push = { priceHistory: { price: dto.price, date: now, source: 'manual' } };
+      const date = priceDate ?? new Date();
+      set.priceHint = dto.price; set.priceDate = date;
+      upd.$push = { priceHistory: { price: dto.price, date, source: 'manual' } };
     }
-    try { await this.items.updateOne({ _id: ex._id }, upd); }
-    catch (e) { if ((e as { code?: number }).code === 11000) throw new BadRequestException('Такая позиция (артикул + цвет) у поставщика уже есть'); throw e; }
-    return (await this.present([(await this.items.findOne({ _id: ex._id }))!]))[0];
+    try {
+      const updated = await this.items.findOneAndUpdate({
+        _id: ex._id, deletedAt: null, materialId: ex.materialId ?? null, categoryId: ex.categoryId ?? null,
+      }, upd, { returnDocument: 'after' });
+      if (!updated) throw new ConflictException('Позиция каталога изменилась. Откройте её заново');
+      return (await this.present([updated]))[0];
+    } catch (e) {
+      if ((e as { code?: number }).code === 11000) throw this.duplicateOffer();
+      throw e;
+    }
   }
 
   async remove(id: string) {

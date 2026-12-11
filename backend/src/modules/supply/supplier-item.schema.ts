@@ -79,6 +79,10 @@ export class SupplierItem {
   @Prop({ trim: true })
   note?: string;
 
+  /** Ссылка на это предложение в каталоге самого поставщика. */
+  @Prop({ trim: true })
+  productUrl?: string;
+
   /** История цен — заполняется при каждом upsert с другой ценой (СКЕ-5). */
   @Prop({ type: [PriceHistoryEntrySchema], default: [] })
   priceHistory!: PriceHistoryEntry[];

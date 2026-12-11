@@ -1,3 +1,4 @@
+import { productUrl } from './product-url';
 import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
 import type { CreateSupplyRequestDto } from './dto';
 import { claimStockLinks, withOrderWrite } from '../../common/order-archive/write';
@@ -8,7 +9,7 @@ import { normText } from '../../common/text/norm-text';
 import { ExpenseArticlesService } from '../expense-articles/expense-articles.service';
 import { expenseArticleMatch } from './expense-article-filter';
 import { photoToFront } from '../../common/photo-main';
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { CounterService } from '../counter/counter.service';
 import { AuditService, type LogEntry } from '../audit/audit.service';
 import { adminOverride, assertAdminActor, isAdminActor, overrideConfirm, type OverridePlan, type OverrideActor } from '../../common/admin-override';
@@ -564,7 +565,8 @@ export class SupplyService {
   private async toFields(dto: SupplyInput): Promise<Record<string, unknown>> {
     const f: Record<string, unknown> = {};
     const str = (k: keyof SupplyInput, to: string = k) => { if (dto[k] !== undefined) f[to] = String(dto[k] ?? '').trim() || undefined; };
-    str('title'); str('unit'); str('orderLabel'); str('requestedBy'); str('article'); str('color'); str('productUrl'); str('invoiceNo'); str('deliveryNote'); str('notes');
+    str('title'); str('unit'); str('orderLabel'); str('requestedBy'); str('article'); str('color'); str('invoiceNo'); str('deliveryNote'); str('notes');
+    if (dto.productUrl !== undefined) f.productUrl = productUrl(dto.productUrl);
     // Привязка к заказу заказчика: id проверяется; подпись заказа пишется в orderLabel — её видит и CRM
     if (dto.salesOrderId !== undefined) {
       if (dto.salesOrderId && Types.ObjectId.isValid(dto.salesOrderId)) {
@@ -622,6 +624,33 @@ export class SupplyService {
     if (dto.priorityLabel !== undefined) f.priority = priorityFromLabel(dto.priorityLabel) ?? 'normal';
     if (dto.invoiceType !== undefined) f['sheetExtra.invoiceType'] = String(dto.invoiceType ?? '').trim() || undefined;
     return f;
+  }
+
+  /** Ссылки строк заявок на точную позицию, в том числе старые строковые связи. */
+  async listProductLinks(id: string, q: Record<string, unknown>, scope: StockScope | null) {
+    const materialId = oid(id, 'позиции');
+    const material = await this.connection.db!.collection('materials')
+      .findOne({ _id: materialId, deletedAt: null }, { projection: { categoryId: 1 } });
+    if (!material) throw new NotFoundException('Позиция склада не найдена');
+    // Тот же доступ к связанному материалу, что у docScopeMatch, без загрузки всей зоны.
+    if (!inScope(scope, material)) throw new ForbiddenException('Эта позиция не из вашего склада');
+    const pageNumber = Number(q.page);
+    const { page, limit, skip } = parseList({ page: Number.isSafeInteger(pageNumber) && pageNumber <= Math.floor(Number.MAX_SAFE_INTEGER / 100) ? pageNumber : undefined, limit: q.limit }, { sortable: ['_id'], defaultSort: '-_id', defaultLimit: 20, maxLimit: 100 });
+    const filter = {
+      materialId: { $in: [materialId, String(materialId), String(materialId).toUpperCase(), id] },
+      deletedAt: null, productUrl: { $ne: '' }, $expr: { $eq: [{ $type: '$productUrl' }, 'string'] },
+    };
+    const requests = this.connection.db!.collection('supplyrequests');
+    const [docs, total] = await Promise.all([
+      requests.find(filter, { projection: { num: 1, productUrl: 1, supplierId: 1, supplierName: 1 } })
+        .sort({ _id: -1 }).skip(skip).limit(limit).toArray(),
+      requests.countDocuments(filter),
+    ]);
+    const items = docs.map((doc) => ({
+      requestId: String(doc._id), num: doc.num ?? null, productUrl: doc.productUrl,
+      supplierId: doc.supplierId ? String(doc.supplierId) : null, supplierName: typeof doc.supplierName === 'string' ? doc.supplierName : '',
+    }));
+    return { items, total, page, limit };
   }
 
   /** Ожидания склада: читаем только поля подстроки рабочего экрана. */
@@ -1008,8 +1037,13 @@ export class SupplyService {
         if (changed || (dto.categoryName !== undefined && normText(dto.categoryName) !== normText(category?.name))) throw new ConflictException({ message: source.invoiceId ? 'Классификацию старой оплаты меняйте отдельным действием в денежных операциях' : 'Старая оплаченная заявка без счёта пока доступна только для просмотра классификации', code: 'CLASSIFICATION_SOURCE_LOCKED' });
       }
     }
-    const savedArticle = dto.articleId !== undefined ? await this.model.findOne({ _id: id, deletedAt: null }, { articleId: 1 }).lean().exec() as { articleId?: unknown } | null : null;
-    const fields = await this.toFields({ ...dto, ...(savedArticle && String(savedArticle.articleId || '') === String(dto.articleId || '') ? { articleId: undefined } : {}) });
+    const saved = dto.articleId !== undefined || dto.productUrl !== undefined
+      ? await this.model.findOne({ _id: id, deletedAt: null }, { articleId: 1, productUrl: 1 }).lean().exec() : null;
+    const fields = await this.toFields({
+      ...dto,
+      ...(saved && String(saved.articleId || '') === String(dto.articleId || '') ? { articleId: undefined } : {}),
+      ...(saved && dto.productUrl != null && dto.productUrl === saved.productUrl ? { productUrl: undefined } : {}),
+    });
     // «Получено» без прихода на склад запрещено — иначе товар «висит в воздухе» (решение 2026-10-20)
     let resetReceipt = false;
     if (fields.status) {
