@@ -3850,7 +3850,7 @@ test('C309: повторное открытие корзины после сме
   } finally { release(); }
 });
 
-test('C309: стрелка корзины в счёте сохраняет место при исчезновении прокрутки', async t => {
+for (const width of [1155, 1440]) test('C309: стрелка корзины в счёте сохраняет место при исчезновении прокрутки · ' + width, async t => {
   const foldingBrowser = await chromium.launch({ executablePath: findBrowser(),
     headless: process.env.C309_MONITOR_TEST !== '1', ignoreDefaultArgs: ['--hide-scrollbars'] });
   t.after(() => foldingBrowser.close());
@@ -3859,7 +3859,7 @@ test('C309: стрелка корзины в счёте сохраняет ме�
     ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft',
   }));
   const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows, testBrowser: foldingBrowser });
-  await page.setViewportSize({ width: 1440, height: 720 });
+  await page.setViewportSize({ width, height: 720 });
   const col = page.getByRole('region', { name: 'Заказать', exact: true });
   const outer = col.locator('[data-ordered-invoice="inv-fold"]');
   const basket = outer.locator('[data-basket-order="' + origin.operationId + '"]');
@@ -3872,7 +3872,7 @@ test('C309: стрелка корзины в счёте сохраняет ме�
   const opened = await scrollSizes();
   assert.ok(opened.content > opened.height, 'развёрнутая корзина прокручивается');
   const start = await arrow.boundingBox();
-  await shot(page, 'basket-fold-monitor-open');
+  await shot(page, 'basket-fold-monitor-open-' + width);
   await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
   assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
   assert.equal(await outerArrow.getAttribute('aria-expanded'), 'true');
@@ -3883,7 +3883,7 @@ test('C309: стрелка корзины в счёте сохраняет ме�
   const collapsed = await arrow.boundingBox();
   assert.ok(Math.abs(start.x - collapsed.x) < 1);
   assert.ok(Math.abs(start.y - collapsed.y) < 1);
-  await shot(page, 'basket-fold-monitor-closed');
+  await shot(page, 'basket-fold-monitor-closed-' + width);
   await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
   assert.equal(await arrow.getAttribute('aria-expanded'), 'true');
   assert.deepEqual(returns, []);
