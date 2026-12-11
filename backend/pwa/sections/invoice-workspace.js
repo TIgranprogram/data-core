@@ -1,3 +1,4 @@
+import { invoiceCommandError, newRequestBar } from './invoice-workspace-add.js';
 import { removeWholeInvoice } from './invoice-workspace-delete.js';
 import { deliveryBlock, invoiceFilesBlock, metaBlock } from './invoice-workspace-meta.js';
 import { h } from '../core/dom.js';
@@ -19,13 +20,17 @@ import { positionsTable } from '../ui/kit/screens/blocks.js';
 /** Router-only ссылка: сохраняет экран/фильтры/страницу; native hash проходит штатный guard. */
 export function workspaceHref(changes) {
   const route = current();
-  const params = { ...route.params, fill: undefined, ...changes };
+  const params = { ...route.params, fill: undefined, draftLines: undefined, ...changes };
   return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString();
 }
 const fileUrl = (url) => /^https?:\/\//.test(url || '') ? url : PREFIX + (url || '');
 const lineTitle = (r) => (r.num ? `№${r.num} · ` : '') + (r.title || r.materialName || 'Позиция');
+async function readInvoice(id, draftLines) {
+  const invoice = await getInvoice(id);
+  return draftLines ? { ...invoice, _draftLines: true } : invoice;
+}
 async function refreshInvoice(invoice, ctx) {
-  try { await ctx.setRow(await getInvoice(invoice.id)); }
+  try { await ctx.setRow(await readInvoice(invoice.id, invoice._draftLines)); }
   catch (error) { await ctx.setRow({ id: invoice.id, _refreshError: error }); }
 }
 
@@ -79,7 +84,7 @@ async function command(invoice, ctx, operation, lineId, body = {}) {
   try {
   assertOperation(invoice, session, operation, lineId);
   const titles = { remove: 'Убрать позицию из счёта?', issue: 'Выставить счёт?', pay: 'Отметить счёт оплаченным?', receive: 'Принять отмеченные позиции на склад?' };
-  const notes = { remove: 'Заявка останется и вернётся в «Заказать». Сумма счёта пересчитается.', issue: 'Нужны №, дата, сумма и наша компания. Это выставление без оплаты.', pay: 'Нужна наша компания — иначе расход не попадёт в «Деньги». Реквизиты эта команда не сохраняет.', receive: 'Будут приняты только отмеченные позиции. Первая приёмка зафиксирует финансы всего счёта.' };
+  const notes = { remove: 'Заявка останется и вернётся в «Формировать». Сумма счёта пересчитается.', issue: 'Нужны №, дата, сумма и наша компания. Это выставление без оплаты.', pay: 'Нужна наша компания — иначе расход не попадёт в «Деньги». Реквизиты эта команда не сохраняет.', receive: 'Будут приняты только отмеченные позиции. Первая приёмка зафиксирует финансы всего счёта.' };
   if (operation === 'receive' && !body.requestIds?.length) { toast('Отметьте позиции, которые приехали', { error: true }); return; }
   const direct = !!(body.directOrderId || body.directCostCenter);
   if (operation === 'receive' && !direct) {
@@ -98,20 +103,20 @@ async function command(invoice, ctx, operation, lineId, body = {}) {
     ctx.changed();
     await refreshInvoice(invoice, ctx);
   });
-  } catch (error) { toastError(error); }
+  } catch (error) { await invoiceCommandError(invoice, ctx, error); }
 }
 
 /** Поле «+» → выпадающий список заявок; выбор сразу добавляет в счёт. */
 function addPicker(invoice, ctx) {
   const p = permissions(invoice, session);
-  if (!p.add) return null;
+  if (!p.add || (invoice._draftLines && !invoice.supplierId)) return null;
   let cache = [];
   const input = h('input', { type: 'search', class: 'iw-add-inp', placeholder: 'Добавить позицию из заявок…', 'aria-label': 'Добавить в счёт позицию из заявок', autocomplete: 'off' });
   const wrap = h('div', { class: 'iw-add has-combo' }, h('span', { class: 'iw-add-plus', 'aria-hidden': 'true' }, '+'), input);
   const fromName = (f) => `счёт ${f.no ? '№' + f.no : 'без номера'}${f.status && INVOICE_STATUS[f.status] ? ' · ' + INVOICE_STATUS[f.status].label.toLowerCase() : ''}`;
   const load = async (q = '') => {
     try {
-      const [r, busy] = await Promise.all([getCandidates(invoice, { page: 1, q, limit: 80 }), getBusyRequests(invoice, { q }).catch((e) => { toastError(e, 'заявки из других счетов'); return []; })]);
+      const [r, busy] = await Promise.all([getCandidates(invoice, { page: 1, q, limit: 80 }), (invoice._draftLines ? Promise.resolve([]) : getBusyRequests(invoice, { q })).catch((e) => { toastError(e, 'заявки из других счетов'); return []; })]);
       cache = [
         ...(r.items || []).map((x) => ({
           value: x.id,
@@ -133,7 +138,7 @@ function addPicker(invoice, ctx) {
   };
   attachCombo(input, {
     options: () => cache,
-    empty: () => 'Нет свободных заявок и заявок в других счетах — создайте новую ниже',
+    empty: () => invoice._draftLines ? 'У поставщика нет свободных заявок' : 'Нет свободных заявок и заявок в других счетах — создайте новую ниже',
     onPick: async (o) => {
       input.value = '';
       try {
@@ -155,7 +160,7 @@ function addPicker(invoice, ctx) {
           await refreshInvoice(invoice, ctx);
         });
         if (!ok) return;
-      } catch (e) { toastError(e); }
+      } catch (error) { await invoiceCommandError(invoice, ctx, error); }
     },
   });
   // список открывается щелчком (или вводом) раньше, чем пришли заявки, — после загрузки перерисовать его
@@ -163,47 +168,7 @@ function addPicker(invoice, ctx) {
   input.addEventListener('focus', () => loadAndShow(input.value.trim()));
   input.addEventListener('input', () => { if (redraw) return; const q = input.value.trim(); clearTimeout(input._t); input._t = setTimeout(() => loadAndShow(q), 220); });
   load();
-  return h('div', { class: 'iw-add-row' }, wrap, h('p', { class: 'hint' }, 'Позиция счёта — это заявка. Клик по полю — список заявок к заказу; выбор сразу добавляет позицию в счёт. Позицию из другого счёта — переносит сюда. Нет в списке (доставка, услуга) — «+ Новая позиция».'));
-}
-
-/** Компактная форма новой заявки внизу экрана счёта — без перехода в раздел «Заявки». */
-function newRequestBar(invoice, ctx) {
-  const p = permissions(invoice, session);
-  if (!p.add) return null;
-  const panel = h('div', { class: 'iw-new', hidden: true });
-  const title = h('input', { name: 'title', maxlength: 500, placeholder: 'Название позиции', 'aria-label': 'Название новой позиции' });
-  const qtyInp = h('input', { name: 'qty', type: 'number', min: '0', step: 'any', value: '1', inputmode: 'decimal', 'aria-label': 'Количество' });
-  const unit = h('input', { name: 'unit', maxlength: 40, value: 'шт', 'aria-label': 'Единица' });
-  const toggle = button({ label: '+ Новая позиция', kind: 'ghost', onClick: () => { panel.hidden = !panel.hidden; if (!panel.hidden) title.focus(); } });
-  const create = button({ label: 'Создать и добавить', kind: 'primary', onClick: async () => {
-    const name = title.value.trim();
-    if (!name) { toast('Впишите название', { error: true }); title.focus(); return; }
-    const q = Number(qtyInp.value);
-    if (!Number.isFinite(q) || q <= 0) { toast('Количество должно быть больше нуля', { error: true }); return; }
-    try {
-      const created = await api('/supply/requests', { method: 'POST', body: {
-        title: name, qty: q, unit: unit.value.trim() || 'шт',
-        statusLabel: SUPPLY_STATUS.requested.label, requestedBy: session.name,
-        ...(invoice.supplierId ? { supplierId: invoice.supplierId, supplierName: invoice.supplierName } : {}),
-      } });
-      assertOperation(invoice, session, 'add');
-      const body = addBody(invoice, [created.id]);
-      const ok = await ctx.run(async () => {
-        await writeInvoice(invoice, session, 'add', body);
-        toast('Заявка создана и добавлена в счёт');
-        ctx.changed();
-        await refreshInvoice(invoice, ctx);
-      });
-      if (!ok) return;
-    } catch (e) { toastError(e); }
-  } });
-  panel.replaceChildren(
-    h('div', { class: 'iw-new-grid' },
-      h('label', { class: 'field wide' }, h('span', null, 'Название'), title),
-      h('label', { class: 'field' }, h('span', null, 'Кол-во'), qtyInp),
-      h('label', { class: 'field' }, h('span', null, 'Ед.'), unit)),
-    actions(create, button({ label: 'Отмена', kind: 'ghost', onClick: () => { panel.hidden = true; } })));
-  return h('div', { class: 'iw-new-wrap' }, toggle, panel);
+  return h('div', { class: 'iw-add-row' }, wrap, h('p', { class: 'hint' }, invoice._draftLines ? 'Выберите свободную заявку этого поставщика.' : 'Позиция счёта — это заявка. Клик по полю — список заявок к заказу; выбор сразу добавляет позицию в счёт. Позицию из другого счёта — переносит сюда. Нет в списке (доставка, услуга) — «+ Новая позиция».'));
 }
 
 /** Обе команды приёмки используют один набор отмеченных позиций счёта. */
@@ -275,22 +240,25 @@ function undatedEvidenceBlock(invoice) {
 }
 
 function body(invoice, ctx, notes = []) {
-  if (invoice._refreshError) return failBlock(invoice._refreshError, () => ctx.reload(), { text: 'Сохранено, но обновить показ не удалось. Повторить только загрузку' });
+  if (invoice._refreshError) return failBlock(invoice._refreshError, () => ctx.reload(), { text: invoice._draftConflict ? 'Черновик изменился. Обновите счёт перед правкой' : 'Сохранено, но обновить показ не удалось. Повторить только загрузку' });
   const p = permissions(invoice, session), checks = p.receive ? new Map() : null;
   checksOf.set(invoice, checks);
   const adjustments = session.canMoney ? invoice.paymentAdjustments || [] : [];
   const orders = (invoice.orders || []).map((order) => typeof order === 'object' ? order : { productionNo: order });
+  const delivery = deliveryBlock(invoice, () => refreshInvoice(invoice, ctx));
   return h('div', { 'data-invoice-workspace': invoice.id, class: 'iw-screen' },
-    deliveryBlock(invoice, () => refreshInvoice(invoice, ctx)),
+    invoice._draftLines ? null : delivery,
     section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
+      invoice._draftLines && !p.draftEditable && !p.reason ? h('p', { class: 'hint' }, 'Состав черновика сейчас доступен только для просмотра.') : null,
       positions(invoice, ctx, { receiveChecks: checks }),
       supplierExcelBar(invoice, checks ? [
         button({ label: 'Принять на склад', onClick: () => command(invoice, ctx, 'receive', null, { requestIds: markedIds(invoice) }) }),
         button({ label: 'Принять на объект', onClick: () => receiveOnObject(invoice, ctx) }),
       ] : []),
       addPicker(invoice, ctx),
-      newRequestBar(invoice, ctx),
+      newRequestBar(invoice, ctx, refreshInvoice),
     ] }),
+    invoice._draftLines ? delivery : null,
     p.correctSupplierBlock ? h('p', { class: 'hint' }, p.correctSupplierBlock) : null,
     ...notes,
     undatedEvidenceBlock(invoice),
@@ -330,7 +298,12 @@ const invoiceAmount = (invoice) => session.canMoney && !invoice._refreshError ? 
 export const invoiceCard = {
   id: 'invoicecard', title: 'Счёт поставщика', kind: 'Счёт', noun: 'счёт', entityType: 'SupplyInvoice',
   canEdit: () => session.canEdit,
-  get: async id => { const invoice = await getInvoice(id); const operation = takeInvoiceOperation(id); return operation ? { ...invoice, _operation: operation } : invoice; },
+  get: async id => {
+    const { open, draftLines } = current().params;
+    const invoice = await readInvoice(id, String(open) === String(id) && draftLines === '1');
+    const operation = takeInvoiceOperation(id);
+    return operation && !invoice._draftLines ? { ...invoice, _operation: operation } : invoice;
+  },
   // Карточка по эталону заказа (C119 шаг 3): шапка — счёт, поставщик · дата, этап и сумма; позиции сразу под шапкой; команды — в «⋯»
   card: {
     ...screenCard({
@@ -368,7 +341,8 @@ export const invoiceCard = {
       },
     }),
     // Штатный wrap kit.actions сохраняет статус и полную сумму при длинном номере и в форме.
-    headStats: invoice => invoice._refreshError ? null : actions(invoiceStage(invoice), invoiceAmount(invoice)),
+    headStats: invoice => invoice._refreshError ? null : actions(invoiceStage(invoice), invoiceAmount(invoice),
+      link({ label: 'Открыть в корзине', href: workspaceHref({ of: 'invoicebasket', open: invoice.id, draftLines: invoice._draftLines ? '1' : undefined }) })),
     editTitle: invoice => invoice._operation === 'attach' ? 'Привязка счёта' : invoiceCardTitle(invoice),
     // Реквизиты и позиции — на одном экране в body; нижняя «Реквизиты счёта» не нужна.
     startEdit: invoice => canStartInvoiceEdit(invoice, session),
@@ -377,7 +351,7 @@ export const invoiceCard = {
   },
   form: {
     build: async (base, ctx) => {
-      const fresh = await getInvoice(base.id);
+      const fresh = await readInvoice(base.id, base._draftLines);
       if (base._operation === 'correctSupplier') {
         assertOperation(fresh, session, 'correctSupplier');
         return buildSupplierCorrection(fresh, { suppliers: getSuppliers, refresh: () => ctx.reload() });
@@ -392,7 +366,7 @@ export const invoiceCard = {
       if (values.operation === 'amounts') return writeInvoiceAmounts(values.invoice, session, values.body);
       const saved = await writeInvoice(values.invoice, session, values.operation, values.body, values.lineId);
       if (['attach', 'correctSupplier'].includes(values.operation)) return saved;
-      try { return await getInvoice(id); }
+      try { return await readInvoice(id, values.invoice._draftLines); }
       catch (error) { return { id, _refreshError: error }; }
     },
   },

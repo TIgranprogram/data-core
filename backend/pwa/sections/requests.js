@@ -9,7 +9,7 @@ import { responsibleField, handoffLine } from '../ui/responsible.js';
 import { actions, button, stack, stepFunnel, table } from '../ui/kit/index.js';
 import { date, isoDay, money, qty } from '../core/format.js';
 import { current, go, patch } from '../core/router.js';
-const invoiceHref = (id) => { const route = current(); return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries({ ...route.params, of: 'invoicecard', open: id, new: undefined, fill: undefined }).filter(([, value]) => value !== undefined && value !== '')).toString(); };
+const invoiceHref = (id) => { const route = current(); return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries({ ...route.params, of: 'invoicecard', open: id, new: undefined, fill: undefined, draftLines: undefined }).filter(([, value]) => value !== undefined && value !== '')).toString(); };
 import { stockLookup } from '../core/stock-list.js';
 import { receiptBody, receiptCommandId, receiptStockField } from './request-receipt-stock.js';
 import { badge, COST_CENTER, PRIORITY, SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
@@ -34,7 +34,7 @@ import { requestBulk } from './request-bulk.js';
 import { supplierGroup } from './request-supplier-groups.js';
 import { basketDropSelector, basketDropTarget, canMoveBasketRequests, chooseRequestBasket, collectBasketAction, moveBasketRequests } from './request-basket-moves.js';
 import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
-import { basketOrderGroup } from './request-basket-order-card.js';
+import { basketOrderGroup, orderedInvoiceGroup } from './request-basket-order-card.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
 export const STATUS_ORDER = ['requested', 'ordered', 'paid', 'received', 'in_progress', 'cancelled'];
@@ -360,10 +360,10 @@ export const requests = {
       mount: mountRequestBoard,
       groupOpen: (_column, key) => key.startsWith('supplier:'),
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
-      group: (r) => basketOrderGroup(r, stepFoot) || ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
+      group: (r) => orderedInvoiceGroup(r) || basketOrderGroup(r, stepFoot) || ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
       groupActions: (rows) => {
         const collect = collectBasketAction(rows);
-        return collect ? [collect] : invoiceActions(rows);
+        return collect ? [collect] : invoiceActions(rows, { standalone: true });
       },
       groupSum: (r) => r.priceHint,
       cardMenu: (r) => canMoveBasketRequests([r])

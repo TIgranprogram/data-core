@@ -27,13 +27,14 @@ export async function getBusyRequests(invoice, { q = '', limit = 80 } = {}) {
 export function writeInvoice(invoice, rights, operation, body = {}, lineId) {
   assertOperation(invoice, rights, operation, lineId);
   const base = `/supply/invoices/${invoice.id}`;
+  const query = invoice._draftLines ? { draftVersion: Number(invoice.version ?? 0) } : undefined;
   if (operation === 'undated' || operation === 'revokeUndated') return api(`${base}/undated-payment${operation === 'revokeUndated' ? '/revoke' : ''}`, { noWait: true, method: 'POST', body });
   if (operation === 'payment') return api(`${base}/payments`, { noWait: true, method: 'POST', body });
   if (operation === 'correctSupplier') return api(`${base}/correct-supplier`, { noWait: true, method: 'POST', body });
   if (operation === 'attach' || operation === 'meta' || operation === 'delivery') return api(base, { noWait: true, method: 'PATCH', body });
-  if (operation === 'line') return api(`${base}/lines/${lineId}`, { noWait: true, method: 'PATCH', body });
-  if (operation === 'add') return api(`${base}/requests`, { noWait: true, method: 'POST', body });
-  if (operation === 'remove') return api(`${base}/lines/${lineId}`, { noWait: true, method: 'DELETE' });
+  if (operation === 'line') return api(`${base}/lines/${lineId}`, { noWait: true, method: 'PATCH', body, query });
+  if (operation === 'add') return api(`${base}/requests`, { noWait: true, method: 'POST', body, query });
+  if (operation === 'remove') return api(`${base}/lines/${lineId}`, { noWait: true, method: 'DELETE', query });
   if (operation === 'issue') return api(base, { noWait: true, method: 'PATCH', body: { issue: true } });
   return api(`${base}/${operation}`, { noWait: true, method: 'POST', body });
 }
@@ -44,7 +45,7 @@ export async function writeInvoiceAmounts(invoice, rights, changes) {
     for (const { lineId, body } of changes) {
       await writeInvoice(fresh, rights, 'line', { ...body, version: Number(fresh.version ?? 0) }, lineId);
       saved++;
-      fresh = await getInvoice(invoice.id);
+      fresh = { ...await getInvoice(invoice.id), _draftLines: invoice._draftLines };
     }
     return fresh;
   } catch (error) {

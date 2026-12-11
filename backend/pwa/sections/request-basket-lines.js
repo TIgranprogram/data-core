@@ -20,7 +20,7 @@ export function basketEntries(basket) {
 
 export function requestHref(row, fill) {
   const { params } = current();
-  const search = new URLSearchParams(Object.entries({ ...params, of: undefined, open: row.id, fill, new: undefined })
+  const search = new URLSearchParams(Object.entries({ ...params, of: undefined, open: row.id, fill, new: undefined, draftLines: undefined })
     .filter(([, value]) => value != null && value !== ''));
   return '#requests?' + search;
 }
@@ -52,7 +52,7 @@ async function setLinkedSupplier(row, supplier, onRefresh) {
 
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
-  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true,
+  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney,
 } = {}) {
   const groups = basketGroups(entries);
   const source = { id: basket.id, revision: basket.revision };
@@ -93,7 +93,7 @@ export function renderBasketLines(basket, {
         move([row], name),
         onOrder ? control('В «Заказать»', 'В «Заказать»: ' + name, () => onOrder({ linked: [row] })) : null,
       ] : rowFoot?.(row);
-      const line = stack(...requestPositionBody(row, { title, quantity, showSupplier: false, showInvoice }));
+      const line = stack(...requestPositionBody(row, { title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row) }));
       const position = card({ size: 'M', variant: 'table', body: line, actions: foot });
       const command = row.linked ? { linked: [row] } : { catalog: row };
       bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined);

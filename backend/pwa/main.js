@@ -70,6 +70,7 @@ const LAZY = {
   partners: [() => import('./sections/partners.js'), [['partners','partners']]],
   contract: [() => import('./sections/contracts.js'), [['contract','contract'],['contracts','contracts']]],
   invoicecard: [() => import('./sections/invoice-workspace.js'), [['invoicecard','invoiceCard']]],
+  invoicebasket: [() => import('./sections/invoice-basket-view.js'), [['invoicebasket','invoiceBasket']]],
   invoice: [() => import('./sections/invoice.js'), [['invoice','invoice'],['pasteorder','pasteOrder']]],
   reqstep: [() => import('./sections/request-step.js'), [['reqstep','reqStep']]],
   dicts: [() => import('./sections/dicts.js'), [['dict','dict'],['@mountDicts','mountDicts']]],
@@ -401,7 +402,7 @@ function unmountList() { mounted?.list?.destroy?.(); mounted = null; }
 const screenKey = (section, params) => (section === 'passports' ? 'docs' : section) + (section === 'search' ? '?' + (params.q || '') : '') + (section === 'stock' && params.view ? ':' + params.view : '');
 
 /** Параметры адреса, которые принадлежат правой панели (остальное — экрану слева). */
-const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
+const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'draftLines', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
 /**
  * Работа в правой панели не меняет экран слева (решение владельца 2026-11-15): панель открыта, ссылка из неё ведёт
  * к записи другого раздела (#stock?open=…) — экран остаётся, запись открывается справа как of=stock. Выход — ✕ или меню слева.
@@ -583,7 +584,8 @@ setGuard(async (next) => { const ok = await guardRoute(next); if (ok) approvedRo
 
 /** Карточка: open=<id> или new=1; of=<раздел записи>, если запись другого раздела (на «Сегодня», заявка из склада). */
 const cardKey = (ofName, want, params) => ofName + want + (ofName === 'stock' && params.new?.startsWith('copy:') ? '@' + params.new : '') + (params.fill ? '~' + params.fill : '') + (['stockop', 'resedit', 'specimport', 'compsug'].includes(ofName) ? '@' + (params.op || '') + (params.materialId || '') + (params.rid || '') + (params.orderId || '') + (params.lid || '') : '')
-  + (ofName === 'stockop' && params.workerZone ? '@' + params.workerZone + ':' + (params.workerKind || '') : '');
+  + (ofName === 'stockop' && params.workerZone ? '@' + params.workerZone + ':' + (params.workerKind || '') : '')
+  + (ofName === 'invoicecard' && params.draftLines === '1' ? '@draftLines' : '');
 function syncCard(section, params) {
   const ofName = params.of || (section === 'home' ? undefined : section);
   const sec = SECTIONS[ofName];
@@ -593,7 +595,7 @@ function syncCard(section, params) {
   const key = cardKey(ofName, want, params);
   if (card?.key === key) { card.hash = location.hash; return; }
   // Та же панель, другая запись (стрелки, клик по соседней строке) — меняем содержимое, без закрытия
-  if (card && card.of === ofName && !params.fill && want.startsWith('open:') && card.key.includes('open:') && !card.key.includes('~') && !card.handle.editing) {
+  if (card && card.of === ofName && (ofName !== 'invoicecard' || card.key.endsWith('@draftLines') === (params.draftLines === '1')) && !params.fill && want.startsWith('open:') && card.key.includes('open:') && !card.key.includes('~') && !card.handle.editing) {
     card.key = key;
     card.handle.load(params.open);
     return;

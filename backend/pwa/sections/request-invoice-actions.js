@@ -1,18 +1,22 @@
 import { session } from '../core/api.js';
 import { patch } from '../core/router.js';
 import { supplyKey } from '../ui/kit/badges.js';
-import { requestInvoiceOperation } from './invoice-workspace-state.js';
+import { requestInvoiceOperation, takeInvoiceOperation } from './invoice-workspace-state.js';
 
 /** Любой вход оплаты ведёт в единую правую форму; переход сам деньги не записывает. */
-export function invoiceActions(rs) {
+export function invoiceActions(rs, { standalone = false } = {}) {
   const id = rs[0]?.invoiceId;
   if (!id || !session.canEdit) return [];
   const keys = rs.map(supplyKey);
-  const open = () => { patch({ of: 'invoicecard', open: id, new: undefined }); };
+  const open = (draftLines = false) => patch({ of: 'invoicecard', open: id, new: undefined, draftLines: draftLines === true ? '1' : undefined });
+  if (rs.some(r => r.invoicePartial)) return [{ label: 'Открыть счёт', kind: 'ghost', title: 'Видимые позиции счёта', run: open }];
   const pending = rs.some(r => r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required');
   const list = [];
   if (!pending && session.canMoney && rs.some(r => r.invoiceStatus === 'draft' && r.invoiceCanAttach === true)) {
-    return [{ label: 'Привязать счёт', kind: 'primary', run: () => { requestInvoiceOperation(id, 'attach'); open(); return false; } }];
+    list.push({ label: 'Привязать счёт', kind: 'primary', run: () => { requestInvoiceOperation(id, 'attach'); open(); return false; } });
+    if (standalone && !rs.some(r => String(r.invoiceNo ?? '').trim())) list.push({ label: 'Изменить позиции', kind: 'secondary', title: 'Открыть состав черновика счёта',
+      run: () => { takeInvoiceOperation(id); open(true); return false; } });
+    return list;
   }
   const canPay = keys.includes('ordered') && rs.some(r => r.invoiceStatus === 'issued' || (!r.invoiceStatus && r.invoiceCanAttach !== true && r.invoiceCanReceive !== false));
   if ((pending || canPay) && session.canMoney) list.push({ label: pending ? 'Заполнить дату' : 'Добавить оплату', kind: 'primary', title: pending ? 'Заполнить фактическую дату подтверждённой оплаты' : 'Внести фактическую дату и сумму', run: () => { requestInvoiceOperation(id, 'payment'); open(); return false; } });

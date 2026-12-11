@@ -249,11 +249,12 @@ export async function buildWorkspaceForm(invoice, options, services) {
     bindSave?.(true);
   });
   const p = permissions(invoice, session);
+  const draftRecovery = invoice._draftLines && ['line', 'amounts'].includes(operation);
   const createHref = services.href({ of: 'requests', new: '1', open: undefined });
   const el = h('div', { 'data-invoice-operation': operation }, operation === 'amounts' ? null : actions(
     p.meta ? button({ label: 'Реквизиты счёта', disabled: operation === 'meta', onClick: () => services.edit?.({ _operation: 'meta' }) }) : null,
-    p.add ? button({ label: 'Добавить заявки', disabled: operation === 'add', onClick: () => services.edit?.({ _operation: 'add' }) }) : null,
-    p.add ? button({ label: 'Создать заявку', onClick: () => { location.hash = createHref; } }) : null), form.el, conflict,
+    p.add && !invoice._draftLines ? button({ label: 'Добавить заявки', disabled: operation === 'add', onClick: () => services.edit?.({ _operation: 'add' }) }) : null,
+    p.add && !invoice._draftLines ? button({ label: 'Создать заявку', onClick: () => { location.hash = createHref; } }) : null), draftRecovery ? conflict : null, form.el, draftRecovery ? null : conflict,
     operation === 'amounts' ? null : section({ title: 'Позиции этого счёта', count: (invoice.requests || []).length, open: true, body: services.overview(invoice) }));
   const previewDuplicate = async (targetId) => {
     if (previewing || merged) return;
@@ -278,11 +279,17 @@ export async function buildWorkspaceForm(invoice, options, services) {
       duplicateSupplier = duplicate && supplierInput?.value && supplierInput.value !== String(invoice.supplierId || '') ? supplierInput.value : '';
       conflicted = true; bindSave?.(false);
       conflict.hidden = false;
+      const refresh = button({ label: 'Обновить счёт', onClick: services.refresh });
       conflict.replaceChildren(h('p', null, e?.partialAmounts ? 'Часть сумм могла сохраниться. Сначала обновите счёт и сверьте строки с документом. Повторная отправка этой формы заблокирована.' : duplicateSupplier ? 'У выбранного поставщика уже есть счёт с таким номером. Сверьте его с документом или выберите другого поставщика. Изменения не сохранены.' : duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
-        actions(button({ label: 'Обновить счёт', onClick: services.refresh }),
+        actions(refresh,
           duplicate ? link({ label: 'Открыть существующий счёт →', href: services.href({ of: 'invoicecard', open: e.data.existingInvoiceId, new: undefined }) }) : null,
           duplicate && !duplicateSupplier && p.meta && !p.paid && !p.ledgerLocked && !p.boundary && !foreignInvoice(invoice) && !['paid', 'cancelled'].includes(e.data.existingStatus)
             ? button({ label: 'Посмотреть, что добавится', onClick: () => previewDuplicate(e.data.existingInvoiceId) }) : null));
+      if (draftRecovery) {
+        conflict.scrollIntoView({ block: 'nearest' });
+        refresh.focus({ preventScroll: true });
+        return true;
+      }
     },
     get conflicted() { return conflicted; },
   };

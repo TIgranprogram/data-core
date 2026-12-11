@@ -26,17 +26,17 @@ function setBasketFolded(key, folded) {
   catch { /* Состояние остаётся до перезагрузки вкладки. */ }
 }
 
-export function basketShell(basket, { count, total = count, body, actions: actionItems = [], headAction, metaDetail, column = 'requested' } = {}) {
+export function basketShell(basket, { count, total = count, body, actions: actionItems = [], headAction, metaDetail, column = 'requested', title = basketTitle(basket), description = basketSubtitle(basket), foldLabel = 'корзину', foldScope = '' } = {}) {
   const positions = typeof count === 'number' ? 'Позиций: ' + count + (total > count ? ' из ' + total : '') : null;
   const hasBody = !!body || actionItems.some(Boolean);
   const preference = ['dc-basket-fold', session.user?.id || session.user?._id || 'local', column,
-    basket.id, basket.operationId || ''].join(':');
+    basket.id, basket.operationId || '', ...(foldScope ? [foldScope] : [])].join(':');
   const contentId = hasBody ? 'request-basket-content-' + (++basketShellSequence) : null;
   let folded = hasBody && isBasketFolded(preference);
   let region;
   const toggle = hasBody ? iconButton({
     icon: h('span', { class: 'form-sec-chev', 'aria-hidden': 'true' }, '›'),
-    label: 'Свернуть корзину', size: 'S', cls: 'request-basket-fold', onClick: toggleBasket,
+    label: 'Свернуть ' + foldLabel, size: 'S', cls: 'request-basket-fold', onClick: toggleBasket,
   }) : null;
   function toggleBasket() {
     folded = !folded;
@@ -44,7 +44,7 @@ export function basketShell(basket, { count, total = count, body, actions: actio
     show();
   }
   function show() {
-    const label = folded ? 'Раскрыть корзину' : 'Свернуть корзину';
+    const label = (folded ? 'Раскрыть ' : 'Свернуть ') + foldLabel;
     toggle.setAttribute('aria-label', label);
     toggle.setAttribute('aria-expanded', String(!folded));
     toggle.title = label;
@@ -53,8 +53,8 @@ export function basketShell(basket, { count, total = count, body, actions: actio
   }
   const controls = actions(headAction, toggle);
   controls.classList.add('request-basket-head-controls');
-  const subtitle = [basketSubtitle(basket), positions].filter(Boolean).join(' · ');
-  const shell = card({ size: 'M', title: basketTitle(basket), tone: 'info', cls: 'request-basket-shell',
+  const subtitle = [description, positions].filter(Boolean).join(' · ');
+  const shell = card({ size: 'M', title, tone: 'info', cls: 'request-basket-shell',
     meta: metaDetail ? [subtitle, metaDetail] : subtitle, variant: 'table',
     body: hasBody ? stack(body, actionItems.some(Boolean) ? actions(...actionItems) : null) : null,
     headAction: toggle || headAction ? controls : null });
@@ -63,7 +63,7 @@ export function basketShell(basket, { count, total = count, body, actions: actio
     region.id = contentId;
     toggle.setAttribute('aria-controls', contentId);
     shell.addEventListener('click', event => {
-      if (event.defaultPrevented || event.target.closest('button, a, summary, input, select, textarea, label, [role="button"]')) return;
+      if (event.target.closest('.request-basket-shell') !== shell || event.defaultPrevented || event.target.closest('button, a, summary, input, select, textarea, label, [role="button"]')) return;
       toggleBasket();
     });
     show();

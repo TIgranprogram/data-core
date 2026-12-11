@@ -34,15 +34,19 @@ export function permissions(invoice, rights) {
       : dateRequired ? 'Оплата подтверждена — заполнить дату. Сумма, плательщик и состав зафиксированы до уточнения даты или отзыва подтверждения.'
       : reconciliation ? invoice.reconciliationReason || 'Требуется сверка старой оплаты. Новая оплата недоступна до проверки источника.'
       : ledgerLocked ? 'Внесена оплата: суммы, НДС, валюта и состав зафиксированы. Новые оплаты доступны; для исправления ошибочного платежа обратитесь к администратору.'
-      : boundary ? (isAdmin ? 'По счёту уже есть приёмка. Вы можете исправить цену и сумму позиции; количество принятой позиции меняется отменой приёмки.'
+      : boundary && invoice._draftLines ? 'По счёту уже есть приёмка. Состав доступен только для просмотра.'
+        : boundary ? (isAdmin ? 'По счёту уже есть приёмка. Вы можете исправить цену и сумму позиции; количество принятой позиции меняется отменой приёмки.'
         : 'По счёту уже есть приёмка. Цены исправляет администратор; можно менять номер, дату, файлы и договор.')
         : paid ? 'До первой приёмки позиции можно править; убрать позицию из оплаченного счёта может администратор. Исходный платёж не меняется.' : '';
   // Цену позиции администратор исправляет на любой стадии (решение 2026-11-06); добавить и убрать — только до приёмки.
-  return { whole, live, boundary, ledgerLocked, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
+  const draftEditable = !invoice._draftLines || (finance && !reconciliation && !received && !actuallyPaid && invoice.status === 'draft'
+    && !String(invoice.no ?? '').trim() && !invoice.paidAt && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0)
+    && pendingLines(invoice).every(line => !line.paid && !line.paidAt && !(Number(line.receiptOrderedQty) > 0)) && !(invoice.undatedPaymentEvidence?.state === 'pending'));
+  return { whole, live, boundary, ledgerLocked, draftEditable, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
     deleteInvoice: linesAdmin && !paid && !reconciliation && ['draft', 'issued'].includes(invoice.status),
     confirmUndated: meta && !!rights.canMoney && !dateRequired && !reconciliation && !foreignInvoice(invoice) && !!invoice.payerCompanyId && Number(invoice.amount) > 0 && !invoice.financialLocked && !invoice.paymentSnapshot && !invoice.paymentsTotal && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0) && !invoice.paidAt && !(invoice.requests || []).some(r => r.paid || r.paidAt) && ['draft', 'issued'].includes(invoice.status),
     revokeUndated: meta && !!rights.canMoney && dateRequired,
-    add: linesAdmin && !!rights.canMoney, editLine: meta && !!rights.canMoney && !ledgerLocked && (isAdmin || !boundary), removeLine: linesAdmin && (isAdmin || !paid),
+    add: draftEditable && linesAdmin && !!rights.canMoney, editLine: draftEditable && meta && !!rights.canMoney && !ledgerLocked && (isAdmin || !boundary), removeLine: draftEditable && linesAdmin && (isAdmin || !paid),
     // ЗЯ-1c: только администратор; сервер повторно проверяет и просит причину.
     unpay: !dateRequired && !reconciliation && isAdmin && !!rights.canMoney && whole && live && (paid || ledgerLocked) && !boundary,
     rollback: isAdmin && !!rights.canMoney && whole && live,

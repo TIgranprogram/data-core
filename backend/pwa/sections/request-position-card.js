@@ -7,7 +7,7 @@ import { boardCard } from '../ui/kit/screens/blocks.js';
 export const requestHeading = (row) => (row.num ? '№' + row.num + ' · ' : '') + (row.title || row.materialName || row.name || '—');
 
 /** Общая строка позиции в заявках и корзине. */
-export function requestPositionBody(row, { title = requestHeading(row), order = '', quantity, showSupplier = true, showInvoice = true } = {}) {
+export function requestPositionBody(row, { title = requestHeading(row), order = '', quantity, showSupplier = true, showInvoice = true, moneyText } = {}) {
   const photo = typeof row.photo === 'string' ? row.photo : row.photo?.thumb || row.photo?.url;
   return boardCard({
     title,
@@ -16,7 +16,7 @@ export function requestPositionBody(row, { title = requestHeading(row), order = 
     sub: [
       quantity ?? (qty(row.qty) + ' ' + (row.unit || '')).trim(), showSupplier ? row.supplierName : '',
       order, showInvoice ? (row.invoiceNo ? 'Счёт № ' + row.invoiceNo : (['ordered', 'paid'].includes(supplyKey(row)) ? 'Нет № счёта' : '')) : '',
-      showInvoice && row.invoiceDate ? date(row.invoiceDate) : '', row.priceHint && session.canMoney ? money(row.priceHint) : '',
+      showInvoice && row.invoiceDate ? date(row.invoiceDate) : '', moneyText ?? (row.priceHint && session.canMoney ? money(row.priceHint) : ''),
     ].filter(Boolean).join(' · '),
     flags: [row.priority === 'urgent' ? badge(PRIORITY, 'urgent') : null],
   });
