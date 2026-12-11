@@ -308,7 +308,8 @@ const invoiceStage = (invoice) => invoice._refreshError ? null : needsPaymentDat
 const invoiceAmount = (invoice) => session.canMoney && !invoice._refreshError ? h('b', null, invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount)) : null;
 
 export const invoiceCard = {
-  id: 'invoicecard', title: 'Счёт поставщика', kind: 'Счёт', noun: 'счёт', entityType: 'SupplyInvoice',
+  id: 'invoicecard', title: 'Счёт поставщика', noun: 'счёт', entityType: 'SupplyInvoice',
+  kind: (invoice) => invoice?.sourceBasket ? 'Корзина' : 'Счёт',
   canEdit: () => session.canEdit,
   get: async id => {
     const { open, draftLines } = current().params;

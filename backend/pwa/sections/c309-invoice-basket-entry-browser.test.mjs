@@ -72,8 +72,11 @@ test('Ссылка из карточки счёта открывает реда�
   const href = origin + '/app/#requests?view=board&of=invoicecard&open=' + invId;
   await page.goto(href);
   const panel = page.getByRole('dialog'), link = panel.getByRole('link', { name: 'Открыть в корзине', exact: true });
+  await link.waitFor();
+  assert.equal(await panel.locator('.drawer-kind').innerText(), 'Счёт');
   await link.click();
   await panel.getByRole('heading', { name: 'Заглушки', exact: true }).waitFor();
+  assert.equal(await panel.locator('.drawer-kind').innerText(), 'Корзина');
   assert.deepEqual(reads, ['/api/supply/baskets/' + basketId + '/orders/' + operationId]);
   assert.match(page.url(), /draftLines=1/);
   assert.equal(await link.count(), 0);
