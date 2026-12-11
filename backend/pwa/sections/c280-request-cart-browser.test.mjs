@@ -34,8 +34,8 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, priceListMock, supplyContract, rejectStockCreate = false } = {}) {
-  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, priceListMock, supplyContract, rejectStockCreate = false, testBrowser = browser } = {}) {
+  const page = await testBrowser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
   const requests = new Map(initialRequests.map(row => [row.id, row])), posts = [], patches = [], errors = [];
@@ -3848,4 +3848,45 @@ test('C309: повторное открытие корзины после сме
     await reopened.locator('img[src="' + img('after') + '"]').waitFor();
     assert.equal(await reopened.locator('img[src="' + img('before') + '"]').count(), 0);
   } finally { release(); }
+});
+
+test('C309: стрелка корзины в счёте сохраняет место при исчезновении прокрутки', async t => {
+  const foldingBrowser = await chromium.launch({ executablePath: findBrowser(),
+    headless: process.env.C309_MONITOR_TEST !== '1', ignoreDefaultArgs: ['--hide-scrollbars'] });
+  t.after(() => foldingBrowser.close());
+  const origin = { id: 'basket-BE7D1E', operationId: c307Op.active, name: 'Заглушки', requestCount: 7, canReturn: true };
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft',
+  }));
+  const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows, testBrowser: foldingBrowser });
+  await page.setViewportSize({ width: 1440, height: 720 });
+  const col = page.getByRole('region', { name: 'Заказать', exact: true });
+  const outer = col.locator('[data-ordered-invoice="inv-fold"]');
+  const basket = outer.locator('[data-basket-order="' + origin.operationId + '"]');
+  const arrow = basket.locator(':scope > .k-headbar .request-basket-fold');
+  const outerArrow = outer.locator(':scope > .k-headbar .request-basket-fold');
+  const scroller = col.locator('.col-body');
+  await arrow.waitFor();
+  await scroller.evaluate(el => { el.style.maxHeight = '290px'; });
+  const scrollSizes = () => scroller.evaluate(el => ({ height: el.clientHeight, content: el.scrollHeight, width: el.clientWidth }));
+  const opened = await scrollSizes();
+  assert.ok(opened.content > opened.height, 'развёрнутая корзина прокручивается');
+  const start = await arrow.boundingBox();
+  await shot(page, 'basket-fold-monitor-open');
+  await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+  assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+  assert.equal(await outerArrow.getAttribute('aria-expanded'), 'true');
+  await basket.getByRole('link', { name: '№1190 · Позиция 1190', exact: true }).waitFor({ state: 'hidden' });
+  const folded = await scrollSizes();
+  assert.equal(folded.content, folded.height, 'в компактной колонке прокрутки нет');
+  assert.equal(folded.width, opened.width, 'ширина колонки сохраняется');
+  const collapsed = await arrow.boundingBox();
+  assert.ok(Math.abs(start.x - collapsed.x) < 1);
+  assert.ok(Math.abs(start.y - collapsed.y) < 1);
+  await shot(page, 'basket-fold-monitor-closed');
+  await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+  assert.equal(await arrow.getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(returns, []);
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
 });
