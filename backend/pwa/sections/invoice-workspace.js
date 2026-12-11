@@ -241,7 +241,15 @@ function undatedEvidenceBlock(invoice) {
 
 function body(invoice, ctx, notes = []) {
   if (invoice._refreshError) return failBlock(invoice._refreshError, () => ctx.reload(), { text: invoice._draftConflict ? 'Черновик изменился. Обновите счёт перед правкой' : 'Сохранено, но обновить показ не удалось. Повторить только загрузку' });
-  const p = permissions(invoice, session), checks = p.receive ? new Map() : null;
+  const p = permissions(invoice, session);
+  if (invoice._draftLines && !p.draftEditable) {
+    return h('div', { 'data-invoice-workspace': invoice.id, class: 'iw-screen' },
+      section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
+        !p.reason ? h('p', { class: 'hint' }, 'Состав черновика сейчас доступен только для просмотра.') : null,
+        positions(invoice, ctx, { editable: false }),
+      ] }));
+  }
+  const checks = p.receive ? new Map() : null;
   checksOf.set(invoice, checks);
   const adjustments = session.canMoney ? invoice.paymentAdjustments || [] : [];
   const orders = (invoice.orders || []).map((order) => typeof order === 'object' ? order : { productionNo: order });
@@ -249,7 +257,6 @@ function body(invoice, ctx, notes = []) {
   return h('div', { 'data-invoice-workspace': invoice.id, class: 'iw-screen' },
     invoice._draftLines ? null : delivery,
     section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
-      invoice._draftLines && !p.draftEditable && !p.reason ? h('p', { class: 'hint' }, 'Состав черновика сейчас доступен только для просмотра.') : null,
       positions(invoice, ctx, { receiveChecks: checks }),
       supplierExcelBar(invoice, checks ? [
         button({ label: 'Принять на склад', onClick: () => command(invoice, ctx, 'receive', null, { requestIds: markedIds(invoice) }) }),
@@ -292,6 +299,7 @@ const invoiceFacts = (invoice) => [
   session.canMoney && needsPaymentDate(invoice) ? ['Подтверждено без даты', money(invoice.undatedConfirmedAmountRub)] : session.canMoney && invoice.reconciliationRequired ? ['Остаток', 'Требует сверки'] : session.canMoney && foreignInvoice(invoice) ? ['Остаток по документу', sourceMoney(invoice.sourceBalance, invoice)] : session.canMoney && invoice.balanceDue !== undefined ? ['Остаток, ₽', invoice.balanceDue == null ? 'Нужен пересчёт' : money(invoice.balanceDue)] : null,
 ].filter(Boolean);
 
+const workspaceTitle = invoice => invoice._draftLines ? 'Корзина' : invoiceCardTitle(invoice);
 const invoiceStage = (invoice) => invoice._refreshError ? null : needsPaymentDate(invoice) ? badge('Требует даты оплаты', 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? badge('Требует сверки', 'warn') : badge(INVOICE_STATUS, invoice.status);
 const invoiceAmount = (invoice) => session.canMoney && !invoice._refreshError ? h('b', null, invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount)) : null;
 
@@ -307,7 +315,7 @@ export const invoiceCard = {
   // Карточка по эталону заказа (C119 шаг 3): шапка — счёт, поставщик · дата, этап и сумма; позиции сразу под шапкой; команды — в «⋯»
   card: {
     ...screenCard({
-      title: invoiceCardTitle,
+      title: workspaceTitle,
       sub: (invoice) => invoiceCardSub(invoice, date),
       stage: invoiceStage,
       side: (invoice) => [invoiceAmount(invoice), invoice.partial ? 'только видимые строки' : null],
@@ -315,7 +323,7 @@ export const invoiceCard = {
       bodyFirst: true,
       warns: (invoice) => invoiceWarnings(invoice, session),
       next: (invoice, ctx) => {
-        if (invoice._refreshError) return null;
+        if (invoice._refreshError || (invoice._draftLines && !permissions(invoice, session).draftEditable)) return null;
         const draft = draftSupplierNext(invoice);
         if (draft) return draft;
         const { main } = steps(invoice, ctx);
@@ -326,9 +334,10 @@ export const invoiceCard = {
       menu: (invoice, ctx) => {
         if (invoice._refreshError) return [{ label: 'Обновить', run: () => ctx.reload() }];
         const p = permissions(invoice, session);
-        return [
-          { label: 'Обновить', run: () => ctx.reload() },
-          { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) },
+        const menu = [{ label: 'Обновить', run: () => ctx.reload() },
+          { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) }];
+        if (invoice._draftLines && !p.draftEditable) return menu;
+        return [...menu,
           p.editLine && !foreignInvoice(invoice) && (invoice.requests || []).some(line => !line.deletedAt && line.status !== 'cancelled') ? { label: 'Внести суммы позиций', run: () => ctx.edit({ _operation: 'amounts' }) } : null,
           p.meta ? { label: 'Реквизиты счёта', run: () => ctx.edit({ _operation: 'meta' }) } : null,
           p.correctSupplier ? { label: CORRECT_SUPPLIER_LABEL, run: () => ctx.edit({ _operation: 'correctSupplier' }) } : null,
@@ -342,8 +351,9 @@ export const invoiceCard = {
     }),
     // Штатный wrap kit.actions сохраняет статус и полную сумму при длинном номере и в форме.
     headStats: invoice => invoice._refreshError ? null : actions(invoiceStage(invoice), invoiceAmount(invoice),
-      link({ label: 'Открыть в корзине', href: workspaceHref({ of: 'invoicebasket', open: invoice.id, draftLines: invoice._draftLines ? '1' : undefined }) })),
-    editTitle: invoice => invoice._operation === 'attach' ? 'Привязка счёта' : invoiceCardTitle(invoice),
+      !invoice._draftLines && permissions(invoice, session).basketEditable
+        ? link({ label: 'Открыть в корзине', href: workspaceHref({ of: 'invoicecard', open: invoice.id, draftLines: '1', new: undefined }) }) : null),
+    editTitle: invoice => invoice._operation === 'attach' ? 'Привязка счёта' : workspaceTitle(invoice),
     // Реквизиты и позиции — на одном экране в body; нижняя «Реквизиты счёта» не нужна.
     startEdit: invoice => canStartInvoiceEdit(invoice, session),
     editable: () => false,

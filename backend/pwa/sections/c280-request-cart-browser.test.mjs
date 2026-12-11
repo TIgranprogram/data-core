@@ -2107,7 +2107,7 @@ test('C307: партии не сливаются, в «Заказать» и «�
 test('C307: черновик счёта привязывается из шапки группы в форме реквизитов', async t => {
   const operation = { id: 'basket-123456', operationId: c307Op.active, name: 'Поставка', requestCount: 1, canReturn: true };
   const id = 'draft-attach';
-  const row = { ...purchasedRow(731, 2, 'ordered', 0, operation), invoiceId: id };
+  const row = { ...purchasedRow(731, 2, 'ordered', 0, operation), invoiceId: id, invoiceStatus: 'draft', invoiceCanAttach: true };
   const invoice = { id, status: 'draft', no: '', supplierId: row.supplierId, supplierName: row.supplierName,
     payerCompanyId: 'payer', requests: [row], amount: 0 };
   const suppliers = [{ id: row.supplierId, name: row.supplierName }];
@@ -2116,11 +2116,13 @@ test('C307: черновик счёта привязывается из шапк
   const attach = btn(supplierGroup.locator(':scope > .k-headbar'), 'Привязать счёт');
   await attach.waitFor();
   await btn(supplierGroup.locator(':scope > .k-headbar'), 'Открыть в корзине').click();
-  await page.waitForURL(/of=invoicebasket/);
-  const readonly = page.getByRole('dialog');
-  await readonly.getByRole('heading', { name: 'Позиции счёта' }).waitFor();
-  assert.equal(await readonly.locator('[data-invoice-operation=attach]').count(), 0);
-  await readonly.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.waitForURL(/draftLines=1/);
+  const editor = page.getByRole('dialog');
+  const firstLine = editor.getByRole('row').filter({ hasText: row.title });
+  await firstLine.click();
+  await btn(editor, 'Изменить позицию').waitFor();
+  assert.equal(await editor.locator('[data-invoice-operation=attach]').count(), 0);
+  await editor.getByRole('button', { name: 'Закрыть', exact: true }).click();
   assert.equal(await btn(supplierGroup, 'Добавить оплату').count(), 0);
   assert.equal(await btn(supplierGroup, 'Открыть счёт').count(), 0);
   assert.equal(await btn(supplierGroup, 'Изменить позиции').count(), 0);
@@ -3507,7 +3509,7 @@ for (const theme of ['light', 'dark']) test('C309: отдельный черно
   await drawer.locator('[data-invoice-operation=attach]').waitFor();
   await btn(drawer, 'Отмена').click();
   await drawer.getByRole('button', { name: 'Закрыть', exact: true }).click();
-  await btn(ordered, 'Изменить позиции').click();
+  await btn(ordered, 'Открыть в корзине').click();
   await page.waitForURL(/draftLines=1/);
   const position = drawer.getByRole('row').filter({ hasText: base.title });
   await position.waitFor();
@@ -3633,7 +3635,7 @@ test('C309: «Заказать» группирует счета, а просм�
   await shot(page, 'invoice-origin-board');
   const drawer = page.getByRole('dialog');
   await btn(alphaCard, 'Открыть счёт').click();
-  await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).click();
+  await page.evaluate(id => { location.hash = '#requests?of=invoicebasket&open=' + encodeURIComponent(id); }, alpha.invoiceId);
   await drawer.getByRole('heading', { name: 'Корзина счёта' }).waitFor();
   await drawer.getByRole('link', { name: new RegExp(beta.title) }).waitFor();
   await drawer.getByRole('link', { name: new RegExp(free.title) }).waitFor();
@@ -3643,16 +3645,18 @@ test('C309: «Заказать» группирует счета, а просм�
   await drawer.getByRole('heading', { name: 'Корзина счёта' }).waitFor();
   assert.equal(sourceReads, 2);
   await drawer.getByRole('link', { name: 'К счёту', exact: true }).click();
-  await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).waitFor();
+  await drawer.locator('[data-invoice-workspace]').waitFor();
+  assert.equal(await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).count(), 0);
   blockSource = true;
-  await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).click();
+  await page.evaluate(id => { location.hash = '#requests?of=invoicebasket&open=' + encodeURIComponent(id); }, alpha.invoiceId);
   await drawer.getByText('Исходная корзина недоступна.', { exact: false }).waitFor();
   assert.equal(await drawer.getByRole('link', { name: new RegExp(beta.title) }).count(), 0);
   await page.goBack();
-  await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).waitFor();
+  await drawer.locator('[data-invoice-workspace]').waitFor();
+  assert.equal(await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).count(), 0);
   await drawer.getByRole('button', { name: 'Закрыть', exact: true }).click();
   await btn(independentCard, 'Открыть счёт').click();
-  await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).click();
+  await page.evaluate(id => { location.hash = '#requests?of=invoicebasket&open=' + encodeURIComponent(id); }, independent.invoiceId);
   await drawer.getByRole('heading', { name: 'Позиции счёта' }).waitFor();
   await drawer.getByRole('link', { name: new RegExp(independent.title) }).waitFor();
   await drawer.getByText(/0,00(?:\s|\u00a0)+USD/).waitFor();
@@ -3685,7 +3689,9 @@ test('C309: один поставщик в двух корзинах, непол
   assert.equal(await firstCard.getByText(/200,00/).count(), 0);
   await btn(firstCard, 'Открыть счёт').click();
   const drawer = page.getByRole('dialog');
-  await drawer.getByRole('link', { name: 'Открыть в корзине', exact: true }).click();
+  await drawer.locator('[data-invoice-workspace]').waitFor();
+  assert.equal(await btn(drawer, 'Открыть в корзине').count(), 0);
+  await page.evaluate(id => { location.hash = '#requests?of=invoicebasket&open=' + encodeURIComponent(id); }, a.invoiceId);
   await drawer.getByRole('heading', { name: 'Позиции счёта' }).waitFor();
   assert.equal(await drawer.getByText(/200,00/).count(), 0);
   assert.equal(await drawer.getByText('Вторая корзина', { exact: true }).count(), 0);
@@ -3856,9 +3862,12 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   t.after(() => foldingBrowser.close());
   const origin = { id: 'basket-BE7D1E', operationId: c307Op.active, name: 'Заглушки', requestCount: 7, canReturn: true };
   const rows = Array.from({ length: 7 }, (_, index) => ({
-    ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft',
+    ...purchasedRow(1190 + index, index + 1, 'ordered', 0, origin, 'fold'), invoiceNo: '', invoiceStatus: 'draft', invoiceCanAttach: true,
   }));
-  const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows, testBrowser: foldingBrowser });
+  const invoiceMock = { id: 'inv-fold', status: 'draft', no: '', supplierName: rows[0].supplierName,
+    requests: rows, basketContext: { kind: 'order', basketId: origin.id, operationId: origin.operationId } };
+  const { page, returns, posts, errors } = await fixture(t, { canMoney: true, initialRequests: rows,
+    testBrowser: foldingBrowser, invoiceMocks: new Map([[invoiceMock.id, invoiceMock]]) });
   await page.setViewportSize({ width, height: 720 });
   const col = page.getByRole('region', { name: 'Заказать', exact: true });
   const outer = col.locator('[data-ordered-invoice="inv-fold"]');
@@ -3866,7 +3875,13 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   const arrow = basket.locator(':scope > .k-headbar .request-basket-fold');
   const outerArrow = outer.locator(':scope > .k-headbar .request-basket-fold');
   const scroller = col.locator('.col-body');
+  await page.route('**/api/supply/baskets/' + origin.id + '/orders/' + origin.operationId, route => {
+    assert.equal(route.request().method(), 'GET');
+    return route.fulfill({ json: { ...origin, requests: rows } });
+  });
   await arrow.waitFor();
+  const heading = outer.locator(':scope > .k-headbar .t-title');
+  assert.ok((await heading.boundingBox()).width >= 100, 'в заголовке виден счёт без номера');
   await scroller.evaluate(el => { el.style.maxHeight = '290px'; });
   const scrollSizes = () => scroller.evaluate(el => ({ height: el.clientHeight, content: el.scrollHeight, width: el.clientWidth }));
   const opened = await scrollSizes();
@@ -3886,6 +3901,16 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   await shot(page, 'basket-fold-monitor-closed-' + width);
   await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
   assert.equal(await arrow.getAttribute('aria-expanded'), 'true');
+  await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
+  assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+  await btn(outer, 'Открыть в корзине').click();
+  const drawer = page.getByRole('dialog');
+  await page.waitForURL(/draftLines=1/);
+  await drawer.getByRole('row').filter({ hasText: 'Позиция 1190' }).waitFor();
+  assert.equal(await outerArrow.getAttribute('aria-expanded'), 'true');
+  assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
+  await btn(drawer, 'Закрыть').click();
+  assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
   assert.deepEqual(returns, []);
   assert.deepEqual(posts, []);
   assert.deepEqual(errors, []);

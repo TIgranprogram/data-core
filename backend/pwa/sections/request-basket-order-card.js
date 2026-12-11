@@ -9,7 +9,7 @@ import { busyBtn } from '../ui/kit/busy.js';
 import { renderBasketLines } from './request-basket-lines.js';
 import { basketDragHandle, basketPath, basketShell, toFormation } from './request-baskets.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
-import { invoiceActions } from './request-invoice-actions.js';
+import { invoiceActions, invoiceBasketAction } from './request-invoice-actions.js';
 
 function needsInvoice(row) {
   if (typeof row.invoiceCanAttach === 'boolean') return row.invoiceCanAttach;
@@ -50,7 +50,11 @@ function supplierInvoices(group, changed, { standalone = false, external = false
   if (!invoices.size) return {};
   const all = [...invoices.values()];
   const singleDraft = all.length === 1 && session.canEdit && session.canMoney && all[0].every(row => !row.invoicePartial && needsInvoice(row));
-  if (singleDraft && !standalone) return { side: attachButton(all[0][0]) };
+  if (singleDraft && !standalone) {
+    const attach = attachButton(all[0][0]);
+    const basket = external ? invoiceBasketAction(all[0]) : null;
+    return { side: basket ? actions(attach, button({ label: basket.label, title: basket.title, kind: basket.kind, size: 'S', onClick: basket.run })) : attach };
+  }
   return { body: stack(...all.map(rows => {
     const row = rows[0];
     const label = row.invoiceNo ? 'Счёт № ' + row.invoiceNo : 'Счёт без номера';
@@ -181,10 +185,8 @@ export function orderedInvoiceGroup(row) {
       const total = session.canMoney && visibleAmounts.length ? money(visibleAmounts.reduce((sum, value) => sum + value, 0)) : null;
       const visible = total ? 'Видимые позиции: ' + total : rows.some(item => item.invoicePartial) ? 'Видимые позиции' : null;
       const description = [first.supplierName, first.invoiceDate ? date(first.invoiceDate) : null, visible].filter(Boolean).join(' · ');
-      const basketLink = side && hasOrigin ? button({ label: 'Открыть в корзине', kind: 'secondary', size: 'S',
-        onClick: () => patch({ of: 'invoicebasket', open: first.invoiceId, new: undefined, draftLines: undefined, fill: undefined }) }) : null;
       const shell = basketShell(invoice, { title, description, foldLabel: 'счёт', foldScope: 'invoice', column: column.key, count: rows.length,
-        headAction: basketLink ? actions(side, basketLink) : side, body: stack(body, ...blocks) });
+        headAction: side, body: stack(body, ...blocks) });
       shell.dataset.orderedInvoice = first.invoiceId;
       bindStageDrag(shell, invoiceRoutes(rows, column.key), '[data-ordered-invoice] > .k-headbar, [data-ordered-invoice] > .t-meta');
       return shell;

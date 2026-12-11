@@ -39,10 +39,11 @@ export function permissions(invoice, rights) {
         : 'По счёту уже есть приёмка. Цены исправляет администратор; можно менять номер, дату, файлы и договор.')
         : paid ? 'До первой приёмки позиции можно править; убрать позицию из оплаченного счёта может администратор. Исходный платёж не меняется.' : '';
   // Цену позиции администратор исправляет на любой стадии (решение 2026-11-06); добавить и убрать — только до приёмки.
-  const draftEditable = !invoice._draftLines || (finance && !reconciliation && !received && !actuallyPaid && invoice.status === 'draft'
-    && !String(invoice.no ?? '').trim() && !invoice.paidAt && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0)
-    && pendingLines(invoice).every(line => !line.paid && !line.paidAt && !(Number(line.receiptOrderedQty) > 0)) && !(invoice.undatedPaymentEvidence?.state === 'pending'));
-  return { whole, live, boundary, ledgerLocked, draftEditable, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
+  const basketEditable = !invoice._refreshError && finance && !reconciliation && !received && !actuallyPaid && invoice.status === 'draft'
+    && !String(invoice.no ?? '').trim() && !invoice.paidAt && !(invoice.payments || []).length && !invoice.paymentsTotal && !invoice.paymentSnapshot && !Number(invoice.paidAmount || 0)
+    && pendingLines(invoice).every(line => !line.paid && !line.paidAt && !(Number(line.receiptOrderedQty) > 0)) && !(invoice.undatedPaymentEvidence?.state === 'pending');
+  const draftEditable = !invoice._draftLines || basketEditable;
+  return { whole, live, boundary, ledgerLocked, basketEditable, draftEditable, delivery: meta, meta: meta && !dateRequired, finance, payer, paid, isAdmin, reason, dateRequired,
     deleteInvoice: linesAdmin && !paid && !reconciliation && ['draft', 'issued'].includes(invoice.status),
     confirmUndated: meta && !!rights.canMoney && !dateRequired && !reconciliation && !foreignInvoice(invoice) && !!invoice.payerCompanyId && Number(invoice.amount) > 0 && !invoice.financialLocked && !invoice.paymentSnapshot && !invoice.paymentsTotal && !(invoice.payments || []).length && !Number(invoice.paidAmount || 0) && !invoice.paidAt && !(invoice.requests || []).some(r => r.paid || r.paidAt) && ['draft', 'issued'].includes(invoice.status),
     revokeUndated: meta && !!rights.canMoney && dateRequired,

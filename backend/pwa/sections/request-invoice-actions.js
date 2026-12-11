@@ -3,19 +3,29 @@ import { patch } from '../core/router.js';
 import { supplyKey } from '../ui/kit/badges.js';
 import { requestInvoiceOperation, takeInvoiceOperation } from './invoice-workspace-state.js';
 
+export function invoiceBasketAction(rows) {
+  const id = rows[0]?.invoiceId;
+  if (!id || !session.canEdit || !session.canMoney || !rows.every(row => row.invoiceId === id
+    && row.invoiceStatus === 'draft' && row.invoiceCanAttach === true && !row.invoicePartial
+    && !String(row.invoiceNo ?? '').trim() && !row.invoiceRequiresPaymentDate && !row.invoicePaymentState
+    && !row.paid && !row.paidAt && !(Number(row.receivedQty) > 0) && !(Number(row.receiptOrderedQty) > 0))) return null;
+  return { label: 'Открыть в корзине', kind: 'secondary', title: 'Редактировать позиции черновика',
+    run: () => { takeInvoiceOperation(id); patch({ of: 'invoicecard', open: id, new: undefined, draftLines: '1', fill: undefined }); return false; } };
+}
+
 /** Любой вход оплаты ведёт в единую правую форму; переход сам деньги не записывает. */
 export function invoiceActions(rs, { standalone = false } = {}) {
   const id = rs[0]?.invoiceId;
   if (!id || !session.canEdit) return [];
   const keys = rs.map(supplyKey);
-  const open = (draftLines = false) => patch({ of: 'invoicecard', open: id, new: undefined, draftLines: draftLines === true ? '1' : undefined });
+  const open = () => patch({ of: 'invoicecard', open: id, new: undefined, draftLines: undefined, fill: undefined });
   if (rs.some(r => r.invoicePartial)) return [{ label: 'Открыть счёт', kind: 'ghost', title: 'Видимые позиции счёта', run: open }];
   const pending = rs.some(r => r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required');
   const list = [];
   if (!pending && session.canMoney && rs.some(r => r.invoiceStatus === 'draft' && r.invoiceCanAttach === true)) {
     list.push({ label: 'Привязать счёт', kind: 'primary', run: () => { requestInvoiceOperation(id, 'attach'); open(); return false; } });
-    if (standalone && !rs.some(r => String(r.invoiceNo ?? '').trim())) list.push({ label: 'Изменить позиции', kind: 'secondary', title: 'Открыть состав черновика счёта',
-      run: () => { takeInvoiceOperation(id); open(true); return false; } });
+    const basket = standalone ? invoiceBasketAction(rs) : null;
+    if (basket) list.push(basket);
     return list;
   }
   const canPay = keys.includes('ordered') && rs.some(r => r.invoiceStatus === 'issued' || (!r.invoiceStatus && r.invoiceCanAttach !== true && r.invoiceCanReceive !== false));
