@@ -84,8 +84,8 @@ export function paintRows({ rows, L, canAct, bulkOn, tbody, cards, pickBox, rowC
 export function emptyBlock({ L, P, active, sb, resetFilters, canCreate, onCreate }) {
   return active
     ? h('div', { class: 'state' }, h('div', null, P.q ? `По «${P.q}» ничего не найдено.` : 'Ничего не найдено.'),
-      P.q ? h('button', { class: 'btn', type: 'button', onclick: () => { sb.set('', true); patch({ q: undefined, page: undefined }); } }, 'Сбросить поиск') : null,
-      h('button', { class: 'btn btn-ghost', type: 'button', onclick: resetFilters }, 'Сбросить всё'))
+      L.emptyReset !== false && P.q ? h('button', { class: 'btn', type: 'button', onclick: () => { sb.set('', true); patch({ q: undefined, page: undefined }); } }, 'Сбросить поиск') : null,
+      L.emptyReset !== false ? h('button', { class: 'btn btn-ghost', type: 'button', onclick: resetFilters }, 'Сбросить всё') : null)
     : h('div', { class: 'state' }, h('div', null, L.emptyText || 'Записей пока нет.'), L.emptyHint ? h('p', { class: 'state-hint' }, L.emptyHint) : null,
       canCreate ? h('button', { class: 'btn btn-primary', type: 'button', onclick: onCreate }, '+ ' + (L.createLabel || 'Создать')) : null);
 }

@@ -285,11 +285,12 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
   // f.mount(api) — поле следит за другими (паспорт: категория → списки, умолчания, «не хватает для выпуска»)
   const fapi = {
     get: (k) => inputs.get(k)?.input.value ?? '',
-    set: (k, v, { auto = false, src = '' } = {}) => {
+    set: (k, v, { auto = false, src = '', notifyInput = true } = {}) => {
       const x = inputs.get(k); if (!x) return;
       x.input.value = v ?? '';
       const el = x.input.el || x.input;
-      el.dispatchEvent?.(new Event('input', { bubbles: true })); el.dispatchEvent?.(new Event('change', { bubbles: true }));
+      if (notifyInput) el.dispatchEvent?.(new Event('input', { bubbles: true }));
+      el.dispatchEvent?.(new Event('change', { bubbles: true }));
       (x.input.classList || el.classList)?.toggle('is-default', !!auto);
       const sp = x.label?.querySelector?.(':scope > span');
       if (sp) { if (auto && src) sp.dataset.src = src; else delete sp.dataset.src; }
@@ -352,7 +353,7 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
     get: fapi.get,
     set: fapi.set,
     read,
-    markErrors,
+    markErrors, revealSaveError,
     dirty: () => snapshot() !== start,
     // фокус — на первое видимое поле ввода (ОШ.1: первым бывает виджет / фото / скрытое — у них нет focus(), форма падала)
     focus: () => {
@@ -367,6 +368,13 @@ function setOpen(b, open, remember) {
   b.block.classList.toggle('closed', !open);
   if (b.head.tagName === 'BUTTON') b.head.setAttribute('aria-expanded', String(open));
   if (remember) { try { localStorage.setItem(b.store, open ? '0' : '1'); } catch { /* нет хранилища */ } }
+}
+
+function revealSaveError(error) {
+  error.setAttribute('role', 'alert');
+  error.tabIndex = -1;
+  error.scrollIntoView({ block: 'nearest' });
+  error.focus({ preventScroll: true });
 }
 
 // Дополнительные команды редактора сохраняют ту же форму с теми же проверками, что и кнопка внизу.

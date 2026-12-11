@@ -701,9 +701,9 @@ table.list .k-nowrap { white-space: nowrap; }
 /* C043: компактные плитки типов в раскрытой категории — рисунок ≈28 px (в 2 раза меньше), карточка ниже в 2 раза, больше плиток в ряду.
    Включается вариантами card({ compact: true }) → .k-compact и tileGrid({ compact: true }) → .k-tilegrid-compact (витрина #kit). */
 .k-tilegrid-compact { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--s2); }
-.k-catalog-shelves { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s4); }
-.k-catalog-shelves > section { min-width: 0; max-width: 100%; }
-.k-catalog-shelves h3 { margin: 0 0 var(--s2); }
+.k-catalog-shelves { display: grid; gap: var(--s3); }
+.k-catalog-shelves > section { min-width: 0; padding: var(--s3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2); }
+.k-catalog-shelves > section > h3 { margin: 0 0 var(--s2); color: var(--heading); }
 .k-pipe-disclosure { display: inline-flex; align-items: center; gap: var(--s1); text-align: start; }
 .k-pipe-table tr:has(.k-pipe-disclosure) > td { cursor: pointer; }
 .k-pipe-table { width: 100%; }
@@ -896,8 +896,8 @@ table.list.k-cart-review tr:last-child > td { border-bottom: 0; }
 .k-pipe-table [data-stock-total=pieces] > strong { color: var(--gold-deep); }
 .k-pipe-table [data-stock-total=metres] > strong { color: var(--ok); }
 
-.k-catalog-shelves .k-tilegrid { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.k-catalog-shelves .k-tilegrid > * { width: 10rem; max-width: 100%; }
+.k-catalog-shelves .k-tilegrid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--s2); }
+.k-catalog-shelves .tile.k-cover > .k-tile-art { max-block-size: calc(4 * var(--s6)); }
 .m-tile-art img, .k-tile-art img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .k-expand .k-tilegrid-compact { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 /* 2026-11-08: рисунок слева в своей клетке (не вылезает на текст), справа название в 2 строки и число — плитка не «сливается» */
@@ -1980,3 +1980,9 @@ body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s
 }
 
 .sb-centered { width: min(100%, 32rem); margin-inline: auto; }
+
+.k-catalog-disclosure::after, .k-pipe-disclosure::after { content: "›"; display: inline-block; margin-inline-start: var(--s2); }
+.k-catalog-disclosure[aria-expanded="true"]::after, .k-pipe-disclosure[aria-expanded="true"]::after { transform: rotate(90deg); }
+
+.drawer.k-embedded-card { position: relative; inset: auto; width: 100%; max-width: none; height: auto; max-height: none; z-index: auto; border: 0; box-shadow: none; }
+.drawer.k-embedded-card > .drawer-body { overflow: visible; }

@@ -35,7 +35,7 @@ const docked = () => window.innerWidth >= DOCK_MIN;
 /** Заголовок панели: строка, узел или массив (с null) → список без пустых мест; узел никогда не склеивается в строку. */
 const parts = (x) => [].concat(x ?? []).filter((n) => n !== null && n !== undefined && n !== false && n !== '');
 let cardTitleSequence = 0;
-export function openCard(section, { id, mode = 'view', initial, fill, parent }, ctx) {
+export function openCard(section, { id, mode = 'view', initial, fill, parent, host }, ctx) {
   let row = null;
   let form = null;
   let saving = false;
@@ -55,7 +55,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
   const stripEl = h('div', { class: 'k-head-strip' }); // card.headStrip(row): полоса под заголовком на всю ширину
   const upEl = h('button', { class: 'btn btn-sm drawer-up', type: 'button', hidden: true }); // ТИ-2: явный возврат «← Заказ №…»
   const menuBox = h('div', { class: 'rel' });
-  const solo = isSolo() && !parent; const sid = section.id || ''; // в отдельном окне: панель на всё окно, ✕ закрывает окно
+  const solo = isSolo() && !parent && !host; const sid = section.id || ''; // в отдельном окне: панель на всё окно, ✕ закрывает окно
   const popBtn = parent || !sid || mode !== 'view' ? null : solo
     ? section.popout === false
       ? h('button', { class: 'btn btn-ghost btn-sm', type: 'button', onclick: reopenInPanel }, 'Открыть в панели')
@@ -64,20 +64,20 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
       : h('button', { class: 'btn btn-ghost btn-icon', type: 'button', title: 'Открыть в отдельном окне — его можно перенести на другой монитор; следующие карточки тоже откроются там', 'aria-label': 'В отдельном окне', onclick: () => { if (popout(sid)) tryClose(); else toast('Браузер не дал открыть окно — разрешите всплывающие окна для сайта', { error: true }); } }, '↗');
   const body = h('div', { class: 'drawer-body' });
   const foot = h('div', { class: 'drawer-foot' });
-  const drawer = mark(h('aside', { class: 'drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId },
+  const drawer = mark(h('aside', { class: host ? 'drawer k-embedded-card' : 'drawer', role: host ? 'region' : 'dialog', 'aria-modal': host ? null : 'true', 'aria-labelledby': titleId },
     h('div', { class: 'drawer-head' }, h('div', { class: 't' }, upEl, kindEl, h('div', { class: 'k-head-row' }, titleEl, hstEl), subEl, stripEl), menuBox, popBtn,
-      h('button', { class: 'btn btn-ghost btn-icon k-close', type: 'button', title: solo ? 'Закрыть окно' : 'Закрыть панель', 'aria-label': 'Закрыть', onclick: () => tryClose() }, '✕')),
+      host ? null : h('button', { class: 'btn btn-ghost btn-icon k-close', type: 'button', title: solo ? 'Закрыть окно' : 'Закрыть панель', 'aria-label': 'Закрыть', onclick: () => tryClose() }, '✕')),
     body, foot), 'drawer');
-  makeResizable(drawer, { prefKey: 'detailW', edge: 'left', label: 'Ширина правой панели' }); // ШП
+  if (!host) makeResizable(drawer, { prefKey: 'detailW', edge: 'left', label: 'Ширина правой панели' }); // ШП
   const back = h('div', { class: 'drawer-back', onclick: () => tryClose() });
-  const onKey = (e) => { if (!drawer.inert && e.key === 'Escape' && !solo && !document.querySelector('.modal-back')) tryClose(); };
+  const onKey = (e) => { if (!host && !drawer.inert && e.key === 'Escape' && !solo && !document.querySelector('.modal-back')) tryClose(); };
   if (solo) { drawer.classList.add('solo'); back.hidden = true; soloGeometry(); }
-  const applyDock = () => { if (drawer.inert) return; const d = docked(); drawer.classList.toggle('docked', d); back.hidden = d; drawer.setAttribute('aria-modal', d ? 'false' : 'true'); document.body.classList.toggle('detail-open', d); };
+  const applyDock = () => { if (host || drawer.inert) return; const d = docked(); drawer.classList.toggle('docked', d); back.hidden = d; drawer.setAttribute('aria-modal', d ? 'false' : 'true'); document.body.classList.toggle('detail-open', d); };
   document.addEventListener('keydown', onKey);
   window.addEventListener('resize', applyDock);
-  document.body.append(back, drawer);
+  if (host) { back.hidden = true; host.append(drawer); } else document.body.append(back, drawer);
   applyDock();
-  function destroy() { if (disposed) return; disposed = true; document.removeEventListener('keydown', onKey); window.removeEventListener('resize', applyDock); document.body.classList.remove('detail-open'); back.remove(); drawer.remove(); cardParent(drawer)?.destroy(); }
+  function destroy() { if (disposed) return; disposed = true; document.removeEventListener('keydown', onKey); window.removeEventListener('resize', applyDock); if (!host) document.body.classList.remove('detail-open'); back.remove(); drawer.remove(); cardParent(drawer)?.destroy(); }
   async function canLeave() {
     if (saving || building || form?.busy?.() || (cardParent(drawer)?.child && !(await cardParent(drawer).child.canLeave()))) return false;
     return !form?.dirty() || await confirmDlg('Выйти без сохранения?', 'Изменения в форме не сохранены.', { okText: 'Выйти' });
@@ -323,6 +323,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent }, 
         err.textContent = isFailure(e) ? actionText(isNew ? 'создать запись' : 'сохранить', e) : 'Не сохранено: ' + errText(e); err.hidden = false;
         unlock();
         if (e?.fields) form.markErrors?.(e.fields);
+        else if (section.form.focusSaveError) form.revealSaveError?.(err);
         form.onError?.(e);
         saving = false; cancel.disabled = false;
         done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
