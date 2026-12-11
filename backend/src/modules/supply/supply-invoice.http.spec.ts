@@ -168,7 +168,23 @@ describe('Снабжение: HTTP-контракт без Mongo', () => {
     const update = jest.spyOn(invoices, 'updateLine').mockResolvedValue({ amount: 25 } as never);
     await request(app.getHttpServer()).patch(`/supply/invoices/${invId}/lines/${lineId}`)
       .send({ qty: 2.5, unitPrice: 10 }).expect(200);
-    expect(update).toHaveBeenCalledWith(String(invId), String(lineId), { qty: 2.5, unitPrice: 10 }, expect.any(String), expect.objectContaining({ role: 'admin' }));
+    expect(update).toHaveBeenCalledWith(String(invId), String(lineId), { qty: 2.5, unitPrice: 10 },
+      expect.any(String), expect.objectContaining({ role: 'admin' }), false, undefined);
+  });
+
+  it('PATCH включает режим черновика через query, сохраняя whitelist тела', async () => {
+    jest.spyOn(invoices, 'assertWhole').mockResolvedValue();
+    const update = jest.spyOn(invoices, 'updateLine').mockResolvedValue({ amount: 25 } as never);
+    const path = `/supply/invoices/${invId}/lines/${lineId}`;
+    const body = { qty: 2.5, unitPrice: 10 };
+    await request(app.getHttpServer()).patch(path).query({ draftVersion: '7' }).send(body).expect(200);
+    expect(update).toHaveBeenCalledWith(String(invId), String(lineId), body,
+      expect.any(String), expect.objectContaining({ role: 'admin' }), false,
+      { version: 7, scope: null, fieldScope: expect.stringMatching(/^user:/) });
+
+    await request(app.getHttpServer()).patch(path).query({ draftVersion: '-1' }).send(body).expect(400);
+    await request(app.getHttpServer()).patch(path).send({ ...body, draftVersion: 7 }).expect(400);
+    expect(update).toHaveBeenCalledTimes(1);
   });
 
   it.each([0, -1, '2'])('PATCH строки отклоняет qty=%s на уровне DTO', async (qty) => {
