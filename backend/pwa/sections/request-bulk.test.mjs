@@ -46,22 +46,22 @@ async function selection({ admin = false, edit = true, requestsAllowed = true, c
   });
   await root.evaluate();
   const config = root.namespace.requestBulk;
-  return { config, writes, notifications, dialogs, visible: (rows) => config.actions.filter(action => action.visible(rows)).map(action => action.label) };
+  return { config, writes, notifications, dialogs, visible: (rows) => config.actions.filter(action => action.visible(rows)).map(action => typeof action.label === 'function' ? action.label(rows) : action.label) };
 }
 
 test('права и статус определяют доступные массовые действия', async () => {
   const manager = await selection();
-  assert.deepEqual([...manager.visible(requested)], ['Заказал у поставщика', 'Поместить в корзину', 'Сменить приоритет']);
+  assert.deepEqual([...manager.visible(requested)], ['Заказал у поставщика', 'Собрать в корзину (2)', 'Сменить приоритет']);
   assert.deepEqual([...manager.visible([paid])], ['Принять на склад']);
   assert.deepEqual([...manager.visible([paid, requested[0]])], []);
   for (const row of [{ ...requested[0], paid: true }, { ...requested[0], invoiceId: 'i' }, { status: 'received' }]) {
     assert.equal(manager.config.can(row), false);
   }
-  const moveLabel = 'Поместить в корзину';
-  assert.ok(!manager.visible([{ ...requested[0], receivedQty: 1 }]).includes(moveLabel));
-  assert.ok(!manager.visible([{ ...requested[0], paidAt: '2026-12-10' }]).includes(moveLabel));
+  const hasMove = (ui, rows) => ui.visible(rows).some(label => label.startsWith('Собрать в корзину'));
+  assert.ok(!hasMove(manager, [{ ...requested[0], receivedQty: 1 }]));
+  assert.ok(!hasMove(manager, [{ ...requested[0], paidAt: '2026-12-10' }]));
   const otherSection = await selection({ requestsAllowed: false });
-  assert.ok(!otherSection.visible(requested).includes(moveLabel));
+  assert.ok(!hasMove(otherSection, requested));
   const viewer = await selection({ edit: false });
   assert.equal(viewer.config.can(requested[0]), false);
   assert.deepEqual([...viewer.visible(requested)], []);

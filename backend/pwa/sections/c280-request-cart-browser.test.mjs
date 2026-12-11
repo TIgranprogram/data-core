@@ -34,7 +34,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, supplyContract } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, supplyContract } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
@@ -164,6 +164,14 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
     if (path === '/api/supply/baskets/request-move' && req.method() === 'POST') {
       const body = req.postDataJSON();
       moves.push(body);
+      if (body.newBasketUid) {
+        const id = 'collect-' + body.newBasketUid;
+        if (!shared.has(id)) {
+          shared.set(id, { id, revision: 1, rows: [], linkedRequests: body.requestIds.map(id => requests.get(id)) });
+          if (loseMoveResponse) return route.fulfill({ status: 504, json: { message: 'Ответ переноса потерян' } });
+        }
+        return route.fulfill({ json: { targetId: id, requestIds: body.requestIds } });
+      }
       const source = body.source && shared.get(body.source.id);
       const target = body.target && shared.get(body.target.id);
       if ((source && source.revision !== body.source.revision) || (target && target.revision !== body.target.revision)) {
@@ -2225,7 +2233,7 @@ test('C307: свёрнутая партия из шести строк пере�
   const rejected = forOrder(numbered.operationId);
   const formation = page.getByRole('region', { name: 'Формировать', exact: true });
   for (const container of [rejected, accepted]) await btn(container, 'Свернуть корзину').click();
-  await rejected.getByText(/Возврат недоступен после внесения номера счёта/).waitFor();
+  await rejected.getByText(/Возврат этой партии недоступен/).waitFor();
   await shot(page, 'basket-collapsed-return-reason');
   await dragBetween(page, rejected.locator(':scope > .k-headbar'), formation);
   assert.deepEqual(returns, []);
@@ -2932,4 +2940,56 @@ for (const sharedMode of [false, true]) test('C309: Excel восемь стро�
   assert.equal(after[pipes[0].name].at(-1), 'Без поставщика');
   assert.equal(basketPatches.length, 0);
   assert.deepEqual(errors, []);
+});
+
+test('C309: группа собирается в одну корзину с повтором после потери ответа и с отменой', async t => {
+  const rows = [1, 2, 3].map(i => ({ id: 'group-row-' + i, num: 801 + i, title: 'Позиция группы ' + i,
+    status: 'requested', qty: 3 * i, unit: 'шт', priceHint: 100 * i, ...orderSuppliers[i < 3 ? 0 : 1] }));
+  const shared = new Map();
+  const { page, moves, requests, posts } = await fixture(t, { shared, initialRequests: rows, loseMoveResponse: true });
+  const column = page.locator('.col[data-key="requested"]');
+  const collect = btn(column, 'Собрать в корзину (2)');
+  await collect.click();
+  const dialog = page.locator('.modal');
+  assert.equal(await dialog.getByLabel('Корзина', { exact: true }).inputValue(), 'new');
+  await btn(dialog, 'Отмена').click();
+  assert.deepEqual(moves, []);
+  await collect.click();
+  await btn(dialog, 'Собрать').click();
+  await dialog.getByText(/Сервер не ответил вовремя/).waitFor();
+  await btn(dialog, 'Собрать').click();
+  await dialog.waitFor({ state: 'hidden' });
+  await collect.waitFor({ state: 'hidden' });
+  assert.deepEqual(moves.map(move => move.requestIds), [[rows[0].id, rows[1].id], [rows[0].id, rows[1].id]]);
+  assert.match(moves[0].newBasketUid, /^[\da-f-]{36}$/i);
+  assert.deepEqual(moves[0], moves[1]);
+  assert.equal(shared.size, 1);
+  await column.locator('[data-supply-basket]').waitFor();
+  assert.deepEqual([...shared.values()][0].linkedRequests, rows.slice(0, 2));
+  assert.deepEqual([...requests.values()], rows);
+  assert.deepEqual(posts, []);
+});
+
+test('C309: отмеченные заявки разных поставщиков добавляются в выбранную корзину', async t => {
+  const rows = [0, 1].map(i => ({ id: 'checked-row-' + i, num: 805 + i, title: 'Отмеченная позиция ' + i,
+    status: 'requested', qty: 7 + i, unit: 'шт', priceHint: 70 + i, ...orderSuppliers[i] }));
+  const target = { ...boardBasket([]), name: 'На учебное изделие', linkedRequests: [] };
+  const shared = new Map([[target.id, target]]);
+  const { page, moves, requests, posts } = await fixture(t, { shared, initialRequests: rows });
+  const column = page.locator('.col[data-key="requested"]');
+  await column.getByRole('checkbox', { name: 'Выбрать заявку', exact: true }).nth(0).check();
+  await column.getByRole('checkbox', { name: 'Выбрать заявку', exact: true }).nth(1).check();
+  const selected = page.getByRole('toolbar', { name: 'Выбранные заявки' });
+  await btn(selected, 'Собрать в корзину (2)').click();
+  const dialog = page.locator('.modal');
+  const targetPicker = dialog.getByLabel('Корзина', { exact: true });
+  assert.match(await targetPicker.locator('option').nth(1).textContent(), /На учебное изделие/);
+  await targetPicker.selectOption(target.id);
+  await btn(dialog, 'Собрать').click();
+  await dialog.waitFor({ state: 'hidden' });
+  assert.deepEqual(moves, [{ requestIds: rows.map(row => row.id), target: { id: target.id, revision: target.revision } }]);
+  assert.equal(shared.size, 1);
+  assert.deepEqual(shared.get(target.id).linkedRequests, rows);
+  assert.deepEqual([...requests.values()], rows);
+  assert.deepEqual(posts, []);
 });

@@ -203,6 +203,28 @@ describe('C307-D9A910: возврат партии с номерным черн�
     expect(await snapshot(f, [outside.id])).toEqual(blocked);
   });
 
+  it('отвязывает выставленный счёт с плановым долгом и возвращает ту же партию', async () => {
+    const f = await prepare('выставлен без оплаты');
+    await patch(f.path, { date: '2026-10-21', payerCompanyId: payer, issue: true });
+    const issued = await get(f.path);
+    expect(issued).toMatchObject({ status: 'issued', paidAmount: 0, balanceDue: 35750 });
+    const visible = (await board(f, manager)).body;
+    expect(visible.items[0].basketOrder.returnWithDetach).toMatchObject({
+      invoiceId: f.invoiceId, no: f.no, amount: 35750, version: issued.version,
+    });
+    const confirmation = { id: f.invoiceId, version: issued.version };
+    const accepted = await back(f.basketId, f.operationId, confirmation, manager).expect(200);
+    expect(accepted.body.requestIds).toEqual(f.ids);
+    const replay = await back(f.basketId, f.operationId, confirmation, manager).expect(200);
+    expect(replay.body).toEqual(accepted.body);
+    const state = await snapshot(f);
+    expect(state[1]).toMatchObject({ status: 'issued', no: f.no, deletedAt: expect.any(Date) });
+    expect(state[2]).toHaveLength(6);
+    expect(state[2].every(row => row.status === 'requested' && row.invoiceId == null)).toBe(true);
+    expect(state[4]).toEqual([]);
+    expect(state[5]).toEqual([]);
+  });
+
   it('поздний аванс и его сторно закрывают возврат по уже открытой квитанции', async () => {
     const f = await prepare('платёж');
     await patch(f.path, { date: '2026-10-21', payerCompanyId: payer, issue: true });

@@ -1,0 +1,65 @@
+{
+  "basketId": "1a89bca1da1dcdd69fb9c5d6",
+  "before": [
+    {
+      "id": "6b1b8827289fbb6b8b6d9ec0",
+      "num": 374,
+      "title": "Проверка сборки 1796966438147 3",
+      "qty": 4,
+      "unit": "шт",
+      "priceHint": 75,
+      "supplierId": "6ad52bec863df73f344ea4a7",
+      "status": "requested"
+    },
+    {
+      "id": "6b1b8827289fbb6b8b6d9e7e",
+      "num": 373,
+      "title": "Проверка сборки 1796966438147 2",
+      "qty": 3,
+      "unit": "шт",
+      "priceHint": 50,
+      "supplierId": "6ad52bec863df73f344ea4a7",
+      "status": "requested"
+    },
+    {
+      "id": "6b1b8826289fbb6b8b6d9e6b",
+      "num": 372,
+      "title": "Проверка сборки 1796966438147 1",
+      "qty": 2,
+      "unit": "шт",
+      "priceHint": 25,
+      "supplierId": "6ad52bec863df73f344ea4a7",
+      "status": "requested"
+    }
+  ],
+  "replay": true,
+  "linked": [
+    {
+      "id": "6b1b8827289fbb6b8b6d9ec0",
+      "num": 374,
+      "title": "Проверка сборки 1796966438147 3",
+      "qty": 4,
+      "unit": "шт",
+      "priceHint": 75,
+      "supplierId": "6ad52bec863df73f344ea4a7"
+    },
+    {
+      "id": "6b1b8827289fbb6b8b6d9e7e",
+      "num": 373,
+      "title": "Проверка сборки 1796966438147 2",
+      "qty": 3,
+      "unit": "шт",
+      "priceHint": 50,
+      "supplierId": "6ad52bec863df73f344ea4a7"
+    },
+    {
+      "id": "6b1b8826289fbb6b8b6d9e6b",
+      "num": 372,
+      "title": "Проверка сборки 1796966438147 1",
+      "qty": 2,
+      "unit": "шт",
+      "priceHint": 25,
+      "supplierId": "6ad52bec863df73f344ea4a7"
+    }
+  ]
+}

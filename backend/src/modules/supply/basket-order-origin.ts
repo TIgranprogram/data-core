@@ -99,18 +99,35 @@ function requestReturnBlocker(row: FactsRow | undefined, id: string, facts: Bask
   return null;
 }
 
-/** На доске и в транзакции используются те же условия для снятия изменённого черновика. */
+export function basketDetachHistoryBlocker(packet: BasketOrderPacket, facts: BasketReturnFacts): string | null {
+  for (const id of packet.requestIds) {
+    const row = facts.requests.get(id);
+    if (row?.paid || row?.paidAt) return 'По заявкам есть история оплаты';
+    if (row?.receivedAt || Number(row?.receivedQty) > 0 || row?.receivedTo || row?.receiptSupplier
+      || facts.received.has(ref(id))) return 'По заявкам уже началась приёмка';
+  }
+  for (const id of packet.invoiceIds) {
+    const inv = facts.invoices.get(id);
+    if (inv?.receiptBoundaryAt) return 'По счёту уже началась приёмка';
+    if (facts.paid.has(id) || inv?.status === 'paid' || inv?.paidAt || Number(inv?.paidAmount) > 0
+      || Number(inv?.sourcePaidAmount) > 0 || inv?.paymentSnapshot || inv?.undatedPaymentEvidence
+      || (Array.isArray(inv?.paymentAdjustments) && inv.paymentAdjustments.length)
+      || (Array.isArray(inv?.undatedPaymentCommands) && inv.undatedPaymentCommands.length)) {
+      return 'По счёту есть история оплаты';
+    }
+  }
+  return null;
+}
+
+/** На доске и в транзакции действуют одинаковые условия для отвязки счёта. */
 export function basketDetachPreview(packet: BasketOrderPacket, facts: BasketReturnFacts): BasketDetachPreview | undefined {
   if (packet.invoiceIds.length !== 1) return undefined;
   const [invoiceId] = packet.invoiceIds;
   const inv = facts.invoices.get(invoiceId);
-  if (!inv || inv.deletedAt || inv.status !== 'draft' || typeof inv.no !== 'string' || !inv.no.trim()
+  if (!inv || inv.deletedAt || (inv.status !== 'draft' && inv.status !== 'issued') || typeof inv.no !== 'string' || !inv.no.trim()
     || typeof inv.version !== 'number' || !Number.isSafeInteger(inv.version) || inv.version < 1
     || typeof inv.amount !== 'number' || !Number.isFinite(inv.amount) || inv.amount < 0
-    || inv.paidAt || Number(inv.paidAmount) > 0 || Number(inv.sourcePaidAmount) > 0
-    || inv.paymentSnapshot || inv.paymentAccountingVersion || inv.undatedPaymentEvidence || inv.receiptBoundaryAt
-    || (Array.isArray(inv.paymentAdjustments) && inv.paymentAdjustments.length)
-    || (Array.isArray(inv.undatedPaymentCommands) && inv.undatedPaymentCommands.length) || facts.paid.has(invoiceId)) return undefined;
+    || basketDetachHistoryBlocker(packet, facts)) return undefined;
 
   const originals = new Set(packet.requestIds);
   const linked = facts.byInvoice.get(invoiceId) ?? [];

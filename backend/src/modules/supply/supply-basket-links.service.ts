@@ -7,7 +7,7 @@ import { oid } from '../../common/list-query';
 import { SupplyBasketLink } from './supply-basket-link.schema';
 import { SupplyBasket } from './supply-basket.schema';
 import { hasStoredCutting } from './template-cutting';
-import { type BasketDetachPreview, type BasketOrderPacket, basketDetachPreview, basketOrderPackets, basketReturnBlocker, chooseOrderOrigin, readBasketReturnFacts } from './basket-order-origin';
+import { type BasketDetachPreview, type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, basketOrderPackets, basketReturnBlocker, chooseOrderOrigin, readBasketReturnFacts } from './basket-order-origin';
 
 export type BasketDocument = SupplyBasket & { _id: Types.ObjectId };
 
@@ -129,7 +129,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     scope: StockScope | null, organizationId?: string | null, allowReturn = false) {
     const matching = new Map(rows.filter(row => row.status === 'ordered').map(row => [String(row._id), row]));
     const ids = [...matching.keys()];
-    const output = new Map<string, { id: string; operationId: string; name: string; requestCount: number; canReturn: boolean; returnWithDetach?: BasketDetachPreview }>();
+    const output = new Map<string, { id: string; operationId: string; name: string; requestCount: number; canReturn: boolean; returnWithDetach?: BasketDetachPreview; returnBlockedReason?: string }>();
     if (!ids.length) return output;
     const baskets = await this.baskets.find({ ...basketOrganizationFilter(organizationId),
       $or: [{ 'orderReceipts.result.requestIds': { $in: ids } }, { 'templateOrderReceipt.requestIds': { $in: ids } }] },
@@ -170,7 +170,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
       if (!byRequest.has(id)) byRequest.set(id, []);
       byRequest.get(id)!.push(entry);
     }
-    const allowed = new Map<string, { canReturn: boolean; returnWithDetach?: BasketDetachPreview }>();
+    const allowed = new Map<string, { canReturn: boolean; returnWithDetach?: BasketDetachPreview; returnBlockedReason?: string }>();
     for (const [id, entries] of byRequest) {
       const row = matching.get(id);
       const owner = chooseOrderOrigin(entries, row?.invoiceId);
@@ -184,7 +184,11 @@ export class SupplyBasketLinksService implements OnModuleInit {
         });
         const canReturn = ready && !basketReturnBlocker(packet, facts);
         const returnWithDetach = ready && !canReturn ? basketDetachPreview(packet, facts) : undefined;
-        allowed.set(key, { canReturn, ...(returnWithDetach ? { returnWithDetach } : {}) });
+        const returnBlockedReason = ready && !canReturn && !returnWithDetach
+          ? basketDetachHistoryBlocker(packet, facts) || 'Состав партии или счета не позволяет безопасно вернуть корзину'
+          : undefined;
+        allowed.set(key, { canReturn, ...(returnWithDetach ? { returnWithDetach } : {}),
+          ...(returnBlockedReason ? { returnBlockedReason } : {}) });
       }
       output.set(id, { id: String(basket._id), operationId: packet.operationId,
         name: typeof basket.name === 'string' && basket.name.trim() ? basket.name.trim() : 'Корзина',

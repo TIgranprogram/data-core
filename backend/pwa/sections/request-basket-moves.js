@@ -54,19 +54,35 @@ export async function moveBasketRequests(rows, source, target, newBasketUid) {
   }
 }
 
-export async function chooseRequestBasket(rows, source, onStale) {
+export function collectBasketAction(rows) {
+  if (!canMoveBasketRequests(rows)) return null;
+  return { label: `Собрать в корзину (${rows.length})`, run: () => chooseRequestBasket(rows, undefined, undefined, { collect: true }) };
+}
+
+export async function chooseRequestBasket(rows, source, onStale, { collect = false } = {}) {
   if (!canMoveBasketRequests(rows)) return false;
   const { items = [] } = await api(path, { fresh: true });
+  if (collect) {
+    const linked = new Set(items.flatMap(basket => (basket.linkedRequests ?? []).map(row => row.id)));
+    if (rows.some(row => linked.has(row.id))) {
+      toast('Выберите заявки, которые ещё не входят в корзину.', { tone: 'warn' });
+      return false;
+    }
+  }
   const targets = items.filter(basket => basket.id !== source?.id);
-  const control = select({ label: 'Куда переместить', value: '', options: [
-    ['', 'Выберите корзину'], ...targets.map(basket => [basket.id, 'Корзина · ' + basketCode(basket)]),
-    [NEW_BASKET, 'Новая корзина'], ...(source ? [[FORMATION, 'В «Формировать» без корзины']] : []),
+  const label = collect ? 'Корзина' : 'Куда переместить';
+  const control = select({ label, value: collect ? NEW_BASKET : '', options: [
+    collect ? [NEW_BASKET, 'Новая корзина'] : ['', 'Выберите корзину'],
+    ...targets.map(basket => [basket.id, `${basket.name || 'Корзина'} · №${basketCode(basket)}`]),
+    ...(!collect ? [[NEW_BASKET, 'Новая корзина']] : []),
+    ...(source ? [[FORMATION, 'В «Формировать» без корзины']] : []),
   ] });
-  const destination = field('Куда переместить', control);
+  const destination = field(label, control);
   enhanceSelect(control);
   const newUid = basketCommandId();
   const result = await modal({
-    title: 'Переместить позиции', body: destination, okText: 'Переместить',
+    title: collect ? `Собрать в корзину (${rows.length})` : 'Переместить позиции',
+    body: destination, okText: collect ? 'Собрать' : 'Переместить',
     onOk: async () => {
       if (!control.value) throw new Error('Выберите, куда переместить');
       try {
