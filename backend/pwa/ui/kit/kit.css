@@ -265,6 +265,7 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
   .request-basket-shell .request-basket-head-controls.k-actions > .btn.k-icon { width: var(--tap); min-height: var(--tap); }
 }
 .request-basket-group[open] > summary { margin-bottom: var(--s1); }
+.board .col-body:has(.request-basket-shell) { scrollbar-gutter: stable; }
 .board .col-rows { flex: none; display: flex; flex-direction: column; gap: var(--card-gap); }
 .request-board-baskets:not([hidden]):has([data-supply-basket]) + .col-rows > .col-more.muted:only-child { display: none; }
 .request-board-baskets [data-supply-basket].drop {
