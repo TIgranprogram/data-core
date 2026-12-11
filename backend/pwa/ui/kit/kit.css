@@ -780,7 +780,7 @@ table.list .k-nowrap { white-space: nowrap; }
   font-variant-numeric: tabular-nums; background: transparent; color: var(--text); border-color: transparent; }
 .k-cart-counter span { font-size: var(--fs-sm); }
 table.list:has(.k-cart-add-action) thead th:last-child { text-align: end; }
-.k-cart-position.k-actions { flex-wrap: nowrap; }
+.k-cart-position.k-actions, .col-body .tcard .k-cart-position.k-actions { flex-flow: row nowrap; align-items: center; }
 .k-cart-position .pic { width: var(--s6); height: var(--s6); flex: none; }
 .k-cart-position > .k-stack { min-width: 0; }
 .k-cart-review .k-cart-position-menu {
@@ -1982,6 +1982,7 @@ body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s
 
 .sb-centered { width: min(100%, 32rem); margin-inline: auto; }
 
+.k-catalog-disclosure { align-self: flex-start; justify-content: flex-start; text-align: start; }
 .k-catalog-disclosure::after, .k-pipe-disclosure::after { content: "›"; display: inline-block; margin-inline-start: var(--s2); }
 .k-catalog-disclosure[aria-expanded="true"]::after, .k-pipe-disclosure[aria-expanded="true"]::after { transform: rotate(90deg); }
 
