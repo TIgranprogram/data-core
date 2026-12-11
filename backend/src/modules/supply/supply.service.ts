@@ -289,6 +289,10 @@ export class SupplyService {
       const match = d.materialId ? photo.get(String(d.materialId)) : undefined;
       return match && allowsMaterialAppearance(d.article, match.article) ? match.image : null;
     };
+    const mainPhoto = (d: Record<string, unknown>) => {
+      const first = own.get(String(ownIds(d).find(id => own.has(String(id)))));
+      return first ? { url: first.url, thumb: first.thumb } : materialPhoto(d);
+    };
     return docs.map((d) => ({
       ...d,
       id: String(d._id), _id: String(d._id),
@@ -318,7 +322,7 @@ export class SupplyService {
         return image ? [{ id: image.id, url: image.url, thumb: image.thumb }] : [];
       }),
       /** Главное фото для списка: первое своё, иначе главное фото позиции склада. */
-      photo: own.get(String(ownIds(d).find((p) => own.has(String(p))))) ?? materialPhoto(d),
+      photo: mainPhoto(d),
       /** Фото позиции склада (если заявка к ней привязана) — показывается, когда своих нет. */
       materialPhoto: materialPhoto(d),
     }));
