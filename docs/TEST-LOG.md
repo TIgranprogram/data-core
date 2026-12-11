@@ -447,3 +447,7 @@
 | 2026-12-11 | f28c30787c30bb9577e5b4abbaa806d78b386ebf | Юниты 4513/4513, PWA 945/945, Chromium на стенде PASS | E2E 131/131 наборов, 1114/1114 тестов, MongoDB 4.4.30 :27409 | [Полный E2E](crew/C309-canonical-material/evidence/full-e2e.json) |
 
 11.12.2026 · Выложена v2.178, frontend 0dea8a2c, backend 26338a70, тег release-v2.178-0969f8fd. Общий кандидат склада, прайсов и единой карточки товара. Юниты 4513/4513, браузерный пакет 945/945, E2E 131/131 наборов и 1114/1114 тестов, MongoDB 4.4.30, preflight ОК. Readiness, /db/app/, version.json, вход и смоук 7/7 подтверждены. [Приёмка](crew/C309-canonical-material/QA-REPORT.md).
+
+| Дата | Кандидат | Проверки | E2E | Доказательства |
+|---|---|---|---|---|
+| 2026-12-11 | 9be56d0785782c5346617c43e4c119483646a1ae | Юниты 4517/4517, PWA 954/954, Chromium на стенде PASS | E2E 131/131 наборов, 1120/1120 тестов, MongoDB 4.4.30 :27409 | [Полный E2E](crew/C309-draft-invoice-lines/evidence/full-e2e.json) |
