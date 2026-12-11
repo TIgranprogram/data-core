@@ -11,8 +11,8 @@ import { basketGroups } from './request-supplier-groups.js';
 
 export const quantityWithUnit = (input, unit) => input ? actions(input, h('span', { 'aria-hidden': 'true' }, unit)) : '—';
 
-export function cartToolbar(title, navigation, side) {
-  const heading = actions(navigation, h('h2', null, title));
+export function cartToolbar(title, navigation, side, secondary) {
+  const heading = actions(navigation, h('h2', null, title), secondary);
   heading.classList.add('k-cart-heading');
   const toolbar = headbar(heading, side);
   toolbar.classList.add('k-cart-toolbar');

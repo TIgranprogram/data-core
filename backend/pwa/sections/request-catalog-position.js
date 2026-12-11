@@ -1,6 +1,7 @@
+import { canOpen } from '../core/route-access.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { actions, button, hint, select, stack } from '../ui/kit/index.js';
+import { actions, button, hint, link, select, stack } from '../ui/kit/index.js';
 import { openCard } from '../ui/kit/card.js';
 import { stock } from './stock.js';
 import { cartPosition } from './request-cart-layout.js';
@@ -59,4 +60,8 @@ export async function refreshCatalogItems(onLoaded, onError) {
     const { items = [] } = await api('/stock/lookup', { query: { catalog: '1' }, fresh: true });
     onLoaded(items);
   } catch (error) { onError(error); }
+}
+
+export function supplierPricesLink() {
+  return canOpen(session, 'suppliercatalog') ? link({ label: 'Прайсы поставщиков', href: '#suppliercatalog' }) : null;
 }

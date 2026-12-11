@@ -34,7 +34,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, supplyContract } = {}) {
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
@@ -72,7 +72,8 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       return route.fulfill({ json: invoice });
     }
     if (path === '/api/incomes/lookups') return route.fulfill({ json: { companies: [{ id: 'payer', name: 'Плательщик' }] } });
-    if (path === '/api/supply/contracts') return route.fulfill({ json: items([]) });
+    if (supplyContract && path === '/api/supply/contracts/' + supplyContract.id) return route.fulfill({ json: supplyContract });
+    if (path === '/api/supply/contracts') return route.fulfill({ json: items(supplyContract ? [supplyContract] : []) });
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     if (priceOffer && path === '/api/supply/catalog/counts') return route.fulfill({ json: {
       suppliers: [], categories: [], noCategory: 1, unmatched: priceOffer.materialId ? 0 : 1,
@@ -2764,22 +2765,50 @@ for (const requestCartCreate of [true, false]) test('C309: входы в кат�
   const offer = { id: 'existing-price', name: 'Винт М6 (прайс)', supplierId: 'vendor', supplierName: 'Поставщик', unit: 'шт', materialId: null };
   const { page, patches, errors } = await fixture(t, { role: requestCartCreate ? 'manager' : 'user', requestCartCreate,
     sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item], priceOffer: offer });
-  const primary = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
-  assert.equal(await primary.count(), Number(requestCartCreate));
+  const primary = page.locator('.side-link').filter({ hasText: 'Каталог номенклатуры' });
+  assert.equal(await primary.count(), 1);
+  assert.equal(await page.locator('.side-link').filter({ hasText: 'Прайсы поставщиков' }).count(), 0);
+  await page.setViewportSize({ width: 1680, height: 1000 });
+  await primary.click();
+  const work = page.locator('#page');
   if (requestCartCreate) {
-    await primary.click();
-    let panel = page.getByRole('dialog');
-    await panel.getByRole('button', { name: /^Крепёж/ }).click();
-    await btn(panel, 'Все позиции категории').click();
-    await add(panel, item);
-    await btn(panel, 'Отмена').click();
-    await page.getByRole('link', { name: 'Заявки', exact: true }).click();
-    panel = await enter(page);
-    await panel.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
-    assert.equal(await page.getByRole('dialog').count(), 1);
-    await btn(panel, 'Отмена').click();
+    await work.getByRole('heading', { name: 'Категории номенклатуры' }).waitFor();
+    assert.equal(await work.getByRole('heading', { name: 'Категории номенклатуры' }).count(), 1);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await work.locator('.k-landing').count(), 0);
+    await page.getByRole('navigation', { name: 'Где вы' }).getByText('Каталог номенклатуры', { exact: true }).waitFor();
+    assert.equal(await work.getByText('Выгрузить в Excel', { exact: true }).count(), 0);
+    assert.ok(await primary.evaluate(el => el.classList.contains('active')));
+    const geometry = await work.locator('.k-embedded-card').evaluate(el => ({
+      width: el.getBoundingClientRect().width, parentWidth: el.parentElement.clientWidth,
+    }));
+    assert.ok(geometry.width >= geometry.parentWidth - 4);
+    assert.ok((await work.getByPlaceholder('Название или артикул').boundingBox()).width >= 220);
+    await shot(page, 'catalog-full-work-area');
+    await work.getByRole('button', { name: /^Крепёж/ }).click();
+    await btn(work, 'Все позиции категории').click();
+    await add(work, item);
   }
-  await page.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
+  await work.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
+  await page.waitForURL(/#suppliercatalog$/);
+  if (requestCartCreate) {
+    await work.getByRole('link', { name: 'К подбору в каталог' }).waitFor();
+    await page.goBack();
+    await work.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    await page.goForward();
+    await work.getByRole('link', { name: 'К подбору в каталог' }).click();
+    await work.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    await page.reload();
+    await work.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    await page.getByRole('link', { name: 'Заявки', exact: true }).click();
+    const picker = await enter(page);
+    await picker.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 1);
+    await btn(picker, 'Отмена').click();
+    await primary.click();
+    await btn(work, 'Добавить позицию').click();
+    await work.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
+  }
   if (requestCartCreate) {
     await page.getByRole('button', { name: 'Посмотреть несопоставленные строки' }).click();
     assert.match(page.url(), /flag=unmatched/);
@@ -2818,5 +2847,32 @@ for (const requestCartCreate of [true, false]) test('C309: входы в кат�
   await panel.waitFor({ state: 'hidden' });
   assert.deepEqual(patches.map(write => [write.offerId, write.body.materialId]), [[offer.id, item.id]]);
   await shot(page, 'catalog-supplier-price-link');
+  assert.deepEqual(errors, []);
+});
+
+test('C309: навигация снабжения — заявки, счета и договоры после Back и обновления', async t => {
+  const deal = { id: 'contract-c309', no: 'СН-309', supplierName: 'Учебный поставщик', supplierId: 'vendor', date: '2026-12-11', status: 'active' };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'suppliercatalog'], supplyContract: deal, canMoney: true });
+  const work = page.locator('#page');
+  const menu = title => page.locator('.side-link').filter({ hasText: title });
+  const active = title => menu(title).and(page.locator('.side-link.active')).waitFor();
+  await active('Заявки');
+  await work.getByText('Счета', { exact: true }).click();
+  await page.waitForURL(/tab=invoices/);
+  await page.reload();
+  await work.getByText('Счета', { exact: true }).first().waitFor();
+  await active('Заявки');
+  await menu('Договоры поставщиков').click();
+  await work.getByText(deal.no, { exact: true }).waitFor();
+  await active('Договоры поставщиков');
+  await work.getByText(deal.no, { exact: true }).click();
+  const panel = page.getByRole('dialog');
+  await panel.getByText('Договор № СН-309', { exact: true }).waitFor();
+  await page.reload();
+  await panel.getByText('Договор № СН-309', { exact: true }).waitFor();
+  await page.goBack();
+  await panel.waitFor({ state: 'hidden' });
+  await work.getByText(deal.no, { exact: true }).waitFor();
+  await active('Договоры поставщиков');
   assert.deepEqual(errors, []);
 });

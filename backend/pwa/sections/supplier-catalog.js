@@ -1,6 +1,7 @@
+import { canOpen } from '../core/route-access.js';
 import { catTops, totalOf, catalogChoices } from './supplier-catalog-categories.js';
 import { compareCatalogRows } from './supplier-catalog-compare.js';
-import { api, apiFile, session, PREFIX } from '../core/api.js';
+import { api, apiFile, canUseRequestCart, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money, qty, plural } from '../core/format.js';
 import { stepFunnel, attachCombo, enhanceSelect, button, iconButton } from '../ui/kit/index.js';
@@ -19,7 +20,7 @@ import { openStockBulk } from './stock-bulk.js';
 import { cardActions, createButton } from './supplier-catalog-actions.js';
 import { isMaterial, isStale, staleBadge, kindOf, subheading, cardTop, cardExtra, dropSummary } from './supplier-catalog-card.js';
 
-import { section, card, badge, empty, hint, landing, tileGrid, navList, posPic, toolbar } from '../ui/kit/index.js';
+import { section, card, badge, empty, hint, landing, tileGrid, navList, posPic, toolbar, link } from '../ui/kit/index.js';
 
 
 /**
@@ -156,7 +157,7 @@ function topBlock(reload) {
   // выход к плиткам категорий и сброс — всегда на виду сверху (жалоба 2026-10-29: «зашёл в категорию — назад не выйти»)
   const ALL = { supplierId: undefined, catId: undefined, subId: undefined, flag: undefined, ord: undefined, q: undefined, all: undefined, page: undefined };
   const back = button({ label: '← Все категории', onClick: () => patch(ALL) });
-  const el = toolbar(back, h('span', { class: 'spacer' }), gear);
+  const el = toolbar(back, canUseRequestCart() && canOpen(session, 'requestcart') ? link({ label: 'К подбору в каталог', href: '#catalog' }) : null, h('span', { class: 'spacer' }), gear);
   el.onParams = async (P) => {
     back.hidden = !(P.supplierId || P.catId || P.subId || P.q || P.flag || P.all || P.ord);
     setCrumbTail(null);

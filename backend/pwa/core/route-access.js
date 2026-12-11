@@ -19,7 +19,7 @@ const sections = new Set(['requests', 'stock', 'suppliercatalog', 'salesorders',
   'products', 'offers', 'docs', 'partners', 'money', 'payroll', 'stock-mobile', 'my-tasks']);
 const general = new Set(['desk', 'home', 'atlas', 'help', 'chat', 'search', 'trash', 'dicts', 'fill']);
 const stockScreens = new Set(['home', 'stock', 'stock-mobile', 'movements', 'atlas', 'help', 'profile']);
-const aliases = { expenses: 'money', workschedule: 'work', contracts: 'requests', modules: 'products', parts: 'products' };
+const aliases = { catalog: 'suppliercatalog', expenses: 'money', workschedule: 'work', contracts: 'requests', modules: 'products', parts: 'products' };
 
 export function stockView(user) {
   if (/труб[ао]рез/i.test(user?.roleLabel || '')) return 'pipe';

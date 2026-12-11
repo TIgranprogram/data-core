@@ -1,4 +1,4 @@
-import { catalogPositionActions, refreshCatalogItems, regularCatalogLine } from './request-catalog-position.js';
+import { catalogPositionActions, refreshCatalogItems, regularCatalogLine, supplierPricesLink } from './request-catalog-position.js';
 import { readCart, storeCart, freezeCart, storageUnavailable, unconfirmedCarts } from './request-cart-drafts.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -253,6 +253,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
     saveState();
     if (!inCart && pickerSummary) return pickerSummary(actionBar, [...linkedRows.values(), ...draft.rows]);
     const cartActions = actions(
+      inCart && !basket && !demo ? supplierPricesLink() : null,
       inCart && basket && ctx ? basketEditorActions(basket, ctx, numberOf, () => changed, () => ({ ...basket, rows: draft.rows, linkedRequests: [...linkedRows.values()] })) : null,
       inCart && !draft.pending && !basket && !demo ? button({ label: 'Сохранить на доске', disabled: sharing || !valid(), onClick: saveShared }) : null,
       inCart && draft.pending && !demo ? button({ label: 'Убрать из списка', kind: 'ghost', disabled: sharing, onClick: async () => { if (await discardPendingFromBrowser(key, draft.pending.clientUid)) toggle(); } }) : null,
@@ -307,14 +308,14 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
       const back = category ? actions(backButton('Все категории', () => choose('', null)),
         type !== null && category !== UNCATEGORIZED && !opensMetalList(category) ? backButton('Подкатегории: ' + category, () => choose(category, null)) : null) : null;
       if (catalogError || !catalog.length) {
-        body.replaceChildren(empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' }));
+        body.replaceChildren(stack(!basket && !demo ? supplierPricesLink() : null, empty({ title: catalogError ? 'Каталог не загрузился' : 'В каталоге пока нет позиций' })));
         return;
       }
       const navigation = h('div');
       const catalogSearch = searchBox({ label: 'Поиск по каталогу', placeholder: 'Название или артикул', value: query,
         onSearch: value => { query = value; page = 0; if (!category || type === null) paintTiles(); else paintCatalog(); } }).el;
       const location = [category, type].filter(Boolean).join(' → ');
-      const header = cartToolbar(basket ? ['Подбор позиций', location].filter(Boolean).join(' → ') : location || 'Категории номенклатуры', back, catalogSearch);
+      const header = cartToolbar(basket ? ['Подбор позиций', location].filter(Boolean).join(' → ') : location || 'Категории номенклатуры', back, catalogSearch, !basket && !demo ? supplierPricesLink() : null);
       const paintTiles = () => {
         const found = (category ? groupRows() : catalog).filter(matchesQuery);
         navigation.replaceChildren(found.length ? (category ? tiles(found, 'type', value => choose(category, value))

@@ -1,0 +1,3 @@
+{"builtAt":"2026-12-11T04:49:23.324Z","head":"d3ebf6f287c028c8520cefd682cace708ab62363","dirty":true}
+BROWSER exit 0
+{"result":"PASS","name":"Винт учебный C309 20261211044931396","basketName":"Проверка C309 20261211044931396","no":"C309-20261211044931396","qty":3,"amount":360,"materialId":"6b1b80dd470838ab996df29f","basketId":"ff76266bb7da4aa10315a678","supplierId":"6ad52bec863df73f344ea4a7","invoiceId":"6b1b80df470838ab996df388","requestId":"6b1b80df470838ab996df384","operationId":"72682c11-6791-4747-960e-bdf4b56b4eba","issued":true,"supplier":"ПРОММЕТИЗ","unit":"шт","status":"issued","blocked":[]}
