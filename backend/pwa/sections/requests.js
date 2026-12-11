@@ -1,3 +1,4 @@
+import { materialCardLink } from './material-card-link.js';
 import { grp, enhanceSelect } from '../ui/kit/index.js';
 import { mountRequestBoard } from './design-board-view.js';
 import { paintOrder } from '../core/order-color.js';
@@ -24,7 +25,7 @@ import { pic } from '../ui/kit/stock-pic.js';
 import { dictNames } from '../ui/dict-options.js';
 import { joinRef, orderLabel, orderOptions } from './order-options.js';
 import { requestBody, requestPatch, toInitial } from './request-form-payload.js';
-import { wireFill } from './request-fill.js';
+import { categoryMaterial, wireCategory, wireFill } from './request-fill.js';
 import { adminAction, isAdmin, withReason } from './admin-override.js';
 import { ordersLookup } from '../core/orders-lookup.js';
 import { needsRequestSupplier, pickRequestSupplier } from './request-supplier-pick.js';
@@ -171,6 +172,7 @@ const fields = async (r) => {
   const [lk, tree] = await Promise.all([lookups(), articleTree().catch(() => [])]);
   const inv = !!r?.invoiceId; // З6: № счёта, дата, поставщик лежат в счёте — в заявке только показ
   const linked = !!r?.materialId; // связана со складом — название/артикул/категория не правятся здесь
+  const material = linked ? await categoryMaterial(r.materialId) : null;
   const articleField = requestArticleField(tree, lk, r, linked);
   const mountArticle = articleField.mount;
   articleField.mount = (form) => {
@@ -181,14 +183,14 @@ const fields = async (r) => {
   };
   return [
     { section: 'Что заказать', tone: 'main', fixed: true },
-    r ? null : { key: '_pick', type: 'pick', load: pastItems, target: 'title' }, // C036 Ш7: старая заявка без позиции склада — выбрать или создать
+    r ? null : { key: '_pick', type: 'pick', categoryLabel: 'Фильтр по категории', notifyClear: true, load: pastItems, target: 'title' }, // C036 Ш7: старая заявка без позиции склада — выбрать или создать
     ...(r && !linked ? linkStockFields(r, { past: pastItems, onLinked: () => { pastCache = null; } }) : []),
     { key: 'materialId', type: 'hidden' }, { key: 'num', type: 'hidden' },
     linked
       ? { key: '_stk_open', type: 'widget', label: 'Номенклатура', hint: 'Название и реквизиты хранятся в каталоге', widget: () => ({
         el: h('div', { class: 'rq-stock-ref' },
           h('div', null, r.title || r.materialName || '—'),
-          session.sees('suppliercatalog') ? h('a', { class: 'btn btn-ghost btn-sm', href: '#suppliercatalog?open=m:' + r.materialId }, 'Открыть в каталоге') : null),
+          materialCardLink(r.materialId)),
         get value() { return ''; }, set value(_) { /* только показ */ },
       }), span: 3 }
       : { key: 'title', mount: wireFill, label: 'Название', required: true, max: 500, suggest: r ? undefined : pastItems, suggestTitle: 'Выбрать из каталога или прошлых заявок', hint: r ? undefined : 'Новая позиция сохранится в каталоге даже без поставщика', span: 3 },
@@ -199,7 +201,7 @@ const fields = async (r) => {
     { key: 'requestDate', label: 'Дата заявки', type: 'date' },
     { key: 'notes', label: 'Примечание', type: 'textarea', wide: true },
     { section: 'Детали товара', tone: 'info', collapsed: true },
-    linked ? fromStock('Категория', r.categoryName) : { key: 'categoryName', label: 'Категория', type: 'combo', options: lk.categories.map((c) => c.name), max: 100 },
+    linked ? fromStock('Категория товара', material?.categoryName) : { key: 'categoryName', label: 'Категория товара', type: 'combo', mount: wireCategory, options: lk.categories.map((c) => c.name), max: 100 },
     linked ? fromStock('Цвет', r.color) : { key: 'color', label: 'Цвет', type: 'combo', max: 100, load: dictNames('colors') },
     { key: 'productUrl', label: 'Ссылка на товар', max: 1000, placeholder: 'https://…', wide: true },
     { key: 'deliveryNote', label: 'Доставка', max: 300, wide: true },

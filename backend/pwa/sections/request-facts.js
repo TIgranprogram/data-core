@@ -1,3 +1,5 @@
+import { materialCardLink } from './material-card-link.js';
+import { productLink } from './product-link.js';
 import { grp, section, table } from '../ui/kit/index.js';
 import { h } from '../core/dom.js';
 import { session } from '../core/api.js';
@@ -41,8 +43,8 @@ export const requestPairs = (r) => [
   ['Артикул', r.article],
   ['Цвет', r.color],
   ['Короткое (склад)', r.materialId && r.materialName && r.materialName !== r.title ? r.materialName : ''],
-  ['Позиция склада', r.materialId ? h('a', { href: '#stock?open=' + r.materialId }, r.materialName || 'открыть') : ''],
-  ['Ссылка', r.productUrl ? h('a', { href: r.productUrl, target: '_blank', rel: 'noopener' }, 'открыть') : ''],
+  ['Позиция склада', materialCardLink(r.materialId, r.materialName || 'Открыть товар')],
+  ['Ссылка', productLink(r.productUrl)],
   grp('Дополнительно'),
   ['Примечание', r.notes],
 ];

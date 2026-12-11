@@ -1,3 +1,5 @@
+import { materialCardLink } from './material-card-link.js';
+import { productLink } from './product-link.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money, qty } from '../core/format.js';
@@ -138,11 +140,11 @@ function offerFields(r, ctx) {
     ? h('span', null, r.materialName, r.materialArticle ? h('span', { class: 'muted' }, ' · ' + r.materialArticle) : null)
     : h('span', null, h('span', { class: 'muted' }, 'нет связи'), session.canEdit ? button({ label: 'Связать с позицией', size: 'S', onClick: () => ctx.edit() }) : null);
   return card({ size: 'M', variant: 'fields',
-    price: { value: r.priceHint != null ? `${money(r.priceHint)}${r.unit ? ' / ' + r.unit : ''}` : 'Цена не задана',
-      note: r.priceHint != null && r.priceDate ? (isStale(r) ? staleBadge(r.priceDate) : 'от ' + date(r.priceDate)) : null },
+    price: session.canMoney ? { value: r.priceHint != null ? `${money(r.priceHint)}${r.unit ? ' / ' + r.unit : ''}` : 'Цена не задана',
+      note: r.priceHint != null && r.priceDate ? (isStale(r) ? staleBadge(r.priceDate) : 'от ' + date(r.priceDate)) : null } : null,
     body: readonlyGroup({ rows: [
       ['Артикул у поставщика', art], ['Цвет', r.color], ['Группа', r.optGroup],
-      ['Откуда', SRC[r.source] || ''], ['Наш материал', mat], ['Примечание', r.note]] }) });
+      ['Откуда', SRC[r.source] || ''], ['Наш материал', mat], ['Ссылка на товар', productLink(r.productUrl)], ['Примечание', r.note]] }) });
 }
 
 function dimsText(d) {
@@ -226,7 +228,7 @@ export const subheading = (r) => (isMaterial(r)
 export function cardTop(r, ctx) {
   const slot = h('div');
   const own = isMaterial(r) ? materialFields(r) : section({ title: 'Это предложение', tone: 'main', fixed: true, body: offerFields(r, ctx) });
-  const box = stack(own, slot);
+  const box = stack(r.materialKind === 'part' ? null : materialCardLink(r.materialId), own, slot);
   if (r.materialId) summaryOf(r.materialId).then((s) => slot.replaceChildren(kpiStats(s))).catch(() => {});
   return box;
 }

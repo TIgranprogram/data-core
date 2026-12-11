@@ -1,0 +1,96 @@
+import { api, session } from '../core/api.js';
+import { h } from '../core/dom.js';
+import { date, money } from '../core/format.js';
+import { canOpen } from '../core/route-access.js';
+import { actions, button, hint, link, row, section, stack } from '../ui/kit/index.js';
+import { busyBlock, failBlock } from '../ui/kit/busy.js';
+import { openCard } from '../ui/kit/card.js';
+import { toastError } from '../ui/kit/toast.js';
+import { productLink } from './product-link.js';
+
+const ENTRY_COUNT = 20;
+const priceInfo = (offer) => session.canMoney && offer.priceHint != null
+  ? [money(offer.priceHint) + ' ₽', offer.priceDate ? date(offer.priceDate) : null].filter(Boolean).join(' · ')
+  : null;
+
+function lazyRows({ title, path, query, allowed, empty, render, controls }) {
+  const box = stack();
+  let page = 1;
+  let loaded = false;
+  const load = async (target = 1) => {
+    if (!allowed) {
+      box.replaceChildren(hint('Доступ к источнику ограничен'));
+      return;
+    }
+    box.replaceChildren(busyBlock(title));
+    try {
+      const data = await api(path, { query: { ...query, page: target, limit: ENTRY_COUNT } });
+      page = data.page || target;
+      const refresh = () => load(page);
+      const pages = Math.ceil(data.total / ENTRY_COUNT);
+      box.replaceChildren(
+        controls?.(refresh) || '',
+        ...data.items.map((item) => render(item, refresh)),
+        data.items.length ? '' : hint(empty),
+        pages > 1 ? actions(
+          button({ label: 'Назад', size: 'S', disabled: page <= 1, onClick: () => load(page - 1) }),
+          hint(`${page} из ${pages}`),
+          button({ label: 'Дальше', size: 'S', disabled: page >= pages, onClick: () => load(page + 1) }),
+        ) : '',
+      );
+    } catch (error) {
+      box.replaceChildren(error.status === 403 ? hint('Доступ к источнику ограничен') :
+        failBlock(error, () => load(target), { text: 'Не удалось загрузить список' }));
+    }
+  };
+  const block = section({ title, body: box });
+  block.addEventListener('toggle', () => {
+    if (block.open && !loaded) { loaded = true; void load(); }
+  });
+  return block;
+}
+
+async function showOffer(event, material, refresh, offerId) {
+  const parent = event.currentTarget.closest('.drawer');
+  try {
+    const { supplierCatalog, offerForMaterial } = await import('./supplier-catalog.js');
+    if (!parent?.isConnected) return;
+    if (offerId) openCard(supplierCatalog, { id: offerId, parent }, { changed: refresh, close() {} });
+    else openCard(offerForMaterial(material), { mode: 'create', parent }, { changed: refresh, close() {} });
+  } catch (error) { toastError(error, 'открыть предложение'); }
+}
+
+export function materialOfferSection(material) {
+  return lazyRows({
+    title: 'Предложения поставщиков',
+    path: '/supply/catalog/items',
+    query: { materialId: material.id },
+    allowed: canOpen(session, 'suppliercatalog') || canOpen(session, 'requests'),
+    empty: 'Предложений пока нет',
+    controls: (refresh) => canOpen(session, 'suppliercatalog') && (session.isAdmin || (session.canEdit && !session.user?.warehouseIds?.length && !session.user?.stockCategoryIds?.length)) ? button({
+      label: 'Добавить предложение', kind: 'primary', size: 'S', onClick: (event) => showOffer(event, material, refresh),
+    }) : null,
+    render: (offer, refresh) => row({
+      title: canOpen(session, 'suppliercatalog') ? link({ label: offer.supplierName || offer.name, onClick: (event) => showOffer(event, material, refresh, offer.id) }) : offer.supplierName || offer.name,
+      side: hint(priceInfo(offer) || ''),
+      below: stack(hint(offer.vendorArticle || (offer.article?.startsWith('manual:') ? '' : offer.article) || ''), productLink(offer.productUrl)),
+    }),
+  });
+}
+
+export function materialRequestLinks(material) {
+  return lazyRows({
+    title: 'Ссылки из заявок',
+    path: '/supply/requests/product-links/' + encodeURIComponent(material.id),
+    allowed: canOpen(session, 'requests') || canOpen(session, 'stock'),
+    empty: 'В связанных заявках ссылки отсутствуют',
+    render: (source) => {
+      const title = source.num ? `Заявка №${source.num}` : 'Заявка без номера';
+      return row({
+        title: canOpen(session, 'requests') ? link({ label: title, href: '#requests?open=' + encodeURIComponent(source.requestId) }) : title,
+        side: hint(source.supplierName || (source.supplierId ? 'Поставщик не указан по имени' : 'Без поставщика')),
+        below: h('div', null, productLink(source.productUrl)),
+      });
+    },
+  });
+}

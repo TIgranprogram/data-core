@@ -1,3 +1,4 @@
+import { materialOfferSection, materialRequestLinks } from './material-card-sources.js';
 import { stockCopyAction } from './stock-copy.js';
 import { api } from '../core/api.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
@@ -90,7 +91,7 @@ export const stockCard = {
         qrPrintAction('S'),
       ]; },
       // C119 шаг 3: без вкладок — последние движения сразу под шапкой, «Заказано» и «Для паспорта» — блоками ниже
-      body: (r) => stack(recentMoves(r), orderedBlock(r), passportSpecView(r)),
+      body: (r) => stack(recentMoves(r), orderedBlock(r), materialOfferSection(r), materialRequestLinks(r), passportSpecView(r)),
     }),
     editable: () => false, // «Изменить» — в «⋯»: внизу панели главная — в «Что дальше»
     gallery: (r) => r.photos || [],

@@ -3352,3 +3352,39 @@ for (const theme of ['light', 'dark']) test('C309: условия и незав�
   assert.deepEqual(observed.slice(from).find(response => response.query.page === '1')?.ids, ['high', 'zero']);
   assert.deepEqual(errors, []);
 });
+
+test('C309: старая ссылка m:id открывает каноническую карточку товара', async (t) => {
+  const item = { ...material(8, 'Учебный канонический товар', 'шт', '001245', 'Крепёж'), quantity: 0 };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item] });
+  await page.route(/\/api\/supply\/requests\/product-links\//, async (route) => route.fulfill({ json: items([
+    { requestId: 'old', num: 25, productUrl: 'https://requests.example/old', supplierId: 'first', supplierName: 'Первый поставщик' },
+    { requestId: 'new', num: 26, productUrl: 'https://requests.example/current' },
+  ]) }));
+  await page.route('**/api/supply/catalog/items?*', async (route) => {
+    if (new URL(route.request().url()).searchParams.get('materialId') !== item.id) return route.fallback();
+    return route.fulfill({ json: items([
+      { id: 'offer1', supplierName: 'Первый поставщик', article: 'A01', productUrl: 'https://one.example/part' },
+      { id: 'offer2', supplierName: 'Второй поставщик', article: 'B02', productUrl: 'https://two.example/part' },
+    ]) });
+  });
+  const stockRead = page.waitForRequest(request => new URL(request.url()).pathname === '/api/stock/items/' + item.id);
+  await page.goto(origin + '/app/#suppliercatalog?view=table&open=m:' + item.id);
+  await stockRead;
+  await page.getByRole('heading', { name: item.name, exact: true }).waitFor();
+  await page.getByText('Ссылки из заявок', { exact: true }).waitFor();
+  assert.match(page.url(), /#suppliercatalog\?.*of=stock/);
+  assert.match(page.url(), /view=table/);
+  const drawer = page.locator('.drawer').last();
+  await drawer.getByText('Предложения поставщиков', { exact: true }).click();
+  await drawer.getByRole('link', { name: 'https://two.example/part' }).waitFor();
+  await drawer.getByText('Ссылки из заявок', { exact: true }).click();
+  await drawer.getByRole('link', { name: 'Заявка №26' }).waitFor();
+  if (process.env.C309_MATERIAL_SHOTS) {
+    await mkdir(process.env.C309_MATERIAL_SHOTS, { recursive: true });
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+      await page.screenshot({ path: join(process.env.C309_MATERIAL_SHOTS, 'material-' + theme + '.png') });
+    }
+  }
+  assert.deepEqual(errors, []);
+});

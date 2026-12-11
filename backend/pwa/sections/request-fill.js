@@ -1,3 +1,5 @@
+import { stockLookup } from '../core/stock-list.js';
+import { canOpen } from '../core/route-access.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money } from '../core/format.js';
@@ -157,4 +159,32 @@ export function wireFill(fapi) {
   }
   fapi.on('salesOrderRef', () => onOrder(true));
   setTimeout(() => { onOrder(!fapi.get('num')); if (fapi.get('materialId') && !fapi.get('num')) onMaterial(); }, 0);
+}
+
+export async function categoryMaterial(id) {
+  if (canOpen(session, 'stock')) return api('/stock/items/' + encodeURIComponent(id)).catch(() => null);
+  const items = await stockLookup().catch(() => []);
+  return items.find((item) => (item.materialId || item.id) === id) || null;
+}
+
+export function wireCategory(form) {
+  const input = form.input('categoryName');
+  const materialId = () => form.get('materialId');
+  let generation = 0;
+  let previous;
+  let manualCategory = input.value;
+  async function update() {
+    const id = materialId();
+    if (id === previous) return;
+    previous = id;
+    const token = ++generation;
+    input.disabled = Boolean(id);
+    if (!id) { input.value = manualCategory; return; }
+    input.value = '';
+    const selected = await categoryMaterial(id);
+    if (token === generation) input.value = selected?.categoryName || '';
+  }
+  form.on('categoryName', () => { if (!materialId()) manualCategory = input.value; });
+  form.on('materialId', update);
+  if (materialId()) void update();
 }

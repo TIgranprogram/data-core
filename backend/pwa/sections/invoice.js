@@ -1,3 +1,4 @@
+import { productHref } from './product-link.js';
 import { patch } from '../core/router.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
 import { getPayers } from './invoice-workspace-api.js';
@@ -99,6 +100,7 @@ async function buildInvoiceForm(opts = {}) {
     lines.append(row.el);
     let catSel = '';
     const setCat = (name) => {
+      if (catSel !== name) delete row.extra.materialId;
       catSel = name;
       if (name) loadItems();
       title.placeholder = name ? `Позиция из «${name}» — начните печатать или выберите` : 'Сначала выберите категорию';
@@ -108,7 +110,7 @@ async function buildInvoiceForm(opts = {}) {
     attachCombo(title, {
       options: () => (catSel ? items.filter((x) => x.cat === catSel).map((x) => ({ label: x.label, sub: x.sub, x })) : []),
       empty: () => (catSel ? null : (needCat(cat), '← Сначала выберите категорию — тогда здесь будут её позиции')),
-      onPick: (o) => { const v = o.x.values || {}; row.picked = o.label; if (v.unit) unit.value = v.unit; row.extra = { article: v.article }; if (!sup.value && v.supplierName) sup.value = v.supplierName; dupe.check(o.label); },
+      onPick: (o) => { const v = o.x.values || {}; row.picked = o.label; if (v.unit) unit.value = v.unit; row.extra = { article: v.article, materialId: v.materialId }; if (!sup.value && v.supplierName) sup.value = v.supplierName; dupe.check(o.label); },
     });
     title.addEventListener('input', () => { if (title.value !== row.picked) row.extra = {}; });
     attachCombo(unit, { options: () => unitList(lk).map((u) => ({ label: u })) });
@@ -119,15 +121,17 @@ async function buildInvoiceForm(opts = {}) {
       const newCat = nCat.value.trim();
       if (!newCat) { nErr.textContent = 'Выберите категорию'; nErr.hidden = false; nCat.focus(); return; }
       if (!name) { nErr.textContent = 'Впишите наименование'; nErr.hidden = false; nName.focus(); return; }
+      const productUrl = nUrl.value.trim();
+      if (productUrl && !productHref(productUrl)) { nErr.textContent = 'Укажите полную ссылку, начиная с http:// или https://'; nErr.hidden = false; nUrl.focus(); return; }
       nSave.disabled = true; nErr.hidden = true;
       try {
-        let it = await api('/stock/items', { method: 'POST', body: { name, ...(nFull.value.trim() ? { fullName: nFull.value.trim() } : {}), ...(nInv.value.trim() ? { invoiceName: nInv.value.trim() } : {}), unit: nUnit.value.trim() || 'шт', categoryName: newCat, ...(nArt.value.trim() ? { article: nArt.value.trim() } : {}), ...(nUrl.value.trim() ? { notes: 'Ссылка: ' + nUrl.value.trim() } : {}) } });
+        let it = await api('/stock/items', { method: 'POST', body: { name, ...(nFull.value.trim() ? { fullName: nFull.value.trim() } : {}), ...(nInv.value.trim() ? { invoiceName: nInv.value.trim() } : {}), unit: nUnit.value.trim() || 'шт', categoryName: newCat, ...(nArt.value.trim() ? { article: nArt.value.trim() } : {}) } });
         for (const photoId of nPhotos.ids()) it = await api(`/stock/items/${it.id}/photos`, { method: 'POST', body: { photoId } });
         // в списки и в строку
         cat.value = newCat; setCat(newCat);
-        items.unshift({ label: it.name, cat: newCat, sub: 'новая', values: { title: it.name, unit: it.unit, categoryName: newCat, article: it.article } });
-        title.value = it.name; row.picked = it.name; unit.value = it.unit || 'шт'; row.extra = { article: it.article };
-        row.url = { value: nUrl.value.trim() };
+        items.unshift({ label: it.name, cat: newCat, sub: 'новая', values: { title: it.name, unit: it.unit, categoryName: newCat, article: it.article, materialId: it.id } });
+        title.value = it.name; row.picked = it.name; unit.value = it.unit || 'шт'; row.extra = { article: it.article, materialId: it.id };
+        row.url = { value: productUrl };
         nBox.hidden = true;
         toast(`Позиция «${it.name}» добавлена в базу`);
         q.focus(); q.select();
@@ -149,7 +153,7 @@ async function buildInvoiceForm(opts = {}) {
         const cName = it.cat || it.values?.categoryName || '';
         if (cName) { cat.value = cName; setCat(cName); }
         title.value = it.label; row.picked = it.label; if (it.values?.unit) unit.value = it.values.unit;
-        row.extra = { article: it.values?.article }; row.srcArticle = '';
+        row.extra = { article: it.values?.article, materialId: it.values?.materialId }; row.srcArticle = '';
         badge.className = 'inv-badge found'; badge.replaceChildren('✓ ' + how);
         dupe.check(it.label);
       };
@@ -224,7 +228,7 @@ async function buildInvoiceForm(opts = {}) {
         title: r.title.value.trim(), qty: parseNum(r.q.value), unit: r.unit.value.trim() || 'шт', categoryName: r.cat.value.trim(),
         supplierName: sup.value.trim(), companyName: company.value, invoiceType: type.value.trim(), invoiceNo, invoiceDate: date.value || '',
         productUrl: r.url.value.trim(), photoIds: r.photos.ids(), statusLabel: invoiceNo ? 'Заказать' : 'В работе', priorityLabel: 'Обычный', requestDate: date.value || isoDay(),
-        clientUid: r.uid, costCenter: cc, ...((r.extra.article || r.srcArticle) ? { article: r.extra.article || r.srcArticle } : {}),
+        clientUid: r.uid, costCenter: cc, ...(r.extra.materialId ? { materialId: r.extra.materialId } : {}), ...((r.extra.article || r.srcArticle) ? { article: r.extra.article || r.srcArticle } : {}),
       };
       if (session.canMoney && parseNum(r.sum.value) > 0) body2.priceHint = parseNum(r.sum.value);
       if (!r.saved) {

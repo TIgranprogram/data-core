@@ -1,12 +1,9 @@
-import { stockCopyAction } from './stock-copy.js';
 import { api } from '../core/api.js';
-import { qty } from '../core/format.js';
 import { go, patch } from '../core/router.js';
-import { toast, toastError } from '../ui/kit/toast.js';
+import { toast } from '../ui/kit/toast.js';
 import { confirmDlg } from '../ui/kit/dialog.js';
 import { openPopMenu } from '../ui/kit/pop-menu.js';
 import { button } from '../ui/kit/index.js';
-import { stock } from './stock.js';
 
 /**
  * Действия каталога номенклатуры (C036 Ш6): позиция (материал) и предложение поставщика.
@@ -15,30 +12,6 @@ import { stock } from './stock.js';
 const isMaterial = (r) => r.kind === 'material';
 const manual = (a) => !a || String(a).startsWith('manual:');
 const cut = (s, n) => (s.length > n ? s.slice(0, n) : s);
-
-/** Правка позиции: та же форма, что в «Остатках» (fill=edit — сразу форма без подсветки поля). */
-export const editMaterial = (r) => go('stock', { open: r.materialId, fill: 'edit', new: undefined });
-
-/** Пароль перед удалением — тот же, что у карточки (ui/confirm-password.js); грузится по действию. */
-const withConfirm = async (...a) => (await import('../ui/confirm-password.js')).withConfirm(...a);
-
-/** Удаление позиции: «где используется» → подтверждение → пароль (не админу) → как в «Остатках». */
-export async function removeMaterial(r, ctx) {
-  const why = stock.remove.blocked({ quantity: r.stockQty, reservedQty: 0 });
-  if (why) { toast(why, { error: true }); return; }
-  let used = 0;
-  try { const w = await api(`/materials/${r.materialId}/where-used`, { query: { limit: 1 } }); used = w.total ?? (w.items || []).length; } catch { /* без списка: удаление всё равно спросит */ }
-  const text = stock.remove.text({ name: r.materialName || r.name })
-    + (used ? ` Позиция используется в составе: ${qty(used)}. После удаления она пропадёт и оттуда.` : '')
-    + (r.kind === 'offer' ? ' Предложения поставщиков останутся без связи.' : '') + ' Можно восстановить из корзины.';
-  if (!(await confirmDlg('Удалить позицию?', text, { okText: 'Удалить', danger: true }))) return;
-  const done = await withConfirm(async () => { await stock.remove.run({ id: r.materialId }); return true; }, { text: 'Удаление требует вашего пароля.' });
-  if (done === null) return;
-  toast('Позиция удалена', { undo: async () => {
-    try { await withConfirm(() => stock.remove.restore({ id: r.materialId }), { text: 'Восстановление требует вашего пароля.' }); toast('Восстановлено'); ctx.changed(); } catch (e) { toastError(e); }
-  } });
-  ctx.close(); ctx.changed();
-}
 
 /** Копия предложения: новая строка того же поставщика, артикул + « (копия)». */
 export async function copyOffer(r, ctx) {
@@ -61,15 +34,11 @@ export async function removeOffer(r, ctx) {
   ctx.close(); ctx.changed();
 }
 
-/** Действия карточки: позиция (если есть) и/или предложение; опасное — внизу «⋯». */
+/** Операции материала находятся в его карточке. */
 export function cardActions(r) {
-  const mat = !!r.materialId;
-  return [
-    mat && { label: 'Изменить позицию', primary: isMaterial(r), run: () => editMaterial(r) },
-    mat && stockCopyAction(r.materialId),
-    !isMaterial(r) && { label: 'Создать копию предложения', more: true, run: (row, ctx) => copyOffer(row, ctx) },
-    !isMaterial(r) && { label: 'Удалить предложение…', more: true, danger: true, run: (row, ctx) => removeOffer(row, ctx) },
-    mat && { label: 'Удалить позицию…', more: true, danger: true, run: (row, ctx) => removeMaterial(row, ctx) },
+  return isMaterial(r) ? [] : [
+    { label: 'Создать копию предложения', more: true, run: (row, ctx) => copyOffer(row, ctx) },
+    { label: 'Удалить предложение…', more: true, danger: true, run: (row, ctx) => removeOffer(row, ctx) },
   ];
 }
 

@@ -1,3 +1,4 @@
+import { offerFields } from './supplier-offer-form.js';
 import { canOpen } from '../core/route-access.js';
 import { catTops } from './supplier-catalog-categories.js';
 import { catalogFilterControls, catalogFilterCount, catalogFilterKeys, catalogOrder, catalogQuery, catalogSortControl, hasCatalogFilters } from './supplier-catalog-filters.js';
@@ -32,6 +33,7 @@ import { section, card, badge, empty, hint, landing, tileGrid, posPic, toolbar, 
  */
 
 const canWrite = () => session.canEdit;
+const refreshSuppliers = () => { suppliersCache = null; };
 
 // ---------- данные ----------
 let countsP = null;
@@ -240,7 +242,6 @@ function orderRows(rows) {
 }
 
 const thumb = (r) => posPic(r.thumb ? { thumb: r.thumb, url: r.thumb } : null, 'sm');
-const num = (x) => (x === null || x === undefined || x === '' ? null : Number(x));
 
 export const supplierCatalog = {
   id: 'suppliercatalog',
@@ -325,52 +326,18 @@ export const supplierCatalog = {
 
   form: {
     closeAfterCreate: true,
-    fields: async (r) => {
-      if (!r) suppliersCache = null; // каждый раз свежий список: поставщик мог появиться в «Контрагентах» только что
-      const sups = r ? [] : await loadSuppliers();
-      return [
-        { section: 'Позиция', tone: 'main', fixed: true },
-        // поставщика нет в списке — «Создать «…»» прямо из поля (как в заявке)
-        ...(r ? [] : [{ key: 'supplierName', label: 'Поставщик', type: 'combo', required: true, wide: true, max: 200, options: sups.map((o) => o.label),
-          extra: (t, shown, form) => partnerAction('supplier', t, sups.map((o) => o.label), (n) => { suppliersCache = null; form.add(n); form.set('supplierName', n); }) }]),
-        ...(r ? [] : [{ key: 'article', label: 'Артикул поставщика', max: 100, hint: 'Пусто — позиция узнаётся по нашему материалу' }]),
-        { key: 'name', label: 'Название у поставщика', required: true, wide: true, max: 300 },
-        { key: 'color', label: 'Цвет', max: 100 },
-        { key: 'unit', label: 'Ед. изм.', max: 40 },
-        { key: 'price', money: true, label: 'Цена, ₽', type: 'number', min: 0, hint: 'Изменение цены запишется в историю' },
-        ...(r ? [{ key: 'optGroup', label: 'Группа', max: 100 }] : []),
-        { section: 'Связь с нашим складом', tone: 'info', fixed: true },
-        { key: 'material', label: 'Наш материал', type: 'widget', wide: true, widget: (v) => materialWidget(v, r) },
-        { key: 'note', label: 'Примечание', type: 'textarea', wide: true, max: 500 },
-      ];
-    },
-    toInitial: (r) => ({ ...r, price: r.priceHint, material: r.materialId || '' }),
-    toBody: (v, row) => {
-      const body = { name: v.name, color: v.color || '', unit: v.unit || '', note: v.note || '' };
-      const price = num(v.price);
-      if (row) {
-        body.optGroup = v.optGroup || '';
-        if (price !== null) body.price = price;
-        body.materialId = v.material || null;
-      } else {
-        body.supplierName = v.supplierName;
-        if (v.article) body.article = v.article;
-        if (price !== null) body.price = price;
-        if (v.material) body.materialId = v.material;
-      }
-      return body;
-    },
-    create: async ({ supplierName, ...body }) => {
+    ...offerFields({ refreshSuppliers, loadSuppliers, materialWidget }),
+    create: async ({ supplierName, ...body }, createOnly = false) => {
       const key = String(supplierName || '').trim().toLowerCase();
       const find = async () => (await loadSuppliers()).find((o) => o.label.trim().toLowerCase() === key);
       let sup = await find();
       if (!sup) { suppliersCache = null; sup = await find(); }
       if (!sup) throw new Error(`Поставщика «${supplierName}» нет — нажмите «Создать «${supplierName}»» под полем`);
       body.supplierId = sup.value;
-      const res = await api('/supply/catalog/items', { method: 'POST', body });
+      const res = await api('/supply/catalog/items', { method: 'POST', body, query: createOnly ? { createOnly: 1 } : undefined });
       if (res.errors?.length) throw new Error(res.errors.join('; '));
       bust();
-      return { id: '' };
+      return createOnly ? res : { id: '' };
     },
     update: async (id, body) => {
       const saved = await api(`/supply/catalog/items/${id}`, { method: 'PATCH', body });
@@ -380,3 +347,17 @@ export const supplierCatalog = {
     },
   },
 };
+
+/** Добавление конкретному товару, без перепривязки совпавшего предложения. */
+export function offerForMaterial(material) {
+  return {
+    ...supplierCatalog,
+    newTitle: 'Добавить предложение',
+    form: {
+      ...supplierCatalog.form,
+      initial: () => ({ name: material.name, unit: material.unit }),
+      fields: () => supplierCatalog.form.fields(null, material),
+      create: (body) => supplierCatalog.form.create({ ...body, materialId: material.id }, true),
+    },
+  };
+}

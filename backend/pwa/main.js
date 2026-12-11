@@ -1,5 +1,5 @@
 import { mountHome } from './sections/home.js';
-import { allowsStockPanel, allowsWoodPanel, canOpen, canViewStock, stockScreenAccess, stockView, woodScreen, OWNER } from './core/route-access.js';
+import { allowsStockPanel, allowsWoodPanel, canFollow, canOpen, canViewStock, stockScreenAccess, stockView, woodScreen, OWNER } from './core/route-access.js';
 import { startRain, stopRain } from './ui/cat-rain.js';
 import { startLiveSync, stopLiveSync } from './core/live-sync.js';
 import { resetHeldStock } from './core/stock-list.js';
@@ -444,6 +444,11 @@ function render(c) {
     toast('Эта карточка для вашей роли закрыта.');
     const screen = Object.fromEntries(Object.entries(params).filter(([key]) => !CARD_PARAMS.includes(key)));
     go(section, screen, { replace: true }); return;
+  }
+  const catalogMaterial = (params.of || section) === 'suppliercatalog' && /^m:[a-f0-9]{24}$/i.test(params.open || '') ? params.open.slice(2) : null;
+  if (catalogMaterial && canFollow(session, '#stock?open=' + catalogMaterial)) {
+    go(section, { ...params, of: 'stock', open: catalogMaterial }, { replace: true });
+    return;
   }
   if (keepScreen(section, params)) return;
   // старый раздел «Позиции и оплаты» (#orders) ушёл из меню: список — «Деньги → Долги», карточка позиции — справа (of=orders)
