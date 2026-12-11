@@ -25,8 +25,12 @@ S — маленькая правка, S/M — небольшое изменен
 - [x] **C309-СТРОКИ-КАТАЛОГА** · Раскрытие строк и штатные складские формы из подбора. Выпущено в v2.168. [Приёмка](../docs/crew/C309-requests-screen-audit/SUPPLY-NAV-UI-REVIEW.md). [ТЗ](../docs/crew/C309-requests-screen-audit/CATALOG-POSITION-TZ.md) · участок: requests, stock.
 - [x] **C309-ВХОДЫ-КАТАЛОГА** · Общий подбор из меню и заявок, прежние адреса прайсов и сопоставление материала. Выпущено в v2.168. [Приёмка](../docs/crew/C309-requests-screen-audit/SUPPLY-NAV-UI-REVIEW.md). [ТЗ](../docs/crew/C309-requests-screen-audit/CATALOG-ENTRY-TZ.md) · участок: requests, suppliercatalog.
 
-- [ ] **C309-СБОР-КОРЗИНЫ** · В «Формировать» собрать группу и выделенные заявки в новую либо существующую корзину с сохранением идентификаторов. · На приёмке. · [ТЗ](../docs/crew/C309-requests-screen-audit/BASKET-COLLECT-TZ.md) · участок: requests.
-- [ ] **C309-ВОЗВРАТ-СЧЁТА** · Вернуть партию с одним выставленным счётом через безопасную отвязку без истории оплаты и приёмки. · Локальная приёмка пройдена, выпуск ожидается. · [ТЗ](../docs/crew/C309-requests-screen-audit/ISSUED-RETURN-TZ.md) · участок: requests.
+- [x] **C309-СБОР-КОРЗИНЫ** · В «Формировать» собрать группу и выделенные заявки в новую либо существующую корзину с сохранением идентификаторов. · Выпущено в v2.170. · [Отчёт](../docs/crew/C309-requests-screen-audit/BASKET-COLLECT-REPORT.md) · участок: requests.
+- [x] **C309-ВОЗВРАТ-СЧЁТА** · Вернуть партию с одним выставленным счётом через безопасную отвязку без истории оплаты и приёмки. · Выпущено в v2.170. · [Отчёт](../docs/crew/C309-requests-screen-audit/BASKET-COLLECT-REPORT.md) · участок: requests.
+
+- [x] **C309-EXCEL-КОРЗИНЫ** · Весь текущий состав и поставщики в Excel. · Выпущено в v2.169. · [Приёмка](../docs/crew/C309-requests-screen-audit/CART-XLSX-REVIEW.md) · участок: requests.
+- [x] **C309-РАСКРЫТИЕ-ГРУППЫ** · Показать остальные позиции одной группы корзины и вернуть компактный вид. · Выпущено в v2.171. · [Отчёт](../docs/crew/C309-requests-screen-audit/BASKET-GROUP-EXPAND-REPORT.md) · участок: requests.
+- [x] **C309-СОЗДАТЬ-НОМЕНКЛАТУРУ** · В основном каталоге открыть пустую складскую форму, сохранить и добавить новую позицию в текущую корзину. · Выпущено в v2.171. · [Отчёт](../docs/crew/C309-requests-screen-audit/CATALOG-CREATE-REPORT.md) · участок: requests, stock.
 
 <a id="task-C309-КАТАЛОГ"></a>
 - [x] **C309-КАТАЛОГ** · Каталог профилей и единая табличная корзина: фильтры, количество, выбор строк, раскрытие истории поставщиков · Проверено на стенде · Выпущено в v2.161 · [Приёмка корзины](../docs/crew/C309-requests-screen-audit/COMPACT-CART-REVIEW.md) · [ТЗ](../docs/crew/C309-requests-screen-audit/CATALOG-FILTERS-TZ.md) · участок: requests
