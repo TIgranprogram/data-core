@@ -4,22 +4,8 @@ import { pic } from '../ui/kit/stock-pic.js';
 import { readonlyGroup } from '../ui/kit/readonly.js';
 import { purchasePositionItems } from './request-basket-purchase-menu.js';
 
-const text = value => String(value ?? '').trim();
-function photoOf(value) {
-  if (typeof value === 'string') return value ? { thumb: value } : null;
-  return value?.url || value?.thumb ? value : null;
-}
-
-export function basketMaterialIndex(items = []) {
-  return new Map(items.filter(item => item.materialId || item.id)
-    .map(item => [String(item.materialId || item.id), item]));
-}
-
-export function basketLineDetails(row, material) {
-  const variants = new Set((material?.colors || []).map(text).filter(Boolean));
-  const color = text(row.color) || text(material?.color) || (variants.size === 1 ? variants.values().next().value : '');
-  const photos = [row.photo, ...(row.photos || []), material?.photo, ...(material?.photos || []), material?.photoThumb].map(photoOf).filter(Boolean);
-  return { article: text(row.article) || text(material?.article), color, photos };
+export function basketLineTitle({ name, number }) {
+  return h('span', null, number ? h('small', { class: 'muted' }, number + ' · ') : null, h('strong', null, name));
 }
 
 export function basketLineCaption({ article, color }) {

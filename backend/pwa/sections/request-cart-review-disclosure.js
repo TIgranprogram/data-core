@@ -1,5 +1,6 @@
 import { h } from '../core/dom.js';
 import { button } from '../ui/kit/index.js';
+import { basketLineLabel } from './basket-line-facts.js';
 import { basketDetailsBody } from './basket-line-details.js';
 
 export function reviewDisclosure(columns) {
@@ -15,8 +16,8 @@ export function reviewDisclosure(columns) {
   };
   return {
     control(row, details, options) {
-      const title = row.name || row.title;
-      const control = button({ label: title, kind: 'ghost', size: 'S', cls: 'k-cart-position-menu', onClick: () => {
+      const title = basketLineLabel(row);
+      const control = button({ label: details.name, kind: 'ghost', size: 'S', cls: 'k-cart-position-menu', onClick: () => {
         if (opened?.control === control) { close(true); return; }
         close();
         const { el: body, load } = basketDetailsBody(row, details, options);

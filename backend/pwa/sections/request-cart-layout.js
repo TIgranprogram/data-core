@@ -3,7 +3,8 @@ import { paintOrder } from '../core/order-color.js';
 import { actions, attachCombo, button, empty, headbar, hint, section, stack, table, textInput } from '../ui/kit/index.js';
 import { qty } from '../core/format.js';
 import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
-import { basketLineCaption, basketLineDetails, basketLinePicture, basketMaterialIndex } from './basket-line-details.js';
+import { basketLineCaption, basketLinePicture } from './basket-line-details.js';
+import { basketLineFacts, basketLineLabel, basketMaterialIndex } from './basket-line-facts.js';
 import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
 import { reviewDisclosure } from './request-cart-review-disclosure.js';
 import { requestHref } from './request-basket-lines.js';
@@ -38,11 +39,12 @@ export function cartPickerSummary(positionTitle) {
   };
 }
 
-export function cartPosition(row, selected, title = h('strong', null, row.name), details = basketLineDetails(row)) {
+export function cartPosition(row, selected, title, details = basketLineFacts(row)) {
   const caption = basketLineCaption(details);
-  const secondary = actions(row.pipe ? pipeDescription(row) : null, caption ? h('small', { class: 'muted' }, caption) : null, selected);
+  const secondary = actions(details.number ? h('small', { class: 'muted' }, 'Заявка ' + details.number) : null,
+    row.pipe ? pipeDescription(row) : null, caption ? h('small', { class: 'muted' }, caption) : null, selected);
   secondary.classList.add('k-cart-row-meta');
-  return basketLinePicture(details, stack(title, secondary));
+  return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary));
 }
 
 export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, canEditLinked = false }) {
@@ -88,7 +90,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
     context.hidden = true;
     function setTarget(row) {
       target = row;
-      caption.textContent = row ? 'Для позиции: ' + row.name : '';
+      caption.textContent = row ? 'Для позиции: ' + basketLineLabel(row) : '';
       context.hidden = !row;
       picker.focus();
       picker.input.click();
@@ -118,20 +120,21 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
     const panel = section({ title: supplier ? null : basketSupplierLabel(group, suppliers), lead: supplier?.el, fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
     label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review', columns,
     rows: group.rows.map(row => {
+      const label = basketLineLabel(row);
       const locked = !!pending || row.linked && (!canEditLinked || row.cuttingLocked);
       const pair = paired(row) ? pipeInputs(row, { quantity: row.qty, disabled: !!pending,
         onChange: (value, length) => { row.qty = value; if (row.orderLengthM || !row.pipe.lengthM) row.orderLengthM = length; persist(); } }) : null;
       const input = pair ? null : textInput({ value: row.qty, short: true, inputmode: 'decimal', disabled: locked,
         onInput: value => { row.qty = value; persist(); } });
-      input?.input.setAttribute('aria-label', 'Количество: ' + row.name);
+      input?.input.setAttribute('aria-label', 'Количество: ' + label);
       const confirm = hasPipeOrder(row) && pair && !pending && pair.quantity() !== numberOf(row.qty)
         ? button({ label: 'Округлить до целых труб', size: 'S', onClick: () => {
           const qty = pair.quantity();
           if (qty != null) { row.qty = qty; persist(); repaint(); }
         } }) : null;
-      const removeButton = pending || row.linked && !canEditLinked ? null : button({ label: 'Убрать', title: row.linked ? 'Убрать из корзины, сохранив заявку' : 'Убрать: ' + row.name, kind: 'ghost', size: 'S', onClick: () => remove(row) });
-      removeButton?.setAttribute('aria-label', 'Убрать: ' + row.name);
-      const details = basketLineDetails(row, materials.get(String(row.materialId || '')));
+      const removeButton = pending || row.linked && !canEditLinked ? null : button({ label: 'Убрать', title: row.linked ? 'Убрать из корзины, сохранив заявку' : 'Убрать: ' + label, kind: 'ghost', size: 'S', onClick: () => remove(row) });
+      removeButton?.setAttribute('aria-label', 'Убрать: ' + label);
+      const details = basketLineFacts(row, materials.get(String(row.materialId || '')));
       const title = supplier?.position(row, details) || disclosure.control(row, details, {
         extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],
       });

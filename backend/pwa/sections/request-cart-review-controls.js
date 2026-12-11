@@ -1,3 +1,4 @@
+import { basketLineLabel } from './basket-line-facts.js';
 import { h } from '../core/dom.js';
 import { toggle } from '../ui/kit/guide.js';
 import { actions, button, iconButton } from '../ui/kit/index.js';
@@ -28,7 +29,7 @@ export function reviewSelection(removable, removeMany) {
   bar.classList.add('k-cart-review-selection');
   return { bar, cell(row, position) {
     if (!removable.includes(row)) return position;
-    const label = 'Выбрать: ' + row.name;
+    const label = 'Выбрать: ' + basketLineLabel(row);
     const check = toggle({ label: '' });
     const box = check.querySelector('input');
     box.setAttribute('aria-label', label);
@@ -54,7 +55,7 @@ export function reviewQuantity(input, row, numberOf, remove, unit) {
     input.value = String(next);
     input.input.dispatchEvent(new Event('input', { bubbles: true }));
   }
-  const step = (delta, text, label) => iconButton({ icon: text, label: label + ': ' + row.name, size: 'S', onClick: () => adjust(delta) });
+  const step = (delta, text, label) => iconButton({ icon: text, label: label + ': ' + basketLineLabel(row), size: 'S', onClick: () => adjust(delta) });
   const control = actions(step(-1, '−', 'Уменьшить количество'), input.input, unit ? h('span', null, unit) : null, step(1, '+', 'Увеличить количество'));
   control.classList.add('k-cart-counter');
   return control;

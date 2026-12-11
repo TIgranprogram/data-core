@@ -11,7 +11,7 @@ import { serializeBasket, toFormation } from './request-baskets.js';
 import { saveCatalogBasket } from './request-basket-product.js';
 import { basketEditorActions, discardPendingFromBrowser, linkedBasketDraft, requestCartSection } from './request-cart-section.js';
 import { catalogSelection } from './request-cart-selection.js';
-import { cartPickerSummary, cartReview, cartToolbar, quantityWithUnit } from './request-cart-layout.js';
+import { cartPickerSummary, cartPosition, cartReview, cartToolbar, quantityWithUnit } from './request-cart-layout.js';
 import { saveCatalogPipeLength } from './request-cart-save-length.js';
 import { catalogRows, opensMetalList, UNCATEGORIZED } from './request-cart-catalog.js';
 import { catalogFacetValue, catalogFilters, sortCatalogRows } from './request-cart-filters.js';
@@ -140,14 +140,14 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       rows: groups.slice(page * PAGE, (page + 1) * PAGE).flatMap(variants => {
         const family = variants[0].pipe ? pipeFamilyKey(variants[0]) : null;
         const row = variants.find(item => item.materialId === chosenVariant.get(family)) || variants[0];
-        const signals = purchaseSignals(row.linkedIds ? [] : variants).map(text => text.startsWith('Оплачено,') ? badge(text, 'ok') : hint(text));
+        const signals = purchaseSignals(row.linkedIds && (!row.pipe || row.linkedPipeVariant) ? [] : variants).map(text => text.startsWith('Оплачено,') ? badge(text, 'ok') : hint(text));
         const editLength = () => { openFamily = family; paintCatalog({ family, edit: true }); };
         const add = () => {
-          if (demo || draft.pending) return;
+          if (demo || draft.pending || row.variantOnly) return;
           const qty = pair ? pair.quantity() : numberOf(input.value);
           if (qty == null && pair?.length && !pair.lengthM()) { toast('Укажите длину для пересчёта между штуками и метрами', { error: true }); editLength(); return; }
           if (qty == null) { toast('Укажите положительное количество', { error: true }); (pair?.pieces || input).focus(); return; }
-          const sourceRow = row.catalogKey ? catalog.find(item => item.materialId === row.materialId) : row;
+          const sourceRow = catalog.find(item => item.materialId === row.materialId) || row;
           const orderRow = { ...sourceRow, ...supplierFor(row), ...(pair?.lengthM() && pair.length ? { orderLengthM: pair.lengthM() } : {}) };
           const same = draft.rows.find(item => orderLineKey(item) === orderLineKey(orderRow) && (item.supplierId || null) === (orderRow.supplierId || null));
           if (!same && draft.rows.length >= CAP) { toast('В корзине может быть не больше 200 позиций', { error: true }); return; }
@@ -165,7 +165,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
           feedback.replaceChildren(hint(`Добавлено · ${supplierGroup(same || orderRow).label}`));
         };
         let selection;
-        const pair = canCountPipe(row) ? pipeInputs(row, { typed: entered.get(row.catalogKey || row.materialId),
+        const pair = !row.linkedPipeVariant && canCountPipe(row) ? pipeInputs(row, { typed: entered.get(row.catalogKey || row.materialId),
           onChange: (_qty, _length, typed) => { entered.set(row.catalogKey || row.materialId, typed); selection?.refresh(); }, onEnter: add }) : null;
         const input = pair ? null : textInput({ label: undefined, placeholder: '1', inputmode: 'decimal', short: true,
           value: entered.get(row.catalogKey || row.materialId) ?? '1', onInput: v => entered.set(row.catalogKey || row.materialId, v), onEnter: add });
@@ -184,6 +184,11 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
         const quick = () => demo ? null : catalogPositionActions(row, { alternatives: variants.length > 1 && !chosenVariant.has(family) ? variants : [row], refreshed: refreshCatalog, useExisting });
         const actionCell = stack(addButton, selection.el);
         actionCell.classList.add('k-cart-add-action');
+        if (row.linkedPipeVariant) {
+          const title = cartPosition(row, null);
+          return { cells: isPipe ? [title, row.pipe.material, '—', '—', ...(showOtherUnit ? ['—'] : []), actionCell]
+            : [title, row.unit, '—', actionCell] };
+        }
         if (row.pipe) {
           const expanded = openFamily === family;
           const saveLength = pair?.length && !demo && session.canEdit ? button({ label: 'Сохранить длину в позиции', size: 'S', onClick: async () => {

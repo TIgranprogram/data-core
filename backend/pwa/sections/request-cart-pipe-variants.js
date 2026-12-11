@@ -5,7 +5,7 @@ import { pipeWashStock } from './request-cart-pipe-input.js';
 import { lastPurchaseText } from './request-cart-open-orders.js';
 import { pipeCommitments } from './request-cart-pipes.js';
 
-export const pipeFamilyKey = row => JSON.stringify([row.type, normSearch(row.name), row.pipe.material]);
+export const pipeFamilyKey = row => row.linkedPipeVariant ? row.catalogKey : JSON.stringify([row.type, normSearch(row.name), row.pipe.material]);
 
 /** Строки списка — закупочные типоразмеры. Вариант остаётся конкретной
  * складской позицией со своей мерной длиной, маркой, единицей и остатком. */
@@ -20,7 +20,8 @@ export function groupPipeVariants(rows, sort) {
   // Сортировка таблицы меняет порядок сортаментов, выбор длины остаётся стабильным.
   for (const variants of values) variants.sort((a, b) =>
     (a.pipe.lengthM ?? Infinity) - (b.pipe.lengthM ?? Infinity) || a.materialId.localeCompare(b.materialId));
-  const balance = variants => variants.reduce((sum, { pipe }) => sum + pipe.washedM + pipe.unwashedM + pipe.unknownM, 0);
+  const balance = variants => variants.reduce((sum, { pipe, linkedPipeVariant }) =>
+    linkedPipeVariant ? sum : sum + pipe.washedM + pipe.unwashedM + pipe.unknownM, 0);
   return sort === 'stock' ? values.sort((a, b) => balance(b) - balance(a)) : values;
 }
 

@@ -5,8 +5,9 @@ import { current } from '../core/router.js';
 import { actions, button, card, confirmDlg, iconButton, link, section, stack, toast, toastError } from '../ui/kit/index.js';
 import { busyBtn } from '../ui/kit/busy.js';
 import { bindBasketRequestDrag, canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
-import { basketDetailsBody, basketLineDetails } from './basket-line-details.js';
-import { requestHeading, requestPositionBody } from './request-position-card.js';
+import { basketDetailsBody, basketLineTitle } from './basket-line-details.js';
+import { basketLineFacts, basketLineLabel } from './basket-line-facts.js';
+import { requestPositionBody } from './request-position-card.js';
 import { pipeOrder } from './request-cart-pipe-input.js';
 import { basketGroups } from './request-supplier-groups.js';
 
@@ -41,7 +42,7 @@ async function setLinkedSupplier(row, supplier, onRefresh) {
   const id = supplier?.id ?? null;
   if ((row.supplierId || null) === id && (id || !row.supplierName)) return;
   const name = supplier?.label || 'Без поставщика';
-  if (!(await confirmDlg('Изменить поставщика?', requestHeading(row) + ' · ' + name, { okText: 'Изменить' }))) return;
+  if (!(await confirmDlg('Изменить поставщика?', basketLineLabel(row) + ' · ' + name, { okText: 'Изменить' }))) return;
   try {
     await api('/supply/requests/' + encodeURIComponent(row.id), { method: 'PATCH', body: id ? { supplierId: id } : { supplierName: '' } });
     toast('Поставщик изменён');
@@ -77,9 +78,9 @@ export function renderBasketLines(basket, {
     const renderRow = row => {
       const pair = pipeOrder(row, row.qty);
       const quantity = pair ? `${pair.pieces} шт · ${pair.metres} м` : undefined;
-      const name = requestHeading(row);
+      const name = basketLineLabel(row);
       const canChange = supplierMenu && canChangeSupplier && canMoveBasketRequests([row]);
-      const facts = basketLineDetails(row);
+      const facts = basketLineFacts(row);
       const detail = stack();
       detail.hidden = true;
       detail.id = 'basket-details-' + crypto.randomUUID();
@@ -101,12 +102,13 @@ export function renderBasketLines(basket, {
         await load();
       }
       const toggle = row.linked && supplierMenu
-        ? button({ label: name, kind: 'ghost', size: 'S', cls: 'k-cart-position-menu', onClick: reveal })
+        ? button({ label: basketLineTitle(facts), kind: 'ghost', size: 'S', cls: 'k-cart-position-menu', onClick: reveal })
         : iconButton({ icon: h('span', { class: 'form-sec-chev', 'aria-hidden': 'true' }, '›'), label: 'Подробности: ' + name, size: 'S', onClick: reveal });
+      if (row.linked && supplierMenu) toggle.setAttribute('aria-label', name);
       toggle.setAttribute('aria-expanded', 'false');
       toggle.setAttribute('aria-controls', detail.id);
       const title = row.linked && supplierMenu ? toggle
-        : actions(row.linked ? link({ label: name, href: requestHref(row) }) : h('strong', null, name), toggle);
+        : actions(row.linked ? link({ label: basketLineTitle(facts), href: requestHref(row) }) : h('strong', null, name), toggle);
       const foot = details && row.linked && canMove([row]) ? [
         move([row], name),
         onOrder ? control('В «Заказать»', 'В «Заказать»: ' + name, () => onOrder({ linked: [row] })) : null,

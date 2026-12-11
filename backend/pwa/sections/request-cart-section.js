@@ -4,7 +4,6 @@ import { current } from '../core/router.js';
 import { button, confirmDlg, openPopMenu, toast, toastError } from '../ui/kit/index.js';
 import { basketActions, basketLines, basketPath, basketSubtitle, basketTitle, canEditBasket, canOrderBasket, hasPendingBasketOrder, loadSharedBasket, toFormation } from './request-baskets.js';
 import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
-import { requestHeading } from './request-position-card.js';
 import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
 
 export async function discardPendingFromBrowser(key, uid) {
@@ -56,7 +55,7 @@ export function basketEditorActions(basket, ctx, numberOf, dirty, editedBasket) 
 
 export function linkedBasketDraft(basket, numberOf) {
   const originals = basket?.linkedRequests || [];
-  const rows = new Map(originals.map(row => [row.id, { ...row, linked: true, name: requestHeading(row) }]));
+  const rows = new Map(originals.map(row => [row.id, { ...row, linked: true }]));
   function collect() {
     return originals.flatMap(row => {
       const current = rows.get(row.id);
@@ -77,7 +76,7 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
   const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' }, fresh: true })).items || [];
   const editableBasket = basket => !!basket && !hasPendingBasketOrder(basket);
   return {
-    id: 'requestcart', title: 'Корзина', newTitle: 'Заявки из каталога', noun: 'заявки',
+    id: 'requestcart', title: 'Корзина', newTitle: 'Корзина', noun: 'заявки',
     canEdit: () => current().params.open ? canEditBasket() : canUseRequestCart(),
     get: loadSharedBasket,
     card: {

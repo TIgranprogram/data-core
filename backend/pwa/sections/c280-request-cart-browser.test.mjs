@@ -2968,7 +2968,7 @@ for (const sharedMode of [false, true]) test('C309: Excel сохраняет а�
   for (const [i, row] of rings.entries()) assert.deepEqual(before[row.name], [row.article, 'м', i + 2, 'Ст3', '', '', i + 2, 'ПРОММЕТИЗ']);
   for (const [i, row] of pipes.entries()) assert.deepEqual(before[row.name], [pipeCodes[i], 'м', row.qty, 'Ст3', row.orderLengthM, row.qty / row.orderLengthM, row.qty, 'Без поставщика']);
   for (const [i, row] of hexes.entries()) assert.deepEqual(before[row.name], [i === 0 ? '001245' : '', 'шт', 2, '', '', 2, '', 'Без поставщика']);
-  if (sharedMode) assert.deepEqual(before['№899 · Связанная строка'], ['Л001', 'шт', 4, '', '', 4, '', 'Север']);
+  if (sharedMode) assert.deepEqual(before['Связанная строка'], ['Л001', 'шт', 4, '', '', 4, '', 'Север']);
   if (sharedMode) {
     await basketSupplierInput(panel, 'ПРОММЕТИЗ').click();
     await panel.getByRole('option', { name: /^Север/ }).click();
