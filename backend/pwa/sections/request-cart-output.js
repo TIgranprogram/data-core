@@ -1,3 +1,4 @@
+import { basketGroups, basketSupplierLabel } from './request-supplier-groups.js';
 import { downloadXlsx } from '../core/xlsx-write.js';
 import { pipeOrderFromMetres, pipeOrderFromPieces } from './request-cart-pipes.js';
 
@@ -10,17 +11,20 @@ function pipeOrder(row, quantity) {
   return row.pipe.unitMode === 'pieces' ? pipeOrderFromPieces(quantity, length) : pipeOrderFromMetres(quantity, length);
 }
 
-export function exportCart(rows, numberOf) {
-  const withPipes = rows.some(row => row.pipe);
-  downloadXlsx('Заявки из каталога.xlsx', [
-    ['Наименование', 'Артикул', 'Единица', 'Количество', ...(withPipes ? ['Марка', 'Длина хлыста, м', 'Штуки', 'Метры'] : [])],
-    ...rows.map(row => {
+export function exportCart(rows, numberOf, suppliers) {
+  const lines = basketGroups(rows).flatMap(group => {
+    const supplier = basketSupplierLabel(group, suppliers);
+    return group.rows.map(row => {
+      const qty = numberOf(row.qty);
       const order = pipeOrder(row, row.qty);
-      const pieces = order?.pieces ?? (row.pipe?.unitMode === 'pieces' ? numberOf(row.qty) : '');
-      const metres = order?.metres ?? (row.pipe?.unitMode === 'metres' ? numberOf(row.qty) : '');
-      return [row.name, row.pipe ? '' : String(row.article || ''), row.unit || '', numberOf(row.qty),
-        ...(withPipes ? [row.grade || '', orderLength(row) || '', pieces, metres] : [])];
-    }),
+      return [row.name, row.pipe ? '' : String(row.article || ''), row.unit || '', qty, row.grade || '',
+        orderLength(row) || '', order?.pieces ?? (row.unit === 'шт' || row.pipe?.unitMode === 'pieces' ? qty : ''),
+        order?.metres ?? (row.unit === 'м' || row.pipe?.unitMode === 'metres' ? qty : ''), supplier];
+    });
+  });
+  downloadXlsx('Заявки из каталога.xlsx', [
+    ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик'],
+    ...lines,
   ], 'Заявки');
 }
 

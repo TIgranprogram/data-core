@@ -2876,3 +2876,60 @@ test('C309: навигация снабжения — заявки, счета �
   await active('Договоры поставщиков');
   assert.deepEqual(errors, []);
 });
+
+for (const sharedMode of [false, true]) test('C309: Excel восемь строк с текущими поставщиками · ' + (sharedMode ? 'общая' : 'черновик'), async t => {
+  const suppliers = [{ id: 'vendor1', name: 'ПРОММЕТИЗ' }, { id: 'vendor2', name: 'Метизы Север', shortName: 'Север' }];
+  const rings = [1, 2, 3].map(i => ({ ...material(i, 'Круг ' + i, 'м', 'К' + i, 'Круг'),
+    qty: i + 1, grade: 'Ст3', supplierId: 'vendor1', supplierName: 'ПРОММЕТИЗ' }));
+  const pipes = [4, 5, 6].map(i => ({ ...material(i, 'Раскрой трубы ' + i, 'м', 'Т' + i, 'Трубы'),
+    qty: 6, grade: 'Ст3', orderLengthM: i - 2, pipe: { unitMode: 'metres', lengthM: 6, material: 'Сталь' } }));
+  pipes[2].qty = 8;
+  const hexes = [7, 8].map(i => ({ ...material(i, 'Шестигранник ' + i, 'шт', 'Ш' + i, 'Шестигранник'),
+    qty: 2, supplierName: 'Старое неподтверждённое имя' }));
+  const rows = [...rings, ...pipes, ...hexes];
+  const basket = boardBasket(rows);
+  const shared = sharedMode ? new Map([[basket.id, basket]]) : undefined;
+  const { page, errors, basketPatches } = await fixture(t, { shared, suppliers });
+  if (!sharedMode) await page.evaluate(rows => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify({ rows, pending: null })), rows);
+  if (sharedMode) await btn(page, 'Открыть и редактировать корзину').click();
+  const panel = sharedMode ? page.getByRole('dialog') : await enter(page);
+  await panel.getByRole('checkbox', { name: 'Выбрать: Круг 1' }).check();
+  await panel.getByRole('checkbox', { name: 'Выбрать: Шестигранник 7' }).check();
+
+  async function downloadRows(file) {
+    const pending = page.waitForEvent('download');
+    await btn(panel, 'Скачать Excel').click();
+    const download = await pending, xml = await sheetFrom(download);
+    const values = await page.evaluate(xml => [...new DOMParser().parseFromString(xml, 'application/xml').querySelectorAll('row')].map(row => {
+      const cells = Array(9).fill('');
+      for (const cell of row.querySelectorAll('c')) {
+        const col = cell.getAttribute('r').charCodeAt(0) - 65;
+        cells[col] = cell.getAttribute('t') === 'inlineStr' ? cell.querySelector('t')?.textContent || '' : Number(cell.querySelector('v').textContent);
+      }
+      return cells;
+    }), xml);
+    assert.deepEqual(values.shift(), ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик']);
+    assert.equal(values.length, 8);
+    assert.equal(new Set(values.map(row => row[0])).size, 8);
+    const dir = process.env.C280_EVIDENCE;
+    if (dir && file) { await mkdir(dir, { recursive: true }); await download.saveAs(join(dir, file)); }
+    return Object.fromEntries(values.map(([name, ...values]) => [name, values]));
+  }
+
+  const before = await downloadRows(sharedMode ? null : 'cart-draft-suppliers.xlsx');
+  for (const [i, row] of rings.entries()) assert.deepEqual(before[row.name], [row.article, 'м', i + 2, 'Ст3', '', '', i + 2, 'ПРОММЕТИЗ']);
+  for (const row of pipes) assert.deepEqual(before[row.name], ['', 'м', row.qty, 'Ст3', row.orderLengthM, row.qty / row.orderLengthM, row.qty, 'Без поставщика']);
+  for (const row of hexes) assert.deepEqual(before[row.name], [row.article, 'шт', 2, '', '', 2, '', 'Без поставщика']);
+  if (sharedMode) {
+    await basketSupplierInput(panel, 'ПРОММЕТИЗ').click();
+    await panel.getByRole('option', { name: /^Север/ }).click();
+  }
+  await quantity(panel, rings[0]).fill('7');
+  await quantity(panel, rings[0]).blur();
+  const after = await downloadRows(sharedMode ? 'cart-shared-suppliers.xlsx' : null);
+  assert.deepEqual(after[rings[0].name], ['К1', 'м', 7, 'Ст3', '', '', 7, sharedMode ? 'Север' : 'ПРОММЕТИЗ']);
+  assert.equal(after[rings[1].name].at(-1), sharedMode ? 'Север' : 'ПРОММЕТИЗ');
+  assert.equal(after[pipes[0].name].at(-1), 'Без поставщика');
+  assert.equal(basketPatches.length, 0);
+  assert.deepEqual(errors, []);
+});

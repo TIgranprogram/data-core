@@ -257,7 +257,7 @@ function makeForm(items, key, draft, catalogError, demo = false, basket = null, 
       inCart && basket && ctx ? basketEditorActions(basket, ctx, numberOf, () => changed, () => ({ ...basket, rows: draft.rows, linkedRequests: [...linkedRows.values()] })) : null,
       inCart && !draft.pending && !basket && !demo ? button({ label: 'Сохранить на доске', disabled: sharing || !valid(), onClick: saveShared }) : null,
       inCart && draft.pending && !demo ? button({ label: 'Убрать из списка', kind: 'ghost', disabled: sharing, onClick: async () => { if (await discardPendingFromBrowser(key, draft.pending.clientUid)) toggle(); } }) : null,
-      inCart ? button({ label: 'Скачать Excel', disabled: !valid(), onClick: () => exportCart([...draft.rows, ...linkedRows.values()], numberOf) }) : null,
+      inCart ? button({ label: 'Скачать Excel', disabled: !valid(), onClick: () => exportCart([...draft.rows, ...linkedRows.values()], numberOf, basket ? suppliers : undefined) }) : null,
     );
     const count = draft.rows.length + linkedRows.size;
     const title = basket ? 'Позиции · ' + count : `Корзина · ${count} ${plural(count, 'позиция', 'позиции', 'позиций')}`;

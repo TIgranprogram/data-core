@@ -19,3 +19,9 @@ export function groupBySupplier(rows, groupOf = supplierGroup) {
 
 // В общей корзине группа определяется только сохранённым идентификатором.
 export const basketGroups = rows => groupBySupplier(rows, row => supplierGroup(row.supplierId ? row : {}));
+
+export function basketSupplierLabel(group, suppliers) {
+  const id = group.rows[0].supplierId;
+  const partner = id && suppliers?.find(item => item.id === id && (item.shortName || item.name));
+  return partner ? (partner.shortName || partner.name) : group.label;
+}
