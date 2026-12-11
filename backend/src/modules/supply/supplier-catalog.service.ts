@@ -38,6 +38,29 @@ export function materialRow(m: Doc, stockQty: number | null) {
 const STALE_DAYS = 180;
 const DAY = 86400000;
 
+// Сырые поля могут быть пустыми или иметь старый неподдерживаемый тип.
+const visiblePrice = { $cond: [
+  { $and: [
+    { $in: [{ $type: '$priceHint' }, ['int', 'long', 'double']] },
+    { $gt: ['$priceHint', -Infinity] }, { $lt: ['$priceHint', Infinity] },
+  ] },
+  '$priceHint', null,
+] };
+const visiblePriceDate = { $let: {
+  vars: { last: { $arrayElemAt: [{ $cond: [{ $isArray: '$priceHistory' }, '$priceHistory', []] }, -1] } },
+  in: { $let: {
+    vars: { date: { $ifNull: ['$priceDate', '$$last.date'] } },
+    in: { $cond: [{ $eq: [{ $type: '$$date' }, 'date'] }, '$$date', null] },
+  } },
+} };
+
+const noPriceMatch = { $expr: { $eq: [visiblePrice, null] } };
+const stalePriceMatch = () => ({ $expr: { $and: [
+  { $ne: [visiblePrice, null] },
+  // BSON null расположен перед датами. Поэтому неизвестная дата тоже просрочена.
+  { $lt: [visiblePriceDate, new Date(Date.now() - STALE_DAYS * DAY)] },
+] } });
+
 /** Каталог поставщиков v2: список, счётчики, правка, импорт/экспорт Excel. Таблица одна — `supplieritems`. */
 @Injectable()
 export class SupplierCatalogService {
@@ -148,20 +171,24 @@ export class SupplierCatalogService {
     }
     if (mat.length) f.materialId = { $in: mat };
     if (q.unmatched === '1') f.materialId = null;
-    if (q.noPrice === '1') f.priceHint = null;
-    if (q.stale === '1') f.$and = [{ priceHint: { $ne: null } }, { $or: [{ priceDate: null }, { priceDate: { $lt: new Date(Date.now() - STALE_DAYS * DAY) } }] }];
+    if (q.noPrice === '1' || q.stale === '1') {
+      f.$and = [
+        ...(q.noPrice === '1' ? [noPriceMatch] : []),
+        ...(q.stale === '1' ? [stalePriceMatch()] : []),
+      ];
+    }
     const s = String(q.search ?? '').trim();
     if (s) f.$or = await this.searchOr(s, true);
     if (scope) f.$and = [...((f.$and as unknown[] | undefined) ?? []), await docScopeMatch(this.conn, scope)]; // склады (WZ)
     return f;
   }
 
-  private async present(docs: Doc[]) {
+  private async present(docs: Doc[], scope?: StockScope | null) {
     const orgIds = [...new Set(docs.map((d) => String(d.supplierId)))].filter((s) => Types.ObjectId.isValid(s)).map((s) => new Types.ObjectId(s));
     const matIds = [...new Set(docs.map((d) => d.materialId && String(d.materialId)).filter(Boolean))].map((s) => new Types.ObjectId(s as string));
     const [orgs, mats, stock] = await Promise.all([
       orgIds.length ? this.coll('organizations').find({ _id: { $in: orgIds } }, { projection: { name: 1, shortName: 1, inn: 1 } }).toArray() : [],
-      matIds.length ? this.coll('materials').find({ _id: { $in: matIds } }, { projection: { name: 1, article: 1, stockQty: 1 } }).toArray() : [],
+      matIds.length ? this.coll('materials').find({ $and: [{ _id: { $in: matIds } }, scopeMatch(scope)] }, { projection: { name: 1, article: 1, stockQty: 1 } }).toArray() : [],
       // остаток — из storageitems (ДМ.5); materials.stockQty — запасной, если записей нет
       matIds.length ? this.coll('storageitems').aggregate([{ $match: { materialId: { $in: matIds }, deletedAt: null } }, { $group: { _id: '$materialId', qty: { $sum: '$quantity' } } }]).toArray() : [],
     ]);
@@ -169,7 +196,8 @@ export class SupplierCatalogService {
     const pu = await this.photoUrls(docs.flatMap((d) => (d.photoIds as Types.ObjectId[] | undefined) ?? []));
     const on = new Map(orgs.map((o) => [String(o._id), o]));
     const mn = new Map(mats.map((m) => [String(m._id), m]));
-    return docs.map((d) => {
+    // Между выбором ID и чтением карточки материал мог перейти на другой склад.
+    return docs.filter((d) => !scope || !d.materialId || mn.has(String(d.materialId))).map((d) => {
       const ph = ((d.photoIds as Types.ObjectId[] | undefined) ?? []).filter((p) => pu.has(String(p))).map((p) => ({ id: String(p), ...pu.get(String(p))! }));
       const o =on.get(String(d.supplierId)), m = d.materialId ? mn.get(String(d.materialId)) : undefined;
       const last = Array.isArray(d.priceHistory) && d.priceHistory.length ? d.priceHistory[d.priceHistory.length - 1] : null;
@@ -178,7 +206,7 @@ export class SupplierCatalogService {
         photos: ph, thumb: ph[0]?.thumb ?? (d.photoUrl ? String(d.photoUrl) : ''),
         id: String(d._id), supplierId: String(d.supplierId), supplierName: o ? String(o.shortName || o.name) : '', supplierInn: o?.inn ? String(o.inn) : '',
         article: String(d.article ?? ''), name: String(d.name ?? ''), color: d.color ? String(d.color) : '', unit: d.unit ? String(d.unit) : '',
-        priceHint: typeof d.priceHint === 'number' ? d.priceHint : null,
+        priceHint: typeof d.priceHint === 'number' && Number.isFinite(d.priceHint) ? d.priceHint : null,
         priceDate: priceDate instanceof Date ? priceDate.toISOString() : null,
         optGroup: d.optGroup ? String(d.optGroup) : '', note: d.note ? String(d.note) : '', source: d.source ?? 'excel',
         materialId: d.materialId ? String(d.materialId) : null, materialName: m ? String(m.name) : '', materialArticle: m ? String(m.article ?? '') : '',
@@ -249,12 +277,45 @@ export class SupplierCatalogService {
     return this.one(id);
   }
 
-  /** Сортировка: sort=name|price|priceDate, dir=desc — по убыванию. */
-  private sortOf(q: Record<string, string | undefined>): Record<string, 1 | -1> {
-    const dir = q.dir === 'desc' ? -1 : 1;
-    if (q.sort === 'price') return { priceHint: dir, name: 1, _id: 1 };
-    if (q.sort === 'priceDate') return { priceDate: dir, name: 1, _id: 1 };
-    return { name: dir, _id: 1 };
+  /** Значение для сортировки должно совпадать с тем, что показано пользователю. */
+  private sortValue(q: Record<string, string | undefined>): Doc | null {
+    const sort = q.sort?.replace(/^-/, '');
+    if (sort === 'price') return visiblePrice;
+    if (sort === 'priceDate') return visiblePriceDate;
+    return null;
+  }
+
+  private sortOf(q: Record<string, string | undefined>, metric: boolean, combined = false): Record<string, 1 | -1> {
+    const dir = q.dir === 'desc' || q.sort?.startsWith('-') ? -1 : 1;
+    const tail: Record<string, 1> = combined ? { _id: 1, k: 1 } : { _id: 1 };
+    return metric ? { missing: 1, value: dir, name: 1, ...tail } : { name: dir, ...tail };
+  }
+
+  private missingMetric() {
+    return { $set: { missing: { $cond: [{ $eq: ['$value', null] }, 1, 0] } } };
+  }
+
+  private async offerPage(filter: Doc, q: Record<string, string | undefined>, page: number, limit: number) {
+    const value = this.sortValue(q);
+    const skip = (page - 1) * limit;
+    if (!value) {
+      // Обычное название остаётся индексным запросом без агрегации.
+      return this.items.find(filter).sort(this.sortOf(q, false)).skip(skip).limit(limit).toArray();
+    }
+    const rows = await this.items.aggregate([
+      { $match: filter },
+      { $project: { name: 1, value } },
+      this.missingMetric(),
+      { $sort: this.sortOf(q, true) },
+      { $skip: skip }, { $limit: limit }, { $project: { _id: 1 } },
+    ], { allowDiskUse: true }).toArray();
+    if (!rows.length) return [];
+    const docs = await this.items.find({ $and: [filter, { _id: { $in: rows.map((row) => row._id) } }] }).toArray();
+    const byId = new Map(docs.map((doc) => [String(doc._id), doc]));
+    return rows.flatMap((row) => {
+      const doc = byId.get(String(row._id));
+      return doc ? [doc] : [];
+    });
   }
 
   /** Материалы, у которых есть хотя бы одно живое предложение. */
@@ -299,39 +360,42 @@ export class SupplierCatalogService {
     const noOffers = q.supplierId === 'none'; // «Без поставщика» — предложений нет совсем
     const offers = noOffers ? {} : await this.filter(q, scope, group?.offers ?? []);
     if (!mf && !noOffers) { // материалы не нужны — как раньше, но с kind
-      const [docs, total] = await Promise.all([this.items.find(offers).sort(this.sortOf(q)).skip((page - 1) * limit).limit(limit).toArray(), this.items.countDocuments(offers)]);
-      return { items: (await this.present(docs)).map((r) => ({ kind: 'offer', ...r })), total, page, limit };
+      const [docs, total] = await Promise.all([this.offerPage(offers, q, page, limit), this.items.countDocuments(offers)]);
+      return { items: (await this.present(docs, scope)).map((r) => ({ kind: 'offer', ...r })), total, page, limit };
     }
     if (noOffers) {
       const f = mf ?? { _id: { $in: [] } };
-      const sort = this.sortOf(q);
+      const sort = this.sortOf(this.sortValue(q) ? {} : q, false);
       const [docs, total] = await Promise.all([
-        this.coll('materials').find(f).sort(sort.priceHint || sort.priceDate ? { name: 1, _id: 1 } : sort).skip((page - 1) * limit).limit(limit).toArray(),
+        this.coll('materials').find(f).sort(sort).skip((page - 1) * limit).limit(limit).toArray(),
         this.coll('materials').countDocuments(f),
       ]);
       return { items: await this.presentMaterials(docs), total, page, limit };
     }
-    const sort = this.sortOf(q);
+    const value = this.sortValue(q);
     const pipe: Doc[] = [
       { $match: offers },
-      { $project: { name: 1, priceHint: 1, priceDate: 1, k: { $literal: 'o' } } },
+      { $project: { name: 1, ...(value ? { value } : {}), k: { $literal: 'o' } } },
       { $unionWith: { coll: 'materials', pipeline: [
         { $match: mf },
-        { $project: { name: 1, priceHint: { $literal: null }, priceDate: { $literal: null }, k: { $literal: 'm' } } },
+        { $project: { name: 1, ...(value ? { value: { $literal: null } } : {}), k: { $literal: 'm' } } },
       ] } },
-      { $sort: sort },
+      ...(value ? [this.missingMetric()] : []),
+      { $sort: this.sortOf(q, !!value, true) },
       { $facet: { rows: [{ $skip: (page - 1) * limit }, { $limit: limit }, { $project: { k: 1 } }], total: [{ $count: 'n' }] } },
     ];
-    const [res] = await this.items.aggregate(pipe).toArray();
+    const [res] = await this.items.aggregate(pipe, { allowDiskUse: true }).toArray();
     const rows = (res?.rows ?? []) as Doc[];
     const total = Number(res?.total?.[0]?.n ?? 0);
     const offerIds = rows.filter((r) => r.k === 'o').map((r) => r._id), matIds = rows.filter((r) => r.k === 'm').map((r) => r._id);
     const [od, md] = await Promise.all([
-      offerIds.length ? this.items.find({ _id: { $in: offerIds } }).toArray() : [],
-      matIds.length ? this.coll('materials').find({ _id: { $in: matIds } }).toArray() : [],
+      offerIds.length ? this.items.find({ $and: [offers, { _id: { $in: offerIds } }] }).toArray() : [],
+      matIds.length ? this.coll('materials').find({ $and: [mf!, { _id: { $in: matIds } }] }).toArray() : [],
     ]);
-    const shown = new Map<string, Doc>([...(await this.present(od)).map((r) => ['o' + r.id, { kind: 'offer', ...r }] as [string, Doc]),
-      ...(await this.presentMaterials(md)).map((r) => ['m' + r.materialId, r] as [string, Doc])]);
+    const linked = md.length ? await this.items.distinct('materialId', { deletedAt: null, materialId: { $in: matIds } }) : [];
+    const linkedIds = new Set(linked.map(String));
+    const shown = new Map<string, Doc>([...(await this.present(od, scope)).map((r) => ['o' + r.id, { kind: 'offer', ...r }] as [string, Doc]),
+      ...(await this.presentMaterials(md.filter((m) => !linkedIds.has(String(m._id))))).map((r) => ['m' + r.materialId, r] as [string, Doc])]);
     const items = rows.map((r) => shown.get(r.k + String(r._id))).filter((x): x is Doc => !!x);
     return { items, total, page, limit };
   }
@@ -342,24 +406,23 @@ export class SupplierCatalogService {
     if (q.view === 'all') return this.listAll(q, scope, page, limit);
     const f = await this.filter(q, scope);
     const [docs, total] = await Promise.all([
-      this.items.find(f).sort(this.sortOf(q)).skip((page - 1) * limit).limit(limit).toArray(),
+      this.offerPage(f, q, page, limit),
       this.items.countDocuments(f),
     ]);
-    return { items: await this.present(docs), total, page, limit };
+    return { items: await this.present(docs, scope), total, page, limit };
   }
 
   /** Левая панель: «Все», поставщики с числом, категории с числом, «Не сопоставлено», «Без цены / старая цена». */
   async counts(scope?: StockScope | null) {
     const base: Doc = scope ? { deletedAt: null, $and: [await docScopeMatch(this.conn, scope)] } : { deletedAt: null };
-    const stale = new Date(Date.now() - STALE_DAYS * DAY);
     const [bySup, byCat, all, noCategory, unmatched, noPrice, old, noSupplier] = await Promise.all([
       this.items.aggregate([{ $match: base }, { $group: { _id: '$supplierId', n: { $sum: 1 }, cats: { $addToSet: '$categoryId' } } }]).toArray(),
       this.items.aggregate([{ $match: { ...base, categoryId: { $ne: null } } }, { $group: { _id: '$categoryId', n: { $sum: 1 } } }]).toArray(),
       this.items.countDocuments(base),
       this.items.countDocuments({ ...base, categoryId: null }),
       this.items.countDocuments({ ...base, materialId: null }),
-      this.items.countDocuments({ ...base, priceHint: null }),
-      this.items.countDocuments({ ...base, priceHint: { $ne: null }, $or: [{ priceDate: null }, { priceDate: { $lt: stale } }] }),
+      this.items.countDocuments({ ...base, ...noPriceMatch }),
+      this.items.countDocuments({ ...base, ...stalePriceMatch() }),
       // материалы без живых предложений (view=all, «Без поставщика»)
       this.coll('materials').countDocuments({ $and: [{ deletedAt: null }, { _id: { $nin: await this.offerMaterialIds() } }, { ...STOCK_VISIBLE }, scopeMatch(scope)] }),
     ]);
@@ -632,8 +695,9 @@ export class SupplierCatalogService {
 
   /** Экспорт по текущему фильтру: колонки шаблона + «Остаток», «ИНН поставщика», «Поставщик» — файл можно исправить и залить обратно. */
   async export(q: Record<string, string | undefined>, scope?: StockScope | null): Promise<Buffer> {
-    const docs = await this.items.find(await this.filter(q, scope)).sort({ supplierId: 1, name: 1 }).limit(20000).toArray();
-    const view = await this.present(docs);
+    const docs = q.supplierId === 'none' ? []
+      : await this.items.find(await this.filter(q, scope)).sort({ supplierId: 1, name: 1 }).limit(20000).toArray();
+    const view = await this.present(docs, scope);
     const { wb, ws } = await this.book([...TEMPLATE_COLUMNS.map((c) => c.title), 'Остаток', 'ИНН поставщика', 'Поставщик'].join('|'), view.map((v) => [
       v.article, v.name, v.color, v.unit, v.priceHint ?? '', v.priceDate ? v.priceDate.slice(0, 10).split('-').reverse().join('.') : '',
       v.optGroup, v.materialArticle, v.materialName, v.note, v.stockQty ?? '', v.supplierInn, v.supplierName,

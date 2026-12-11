@@ -49,6 +49,8 @@ describe('Supplier catalog UX', () => {
     expect(await q('sort=price')).toEqual(['B', 'C', 'A']);
     expect(await q('sort=price&dir=desc')).toEqual(['A', 'C', 'B']);
     expect(await q('sort=priceDate&dir=desc')).toEqual(['B', 'C', 'A']);
+    expect(await q('view=offers&sort=-price')).toEqual(['A', 'C', 'B']);
+    expect(await q('sort=-priceDate')).toEqual(['B', 'C', 'A']);
   });
 
   it('фото: добавить, thumb/photos в ответе, убрать; thumb запасом — photoUrl', async () => {
@@ -101,5 +103,144 @@ describe('Supplier catalog UX', () => {
     await wb.xlsx.load(file.body);
     expect(wb.worksheets[0].rowCount).toBe(2);
     expect(wb.worksheets[0].getCell('A2').value).toBe('П-КВ');
+  });
+
+  it('цена 0 и дата из истории сортируются до пустых, страницы устойчивы при равных значениях', async () => {
+    const categoryId = new Types.ObjectId(), supplierId = new Types.ObjectId();
+    const [zero, low, twin, absent, bad, fallback] = Array.from({ length: 6 }, (_, index) =>
+      new Types.ObjectId((10 + index).toString(16).padStart(24, '0')),
+    );
+    await db().collection('categories').insertOne({ _id: categoryId, name: 'Порядок цен', type: 'material', skuPrefix: 'E2SORT', slug: 'e2sort' });
+    const base = { supplierId, categoryId };
+    const first = new Date('2026-01-01'), last = new Date('2026-02-01');
+    await db().collection('supplieritems').insertMany([
+      { ...base, _id: zero, article: 'ZERO', name: 'A', priceHint: 0, priceDate: null },
+      { ...base, _id: low, article: 'LOW', name: 'B', priceHint: 10, priceDate: first },
+      { ...base, _id: twin, article: 'TWIN', name: 'B', priceHint: 10, priceDate: first },
+      { ...base, _id: absent, article: 'ABSENT', name: 'D' },
+      { ...base, _id: bad, article: 'BAD', name: 'E', priceHint: '5', priceDate: '2026-05-01' },
+      { ...base, _id: fallback, article: 'FALLBACK', name: 'C', priceHint: null, priceHistory: [{ price: 20, date: last }] },
+    ]);
+    // Одинаковый _id в разных коллекциях не меняет страницы объединённой выдачи.
+    await db().collection('materials').insertOne({ _id: absent, categoryId, article: 'MAT', name: 'D' });
+    const cases = [
+      { sort: 'price', dir: 'asc', offers: ['ZERO', 'LOW', 'TWIN', 'FALLBACK', 'ABSENT', 'BAD'] },
+      { sort: 'price', dir: 'desc', offers: ['LOW', 'TWIN', 'ZERO', 'FALLBACK', 'ABSENT', 'BAD'] },
+      { sort: 'priceDate', dir: 'asc', offers: ['LOW', 'TWIN', 'FALLBACK', 'ZERO', 'ABSENT', 'BAD'] },
+      { sort: 'priceDate', dir: 'desc', offers: ['FALLBACK', 'LOW', 'TWIN', 'ZERO', 'ABSENT', 'BAD'] },
+    ];
+    type Row = { id: string; article: string; priceHint: number | null; priceDate: string | null };
+    for (const { sort, dir, offers } of cases) {
+      for (const route of [{}, { view: 'all', supplierId: String(supplierId) }, { view: 'all' }]) {
+        const query = { categoryId: String(categoryId), ...route, sort, dir };
+        const expected = 'view' in route && !('supplierId' in route)
+          ? offers.flatMap((article) => article === 'ABSENT' ? ['MAT', article] : [article])
+          : offers;
+        const full = (await http().get('/api/supply/catalog/items').query(query).set(auth()).expect(200)).body;
+        expect(full.total).toBe(expected.length);
+        expect(full.items.map((row: Row) => row.article)).toEqual(expected);
+        expect(full.items.find((row: Row) => row.article === 'ZERO').priceHint).toBe(0);
+        expect(full.items.find((row: Row) => row.article === 'FALLBACK').priceDate).toBe(last.toISOString());
+        expect(full.items.find((row: Row) => row.article === 'BAD')).toMatchObject({ priceHint: null, priceDate: null });
+        const pages: string[] = [];
+        for (let page = 1; page <= Math.ceil(expected.length / 2); page++) {
+          const result = (await http().get('/api/supply/catalog/items').query({ ...query, limit: 2, page }).set(auth()).expect(200)).body;
+          expect(result.total).toBe(expected.length);
+          pages.push(...result.items.map((row: Row) => row.id));
+        }
+        expect(pages).toEqual(full.items.map((row: Row) => row.id));
+        expect(new Set(pages).size).toBe(expected.length);
+      }
+    }
+
+    const workbook = await http().get('/api/supply/catalog/export').query({ supplierId: 'none', categoryId: String(categoryId) })
+      .set(auth()).buffer(true).parse((res, cb) => {
+        const chunks: Buffer[] = [];
+        res.on('data', chunk => chunks.push(Buffer.from(chunk)));
+        res.on('end', () => cb(null, Buffer.concat(chunks)));
+      }).expect(200);
+    const wb = new Workbook();
+    await wb.xlsx.load(workbook.body);
+    expect(wb.worksheets[0].rowCount).toBe(1);
+    expect(wb.worksheets[0].getCell('A1').value).toBe('Артикул поставщика*');
+  });
+
+  it('флаги цены и счётчики учитывают ноль, неверный тип и видимую дату из истории', async () => {
+    const supplierId = new Types.ObjectId();
+    const counts = async () => (await http().get('/api/supply/catalog/counts').set(auth()).expect(200)).body;
+    const before = await counts();
+    const fresh = new Date(), old = new Date(fresh.getTime() - 365 * 86400000);
+    const base = { supplierId, name: 'Флаги стоимости C309', categoryId: child };
+    await db().collection('supplieritems').insertMany([
+      { ...base, article: 'FLAGS-FRESH-ZERO', priceHint: 0, priceDate: null, priceHistory: [{ price: 0, date: fresh }] },
+      { ...base, article: 'FLAGS-OLD', priceHint: 10, priceHistory: [{ price: 10, date: old }] },
+      { ...base, article: 'FLAGS-NODATE', priceHint: 15 },
+      { ...base, article: 'FLAGS-TEXT', priceHint: '5', priceDate: fresh },
+      { ...base, article: 'FLAGS-INF', priceHint: Infinity },
+      { ...base, article: 'FLAGS-NOPRICE', priceHint: null, priceDate: old },
+    ]);
+    const query = { search: base.name, categoryId: String(root), view: 'all', supplierId: String(supplierId), sort: 'priceDate' };
+    const filtered = async (flags: object) => (await http().get('/api/supply/catalog/items').query({ ...query, ...flags })
+      .set(auth()).expect(200)).body.items.map((row: { article: string }) => row.article).sort();
+    expect(await filtered({ stale: '1' })).toEqual(['FLAGS-NODATE', 'FLAGS-OLD']);
+    expect(await filtered({ noPrice: '1' })).toEqual(['FLAGS-INF', 'FLAGS-NOPRICE', 'FLAGS-TEXT']);
+    expect(await filtered({ noPrice: '1', stale: '1' })).toEqual([]);
+    const after = await counts();
+    expect(after).toMatchObject({ noPrice: before.noPrice + 3, stale: before.stale + 2 });
+  });
+
+  it('переезд и удаление между выбором страницы и чтением не раскрывают строки', async () => {
+    const categories = db().collection('materials'), offers = db().collection('supplieritems');
+    const [linked, moved, connected, linkedOffer, removedOffer, stableOffer] = Array.from({ length: 6 }, () => new Types.ObjectId());
+    const supplierId = new Types.ObjectId();
+    const name = 'Граница области C309';
+    await categories.insertMany([
+      { _id: linked, name, categoryId: child, article: 'RACE-LINK' },
+      { _id: moved, name, categoryId: child, article: 'RACE-MOVED' },
+      { _id: connected, name, categoryId: child, article: 'RACE-CONNECTED' },
+    ]);
+    await offers.insertMany([
+      { _id: linkedOffer, name, categoryId: child, supplierId, article: 'RACE-LINKED-OFFER', materialId: linked, priceHint: 0 },
+      { _id: removedOffer, name, categoryId: child, supplierId, article: 'RACE-REMOVED-OFFER', priceHint: 10 },
+      { _id: stableOffer, name, categoryId: child, supplierId, article: 'RACE-STABLE-OFFER', priceHint: 20 },
+    ]);
+    const zone = (await http().post('/api/stockzones').set(auth())
+      .send({ name: 'Зона прайсов C309', categoryIds: [String(child)] }).expect(201)).body;
+    const role = (await http().post('/api/roles').set(auth())
+      .send({ label: 'Прайсы C309', baseRole: 'manager', warehouseIds: [zone.id] }).expect(201)).body;
+    const credentials = { username: 'catalog-c309-test', password: 'catalog-c309-local-only' };
+    await http().post('/api/admin/users').set(auth()).send({ ...credentials, role: role.name }).expect(201);
+    const keeper = authHeader((await http().post('/api/auth/login').send(credentials).expect(200)).body.access);
+    const query = { search: name, sort: 'price', view: 'all' };
+    const prior = (await http().get('/api/supply/catalog/items').query(query).set(keeper).expect(200)).body;
+    expect(prior.items).toHaveLength(5);
+
+    const native = Object.getPrototypeOf(offers) as typeof offers;
+    const original = native.aggregate;
+    let intervened = false;
+    const hook = jest.spyOn(native, 'aggregate').mockImplementation(function (this: typeof offers, pipeline, options) {
+      const cursor = original.call(this, pipeline, options);
+      if (this.collectionName === 'supplieritems' && pipeline?.some((stage) => '$unionWith' in stage)) {
+        const read = cursor.toArray.bind(cursor);
+        jest.spyOn(cursor, 'toArray').mockImplementationOnce(async () => {
+          const selected = await read();
+          intervened = true;
+          await categories.updateMany({ _id: { $in: [linked, moved] } }, { $set: { categoryId: root } });
+          await offers.updateOne({ _id: removedOffer }, { $set: { deletedAt: new Date() } });
+          await offers.insertOne({ supplierId, categoryId: child, materialId: connected, name, article: 'RACE-NEW-OFFER' });
+          return selected;
+        });
+      }
+      return cursor;
+    });
+    try {
+      const after = (await http().get('/api/supply/catalog/items').query(query).set(keeper).expect(200)).body;
+      expect(intervened).toBe(true);
+      expect(after.total).toBe(prior.total);
+      expect(after.items.map((row: { id: string }) => row.id)).toEqual([String(stableOffer)]);
+    } finally { hook.mockRestore(); }
+
+    const next = (await http().get('/api/supply/catalog/items').query({ ...query, view: 'offers' }).set(keeper).expect(200)).body;
+    expect(next.items.map((row: { article: string }) => row.article)).toEqual(['RACE-STABLE-OFFER', 'RACE-NEW-OFFER']);
   });
 });
