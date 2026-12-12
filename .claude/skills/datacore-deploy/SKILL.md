@@ -10,7 +10,7 @@ description: Безопасный выпуск DataCore на Synology VM ряд�
 ## Основной путь
 
 1. Сверить [AGENTS.md](../../../AGENTS.md), [порядок выпуска](../../../deploy/synology/README.md#порядок) и действующее решение о готовности в [отчёте C287](../../../docs/crew/C287-pre-release-readiness/REPORT.md). Проверить чистый release candidate и его точный SHA в GitHub.
-2. Перед L/XL выполнить полный backend unit/E2E только на отдельной test Mongo 4.4, обновить TEST-LOG, принять вид изменённых экранов.
+2. Перед L/XL или при изменении `backend/package.json` либо `backend/pnpm-lock.yaml` от последнего тега выполнить полный backend unit/E2E с отдельной тестовой MongoDB 4.4. Обновить TEST-LOG по [правилам доказательства](../../../docs/crew/C283-project-reliability/RELEASE.md) и принять вид изменённых экранов.
 3. Коммитить только перечисленные пути. Поставить Класс, Дизайнер, Проверка и эстафету; отправить в origin/main.
 4. Запустить preflight.sh: красные ворота не обходить. --force-urgent применять только при уже сломанном сайте и явной срочной причине.
 5. Из домашней сети — bash deploy/synology/release.sh; с рабочего ПК — bash remote-access/deploy.sh. Это один release-поток через VPS/SSH.

@@ -5,7 +5,7 @@
 # Что проверяется — только то, что менялось с последней выкладки (тег release-*):
 #   1 нет незакоммиченного · 2 HEAD запушен в origin · 4 сервер и конфигурация → tsc + весь юнит
 #   5 pwa/admin → импорты и синтаксис, design-lint, node --test, pwa-guards · 6 pwa/admin → в коммитах «Дизайнер: принято|не нужно»
-#   7 коммит «Класс: L|XL» с backend/src → полный unit и машинный отчёт E2E с совпадающими входами
+#   7 изменение манифеста/lockfile backend или коммит «Класс: L|XL» с backend/src → полный unit и машинный отчёт E2E
 # --force-urgent (сайт уже сломан, чиним срочно) пропускает только 6–7; 1–5 не пропускаются никогда.
 set -uo pipefail
 URGENT=0; for a in "$@"; do [[ "$a" == "--force-urgent" ]] && URGENT=1; done
@@ -43,7 +43,7 @@ BASE="$(git describe --tags --abbrev=0 --match 'release-*' 2>/dev/null)"
 FIRST=0; [[ -z "$BASE" ]] && { BASE="$(git rev-parse HEAD~20)"; FIRST=1; }
 node backend/scripts/review-scope.mjs owners --verify-range "$BASE..HEAD" || stop "нет актуального подтверждения владельцев зон в коммитах выпуска"
 ok "проверки зон сверены с дельтами выпуска"
-CHANGED="$(git -c core.quotepath=off diff --name-only "$BASE" HEAD)"
+CHANGED="$(git -c core.quotepath=off diff --name-only --no-renames "$BASE" HEAD --)" || stop "не удалось определить дельту выпуска"
 if gate_note="$(node tools/dc.mjs gate --since "$BASE" 2>>"$LOG")"; then
   [[ -z "$gate_note" ]] || echo "  ! $gate_note"
 else
@@ -134,9 +134,15 @@ else
     [[ -z "$MISS" ]] || stop "коммиты вида без «Дизайнер: принято|не нужно»:$MISS — нужен просмотр datacore-designer"
     ok "приёмка дизайнера отмечена"
   fi
-  if [[ -n "$BIG" ]]; then
-    node deploy/synology/lib/full-e2e.mjs || stop "L/XL ($(git rev-parse --short "$BIG")): нужен машинный отчёт полного E2E для текущих входов (TEST-LOG → full-e2e.json)"
-    ok "полный unit и E2E для L/XL проверены"
+  E2E_REASON=""
+  if grep -qE '^backend/(package\.json|pnpm-lock\.yaml)$' <<<"$CHANGED"; then
+    E2E_REASON="изменились зависимости backend"
+  elif [[ -n "$BIG" ]]; then
+    E2E_REASON="L/XL ($(git rev-parse --short "$BIG"))"
+  fi
+  if [[ -n "$E2E_REASON" ]]; then
+    node deploy/synology/lib/full-e2e.mjs || stop "$E2E_REASON: нужен машинный отчёт полного E2E для текущих входов (TEST-LOG → full-e2e.json)"
+    ok "полный unit и E2E проверены ($E2E_REASON)"
   fi
 fi
 

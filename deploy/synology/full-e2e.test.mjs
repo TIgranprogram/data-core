@@ -11,7 +11,7 @@ const reportFile = 'docs/crew/C123-fixture/evidence/full-e2e.json';
 const journal = '| сегодня | полный E2E | [Итог](crew/C123-fixture/evidence/full-e2e.json) |';
 const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 
-function fixture(t) {
+function fixture(t, { changes = { 'backend/src/sample.ts': '// Дельта' }, size = 'L' } = {}) {
   const repo = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
   const work = path.join(repo, '.work');
   mkdirSync(work, { recursive: true });
@@ -46,13 +46,17 @@ function fixture(t) {
   write('backend/package.json', '{}');
   write('backend/pnpm-lock.yaml', lock);
   write('backend/node_modules/.pnpm/lock.yaml', lock);
+  write('backend/node_modules/fixture/package.json', '{"version":"1.0.0"}');
   write('backend/node_modules/jest/bin/jest.js', "console.log(JSON.stringify([require('path').resolve('test/e2e/sample.e2e-spec.ts')]));");
   write('docs/TEST-LOG.md', '');
-  commit('Подготовка');
+  const base = commit('Подготовка');
   git('tag', 'release-fixture');
   git('remote', 'add', 'origin', '.');
-  write('backend/src/sample.ts', '// Дельта');
-  const tested = commit('fix: изменить сервер\n\nКласс: L');
+  for (const [file, contents] of Object.entries(changes)) {
+    write(file, contents);
+    if (file === 'backend/pnpm-lock.yaml') write('backend/node_modules/.pnpm/lock.yaml', contents);
+  }
+  const tested = commit(`fix: изменить кандидат\n\nКласс: ${size}`);
   const jest = { success: true, numTotalTests: 2, numPassedTests: 2, numRuntimeErrorTestSuites: 0,
     numFailedTestSuites: 0, numPendingTestSuites: 0, numFailedTests: 0, numPendingTests: 0, numTodoTests: 0,
     numTotalTestSuites: 1, numPassedTestSuites: 1, testResults: [{ name: path.join(dir, 'backend/test/e2e/sample.e2e-spec.ts') }] };
@@ -68,7 +72,7 @@ function fixture(t) {
     return spawnSync(bash, ['deploy/synology/preflight.sh'], { cwd: dir, encoding: 'utf8', windowsHide: true,
       env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH } });
   };
-  return { dir, git, write, commit, tested, jest, report, publish, run };
+  return { dir, git, write, commit, base, tested, jest, report, publish, run };
 }
 
 test('preflight останавливает выпуск с новой текстовой отметкой о старом E2E', t => {
@@ -99,6 +103,71 @@ test('тот же preflight допускает документацию о пр�
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /E2E [a-f0-9]{12}: 1 наборов, 2 тестов/);
   assert.match(result.stdout, /ВОРОТА: ОК/);
+});
+
+const dependencyChanges = {
+  'backend/package.json': '{"dependencies":{"fixture":"1.0.0"}}\n',
+  'backend/pnpm-lock.yaml': "lockfileVersion: '9.0'\n# Новая версия фикстуры\n",
+};
+
+for (const [file, contents] of Object.entries(dependencyChanges)) {
+  test(`preflight требует полный E2E при изменении ${file} и последующем коммите документации`, t => {
+    const f = fixture(t, { changes: { [file]: contents }, size: 'S' });
+    f.write('docs/work-note.md', 'Сопровождение');
+    f.commit('docs: добавить сопровождение');
+    const missing = f.run();
+    assert.equal(missing.status, 1, missing.stdout + missing.stderr);
+    assert.match(missing.stdout + missing.stderr, /нет ссылки на crew/);
+  });
+}
+
+test('preflight проверяет свежесть и полноту E2E отчёта после изменения зависимостей', t => {
+  const f = fixture(t, { changes: dependencyChanges, size: 'S' });
+  f.publish({ ...f.report, commit: f.base });
+  const stale = f.run();
+  assert.equal(stale.status, 1, stale.stdout + stale.stderr);
+  assert.match(stale.stdout + stale.stderr, /После прогона изменился вход: backend\//);
+
+  f.publish({ ...f.report, skippedTests: 1 });
+  const incomplete = f.run();
+  assert.equal(incomplete.status, 1, incomplete.stdout + incomplete.stderr);
+  assert.match(incomplete.stdout + incomplete.stderr, /Количество наборов E2E, пропусков или ошибок/);
+
+  f.publish();
+  const valid = f.run();
+  assert.equal(valid.status, 0, valid.stdout + valid.stderr);
+  assert.match(valid.stdout, /E2E [a-f0-9]{12}: 1 наборов, 2 тестов/);
+  assert.match(valid.stdout, /ВОРОТА: ОК/);
+});
+
+test('preflight пропускает отдельную проверку E2E для дельты только документации', t => {
+  const f = fixture(t, { changes: { 'docs/work-note.md': 'Текст отчёта' }, size: 'S' });
+  const result = f.run();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.doesNotMatch(result.stdout, /E2E [a-f0-9]{12}:/);
+  assert.match(result.stdout, /ВОРОТА: ОК/);
+});
+
+test('preflight учитывает исходное имя манифеста при переименовании', t => {
+  const f = fixture(t, { changes: { 'docs/work-note.md': 'Текст отчёта' }, size: 'S' });
+  f.git('mv', 'backend/package.json', 'backend/moved-package.json');
+  f.commit('refactor: переместить манифест');
+  const result = f.run();
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /сервер менялся/);
+  assert.match(result.stdout + result.stderr, /backend\/package\.json отсутствует/);
+  assert.doesNotMatch(result.stdout, /ВОРОТА: ОК/);
+});
+
+test('preflight останавливается, если Git не смог определить дельту', t => {
+  const f = fixture(t, { changes: { 'docs/work-note.md': 'Текст отчёта' }, size: 'S' });
+  // Тег существует при определении BASE и исчезает перед вычислением дельты. Только тестовый Git.
+  f.write('backend/scripts/review-scope.mjs', "import { execFileSync } from 'node:child_process';\nexecFileSync('git', ['tag', '-d', 'release-fixture']);\n");
+  f.commit('test: смоделировать потерю ссылки на тег');
+  const result = f.run();
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /ВОРОТА: СТОП — не удалось определить дельту выпуска/);
+  assert.doesNotMatch(result.stdout, /ВОРОТА: ОК/);
 });
 
 test('изменённый эталон в документации, тест, lockfile, сценарий и новая фикстура делают отчёт неактуальным', t => {
