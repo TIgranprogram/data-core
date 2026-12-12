@@ -32,13 +32,29 @@ function spreadsheetLine(row, qty, supplier, material) {
   return [name, article, unit, qty, grade, length, pieces, metres, supplier];
 }
 
-export function exportCart(rows, numberOf, suppliers, items = []) {
+export function cartSpreadsheet(rows, numberOf, suppliers, items = [], withPhotos = false) {
   const byMaterial = basketMaterialIndex(items);
   const lines = basketGroups(rows).flatMap(group => {
     const supplier = basketSupplierLabel(group, suppliers);
-    return group.rows.map(row => spreadsheetLine(row, numberOf(row.qty), supplier, byMaterial.get(String(row.materialId || ''))));
+    return group.rows.map(row => {
+      const source = byMaterial.get(String(row.materialId || ''));
+      const ownPhotos = withPhotos ? basketLineFacts(row).photos : [];
+      return {
+        cells: spreadsheetLine(row, numberOf(row.qty), supplier, source),
+        photos: withPhotos && !ownPhotos.length ? basketLineFacts(row, source).photos : ownPhotos,
+      };
+    });
   });
-  downloadXlsx('Корзина.xlsx', [columns, ...lines], 'Заявки');
+  return { columns, lines };
+}
+
+export function exportCart(rows, numberOf, suppliers, items = []) {
+  const { columns, lines } = cartSpreadsheet(rows, numberOf, suppliers, items);
+  downloadCartSpreadsheet(columns, lines);
+}
+
+export function downloadCartSpreadsheet(columns, lines) {
+  downloadXlsx('Корзина.xlsx', [columns, ...lines.map(line => line.cells)], 'Заявки');
 }
 
 export function liveSupplierLines(invoice) {

@@ -2902,6 +2902,74 @@
         "description": "quantity/reservedQty — сумма живых ячеек материала в складе по умолчанию. Read-only countMode=single (0/1 ячейка) или multiple (>1): общий пересчёт count/batch(count) при multiple отклоняется409 без изменения остатков.",
         "parameters": [
           {
+            "name": "catalogDiameter",
+            "required": false,
+            "in": "query",
+            "description": "Диаметр в мм вне отдельных признаков для труб и листов",
+            "schema": {}
+          },
+          {
+            "name": "catalogPipe",
+            "required": false,
+            "in": "query",
+            "description": "Точный складской ключ вида трубы, сортамента и длины; длина 0 — обрезок",
+            "schema": {}
+          },
+          {
+            "name": "catalogStandard",
+            "required": false,
+            "in": "query",
+            "description": "ID стандарта из catalogFacets.standard",
+            "schema": {}
+          },
+          {
+            "name": "catalogPitch",
+            "required": false,
+            "in": "query",
+            "description": "ID шага резьбы из catalogFacets.pitch",
+            "schema": {}
+          },
+          {
+            "name": "catalogLength",
+            "required": false,
+            "in": "query",
+            "description": "ID длины из catalogFacets.length",
+            "schema": {}
+          },
+          {
+            "name": "catalogThread",
+            "required": false,
+            "in": "query",
+            "description": "ID резьбы из catalogFacets.thread",
+            "schema": {}
+          },
+          {
+            "name": "catalogType",
+            "required": false,
+            "in": "query",
+            "description": "ID типа из catalogFacets.type",
+            "schema": {}
+          },
+          {
+            "name": "catalogFamily",
+            "required": false,
+            "in": "query",
+            "description": "Семейство, например nut (гайки) или bolt (болты и анкеры)",
+            "schema": {}
+          },
+          {
+            "name": "catalogFacets",
+            "required": false,
+            "in": "query",
+            "description": "1 — признаки номенклатуры по всей доступной выборке до пагинации",
+            "schema": {
+              "enum": [
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "ids",
             "required": false,
             "in": "query",
@@ -2974,7 +3042,7 @@
             "name": "availability",
             "required": false,
             "in": "query",
-            "description": "none — физический остаток равен0; in — больше0, включая полностью забронированное; без параметра — вся номенклатура. Применяется вместе со status до сортировки/страниц; counts до этого отбора.",
+            "description": "none — физический остаток равен 0, in — больше 0, включая полностью забронированное. Без параметра ограничение по наличию не применяется. При catalogFacets=1 counts учитывает наличие и признаки каталога до отбора по status. Без catalogFacets=1 counts рассчитывается до этих ограничений.",
             "schema": {
               "enum": [
                 "none",
@@ -3077,7 +3145,7 @@
             "name": "catalog",
             "required": false,
             "in": "query",
-            "description": "1 — добавить тип, сортамент, марку и размеры для витрины",
+            "description": "1 — добавить тип, сортамент, марку, размеры и standardRef для разрешённой витрины",
             "schema": {
               "type": "string"
             }
@@ -5899,6 +5967,49 @@
             "schema": {}
           },
           {
+            "name": "catalogStandard",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogPitch",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogLength",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogThread",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogType",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogFamily",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogFacets",
+            "required": false,
+            "in": "query",
+            "description": "1 — счётчики каталога по всей доступной выборке",
+            "schema": {}
+          },
+          {
             "name": "view",
             "required": false,
             "in": "query",
@@ -6099,7 +6210,51 @@
     "/api/supply/catalog/export": {
       "get": {
         "operationId": "SupplyController_catalogExport",
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "catalogStandard",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogPitch",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogLength",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogThread",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogType",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogFamily",
+            "required": false,
+            "in": "query",
+            "schema": {}
+          },
+          {
+            "name": "catalogFacets",
+            "required": false,
+            "in": "query",
+            "description": "1 — поиск и отбор по правилам списка каталога",
+            "schema": {}
+          }
+        ],
         "responses": {
           "200": {
             "description": ""

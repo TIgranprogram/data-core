@@ -24,6 +24,7 @@ const inventory = {
   'card-parent.js': '| cardParent registerCardParent',
   'card-tabs.js': '| buildCardTabs',
   'card.js': 'openCard | LAYOUTS',
+  'catalogue-filter.js': '| catalogueFilter',
   'crumbs.js': '| crumbsEl | setCrumbs setCrumbTail',
   'dialog.js': 'modal confirmDlg || withConfirm',
   'drag.js': '| draggable | MOUSE_PX TOUCH_PX HOLD_MS dragStep isDragging justDragged afterDrag',

@@ -89,7 +89,10 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       }
       return route.fulfill({ json: priceOffer });
     }
-    if (priceOffer && path === '/api/stock/items' && req.method() === 'GET') return route.fulfill({ json: items(catalog) });
+    if (priceOffer && path === '/api/stock/items' && req.method() === 'GET') {
+      const search = (url.searchParams.get('search') || '').toLocaleLowerCase('ru');
+      return route.fulfill({ json: items(catalog.filter(row => [row.name, row.article].some(value => value?.toLocaleLowerCase('ru').includes(search)))) });
+    }
     if (path === '/api/stock/items' && req.method() === 'POST') {
       const body = req.postDataJSON();
       const item = { ...material(8, body.name, body.unit, body.article, body.categoryName), quantity: 0 };
@@ -2994,7 +2997,7 @@ test('C309: пустая корзина — только название и п�
   const menu = page.getByRole('menu');
   const prompt = page.locator('.modal');
   await btn(panel, 'Действия корзины').click();
-  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Название корзины', 'Удалить корзину']);
+  assert.deepEqual(await menu.getByRole('menuitem').allTextContents(), ['Название корзины', 'Удалить корзину', 'Excel без фото']);
   await menu.getByText('Удалить корзину').click();
   await btn(prompt, 'Отмена').click();
   assert.ok(shared.has(basket.id));
@@ -3185,19 +3188,23 @@ for (const requestCartCreate of [true, false]) test('C309: входы в кат�
   await panel.getByText('Заполните:', { exact: false }).waitFor();
   assert.equal(await panel.getByText('Это поле здесь не заполняется', { exact: false }).count(), 0);
   await search.fill('Винт');
-  await page.getByRole('option', { name: /^Винт М6/ }).click();
+  await panel.getByRole('button', { name: 'Выбрать: Винт М6 · 00006', exact: true }).click();
   await btn(panel, 'Отмена').click();
   await page.getByRole('button', { name: 'Да, отменить', exact: true }).click();
   assert.equal(patches.length, 0);
   await page.goto(origin + '/app/#suppliercatalog?flag=unmatched&all=1&view=table');
   await pick.click();
   await search.fill('Винт');
-  await page.getByRole('option', { name: /^Винт М6/ }).click();
-  await panel.getByText('Выбрано: Винт М6', { exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Выбрать: Винт М6 · 00006', exact: true }).click();
+  const chosen = panel.getByText('Выбрано: Винт М6 · 00006', { exact: true });
+  await chosen.waitFor();
   await search.fill('Гайка неизвестная');
   await search.press('Tab');
+  await panel.getByText('Складские позиции не найдены', { exact: true }).waitFor();
+  assert.equal(patches.length, 0);
+  await panel.getByRole('button', { name: 'Очистить поиск', exact: true }).click();
   assert.equal(await search.inputValue(), '');
-  await panel.getByText('Выбрано: Винт М6', { exact: true }).waitFor();
+  await chosen.waitFor();
   await shot(page, 'catalog-supplier-price-selection');
   await btn(panel, 'Сохранить').click();
   await panel.waitFor({ state: 'hidden' });
@@ -3759,7 +3766,7 @@ for (const theme of ['light', 'dark']) test('C309: условия и незав�
   await page.reload();
   await row(noOffer.name).waitFor();
   assert.deepEqual(observed.slice(startPaging).find(response => response.query.page === '2'), {
-    query: { view: 'all', page: '2', limit: '2', sort: 'price' }, ids: ['unknown', 'm:stock'], total: 4,
+    query: { view: 'all', catalogFacets: '1', page: '2', limit: '2', sort: 'price' }, ids: ['unknown', 'm:stock'], total: 4,
   });
   const from = observed.length;
   await sort.selectOption('-price');

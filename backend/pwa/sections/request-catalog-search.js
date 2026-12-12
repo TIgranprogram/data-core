@@ -1,16 +1,20 @@
 import { h } from '../core/dom.js';
-import { searchTokens } from '../core/facets.js';
+import { catalogPosition, catalogSearchMatches } from '../core/catalog-match.js';
 import { card, catArt, empty, tileGrid, typeArt } from '../ui/kit/index.js';
 import { basketArticleKey, basketLineFacts, basketLineIdentity, basketMaterialIndex } from './basket-line-facts.js';
 import { basketLineTitle } from './basket-line-details.js';
 import { materialCardLink } from './material-card-link.js';
 import { catalogShelfGroups } from './request-catalog-position.js';
-import { metalArt, opensMetalList, pipeArt } from './request-cart-catalog.js';
+import { metalArt, opensMetalList, pipeArt, UNCATEGORIZED } from './request-cart-catalog.js';
 import { compareCatalog } from './request-cart-filters.js';
 import { uniquePurchaseRows } from './request-cart-pipe-variants.js';
 
 const key = (item) => String(item.materialId || item.id || '');
-const words = (value) => searchTokens(String(value ?? '').replace(/(?<!\d)\.|\.(?!\d)/g, ' '));
+
+function variantProductName(lines) {
+  const title = lines[0].productTitle;
+  return title && lines.every(line => line.productTitle === title) ? title : null;
+}
 
 export function catalogSearch(items, linkedRows) {
   const sources = basketMaterialIndex(items);
@@ -23,7 +27,7 @@ export function catalogSearch(items, linkedRows) {
     linkedByMaterial.get(id).push(row);
     aliases.set(id, [...(aliases.get(id) || []), basketLineIdentity(row).name]);
   }
-  const tokens = new WeakMap();
+  const searchFields = new WeakMap();
   const names = (id) => {
     const item = sources.get(id);
     return [item?.name, item?.fullName, item?.invoiceName, item?.article, ...(aliases.get(id) || [])];
@@ -57,6 +61,19 @@ export function catalogSearch(items, linkedRows) {
       (linkedByMaterial.get(row.materialId) || []).filter(line => linkedRows.has(line.id)).map(line => line.id));
     return [{ ...row, linkedIds, variantNames: [] }, ...variants];
   }
+  function fields(row) {
+    if (!searchFields.has(row)) {
+      const ids = (row.pipe?.sourceMaterials || [row]).map(key);
+      const source = sources.get(row.materialId);
+      const base = row.variantProductName ? row.variantNames : row.linkedIds && (!row.pipe || row.linkedPipeVariant)
+        ? [source?.fullName, source?.invoiceName, ...row.variantNames] : ids.flatMap(names);
+      const size = row.variantProductName && row.variantOnly ? undefined : row.size;
+      const text = [...base, row.name, row.article, row.category, row.type, size, row.grade, row.length];
+      if (opensMetalList(row.category) || row.pipe || row.category === 'Листы') text.push('Металлопрокат');
+      searchFields.set(row, text);
+    }
+    return searchFields.get(row);
+  }
   return {
     variants(row) {
       if (row.pipe) return pipeVariants(row);
@@ -67,7 +84,7 @@ export function catalogSearch(items, linkedRows) {
         const { article } = facts;
         const code = basketArticleKey(article);
         if (!groups.has(code)) groups.set(code, { article, lines: [] });
-        groups.get(code).lines.push({ id: line.id, ...facts });
+        groups.get(code).lines.push({ id: line.id, productTitle: String(line.title ?? '').trim(), ...facts });
       }
       const canonical = basketArticleKey(row.article);
       if (!groups.size) return [row];
@@ -78,25 +95,28 @@ export function catalogSearch(items, linkedRows) {
       }
       return [
         ...(!groups.has(canonical) ? [{ ...row, linkedIds: new Set(), variantNames: [] }] : []),
-        ...[...groups].map(([code, { article, lines }]) => ({
-          ...row, article, catalogKey: JSON.stringify([row.materialId, code]), linkedIds: new Set(lines.map(line => line.id)),
-          variantOnly: code !== canonical, variantNames: lines.map(line => line.name),
-          ...(lines.length === 1 ? appearance(lines[0])
-            : code !== canonical ? { photo: null, photos: [], color: '' } : {}),
-        })),
+        ...[...groups].map(([code, { article, lines }]) => {
+          const title = variantProductName(lines);
+          return {
+            ...row, ...(title ? { name: title, variantProductName: title } : {}), article,
+            catalogKey: JSON.stringify([row.materialId, code]), linkedIds: new Set(lines.map(line => line.id)),
+            variantOnly: code !== canonical, variantNames: lines.map(line => line.name),
+            ...(lines.length === 1 ? appearance(lines[0])
+              : code !== canonical ? { photo: null, photos: [], color: '' } : {}),
+          };
+        }),
       ];
     },
-    matches(row, query) {
-      const ask = words(query);
-      if (!ask.length) return true;
-      if (!tokens.has(row)) {
-        const ids = (row.pipe?.sourceMaterials || [row]).map(key);
-        const base = row.linkedIds && (!row.pipe || row.linkedPipeVariant) ? [sources.get(row.materialId)?.fullName, sources.get(row.materialId)?.invoiceName, ...row.variantNames] : ids.flatMap(names);
-        const text = [...base, row.name, row.article, row.category, row.type, row.size, row.grade, row.length];
-        if (opensMetalList(row.category) || row.pipe || row.category === 'Листы') text.push('Металлопрокат');
-        tokens.set(row, words(text.filter(Boolean).join(' ')));
-      }
-      return ask.every(part => tokens.get(row).some(word => word.includes(part)));
+    matches: (row, query) => catalogSearchMatches(fields(row), query),
+    position(row) {
+      const source = sources.get(row.materialId);
+      const title = row.variantProductName;
+      const prepared = catalogPosition({ ...source, ...row, ...(title ? {
+        fullName: undefined, invoiceName: undefined,
+        standardRef: catalogPosition({ name: title }).facets.std || (row.variantOnly ? undefined : source?.standardRef),
+        ...(row.variantOnly ? { assortment: undefined, notes: undefined } : {}),
+      } : {}) });
+      return { ...prepared, row, search: [...prepared.search, ...fields(row)] };
     },
     title(row) {
       const id = row.materialId && String(row.materialId);
@@ -125,4 +145,11 @@ export function catalogTiles(rows, key, category, onPick) {
   };
   const sorted = [...counts].sort(([a], [b]) => compareCatalog(a, b));
   return key === 'category' ? catalogShelfGroups(sorted, makeTile) : tileGrid({ compact: true }, ...sorted.map(makeTile));
+}
+
+export function renderCatalogTiles(navigation, rows, category, search, matchesQuery, choose, nothingFound) {
+  const found = rows.filter(row => search.variants(row).some(matchesQuery));
+  const select = category ? value => choose(category, value)
+    : value => choose(value, value === UNCATEGORIZED || opensMetalList(value) ? '' : null);
+  navigation.replaceChildren(found.length ? catalogTiles(found, category ? 'type' : 'category', category, select) : nothingFound());
 }

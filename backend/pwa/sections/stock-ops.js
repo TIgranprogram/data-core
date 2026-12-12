@@ -4,8 +4,9 @@ import { h } from '../core/dom.js';
 import { busyBtn } from '../ui/kit/busy.js';
 import { parseNum, plural, qty } from '../core/format.js';
 import { current, patch } from '../core/router.js';
-import { stockList } from '../core/stock-list.js';
-import { button, enhanceSelect, ftParams, ftQuery, iconButton, row, select } from '../ui/kit/index.js';
+import { catalogueStockQuery, heldStockQuery, loadStockPages, stockList } from '../core/stock-list.js';
+import { button, enhanceSelect, iconButton, row, select } from '../ui/kit/index.js';
+import { stockFacetQuery } from '../core/facets.js';
 import { confirmDlg } from '../ui/kit/dialog.js';
 import { errText } from '../ui/kit/errors.js';
 import { toast, toastError } from '../ui/kit/toast.js';
@@ -205,17 +206,23 @@ async function build() {
 
   // пересчёт: все позиции текущего фильтра списка (поиск, состояние, категория, признаки) — в строки разом
   const takeAllBtn = op === 'count' ? button({ label: 'Взять всё из списка в пересчёт', size: 'S', title: 'Берёт все позиции, которые сейчас видны в списке с учётом поиска и фильтров', onClick: async (e) => {
-    const free = busyBtn(e.currentTarget, 'Загружаю…');
+    const control = e.currentTarget;
+    const free = busyBtn(control, 'Загружаю…');
     try {
-      const q = { limit: 10000, sort: 'name' };
-      const search = [P.q, P.ft ? ftQuery(P.ft) : ''].filter(Boolean).join(' ');
-      if (search) q.search = search;
-      if (P.ft) Object.assign(q, ftParams(P.ft));
+      const { zoneId } = zoneQuery();
+      const q = { sort: 'name', ...(P.held === '1' ? heldStockQuery(zoneId) : catalogueStockQuery(zoneId)) };
+      if (P.q) q.search = P.q;
+      if (P.ft) Object.assign(q, stockFacetQuery(P.ft));
       if (P.status) q.status = P.status;
       if (P.categoryId) q.categoryId = P.categoryId;
-      const r = await api('/stock/items', { query: { ...zoneQuery(), ...q } });
+      if (P.availability) q.availability = P.availability;
+      const found = await loadStockPages(q);
+      if (!control.isConnected || zoneQuery().zoneId !== zoneId) return;
       const have = new Set(lines.map((l) => l.it.id));
-      for (const it of r.items || []) if (!have.has(it.id)) lines.push(newLine(it));
+      for (const it of found) if (!have.has(it.id)) {
+        have.add(it.id);
+        lines.push(newLine(it));
+      }
       touched = true; saveDraft(); render();
       toast(`В пересчёте позиций: ${lines.length}`);
     } catch (err) { toastError(err, 'взять позиции в пересчёт'); } finally { free(); }

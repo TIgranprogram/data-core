@@ -293,6 +293,10 @@ export class SupplyController {
   @ApiQuery({ name: 'search', required: false }) @ApiQuery({ name: 'unmatched', required: false, description: '1 — без связи с материалом' })
   @ApiQuery({ name: 'noPrice', required: false, description: '1 — без цены' }) @ApiQuery({ name: 'stale', required: false, description: '1 — цена старше 180 дней' })
   @ApiQuery({ name: 'view', required: false, description: 'all — ещё и материалы без предложений (kind=material); с supplierId=none — только они' })
+  @ApiQuery({ name: 'catalogFacets', required: false, description: '1 — счётчики каталога по всей доступной выборке' })
+  @ApiQuery({ name: 'catalogFamily', required: false }) @ApiQuery({ name: 'catalogType', required: false })
+  @ApiQuery({ name: 'catalogThread', required: false }) @ApiQuery({ name: 'catalogLength', required: false })
+  @ApiQuery({ name: 'catalogPitch', required: false }) @ApiQuery({ name: 'catalogStandard', required: false })
   @ApiQuery({ name: 'page', required: false }) @ApiQuery({ name: 'limit', required: false })
   catalogList(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null) {
     return this.catalog.list(q, scope);
@@ -324,6 +328,10 @@ export class SupplyController {
   @AppSection('requests', 'suppliercatalog')
   @Get('catalog/export')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiQuery({ name: 'catalogFacets', required: false, description: '1 — поиск и отбор по правилам списка каталога' })
+  @ApiQuery({ name: 'catalogFamily', required: false }) @ApiQuery({ name: 'catalogType', required: false })
+  @ApiQuery({ name: 'catalogThread', required: false }) @ApiQuery({ name: 'catalogLength', required: false })
+  @ApiQuery({ name: 'catalogPitch', required: false }) @ApiQuery({ name: 'catalogStandard', required: false })
   async catalogExport(@Query() q: Record<string, string>, @Res() res: Response, @StockScoped() scope: StockScope | null) {
     res.setHeader('Content-Type', XLSX);
     res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('Каталог поставщиков.xlsx'));

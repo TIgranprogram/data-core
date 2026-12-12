@@ -114,7 +114,13 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return;
   if (url.pathname.includes('/api/')) return;
 
+  const scope = new URL(self.registration.scope).pathname;
   if (url.pathname.includes('/uploads/')) {
+    const uploads = scope.replace(/\/app\/$/, '/uploads/');
+    // Явная директива сохраняется и при переопределении режима запроса браузером.
+    const noStore = req.cache === 'no-store' || req.headers.get('Cache-Control') === 'no-store';
+    if (noStore && (url.pathname.startsWith('/uploads/')
+      || uploads !== scope && url.pathname.startsWith(uploads))) return;
     e.respondWith(caches.open(PHOTOS).then(async (c) => {
       const hit = await c.match(req);
       if (hit) return hit;
@@ -125,7 +131,6 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  const scope = new URL(self.registration.scope).pathname;
   if (!url.pathname.startsWith(scope)) return;
   if (url.pathname.endsWith('/version.json')) return; // версия — всегда с сервера (её же сверяет update-check)
   if (url.pathname === scope + 'development.json') return; // метка копии всегда из сети, без подстановки из кэша

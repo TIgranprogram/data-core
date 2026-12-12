@@ -1,12 +1,13 @@
+import { supplierMaterialPick } from './supplier-material-pick.js';
 import { offerFields } from './supplier-offer-form.js';
 import { canOpen } from '../core/route-access.js';
 import { catTops } from './supplier-catalog-categories.js';
-import { catalogFilterControls, catalogFilterCount, catalogFilterKeys, catalogOrder, catalogQuery, catalogSortControl, hasCatalogFilters } from './supplier-catalog-filters.js';
+import { catalogExportQuery, catalogFilterControls, catalogFilterCount, catalogFilterKeys, catalogListQuery, catalogOrder, catalogSortControl, hasCatalogFilters } from './supplier-catalog-filters.js';
 import { compareCatalogRows } from './supplier-catalog-compare.js';
 import { api, apiFile, canUseRequestCart, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money, qty, plural } from '../core/format.js';
-import { attachCombo, button, iconButton } from '../ui/kit/index.js';
+import { button, iconButton } from '../ui/kit/index.js';
 import { catArt } from '../ui/cat-art.js';
 import { current, patch, go } from '../core/router.js';
 import { openSide, noteField, sideForm } from '../ui/kit/side-form.js';
@@ -70,8 +71,6 @@ async function photoCall(r, tail, opts) {
   return x;
 }
 
-const exportQuery = (P) => { const { view, dir, ...q } = catalogQuery(P); return q; }; // выгрузка по предложениям в порядке шаблона
-
 // ---------- первая страница: плитки главных категорий ----------
 async function catLanding() {
   const c = await getCounts();
@@ -101,7 +100,7 @@ function topBlock() {
       { items: [
         { label: '⇩ Шаблон Excel', onSelect: () => download('/supply/catalog/template', {}, 'Шаблон_каталога.xlsx') },
         canWrite() ? { label: 'Загрузить Excel…', onSelect: () => openSide('pricelist', current().params.supplierId || 'x') } : null,
-        current().params.supplierId !== 'none' ? { label: 'Выгрузить в Excel', onSelect: () => download('/supply/catalog/export', exportQuery(current().params), 'Каталог_поставщиков.xlsx') } : null,
+        current().params.supplierId !== 'none' ? { label: 'Выгрузить в Excel', onSelect: () => download('/supply/catalog/export', catalogExportQuery(current().params), 'Каталог_поставщиков.xlsx') } : null,
       ] }] }) });
   const categories = { ...Object.fromEntries(catalogFilterKeys.map(key => [key, undefined])), q: undefined, all: undefined, page: undefined, view: 'gallery' };
   const back = button({ label: '← Все категории', onClick: () => patch(categories, { replace: false }) });
@@ -188,39 +187,18 @@ export const priceList = sideForm({
 });
 
 // ---------- карточка ----------
-/** Поле «Наш материал»: поиск только по складу (free:false). Новая позиция — явной кнопкой, без автодубля имени. */
+/** Поле «Наш материал»: привязка только после явного выбора складской позиции. Новая позиция — явной кнопкой, без автодубля имени. */
 function materialWidget(v, row) {
   let id = v || null;
-  const input = h('input', { type: 'text', name: 'material', placeholder: 'Найти на складе: название или артикул' });
-  const wrap = h('div', null, input);
   const chosen = h('strong', { role: 'status' });
-  const clear = button({ label: 'Снять связь', kind: 'ghost', size: 'S', onClick: () => choose(null, '') });
+  const clear = button({ label: 'Снять связь', kind: 'ghost', size: 'S', onClick: () => { picker.reset(); choose(null, ''); } });
+  const picker = supplierMaterialPick(choose);
   function choose(value, label) {
     id = value;
     chosen.textContent = id ? 'Выбрано: ' + label : 'Складская позиция не выбрана';
     clear.hidden = !id;
-    input.value = '';
-    input.title = '';
   }
-  choose(id, row?.materialName || id);
-  let opts = [];
-  let lookupVersion = 0;
-  let timer;
-  const picker = attachCombo(input, { options: () => opts, free: false, empty: () => 'Введите название — найду на складе',
-    onPick: (o) => choose(o.value, o.label) });
-  input.addEventListener('input', () => {
-    clearTimeout(timer);
-    const version = ++lookupVersion;
-    timer = setTimeout(async () => {
-      const s = input.value.trim();
-      if (s.length < 2) return;
-      const res = await api('/stock/items', { query: { search: s, limit: 30 } }).catch(() => ({ items: [] }));
-      if (version !== lookupVersion || !input.isConnected) return;
-      opts = (res.items || []).map((m) => ({ value: m.id, label: m.name, sub: [m.supplierArticle, m.categoryName].filter(Boolean).join(' · ') }));
-      picker.refresh();
-    }, 250);
-  });
-  input.addEventListener('blur', () => { input.value = ''; input.title = ''; });
+  choose(id, [row?.materialName || id, row?.materialArticle].filter(Boolean).join(' · '));
   const createBtn = row?.id && canWrite()
     ? button({ label: 'Создать позицию склада', kind: 'ghost', size: 'S', onClick: (e) => {
         e.preventDefault();
@@ -229,7 +207,7 @@ function materialWidget(v, row) {
       } })
     : null;
   const hintEl = hint('Выберите существующую складскую позицию и нажмите «Сохранить». Если такой позиции нет, создайте её из этой строки прайса.');
-  return { el: h('div', null, chosen, clear, wrap, createBtn, hintEl), get value() { return id ? JSON.stringify(id) : ''; }, set value(_) { /* только ввод */ } };
+  return { el: h('div', null, chosen, clear, picker.el, createBtn, hintEl), get value() { return id ? JSON.stringify(id) : ''; }, set value(_) { /* только ввод */ } };
 }
 
 /** «В заявку» / «Заказать у поставщика» над отмеченными: предложения — с поставщиком, материалы — без; строки без позиции склада пропускаются. */
@@ -277,7 +255,7 @@ export const supplierCatalog = {
     extraKeys: catalogFilterKeys, countExtraFilters: catalogFilterCount,
     toolbarExtra: () => catalogFilterControls(getCounts),
     top: topBlock,
-    query: catalogQuery,
+    query: catalogListQuery,
     sortFor: (params) => catalogOrder(params).replace(/^-/, ''),
     gallery: { default: true, limit: 100, card: (r) => ({ pic: r.thumb ? PREFIX + r.thumb : null, title: r.name, meta: [r.supplierName, r.article && !r.article.startsWith('manual:') ? 'арт. ' + r.article : ''].filter(Boolean).join(' · '), price: r.priceHint != null ? money(r.priceHint) : null }) },
     landing: { when: (P) => !hasCatalogFilters(P) && !P.q && !P.all, render: catLanding },

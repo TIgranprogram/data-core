@@ -22,6 +22,11 @@ test('Excel корзины сохраняет исходные названия 
   const browser = await chromium.launch({ executablePath: findBrowser() });
   t.after(() => browser.close());
   const page = await browser.newPage({ serviceWorkers: 'block' });
+  await page.addInitScript(() => {
+    localStorage.setItem('dca_access', 'synthetic');
+    localStorage.setItem('dca_refresh', 'synthetic');
+    localStorage.setItem('dca_user', JSON.stringify({ id: 'fixture', role: 'manager', requestCartCreate: true }));
+  });
   await page.route('**/*', async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === '/app/') return route.fulfill({ contentType: 'text/html', body: '<html lang="ru"><body></body></html>' });

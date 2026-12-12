@@ -36,8 +36,9 @@ export const stockDimensions = {
   length: dim('length', 'Длина, мм'), pipeLength: dim('length', 'Длина единицы, м', 1000),
   diameter: dim('diameter', 'Диаметр, мм'),
   source: column('source', 'Название / код', 'name', item => {
-    const code = stockPositionCode(item) || item.article;
-    return h('span', { title: item.name }, stockPositionName(item), code ? h('span', { class: 'muted small' }, ' · ' + code) : null);
+    const name = stockPositionName(item);
+    const codes = [...new Set([item.article, stockPositionCode(item)].filter(Boolean))].join(' · ');
+    return h('div', null, h('span', { title: name }, name), codes ? h('div', { class: 'muted small' }, codes) : null);
   }, 'clip name-2'),
   surface: column('surface', 'Поверхность', null, item => /рифл/i.test(item.assortment || '') ? 'Рифлёная' : 'Не указана'),
   offcut: column('offcut', 'Вид', null, item => item.offcutOf ? 'Обрезок' : 'Материал'),

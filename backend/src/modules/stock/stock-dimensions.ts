@@ -12,13 +12,6 @@ type SortRow = SectionRow & { name?: string | null; materialId?: string; section
 const positive = (n: unknown): number | undefined => Number.isFinite(Number(n)) && Number(n) > 0 ? Number(n) : undefined;
 const numberLabel = (n?: number) => n === undefined ? '?' : String(n).replace('.', ',');
 
-/** Пробелы вокруг разделителей только в размерной последовательности, остальные слова не меняются. */
-export function compactStockDimensions(value: unknown): string {
-  return String(value ?? '').replace(/(?:[Ø⌀Фф]\s*)?\d+(?:[.,]\d+)?(?:\s*[×xх*]\s*\d+(?:[.,]\d+)?){1,2}/giu,
-    (size) => size.replace(/\s*[×xх*]\s*/giu, '×').replace(/([Ø⌀Фф])\s+/gu, '$1')
-      .replace(/\d+(?:[.,]\d+)?/gu, (n) => String(Number(n.replace(',', '.')))));
-}
-
 /** Только сечение: никакой длины, марки и чисел ГОСТ из имени. */
 function assortmentProfile(value: string): SectionProfile | null {
   const text = value.trim().replace(/^труба(?:\s+(?:профильная|круглая))?\s*/iu, '').replace(/\s*мм\s*$/iu, '');

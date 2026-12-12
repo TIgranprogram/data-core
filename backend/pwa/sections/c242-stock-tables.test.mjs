@@ -2,10 +2,12 @@ import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { chromium } from '../../../tools/design-checks/node_modules/playwright-core/index.mjs';
 import { findBrowser } from '../../../tools/browser-path.mjs';
 
-const root = new URL('../', import.meta.url), origin = 'http://c242.test';
+const root = process.env.C318_BASELINE_ASSETS ? pathToFileURL(path.resolve(process.env.C318_BASELINE_ASSETS) + path.sep) : new URL('../', import.meta.url);
+const origin = 'http://c242.test';
 const zones = [{ id: 'main', name: 'Основной', isDefault: true }, { id: 'pipe', name: 'Трубы' }, { id: 'sheet', name: 'Листовой материал' }, { id: 'wood', name: 'Деревообработка', categoryIds: ['wood-cat'] }];
 const pipe = (id, w, h, wall, quantity, extra = {}) => ({ id, materialId: id, metal: 'pipe', name: `Труба ${w}×${h}×${wall}, ${id}`, assortment: `Труба ${w}×${h}×${wall}`, categoryName: 'Профильная труба', unit: 'м', quantity, reservedQty: 0, materialGrade: 'Ст3', washed: false,
   dims: { width: w, height: h, thickness: wall, length: 6000 }, sectionProfile: { shape: 'rect', widthMm: w, heightMm: h, wallMm: wall, label: `${w}×${h}×${wall}`, state: 'complete', source: 'dimensions' }, ...extra });
@@ -24,11 +26,45 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 const normalize = value => String(value || '').toLowerCase().replace(/[xх*]/g, '×').replace(/\s*×\s*/g, '×');
+const catalogSamples = [
+  ...Array.from({ length: 45 }, (_, i) => ({ id: 'm10-bolt-' + i, name: `Болт М10×${i + 15} DIN 933`, typeName: 'Болт, исполнение ' + (i % 8 + 1),
+    axes: { family: 'bolt', thread: 'M10', type: 'болт', length: String(i + 15), standard: 'DIN 933' } })),
+  { id: 'nut-934', name: 'Шестигранная гайка М10 DIN 934', axes: { family: 'nut', type: 'гайка шестигранная', thread: 'M10', standard: 'DIN 934' } },
+  { id: 'nut-985', name: 'Гайка самоконтрящаяся М10 DIN 985', axes: { family: 'nut', type: 'гайка самоконтрящаяся', thread: 'M10', standard: 'DIN 985' } },
+  { id: 'nut-12', name: 'Гайка М12 DIN 934', axes: { family: 'nut', type: 'гайка шестигранная', thread: 'M12', standard: 'DIN 934' } },
+  { id: 'nut-100', name: 'Гайка М100 DIN 934', axes: { family: 'nut', type: 'гайка шестигранная', thread: 'M100', standard: 'DIN 934' } },
+  { id: 'washer-10', name: 'Шайба М10 DIN 125', axes: { family: 'washer', type: 'шайба', thread: 'M10', standard: 'DIN 125' } },
+].map(item => ({ ...item, categoryId: 'fasteners', categoryName: 'Метизы', article: item.id, quantity: 1, unit: 'шт', status: 'ok' }));
 
-async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width = 2560, delayedPipe = false, mixedMain = false, unknownSize = false, excluded = false, countCase } = {}) {
+function mockCatalog(rows, query) {
+  const axes = ['family', 'type', 'thread', 'length', 'pitch', 'standard'];
+  const applied = Object.fromEntries(axes.map(axis => [axis, query['catalog' + axis[0].toUpperCase() + axis.slice(1)]]));
+  const matches = (item, keys) => keys.every(key => !applied[key] || item.axes[key] === applied[key]);
+  const found = rows.filter(item => matches(item, axes));
+  const labels = { bolt: 'Болты и анкеры', nut: 'Гайки', washer: 'Шайбы' };
+  const dependencies = ['family', 'type', 'length', 'pitch', 'standard'];
+  const facets = Object.fromEntries(axes.map((axis) => {
+    const values = new Map();
+    const retained = axes.filter(k => axis === 'family' ? !dependencies.includes(k) : k !== axis);
+    for (const item of rows.filter(item => matches(item, retained))) {
+      const id = item.axes[axis];
+      if (!id) continue;
+      const entry = values.get(id) || { id, label: labels[id] || id, count: 0 };
+      entry.count++;
+      values.set(id, entry);
+    }
+    return [axis, [...values.values()]];
+  }));
+  return { found, facets };
+}
+
+async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width = 2560, delayedPipe = false, mixedMain = false, unknownSize = false, excluded = false, countCase, catalog = false, manyDiameters = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1100 }, serviceWorkers: 'block' });
   t.after(() => page.close());
   const records = structuredClone(samples), calls = [], errors = [];
+  if (catalog) records.main = catalogSamples;
+  if (manyDiameters) records.main = Array.from({ length: 45 }, (_, i) => ({ id: 'd-' + i, name: `Пруток диаметром ${i + 1} мм`,
+    quantity: 1, unit: 'шт', dims: { diameter: i + 1 } }));
   if (many) records.pipe = Array.from({ length: typeof many === 'number' ? many : 103 }, (_, index) => pipe('material-' + index, 20 + index, 20, 2, index));
   if (mixedMain) records.main = [...Array.from({ length: 30 }, (_, index) => ({ id: 'tool-' + index, name: 'А-инструмент-' + index, quantity: 1, unit: 'шт' })), { id: 'last-sized', name: 'Я-брус', quantity: 1, unit: 'м', categoryName: 'Дерево', dims: { width: 100, height: 50, length: 3000 } }];
   if (unknownSize) records.main.push({ id: 'missing-size', categoryId: 'missing-size', categoryName: 'Доска', name: 'Доска без размеров', unit: 'м', quantity: 0 });
@@ -64,20 +100,26 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
         if (delayedPipe && query.zoneId === 'pipe' && Number(query.limit) < 1000) await new Promise(resolve => setTimeout(resolve, 750));
         let found = [...(records[query.zoneId] || Object.values(records).flat())];
         if (query.withParts === '0') found = found.filter(item => item.materialKind !== 'part' && !item.isProfile);
-        if (query.search) found = found.filter(item => normalize([item.name, item.assortment, item.materialGrade].join(' ')).includes(normalize(query.search)));
+        if (query.search && catalog) found = found.filter(item => normalize(query.search).split(/\s+/).every(token =>
+          token === 'м10' ? item.axes.thread === 'M10' : normalize(item.name).includes(token)));
+        else if (query.search) found = found.filter(item => normalize([item.name, item.assortment, item.materialGrade].join(' ')).includes(normalize(query.search)));
         if (query.held === '1' || query.availability === 'in') found = found.filter(item => item.quantity > 0);
         if (query.availability === 'none') found = found.filter(item => item.quantity === 0);
         if (query.ids) found = found.filter(item => query.ids.split(',').includes(item.id));
+        if (query.catalogDiameter) found = found.filter(item => item.dims?.diameter === Number(query.catalogDiameter));
         if (query.categoryId) found = found.filter(item => query.categoryId.split(',').includes(item.categoryId || 'none'));
+        const catalogResult = catalog ? mockCatalog(found, query) : null;
+        if (catalogResult) found = catalogResult.found;
         const field = (query.sort || 'name').replace(/^-/, ''), desc = query.sort?.startsWith('-') ? -1 : 1;
         if (field === 'quantity') found.sort((a, b) => desc * (a.quantity - b.quantity));
         else if (field === 'sectionSize') found.sort((a, b) => desc * ((a.sectionProfile?.widthMm || 0) - (b.sectionProfile?.widthMm || 0)));
         else if (field === 'name') found.sort((a, b) => desc * a.name.localeCompare(b.name));
         else if (query.sort?.startsWith('-')) found.reverse();
         const limit = Number(query.limit || 100), number = Number(query.page || 1), total = found.length;
-        return route.fulfill({ json: { items: found.slice((number - 1) * limit, number * limit), total, page: number, limit, counts: { all: total, ok: total } } });
+        return route.fulfill({ json: { items: found.slice((number - 1) * limit, number * limit), total, page: number, limit, counts: { all: total, ok: total },
+          ...(catalogResult && query.catalogFacets ? { catalogFacets: catalogResult.facets } : {}) } });
       }
-      if (url.pathname === '/api/stock/categories') return route.fulfill({ json: { items: [{ id: 'wood-cat', name: 'Материалы', total: 3 }], total: 3 } });
+      if (url.pathname === '/api/stock/categories') return route.fulfill({ json: { items: catalog ? [{ id: 'fasteners', name: 'Метизы', total: catalogSamples.length }] : [{ id: 'wood-cat', name: 'Материалы', total: 3 }], total: catalog ? catalogSamples.length : 3 } });
       if (url.pathname === '/api/stock/lookup') return route.fulfill({ json: { items: Object.values(records).flat() } });
       if (url.pathname === '/api/supply/lookups') return route.fulfill({ json: { categories: [{ name: 'Профильная труба' }], units: ['м', 'лист', 'шт'] } });
       if (url.pathname === '/api/categories') return route.fulfill({ json: [{ id: 'wood-cat', name: 'Дерево' }] });
@@ -331,3 +373,132 @@ test('полный каталог и held имеют разные scope-кэши
   assert.ok(calls.some(call => call.query.held === '1'));
   assert.ok(calls.filter(call => call.path === '/api/stock/items' && call.query.limit === '1000' && !call.query.held).length >= 2);
 });
+
+if (process.env.C318_BASELINE_ASSETS) {
+  test('C318 base: при М10 типы скрыты до раскрытия панели и группы', async t => {
+    const { page } = await fixture(t, { kind: 'main', catalog: true, width: 1440 });
+    const tools = page.locator('.filter-tools');
+    await tools.getByRole('button', { name: /^Фильтры/u }).click();
+    await page.locator('.ls-list').getByRole('button', { name: /^Метизы/u }).click();
+    const search = tools.getByRole('textbox', { name: 'Поиск', exact: true });
+    await search.fill('М10');
+    await search.press('Enter');
+    const type = page.getByRole('button', { name: /^Тип\s*(?:[7-9]|1\d)/u });
+    await type.waitFor();
+    assert.equal(await type.getAttribute('aria-expanded'), 'false');
+    assert.equal(await page.getByRole('group', { name: 'Группа товаров', exact: true }).count(), 0);
+    if (process.env.C318_PROOF_DIR) await page.screenshot({ path: path.join(process.env.C318_PROOF_DIR, 'stock-before-1440-light.png') });
+  });
+}
+
+if (!process.env.C318_BASELINE_ASSETS) {
+  test('C318: старый признак диаметра сохраняет значения за прежней границей 40', async t => {
+    const { page, calls } = await fixture(t, { kind: 'main', width: 1440, manyDiameters: true });
+    page.setDefaultTimeout(5000);
+    await page.locator('.filter-tools').getByRole('button', { name: /^Фильтры/u }).click();
+    const group = page.locator('.ff-inline .ff-group').filter({ has: page.locator('[data-fk="g:diameter"]') });
+    await group.locator('[data-fk="g:diameter"]').click();
+    await group.getByRole('button', { name: 'Ещё 21', exact: true }).click();
+    await group.getByRole('button', { name: '45 — позиций: 1', exact: true }).waitFor();
+    await group.getByRole('textbox', { name: 'Найти: Диаметр, мм', exact: true }).fill('45');
+    await group.getByRole('button', { name: '44 — позиций: 1', exact: true }).waitFor({ state: 'hidden' });
+    await group.getByRole('button', { name: '45 — позиций: 1', exact: true }).click();
+    await page.locator('.ls-main table.list td').getByText('Пруток диаметром 45 мм', { exact: true }).waitFor();
+    assert.ok(calls.some(({ query }) => query.catalogDiameter === '45' && !query.ids));
+  });
+}
+
+for (const [width, theme] of process.env.C318_BASELINE_ASSETS ? [] : [[1440, 'light'], [1024, 'dark']]) {
+  test(`C318: каскад Метизы → Гайки и поиск М10 · ${width} ${theme}`, async t => {
+    const { page, calls, errors } = await fixture(t, { kind: 'main', catalog: true, width, theme });
+    page.setDefaultTimeout(5000);
+    const proof = name => process.env.C318_PROOF_DIR && page.screenshot({ path: path.join(process.env.C318_PROOF_DIR, `stock-${name}-${width}-${theme}.png`) });
+    const filters = page.locator('.filter-tools').getByRole('button', { name: /^Фильтры/u });
+    const search = page.locator('.filter-tools').getByRole('textbox', { name: 'Поиск', exact: true });
+    const families = page.getByRole('group', { name: 'Группа товаров', exact: true });
+    const scope = page.locator('.ls-main table.list');
+    const nut934 = scope.getByText('Шестигранная гайка М10 DIN 934', { exact: false }).first();
+    const nut985 = scope.getByText('Гайка самоконтрящаяся М10 DIN 985', { exact: false }).first();
+    const nut = families.getByRole('button', { name: 'Гайки, позиций: 4', exact: true });
+    const category = page.locator('.ls-list').getByRole('button', { name: /^Метизы/u });
+    const categoryTag = page.locator('.ls-tile-tag').getByRole('button', { name: /^Метизы\s*×$/u });
+    await filters.click();
+    await category.click();
+    await filters.click();
+    await nut.waitFor();
+    assert.equal(await categoryTag.count(), 1);
+    assert.equal(await page.locator('.k-filter-quick').getByRole('button', { name: /^Метизы\s*×$/u }).count(), 1);
+    assert.equal(await page.getByRole('group', { name: 'Резьба', exact: true }).count(), 0);
+    await nut.click();
+    const thread = page.getByRole('group', { name: 'Резьба', exact: true }).getByRole('button', { name: /^[MМ]10, позиций: 2$/u });
+    await thread.click();
+    const standard = page.getByRole('group', { name: 'Стандарт', exact: true });
+    const names = async () => (await standard.getByRole('button').allTextContents()).map(text => text.replace(/✓/gu, ''));
+    await standard.getByRole('button', { name: /DIN 934/u }).waitFor();
+    const first = await names();
+    await standard.getByRole('button', { name: /DIN 985/u }).click();
+    await nut985.waitFor();
+    assert.equal(await nut934.count(), 0);
+    assert.equal(await page.getByRole('group', { name: 'Длина, мм', exact: true }).count(), 0);
+    await families.getByRole('button', { name: 'Болты и анкеры, позиций: 45', exact: true }).click();
+    const lengths = page.getByRole('group', { name: 'Длина, мм', exact: true });
+    await lengths.getByRole('button', { name: '15, позиций: 1', exact: true }).waitFor();
+    await proof('long-bolts');
+    await page.getByRole('textbox', { name: 'Найти: Длина, мм', exact: true }).fill('59');
+    await lengths.getByRole('button', { name: '59, позиций: 1', exact: true }).waitFor();
+    assert.ok(calls.some(({ query }) => query.catalogFamily === 'bolt' && query.catalogThread === 'M10' && !query.catalogStandard));
+    const selected = page.getByRole('group', { name: 'Выбранные признаки', exact: true });
+    await selected.getByRole('button', { name: /Группа.*Болты/u }).click();
+    await selected.getByRole('button', { name: /Резьба/u }).click();
+    await search.fill('М10');
+    await search.press('Enter');
+    const direct = families.getByRole('button', { name: 'Гайки, позиций: 2', exact: true });
+    await direct.waitFor();
+    const visible = await direct.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+    });
+    assert.equal(visible, true);
+    const gap = await page.locator('.k-filter-quick').evaluate(el =>
+      el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom);
+    assert.ok(gap > 0 && gap <= 12, `Быстрые группы стоят отдельно от поиска: ${gap}px`);
+    await proof('m10');
+    await direct.click();
+    await standard.getByRole('button', { name: /DIN 934/u }).waitFor();
+    assert.deepEqual(await names(), first);
+    await proof('nuts');
+    await filters.click();
+    assert.equal(await categoryTag.count(), 1);
+    assert.equal(await page.locator('aside.list-side').getByRole('button', { name: /^Метизы\s*×$/u }).count(), 1);
+    assert.equal(await page.locator('.k-filter-quick').getByRole('button', { name: /^Метизы\s*×$/u }).count(), 0);
+    const longType = page.locator('aside.list-side').getByRole('button', { name: /гайка самоконтрящаяся/i });
+    await longType.waitFor();
+    assert.ok(await longType.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const pane = el.closest('aside').getBoundingClientRect();
+      return box.left >= pane.left && box.right <= pane.right;
+    }), 'длинная кнопка типа видна вместе с рамкой');
+    await proof('nuts-panel');
+    await filters.click();
+    await search.fill('гайка м10');
+    await search.press('Enter');
+    await scope.waitFor();
+    await selected.getByRole('button', { name: /Группа.*Гайки/u }).click();
+    await nut934.waitFor();
+    await nut985.waitFor();
+    assert.equal(await scope.locator('tr[data-i]').count(), 2);
+    await nut985.click();
+    await page.locator('.drawer').waitFor();
+    assert.ok(calls.some(({ path }) => path === '/api/stock/items/nut-985'));
+    await page.goBack();
+    await nut985.waitFor();
+    await categoryTag.click();
+    await page.waitForFunction(() => !location.hash.includes('categoryId='));
+    assert.equal(await search.inputValue(), 'гайка м10');
+    assert.equal(await categoryTag.count(), 0);
+    await page.getByRole('button', { name: 'Сбросить всё', exact: true }).click();
+    assert.equal(await search.inputValue(), '');
+    assert.ok(calls.filter(({ path }) => path === '/api/stock/items').every(({ query }) => !query.ids));
+    assert.deepEqual(errors, []);
+  });
+}

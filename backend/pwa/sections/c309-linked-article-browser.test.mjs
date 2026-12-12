@@ -76,7 +76,7 @@ test('C309: поиск и правка вариантов товаров и тр
   assert.equal(await before.locator('img[src$="/uploads/material.png"]').count(), 0);
   await page.getByRole('button', { name: /Добавить позицию/ }).click();
   await page.getByText('Метизы', { exact: true }).click();
-  await page.getByRole('button', { name: 'Все позиции категории' }).click();
+  await page.getByRole('heading', { name: 'Подбор позиций → Метизы', exact: true }).waitFor();
   const search = page.getByPlaceholder('Название или артикул');
   const source = page.getByRole('link', { name: /№1154/ });
   assert.equal(await source.getAttribute('href'), '#stock?open=' + koosh.id);

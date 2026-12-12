@@ -12,11 +12,11 @@ import { STOCK_VISIBLE } from '../../common/catalog/stock-visible';
 import { Material, MaterialDocument } from '../material/material.schema';
 import { articleView } from './article';
 import { dimsOf, metalKind } from './metal';
-import { sectionProfile, compareDimensions, isDimensionSort, compactStockDimensions } from './stock-dimensions';
+import { sectionProfile, compareDimensions, isDimensionSort } from './stock-dimensions';
+import { createStockCatalogCollector, stockCatalogDiameter, stockCatalogPipe, stockCatalogRequest, stockSearchMatcher, stockSearchTokens } from '../../common/catalog/catalog-selection';
 import { StockCoreService } from './stock-core.service';
 import { StorageItem, StorageItemDocument } from './schemas/storage-item.schema';
 import { ITEM_SORT } from './stock.types';
-import { matchesAll, searchTokens } from '../../common/text/search-norm';
 import { weightGOf } from './weight';
 import { attentionRank, freeQty } from './stock-rank';
 import { hangingQtyByMaterial } from './stock-hanging';
@@ -49,7 +49,7 @@ export class StockSearchService {
     }
     const p = parseList(q, { sortable: ITEM_SORT, defaultSort: 'name', defaultLimit: 1000, maxLimit: 10000 });
     // Поиск — в памяти (search-norm): «м10 гайка» = «Гайка …, M10 …», слова в любом порядке
-    const tokens = q.search ? searchTokens(compactStockDimensions(q.search)) : [];
+    const tokens = q.search ? stockSearchTokens(q.search) : [];
     // скорость С9: строки склада считаются один раз, пока не менялись данные (кэш по версиям коллекций); строки общие — не менять
     const held = q.held === '1' && !p.deleted;
     const hideParts = !held && q.withParts === '0';
@@ -61,18 +61,28 @@ export class StockSearchService {
     // склады (WZ): чужие позиции отсекаются здесь, после общего кэша строк; нулевой металл роль со складом видит (своя работа)
     const seen = scope ? found.filter((r) => inScope(scope, r)) : found;
     // C242: нулевая номенклатура остаётся видимой; held=1 — отдельный явный отбор наличия.
-    const all = seen;
-    // Счётчики по состоянию — для чипов фильтра (до фильтра по состоянию)
-    const counts = { all: all.length, ok: 0, low: 0, none: 0, reserved: 0, ordered: 0 };
-    for (const r of all) { counts[r.status as 'ok' | 'low' | 'none']++; if (r.reservedQty > 0) counts.reserved++; if (r.ordered > 0) counts.ordered++; }
-    let rows = [...all];
-    if (q.status) {
-      const want = new Set(String(q.status).split(','));
-      rows = rows.filter((r) => want.has(r.status) || (want.has('reserved') && r.reservedQty > 0) || (want.has('ordered') && r.ordered > 0));
-    }
-    // Наличие — физический остаток, не свободное количество. Счётчики выше сохраняют прежнюю семантику.
-    if (q.availability === 'none') rows = rows.filter((r) => r.quantity === 0);
-    else if (q.availability === 'in') rows = rows.filter((r) => r.quantity > 0);
+    const { selection, includeCounts } = stockCatalogRequest(q);
+    const catalog = includeCounts || Object.keys(selection).length ? createStockCatalogCollector(selection, includeCounts) : null;
+    const counts = { all: 0, ok: 0, low: 0, none: 0, reserved: 0, ordered: 0 };
+    const countStatus = (row: typeof seen[number]) => {
+      counts.all++;
+      counts[row.status as 'ok' | 'low' | 'none']++;
+      if (row.reservedQty > 0) counts.reserved++;
+      if (row.ordered > 0) counts.ordered++;
+    };
+    const want = q.status ? new Set(String(q.status).split(',')) : null;
+    const rows = seen.filter(row => {
+      if (!includeCounts) countStatus(row);
+      if (q.availability === 'none' && row.quantity !== 0 || q.availability === 'in' && row.quantity <= 0) return false;
+      if (typeof q.catalogPipe === 'string' && stockCatalogPipe(row) !== q.catalogPipe) return false;
+      if (typeof q.catalogDiameter === 'string' && stockCatalogDiameter(row) !== Number(q.catalogDiameter)) return false;
+      const status = !want || want.has(row.status) || want.has('reserved') && row.reservedQty > 0 || want.has('ordered') && row.ordered > 0;
+      if (catalog && !catalog.accept(row, status)) return false;
+      // Новые статусные счётчики учитывают каталог и наличие, оставляя выбор статуса обратимым.
+      if (includeCounts) countStatus(row);
+      return status;
+    });
+    const catalogFacets = catalog?.catalogFacets();
     const [[field, dir]] = Object.entries(p.sort);
     const key2 = field as keyof (typeof rows)[number];
     rows.sort((a, b) => {
@@ -103,7 +113,8 @@ export class StockSearchService {
         return photo ? [{ id: photo.id, url: photo.url, thumb: photo.thumb }] : [];
       }),
     }));
-    return { items, total: rows.length, page: p.page, limit: p.limit, counts, warehouseId: String(wh._id), warehouseName: wh.name };
+    return { items, total: rows.length, page: p.page, limit: p.limit, counts, warehouseId: String(wh._id), warehouseName: wh.name,
+      ...(catalogFacets ? { catalogFacets } : {}) };
   }
 
   /**
@@ -127,10 +138,10 @@ export class StockSearchService {
       const detail = details?.byMaterial.get(r.materialId);
       return { id: r.id, materialId: r.materialId, name: r.name, article: r.article ?? null, unit: r.unit ?? null, categoryName: r.categoryName, quantity: r.quantity, free: r.free,
         ...(catalog ? { reservedQty: r.reservedQty, ...(purchases?.get(r.materialId) ?? { openPurchases: [], lastPurchase: null }), typeName: r.typeName, assortment: r.assortment, materialGrade: r.materialGrade, dims: r.dims, metal: r.metal,
-          fullName: r.fullName, invoiceName: r.invoiceName,
+          fullName: r.fullName, invoiceName: r.invoiceName, standardRef: r.standardRef,
           supplierId: supplier?.supplierId ? String(supplier.supplierId) : null, supplierName: supplier?.name ?? '',
           photo: detail?.photo ?? null, ...(detail?.photos ? { photos: detail.photos } : {}), ...(detail?.color ? { color: detail.color } : {}),
-          ...(r.metal === 'pipe' ? { washed: r.washed, standardRef: r.standardRef } : {}) } : {}) };
+          ...(r.metal === 'pipe' ? { washed: r.washed } : {}) } : {}) };
     })
       .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru'));
     return { items };
@@ -153,10 +164,11 @@ export class StockSearchService {
     if (q.wash === '1' || q.wash === '0') filter.washed = q.wash === '1';
     // категория хранится и ObjectId, и строкой (пишет kppdf мимо схемы) — читаем сырой коллекцией,
     // чтобы `$in:[ObjectId, hex]` нашёл оба вида: Mongoose приводит строку к ObjectId, и строковая категория не находилась (T8).
+    const matchSearch = stockSearchMatcher(tokens);
     const mats = (await this.connection.db!.collection('materials').find(filter).toArray() as unknown as MaterialDocument[])
-      .filter((m) => !tokens.length || matchesAll(tokens, ...[m.name, m.fullName, m.invoiceName, m.article, m.sku, m.notes, m.assortment, m.materialGrade,
+      .filter((m) => !tokens.length || matchSearch([m.name, m.fullName, m.invoiceName, m.article, m.sku, m.notes, m.assortment, m.materialGrade, m.typeName, m.standardRef,
         sectionProfile({ metal: 'pipe', dims: dimsOf(m.dimensions), assortment: m.assortment })?.label,
-        (m as { internalArticle?: string }).internalArticle, ...(held ? [m.pdmCode, ...(m.pdmAliases ?? [])] : [])].map(compactStockDimensions)));
+        (m as { internalArticle?: string }).internalArticle, m.pdmCode, ...(m.pdmAliases ?? [])]));
     const ids = mats.map((m) => m._id as Types.ObjectId);
     // скорость С7: независимые чтения — разом, категории — только нужные (не все категории CRM)
     const catIds = [...new Set(mats.map((m) => m.categoryId).filter(Boolean).map(String))].filter((x) => Types.ObjectId.isValid(x)).map((x) => new Types.ObjectId(x));

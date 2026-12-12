@@ -1,6 +1,7 @@
 import { h } from '../core/dom.js';
 import { current, patch } from '../core/router.js';
-import { enhanceSelect, field, select, stack } from '../ui/kit/index.js';
+import { catalogFacetQuery, parseFt } from '../core/facets.js';
+import { enhanceSelect, facetFilter, field, select, stack } from '../ui/kit/index.js';
 import { catalogChoices } from './supplier-catalog-categories.js';
 
 const ORDERS = [
@@ -12,7 +13,7 @@ const ORDERS = [
 ];
 const PRICES = [['', 'Любая'], ['noPrice', 'Без цены'], ['stale', 'Устарела или без даты']];
 const LINKS = [['', 'Любая'], ['unmatched', 'Без связи со складом']];
-export const catalogFilterKeys = ['catId', 'subId', 'supplierId', 'offerState', 'priceState', 'linkState', 'flag'];
+export const catalogFilterKeys = ['catId', 'subId', 'supplierId', 'offerState', 'priceState', 'linkState', 'flag', 'ft'];
 
 export function catalogOrder(params) {
   return [params.sort, params.ord].find(key => ORDERS.some(([value]) => value === key)) || 'name';
@@ -45,12 +46,22 @@ export function catalogQuery(P) {
   };
 }
 
+export function catalogListQuery(params) {
+  return { ...catalogQuery(params), catalogFacets: '1', ...catalogFacetQuery(params.ft) };
+}
+
+export function catalogExportQuery(params) {
+  const { view, dir, ...query } = catalogListQuery(params);
+  return query;
+}
+
 export function catalogFilterCount(P) {
+  const technical = Object.values(parseFt(P.ft)).filter(Boolean).length;
   const category = P.subId || P.catId;
   const offer = offerState(P);
-  if (offer === 'none') return Number(Boolean(category)) + 1;
+  if (offer === 'none') return Number(Boolean(category)) + 1 + technical;
   const { priceState, linkState } = conditions(P);
-  return [category, offer, P.supplierId, priceState, linkState].filter(Boolean).length;
+  return [category, offer, P.supplierId, priceState, linkState].filter(Boolean).length + technical;
 }
 
 export const hasCatalogFilters = P => catalogFilterCount(P) > 0;
@@ -65,11 +76,14 @@ export function catalogSortControl() {
 
 export function catalogFilterControls(getCounts) {
   const change = update => patch({ ...update, all: '1', page: undefined });
+  const technical = facetFilter({ catalogue: true, inline: false,
+    onChange: ({ ft }) => change({ ft: ft || undefined }),
+  });
   const control = (label, options, onChange) => select({ label, options, onChange });
   const category = control('Категория', [['', 'Все категории']], catId => {
     const { supplierId } = current().params;
     const available = previousCounts && catalogChoices(previousCounts, catId).suppliers;
-    change({ catId: catId || undefined, subId: undefined,
+    change({ catId: catId || undefined, subId: undefined, ft: undefined,
       supplierId: supplierId === 'none' || available?.some(item => item.value === supplierId) ? supplierId : undefined });
   });
   const supplier = control('Поставщик', [['', 'Все поставщики']], supplierId => change({ supplierId: supplierId || undefined }));
@@ -88,7 +102,7 @@ export function catalogFilterControls(getCounts) {
   const supplierField = field('Поставщик', supplier);
   const priceField = field('Цена', price);
   const linkField = field('Связь со складом', link);
-  const el = stack(field('Категория', category), field('Предложения', offer), supplierField, priceField, linkField);
+  const el = stack(field('Категория', category), field('Предложения', offer), supplierField, priceField, linkField, technical.el);
   let sequence = 0;
   let previousBranch;
   let previousCounts;
@@ -101,6 +115,7 @@ export function catalogFilterControls(getCounts) {
   }
   async function update(P) {
     const turn = ++sequence;
+    technical.update({ ...P, categoryId: P.subId || P.catId });
     const state = offerState(P);
     const branch = P.subId || P.catId || '';
     const supplierId = state === 'none' ? '' : P.supplierId || '';
@@ -123,5 +138,8 @@ export function catalogFilterControls(getCounts) {
       supplier.value = supplierId;
     }
   }
-  return { el, update };
+  return {
+    el, quick: technical.quick, update, receive: technical.receive,
+    reset: technical.reset, destroy: () => { sequence++; technical.destroy(); },
+  };
 }

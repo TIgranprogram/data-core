@@ -1,4 +1,5 @@
 import { materialPhotoIds } from '../../common/catalog/purchase-line-details';
+import { stockCatalogRequest } from '../../common/catalog/catalog-selection';
 import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { catalogPipeGroup, pipeSource } from './catalog-pipe-group';
 import { photoToFront } from '../../common/photo-main';
@@ -18,6 +19,9 @@ import {
 } from './supplier-catalog-import';
 import { productUrl } from './product-url';
 import { CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
+import {
+  collectSupplierCatalogPage, SUPPLIER_CATALOG_SEARCH_FIELDS, supplierSearchDimensions, type CatalogSearchRow,
+} from './supplier-catalog-selection';
 
 type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Source = 'excel' | 'request' | 'stock' | 'manual';
@@ -122,18 +126,12 @@ export class SupplierCatalogService {
   private async searchOr(s: string, withNote: boolean): Promise<Doc[]> {
     const re = new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     const or: Doc[] = [];
-    const size = /^(\d+(?:[.,]\d+)?)\s*[×xх*]\s*(\d+(?:[.,]\d+)?)(?:\s*[×xх*]\s*(\d+(?:[.,]\d+)?))?$/iu.exec(s);
+    const size = supplierSearchDimensions(s);
     if (size) {
-      const axes = size.slice(1).filter(Boolean);
-      const pattern = axes.map(n => {
-        const [whole, fraction] = n.replace(',', '.').split('.');
-        const decimal = fraction?.replace(/0+$/, '');
-        return decimal ? whole + '[.,]' + decimal + '0*' : whole + '(?:[.,]0+)?';
-      }).join('\\s*[×xх*]\\s*');
-      const dimensionsText = new RegExp('(?:^|[^0-9.,]|(?<![0-9])[.,])' + pattern + '(?![0-9]|[.,][0-9])', 'i');
+      const { text: dimensionsText } = size;
       or.push({ name: dimensionsText }, { article: dimensionsText });
       if (withNote) or.push({ note: dimensionsText });
-      const dimensions = axes.map((n, idx) => ({ $elemMatch: { type: ['width', 'height', 'thickness'][idx], value: Number(n.replace(',', '.')) } }));
+      const dimensions = size.values.map(axis => ({ $elemMatch: axis }));
       const dimensionsOr = [{ assortment: dimensionsText }, { dimensions: { $all: dimensions } }];
       if (withNote) {
         const ids = await this.coll('materials').distinct('_id', { deletedAt: null, $or: [...dimensionsOr, { name: dimensionsText }] });
@@ -143,10 +141,15 @@ export class SupplierCatalogService {
     }
     or.push({ name: re }, { article: re });
     if (withNote) or.push({ note: re });
-    const { cats } = await this.catParents();
-    const hit = cats.filter((c) => re.test(String(c.name ?? ''))).map((c) => c._id as Types.ObjectId);
-    if (hit.length) or.push({ categoryId: { $in: await this.withDescendants(hit) } });
+    const hit = await this.searchCategories(re);
+    if (hit.length) or.push({ categoryId: { $in: hit } });
     return or;
+  }
+
+  private async searchCategories(text: RegExp) {
+    const { cats } = await this.catParents();
+    const hit = cats.filter((c) => text.test(String(c.name ?? ''))).map((c) => c._id as Types.ObjectId);
+    return hit.length ? this.withDescendants(hit) : [];
   }
 
   /** Выбранные категории + все их потомки. */
@@ -348,6 +351,61 @@ export class SupplierCatalogService {
     });
   }
 
+  private async catalogFacetKeys(
+    q: Record<string, string | undefined>,
+    scope: StockScope | null | undefined,
+    page: number,
+    limit: number,
+    request: ReturnType<typeof stockCatalogRequest>,
+    exportOrder = false,
+  ) {
+    const combined = q.view === 'all';
+    const onlyMaterials = combined && q.supplierId === 'none';
+    const group = q.categoryId?.startsWith('pipe:') ? (await this.pipeIndex(scope)).groups.get(q.categoryId) : undefined;
+    const basis = { ...q, search: undefined };
+    const offers = onlyMaterials ? null : await this.filter(basis, scope, group?.offers ?? []);
+    const materials = combined ? await this.materialFilter(basis, scope, group?.materials ?? []) : null;
+    const search = String(q.search ?? '').trim();
+    const size = supplierSearchDimensions(search);
+    const hit = search && !size ? await this.searchCategories(new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')) : [];
+    const value = exportOrder ? null : this.sortValue(q);
+    const materialProjection: Doc = {
+      ...SUPPLIER_CATALOG_SEARCH_FIELDS, ...(value ? { value: { $literal: null } } : {}), k: { $literal: 'm' },
+    };
+    const offerProjection: Doc = {
+      ...SUPPLIER_CATALOG_SEARCH_FIELDS, ...(value ? { value } : {}), ...(size ? { materialId: 1 } : {}),
+      ...(exportOrder ? { supplierId: 1 } : {}), k: { $literal: 'o' },
+    };
+    const pipeline: Doc[] = offers ? [
+      { $match: offers }, { $project: offerProjection },
+    ] : [
+      { $match: materials ?? { _id: { $in: [] } } }, { $project: materialProjection },
+    ];
+    if (offers && materials) pipeline.push({ $unionWith: { coll: 'materials', pipeline: [
+      { $match: materials }, { $project: materialProjection },
+    ] } });
+    // Сортировка совпадает со штатным списком, в том числе с нулевой и отсутствующей ценой.
+    const byMetric = !!value && !onlyMaterials;
+    if (byMetric) pipeline.push(this.missingMetric());
+    pipeline.push({ $sort: exportOrder ? { supplierId: 1, name: 1, _id: 1 } : this.sortOf(onlyMaterials && value ? {} : q, byMetric, combined) });
+    if (size && offers) pipeline.push(
+      { $lookup: {
+        from: 'materials', let: { material: '$materialId' }, as: 'linked',
+        pipeline: [
+          { $match: { $and: [{ _id: { $ne: null }, deletedAt: null, $expr: { $eq: ['$_id', '$$material'] } }, scopeMatch(scope)] } },
+          { $project: { _id: 0, name: 1, assortment: 1, dimensions: 1 } }, { $limit: 1 },
+        ],
+      } },
+      { $set: { linked: { $arrayElemAt: ['$linked', 0] } } },
+    );
+    const store = offers ? this.items : this.coll('materials');
+    const candidates = store.aggregate<CatalogSearchRow>(pipeline, { allowDiskUse: true, batchSize: 128 });
+    const { rows, total, catalogFacets } = await collectSupplierCatalogPage(candidates, {
+      ...request, search, categoryHits: new Set(hit.map(String)), skip: (page - 1) * limit, limit, stopAtLimit: exportOrder,
+    });
+    return { rows, offers, materials, combined, total, catalogFacets };
+  }
+
   /** Список «вся номенклатура»: предложения + материалы без предложений, сортировка и страницы на сервере. */
   private async listAll(q: Record<string, string | undefined>, scope: StockScope | null | undefined, page: number, limit: number) {
     const group = q.categoryId?.startsWith('pipe:') ? (await this.pipeIndex(scope)).groups.get(q.categoryId) : undefined;
@@ -382,22 +440,32 @@ export class SupplierCatalogService {
     const [res] = await this.items.aggregate(pipe, { allowDiskUse: true }).toArray();
     const rows = (res?.rows ?? []) as Doc[];
     const total = Number(res?.total?.[0]?.n ?? 0);
+    const items = await this.hydrateCataloguePage(rows, offers, mf, scope, true);
+    return { items, total, page, limit };
+  }
+
+  private async hydrateCataloguePage(rows: Doc[], offers: Doc | null, materials: Doc | null, scope: StockScope | null | undefined, combined: boolean) {
     const offerIds = rows.filter((r) => r.k === 'o').map((r) => r._id), matIds = rows.filter((r) => r.k === 'm').map((r) => r._id);
     const [od, md] = await Promise.all([
-      offerIds.length ? this.items.find({ $and: [offers, { _id: { $in: offerIds } }] }).toArray() : [],
-      matIds.length ? this.coll('materials').find({ $and: [mf!, { _id: { $in: matIds } }] }).toArray() : [],
+      offerIds.length && offers ? this.items.find({ $and: [offers, { _id: { $in: offerIds } }] }).toArray() : [],
+      matIds.length && materials ? this.coll('materials').find({ $and: [materials, { _id: { $in: matIds } }] }).toArray() : [],
     ]);
     const linked = md.length ? await this.items.distinct('materialId', { deletedAt: null, materialId: { $in: matIds } }) : [];
     const linkedIds = new Set(linked.map(String));
-    const shown = new Map<string, Doc>([...(await this.present(od, scope)).map((r) => ['o' + r.id, { kind: 'offer', ...r }] as [string, Doc]),
+    const shown = new Map<string, Doc>([...(await this.present(od, scope)).map((r) => ['o' + r.id, combined ? { kind: 'offer', ...r } : r] as [string, Doc]),
       ...(await this.presentMaterials(md.filter((m) => !linkedIds.has(String(m._id))))).map((r) => ['m' + r.materialId, r] as [string, Doc])]);
-    const items = rows.map((r) => shown.get(r.k + String(r._id))).filter((x): x is Doc => !!x);
-    return { items, total, page, limit };
+    return rows.map((r) => shown.get(r.k + String(r._id))).filter((x): x is Doc => !!x);
   }
 
   async list(q: Record<string, string | undefined>, scope?: StockScope | null) {
     const page = Math.max(1, parseInt(String(q.page ?? '1'), 10) || 1);
     const limit = Math.min(500, Math.max(1, parseInt(String(q.limit ?? '100'), 10) || 100));
+    const request = stockCatalogRequest(q);
+    if (request.includeCounts || Object.keys(request.selection).length) {
+      const { rows, offers, materials, combined, total, catalogFacets } = await this.catalogFacetKeys(q, scope, page, limit, request);
+      const items = await this.hydrateCataloguePage(rows, offers, materials, scope, combined);
+      return { items, total, page, limit, ...(catalogFacets ? { catalogFacets } : {}) };
+    }
     if (q.view === 'all') return this.listAll(q, scope, page, limit);
     const f = await this.filter(q, scope);
     const [docs, total] = await Promise.all([
@@ -766,9 +834,18 @@ export class SupplierCatalogService {
 
   /** Экспорт по текущему фильтру: колонки шаблона + «Остаток», «ИНН поставщика», «Поставщик» — файл можно исправить и залить обратно. */
   async export(q: Record<string, string | undefined>, scope?: StockScope | null): Promise<Buffer> {
-    const docs = q.supplierId === 'none' ? []
-      : await this.items.find(await this.filter(q, scope)).sort({ supplierId: 1, name: 1 }).limit(20000).toArray();
-    const view = await this.present(docs, scope);
+    const request = stockCatalogRequest(q);
+    let view: Doc[] = [];
+    if (q.supplierId !== 'none') {
+      if (request.includeCounts || Object.keys(request.selection).length) {
+        const { rows, offers } = await this.catalogFacetKeys({ ...q, view: undefined }, scope, 1, 20000,
+          { selection: request.selection, includeCounts: false }, true);
+        view = await this.hydrateCataloguePage(rows, offers, null, scope, false);
+      } else {
+        const docs = await this.items.find(await this.filter(q, scope)).sort({ supplierId: 1, name: 1 }).limit(20000).toArray();
+        view = await this.present(docs, scope);
+      }
+    }
     const { wb, ws } = await this.book([...TEMPLATE_COLUMNS.map((c) => c.title), 'Остаток', 'ИНН поставщика', 'Поставщик'].join('|'), view.map((v) => [
       v.article, v.name, v.color, v.unit, v.priceHint ?? '', v.priceDate ? v.priceDate.slice(0, 10).split('-').reverse().join('.') : '',
       v.optGroup, v.materialArticle, v.materialName, v.note, v.stockQty ?? '', v.supplierInn, v.supplierName,

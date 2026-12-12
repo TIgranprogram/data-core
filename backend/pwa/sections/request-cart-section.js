@@ -19,8 +19,9 @@ export async function discardPendingFromBrowser(key, uid) {
   return true;
 }
 
-export function basketEditorActions(basket, ctx, numberOf, dirty, editedBasket) {
+export function basketEditorActions(basket, ctx, numberOf, dirty, editedBasket, plainExcel) {
   function commands(source) {
+    if (!source || !ctx) return [];
     if (source.orderedEditor) return [{
       label: 'Открыть счёт',
       run: () => patch({ of: 'invoicecard', open: source.invoiceId, fill: undefined, draftLines: undefined }, { replace: false }),
@@ -53,7 +54,8 @@ export function basketEditorActions(basket, ctx, numberOf, dirty, editedBasket) 
     } catch (error) { toastError(error, label); }
   }
   const control = button({ label: 'Действия корзины', size: 'S', kind: 'ghost', onClick: event => {
-    const items = commands(dirty() ? editedBasket() : basket).map(({ label, danger }) => ({ label, danger, onSelect: () => perform(label) }));
+    const items = commands(basket && dirty() ? editedBasket() : basket).map(({ label, danger }) => ({ label, danger, onSelect: () => perform(label) }));
+    if (plainExcel) items.push({ label: 'Excel без фото', onSelect: plainExcel });
     openPopMenu({ anchor: event.currentTarget, align: 'start', side: 'down', groups: [{ items }] });
   } });
   control.setAttribute('aria-haspopup', 'menu');

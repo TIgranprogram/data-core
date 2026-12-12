@@ -1,7 +1,9 @@
 import { h } from '../core/dom.js';
+import { catalogSelection } from '../core/catalog-match.js';
+import { parseFt } from '../core/facets.js';
 import { plural } from '../core/format.js';
-import { actions, button, chipsFilter, field, hint, select } from '../ui/kit/index.js';
-import { MAX_VARIANT_BUTTONS, opensMetalList } from './request-cart-catalog.js';
+import { actions, button, chipsFilter, facetFilter, field, hint, select } from '../ui/kit/index.js';
+import { MAX_VARIANT_BUTTONS, opensMetalList, UNCATEGORIZED } from './request-cart-catalog.js';
 
 export const compareCatalog = (a, b) => String(a).localeCompare(String(b), 'ru', { numeric: true });
 export const catalogFacetValue = (row, key) => key === 'material' ? row.pipe?.material : row[key];
@@ -29,7 +31,7 @@ export function sortCatalogRows(rows, category, sort) {
   });
 }
 
-export function catalogFilters({ category, rows, values, sort, matchesQuery, matchesFilters, changeFilter, changeSort, clear }) {
+export function catalogFilters({ cascade, category, rows, values, sort, matchesQuery, matchesFilters, changeFilter, changeSort, clear }) {
   const profile = category === 'Профили';
   const status = profile ? hint('') : null;
   status?.setAttribute('role', 'status');
@@ -101,8 +103,9 @@ export function catalogFilters({ category, rows, values, sort, matchesQuery, mat
     ...(hasStock ? [['stock', 'По остатку']] : [])];
   const el = actions(
     opensMetalList(category) ? facet('type', profile ? 'Тип профиля' : 'Вид') : null,
-    category === 'Трубы' ? facet('material', 'Материал') : null, facet('unit', 'Единица'),
-    facet('grade', 'Марка'), category === 'Трубы' ? null : facet('size', 'Сечение', 'Сечение, мм'), facet('thickness', 'Толщина, мм'),
+    category === 'Трубы' ? facet('material', 'Материал') : null, cascade ? null : facet('unit', 'Единица'),
+    cascade ? null : facet('grade', 'Марка'), cascade || category === 'Трубы' ? null : facet('size', 'Сечение', 'Сечение, мм'),
+    cascade ? null : facet('thickness', 'Толщина, мм'),
     profile ? facet('length', 'Длина, мм') : null,
     hasStock ? field('Наличие', select({ label: 'Наличие', value: values.availability || '',
       options: [['', 'Все'], ['in', 'Есть на складе'], ['out', 'Нет на складе']],
@@ -112,4 +115,33 @@ export function catalogFilters({ category, rows, values, sort, matchesQuery, mat
   );
   el.classList.add('k-cart-filters');
   return { el, refresh, status };
+}
+
+export function cartCatalogCascade(repaint) {
+  let ft, positions;
+  const control = facetFilter({ catalogue: true, onChange: patch => { ft = patch.ft; repaint(); } });
+  return {
+    control,
+    get active() { return Boolean(positions); },
+    reset() { ft = undefined; },
+    prepare(rows, search, category) {
+      positions = null;
+      if (!category || category === UNCATEGORIZED || category === 'Листы' || opensMetalList(category)) return false;
+      const all = rows.flatMap(search.variants).map(search.position);
+      if (all.length < 2 || !all.some(position => position.facets.thread)) return false;
+      positions = all;
+      return true;
+    },
+    select({ category, query, picked, availability, accepts }) {
+      if (!positions) return null;
+      const selection = catalogSelection(positions.filter(({ row }) => accepts(row)), { q: picked ? '' : query, sel: parseFt(ft) });
+      control.update({ categoryId: category, q: query, ft, availability });
+      control.receive(selection);
+      return selection.items;
+    },
+  };
+}
+
+export function filteredCatalogRows({ search, rows, category, sort, matchesQuery, matchesFilters, cascade }) {
+  return sortCatalogRows(cascade ?? rows.flatMap(search.variants).filter(row => matchesQuery(row) && matchesFilters(row)), category, sort);
 }

@@ -81,7 +81,7 @@ export class StockController {
   @ApiQuery({ name: 'search', required: false, description: 'наименование, артикул, код, примечание' })
   @ApiQuery({ name: 'sort', required: false, description: 'name | categoryName | unit | article | quantity | reservedQty | free | minQuantity | status | updatedAt | deletedAt | lastCountedAt | sectionSize | sheetSize | woodSize | thickness | width | height | depth | length | diameter; «-» — по убыванию. Размеры численно до страниц, неизвестные в конце.' })
   @ApiQuery({ name: 'status', required: false, description: 'через запятую: ok, low, none, reserved' })
-  @ApiQuery({ name: 'availability', required: false, enum: ['none', 'in'], description: 'none — физический остаток равен0; in — больше0, включая полностью забронированное; без параметра — вся номенклатура. Применяется вместе со status до сортировки/страниц; counts до этого отбора.' })
+  @ApiQuery({ name: 'availability', required: false, enum: ['none', 'in'], description: 'none — физический остаток равен 0, in — больше 0, включая полностью забронированное. Без параметра ограничение по наличию не применяется. При catalogFacets=1 counts учитывает наличие и признаки каталога до отбора по status. Без catalogFacets=1 counts рассчитывается до этих ограничений.' })
   @ApiQuery({ name: 'priority', required: false, description: '1 — «заканчивается» и «в брони» сверху' })
   @ApiQuery({ name: 'grade', required: false, description: 'марка стали' }) @ApiQuery({ name: 'section', required: false, description: 'сортамент / сечение' }) @ApiQuery({ name: 'thickness', required: false, description: 'толщина, мм' })
   @ApiQuery({ name: 'categoryId', required: false }) @ApiQuery({ name: 'deleted', required: false, description: '1 — корзина' })
@@ -89,6 +89,15 @@ export class StockController {
   @ApiQuery({ name: 'held', required: false, description: '1 — только закупаемые позиции с положительным физическим остатком, включая полностью забронированные' })
   @ApiQuery({ name: 'withParts', required: false, description: '0 — исключить детали и сортаменты, сохранив позиции с нулевым остатком' })
   @ApiQuery({ name: 'ids', required: false, description: 'только эти позиции (id через запятую, ≤ 2000) — кнопки-признаки «Остатков» передают точный набор' })
+  @ApiQuery({ name: 'catalogFacets', required: false, enum: ['1'], description: '1 — признаки номенклатуры по всей доступной выборке до пагинации' })
+  @ApiQuery({ name: 'catalogFamily', required: false, description: 'Семейство, например nut (гайки) или bolt (болты и анкеры)' })
+  @ApiQuery({ name: 'catalogType', required: false, description: 'ID типа из catalogFacets.type' })
+  @ApiQuery({ name: 'catalogThread', required: false, description: 'ID резьбы из catalogFacets.thread' })
+  @ApiQuery({ name: 'catalogLength', required: false, description: 'ID длины из catalogFacets.length' })
+  @ApiQuery({ name: 'catalogPitch', required: false, description: 'ID шага резьбы из catalogFacets.pitch' })
+  @ApiQuery({ name: 'catalogStandard', required: false, description: 'ID стандарта из catalogFacets.standard' })
+  @ApiQuery({ name: 'catalogPipe', required: false, description: 'Точный складской ключ вида трубы, сортамента и длины; длина 0 — обрезок' })
+  @ApiQuery({ name: 'catalogDiameter', required: false, description: 'Диаметр в мм вне отдельных признаков для труб и листов' })
   list(@Query() q: Record<string, string>, @StockScoped() own: StockScope | null) {
     const scope = narrowToZone(own, q.zoneId);
     const ids = q.ids ? String(q.ids).split(',').map((x) => x.trim()).filter((x) => Types.ObjectId.isValid(x)).slice(0, 2000) : null;
@@ -100,7 +109,7 @@ export class StockController {
   @AppSection('stock', 'requests', 'products')
   @Get('lookup')
   @Roles('admin', 'director', 'manager', 'user')
-  @ApiQuery({ name: 'catalog', required: false, description: '1 — добавить тип, сортамент, марку и размеры для витрины' })
+  @ApiQuery({ name: 'catalog', required: false, description: '1 — добавить тип, сортамент, марку, размеры и standardRef для разрешённой витрины' })
   lookup(@Query('zoneId') zoneId: string | undefined, @StockScoped() own: StockScope | null, @Query('catalog') catalog?: string, @CurrentUser() user?: AuthenticatedUser) {
     const withPurchases = catalog === '1' && sectionOpen(openSectionsFor(user), 'requests');
     return this.stock.lookup(narrowToZone(own, zoneId), withPurchases);

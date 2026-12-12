@@ -12,6 +12,13 @@ import { basketGroups, basketSupplierLabel } from './request-supplier-groups.js'
 
 export const quantityWithUnit = (input, unit) => input ? actions(input, h('span', { 'aria-hidden': 'true' }, unit)) : '—';
 
+export function rowButton(label, row, onClick, disabled = false) {
+  const name = label + ': ' + row.name;
+  const el = button({ label, title: name, size: 'S', onClick, disabled });
+  el.setAttribute('aria-label', name);
+  return el;
+}
+
 export function cartToolbar(title, navigation, side, secondary) {
   const heading = actions(navigation, h('h2', null, title), secondary);
   heading.classList.add('k-cart-heading');

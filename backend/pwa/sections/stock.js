@@ -2,7 +2,7 @@ import { stockCopyId } from './stock-copy.js';
 import { stockCreateName } from './stock-create-fields.js';
 import { stockCard } from './stock-card.js';
 import { stockTableColumns, stockRowClass } from './stock-table-columns.js';
-import { catalogueStockList, catalogueStockQuery, heldStockQuery, stockScopeKey } from '../core/stock-list.js';
+import { catalogueStockList, catalogueStockQuery, heldStockList, heldStockQuery, stockScopeKey } from '../core/stock-list.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
 import { api, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -11,8 +11,8 @@ import { go, patch, current } from '../core/router.js';
 import { STOCK_STATUS } from '../ui/kit/badges.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { lookups, UNITS, unitList } from './lookups.js';
-import { facetFilter, parseFt } from '../ui/kit/index.js';
-import { index as facetIndex, pick as facetPick } from '../core/facets.js';
+import { facetFilter } from '../ui/kit/index.js';
+import { stockFacetQuery } from '../core/facets.js';
 import { typeExpand } from './stock-types.js';
 import { stockRequestsBox, requestFromHash, catalogFromHash, closeRequest } from './stock-requests.js';
 import { loadZones, setZone, zoneNow } from '../core/zone.js';
@@ -104,19 +104,11 @@ async function useStockPosition({ value: id }) {
 async function balanceQuery(P) {
   knownStockZones = await loadZones().catch(() => []);
   const zoneId = zoneNow();
-  const query = { priority: 1, ...(P.held === '1' ? heldStockQuery(zoneId) : catalogueStockQuery(zoneId)) };
-  let catalogue;
-  if (zoneStockKind() === 'main' || P.ft) {
-    const key = scopeKey(); catalogue = await catalogueStockList(zoneId);
+  const query = { priority: 1, catalogFacets: '1', ...stockFacetQuery(P.ft),
+    ...(P.held === '1' ? heldStockQuery(zoneId) : catalogueStockQuery(zoneId)) };
+  if (zoneStockKind() === 'main') {
+    const key = scopeKey(); const catalogue = await catalogueStockList(zoneId);
     if (key === scopeKey()) columnScopes.set(key, catalogue);
-  }
-  if (P.ft) {
-    const items = facetIndex(catalogue.map(item => ({ ...item })), { stockSearch: true });
-    const candidates = facetPick(items, { q: P.q || '', cat: P.categoryId || '' });
-    const matching = facetPick(candidates, { sel: parseFt(P.ft) });
-    if (!matching.length || matching.length !== candidates.length) {
-      query.ids = matching.length ? matching.map((it) => it.id).join(',') : 'none';
-    }
   }
   return query;
 }
@@ -161,7 +153,8 @@ export const stock = {
     // левая панель (NAV F2): поиск → категории → состояние → признаки «тип / резьба / длина / стандарт»; выбранное уходит словами поиска
     sidebar: true,
     chipsTop: true, // СКФ.2: «Состояние» — строкой над таблицей
-    toolbarExtra: () => facetFilter({ categoryKey: 'categoryId', inline: true, loadItems: catalogueStockList }),
+    toolbarExtra: () => facetFilter({ categoryKey: 'categoryId', inline: true, catalogue: true,
+      loadItems: (zoneId, P) => (P.held === '1' ? heldStockList : catalogueStockList)(zoneId) }),
     extraKeys: ['ft', 'all', 'held'],
     // первая страница — плитки категорий с рисунками (как «Продукция» и «Каталог номенклатуры»); галерея — карточки позиций с фото
     gallery: { limit: 100, card: (r) => ({ pic: r.photos?.[0] ? PREFIX + (r.photos[0].thumb || r.photos[0].url) : null, title: stockPositionName(r), meta: [r.categoryName, stockPositionCode(r)].filter(Boolean).join(' · '), price: `${qty(r.quantity)} ${unit(r)}` }) },
