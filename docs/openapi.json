@@ -5017,16 +5017,44 @@
             }
           },
           "400": {
-            "description": "Некорректный ID позиции или параметры запроса"
+            "description": "Некорректный ID позиции или параметры запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Требуется авторизация"
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Нет доступа к разделу или позиции"
+            "description": "Нет доступа к разделу или позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Позиция не найдена"
+            "description": "Позиция не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -5076,19 +5104,54 @@
             }
           },
           "400": {
-            "description": "Некорректный ID, тело или параметры запроса либо у позиции не задана единица измерения"
+            "description": "Некорректный ID, тело или параметры запроса либо у позиции не задана единица измерения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Требуется авторизация"
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Нет права на операцию либо доступа к разделу или позиции"
+            "description": "Нет права на операцию либо доступа к разделу или позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Позиция не найдена"
+            "description": "Позиция не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Создание заявок через API выключено или clientUid уже использован для другой позиции, количества или единицы измерения"
+            "description": "Создание заявок через API выключено или clientUid уже использован для другой позиции, количества или единицы измерения",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -5571,7 +5634,7 @@
           {
             "name": "Idempotency-Key",
             "in": "header",
-            "description": "Повтор с тем же ключом, пользователем, учётными данными, доступом, адресом и нагрузкой возвращает сохранённый успешный ответ, если он доступен в кеше. Если для ключа уже сохранён ответ, изменение нагрузки или параметров запроса даёт 409 IDEMPOTENCY_KEY_REUSED. На одновременные первые запросы сохранённый ответ ещё может отсутствовать.",
+            "description": "Повтор с тем же ключом, пользователем, учётными данными, адресом и нагрузкой может вернуть сохранённый успешный ответ без новой записи. Перед возвратом проверяются текущие права и доступ ко всем строкам сохранённого ответа. Если доступ утрачен, сервер возвращает 403 без содержимого этих строк. Если для ключа уже сохранён ответ, изменение нагрузки или параметров запроса даёт 409 IDEMPOTENCY_KEY_REUSED. На одновременные первые запросы сохранённый ответ ещё может отсутствовать.",
             "required": false,
             "schema": {
               "type": "string"
@@ -5600,19 +5663,54 @@
             }
           },
           "400": {
-            "description": "Некорректный ID, версия или состав. Нужна хотя бы одна правка; в счёте должна остаться хотя бы одна заявка."
+            "description": "Некорректный ID, версия или состав. Нужна хотя бы одна правка, в счёте должна остаться хотя бы одна заявка.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Требуется авторизация"
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Нет права на операцию, доступа к разделу, деньгам, строкам счёта или добавлению заявок из каталога"
+            "description": "Нет права на операцию, доступа к разделу, деньгам, строкам счёта или исходной корзине. Применяется и при повторе.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Счёт или исходная корзина не найдены"
+            "description": "Счёт или исходная корзина не найдены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Не совпадают версия или прежнее количество; состав, состояние или привязка изменились; операция запрещена для текущего счёта или ключ запроса уже использован с другой нагрузкой"
+            "description": "Не совпадают версия или прежнее количество, изменились состав, состояние или привязка, либо ключ уже использован с другой нагрузкой",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -6137,18 +6235,29 @@
     "/api/supply/catalog/items": {
       "get": {
         "operationId": "SupplyController_catalogList",
+        "summary": "Страница каталога поставщиков",
+        "description": "Выдача учитывает текущую складскую область и доступ к «Заявкам» или «Каталогу поставщиков».",
         "parameters": [
           {
             "name": "limit",
             "required": false,
             "in": "query",
-            "schema": {}
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
           },
           {
             "name": "page",
             "required": false,
             "in": "query",
-            "schema": {}
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
           },
           {
             "name": "catalogStandard",
@@ -6192,6 +6301,43 @@
             "in": "query",
             "description": "1 — счётчики каталога по всей доступной выборке",
             "schema": {}
+          },
+          {
+            "name": "withParts",
+            "required": false,
+            "in": "query",
+            "description": "1 или true — включить детали и сортаменты в материалы без предложений (view=all).",
+            "schema": {}
+          },
+          {
+            "name": "dir",
+            "required": false,
+            "in": "query",
+            "description": "desc или минус перед sort задаёт порядок по убыванию.",
+            "schema": {
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "required": false,
+            "in": "query",
+            "description": "По умолчанию название. Пустая цена или дата остаются в конце при сортировке по цене или дате цены.",
+            "schema": {
+              "enum": [
+                "name",
+                "price",
+                "priceDate",
+                "-name",
+                "-price",
+                "-priceDate"
+              ],
+              "type": "string"
+            }
           },
           {
             "name": "view",
@@ -6248,11 +6394,43 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierCatalogPageDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет доступа к разделу или неподходящая роль",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Снабжение"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       },
       "post": {
@@ -6394,6 +6572,8 @@
     "/api/supply/catalog/export": {
       "get": {
         "operationId": "SupplyController_catalogExport",
+        "summary": "Выгрузить каталог поставщиков в XLSX",
+        "description": "До 20000 доступных предложений с учётом фильтров. Материалы без предложений в экспорт не включаются.",
         "parameters": [
           {
             "name": "catalogStandard",
@@ -6437,15 +6617,105 @@
             "in": "query",
             "description": "1 — поиск и отбор по правилам списка каталога",
             "schema": {}
+          },
+          {
+            "name": "stale",
+            "required": false,
+            "in": "query",
+            "description": "1 — с ценой старше 180 дней или без известной даты цены.",
+            "schema": {}
+          },
+          {
+            "name": "noPrice",
+            "required": false,
+            "in": "query",
+            "description": "1 — без цены.",
+            "schema": {}
+          },
+          {
+            "name": "unmatched",
+            "required": false,
+            "in": "query",
+            "description": "1 — без связи с материалом.",
+            "schema": {}
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "description": "Поиск по названию, артикулу, примечанию и категории.",
+            "schema": {}
+          },
+          {
+            "name": "materialId",
+            "required": false,
+            "in": "query",
+            "description": "ID материала или список через запятую.",
+            "schema": {}
+          },
+          {
+            "name": "categoryId",
+            "required": false,
+            "in": "query",
+            "description": "Категория или список через запятую с подкатегориями, none или ключ группы труб.",
+            "schema": {}
+          },
+          {
+            "name": "supplierId",
+            "required": false,
+            "in": "query",
+            "description": "ID поставщика или список через запятую. none — пустая книга.",
+            "schema": {}
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Книга XLSX",
+            "headers": {
+              "Content-Disposition": {
+                "description": "Вложение с UTF-8 именем «Каталог поставщиков.xlsx»",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет доступа к разделу или неподходящая роль",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Снабжение"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
@@ -6898,6 +7168,8 @@
       },
       "patch": {
         "operationId": "SupplyController_update",
+        "summary": "Править заявку",
+        "description": "При переданном expectedQty сервер сравнивает прочитанное количество несвязанной заявки с текущим. null означает пустое количество. Новое qty передаётся числом. Прежняя правка без expectedQty сохраняется.",
         "parameters": [
           {
             "name": "id",
@@ -6920,17 +7192,85 @@
         },
         "responses": {
           "200": {
-            "description": "Обновлённая заявка."
+            "description": "Обновлённая заявка.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyRequestPatchResultDto"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Ожидаемое количество должно сопровождаться новым числовым qty. Иные ограничения правки заявки сохраняются."
+            "description": "Недопустимый ID или данные правки. С expectedQty требуется числовое неотрицательное qty.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет права на правку или доступа к заявке либо её новой складской позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Заявка не найдена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Количество или привязка заявки изменились после чтения: код STALE. Также возможен отказ при выключенном API."
+            "description": "Заявка изменилась после чтения (код STALE). Возможен отдельный 409 без этого кода, например при выключенной правке через API.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                },
+                "examples": {
+                  "stale": {
+                    "value": {
+                      "statusCode": 409,
+                      "code": "STALE",
+                      "method": "PATCH",
+                      "timestamp": "2026-01-01T10:00:00.000Z",
+                      "path": "/api/supply/requests/000000000000000000000000",
+                      "message": "Заявку уже изменили — обновите и повторите"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "tags": [
           "Снабжение"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       },
       "delete": {
@@ -7227,19 +7567,54 @@
             }
           },
           "400": {
-            "description": "Некорректные данные или заявку нельзя принять, например она отменена"
+            "description": "Некорректные данные или заявку нельзя принять, например она отменена",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "401": {
-            "description": "Требуется авторизация"
+            "description": "Требуется авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "403": {
-            "description": "Нет права на операцию или доступа к заявке"
+            "description": "Нет права на операцию или доступа к заявке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "404": {
-            "description": "Заявка или складская позиция не найдены"
+            "description": "Заявка или складская позиция не найдены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           },
           "409": {
-            "description": "Приёмка отключена, заявка или материал изменились, прежний приход нельзя подтвердить или ключ уже использован для другой команды"
+            "description": "Приёмка отключена, заявка или материал изменились, прежний приход нельзя подтвердить или ключ уже использован для другой команды",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -26675,6 +27050,210 @@
           }
         }
       },
+      "SupplierCatalogPhotoDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "thumb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "thumb"
+        ]
+      },
+      "SupplierCatalogPriceDto": {
+        "type": "object",
+        "properties": {
+          "price": {
+            "type": "number"
+          },
+          "date": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "source": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "date"
+        ]
+      },
+      "SupplierCatalogRowDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "ID предложения или m:<materialId> для материала без предложения."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "offer",
+              "material"
+            ],
+            "description": "Возвращается при объединённой выдаче view=all."
+          },
+          "supplierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierName": {
+            "type": "string"
+          },
+          "supplierInn": {
+            "type": "string"
+          },
+          "article": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "color": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "priceHint": {
+            "type": "number",
+            "nullable": true
+          },
+          "priceDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "optGroup": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "productUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "source": {
+            "type": "string"
+          },
+          "materialId": {
+            "type": "string",
+            "nullable": true
+          },
+          "materialName": {
+            "type": "string"
+          },
+          "materialArticle": {
+            "type": "string"
+          },
+          "stockQty": {
+            "type": "number",
+            "nullable": true
+          },
+          "categoryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "inStock": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "photoUrl": {
+            "type": "string"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplierCatalogPhotoDto"
+            }
+          },
+          "thumb": {
+            "type": "string"
+          },
+          "priceHistory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplierCatalogPriceDto"
+            }
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "supplierId",
+          "supplierName",
+          "supplierInn",
+          "article",
+          "name",
+          "color",
+          "unit",
+          "priceDate",
+          "optGroup",
+          "note",
+          "productUrl",
+          "source",
+          "materialId",
+          "materialName",
+          "materialArticle",
+          "stockQty",
+          "categoryId",
+          "inStock",
+          "photoUrl",
+          "photos",
+          "thumb",
+          "priceHistory",
+          "updatedAt"
+        ]
+      },
+      "SupplierCatalogPageDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplierCatalogRowDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "catalogFacets": {
+            "description": "Счётчики доступных позиций при catalogFacets=1.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CatalogFacetsResponseDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
       "CatalogItemDto": {
         "type": "object",
         "properties": {
@@ -27041,6 +27620,229 @@
             "description": "Прочитанное количество несвязанной заявки. null означает пустое значение. Передаётся только вместе с новым qty."
           }
         }
+      },
+      "SupplyRequestPhotoLinksDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "thumb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "thumb"
+        ]
+      },
+      "SupplyRequestOwnPhotoDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "thumb": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "thumb",
+          "id"
+        ]
+      },
+      "SupplyRequestPatchResultDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "_id": {
+            "type": "string"
+          },
+          "num": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": {
+            "type": "string",
+            "nullable": true
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "qty": {
+            "oneOf": [
+              {
+                "type": "number",
+                "nullable": true
+              },
+              {
+                "type": "string",
+                "enum": [
+                  ""
+                ]
+              }
+            ],
+            "description": "Количество заявки. Историческая запись без количества может содержать null, пустую строку или не иметь поля."
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "in_progress",
+              "requested",
+              "ordered",
+              "received",
+              "cancelled"
+            ]
+          },
+          "statusLabel": {
+            "type": "string"
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "urgent",
+              "normal",
+              "low"
+            ]
+          },
+          "priorityLabel": {
+            "type": "string"
+          },
+          "materialId": {
+            "type": "string",
+            "nullable": true
+          },
+          "materialName": {
+            "type": "string",
+            "nullable": true
+          },
+          "categoryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "categoryName": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierName": {
+            "type": "string",
+            "nullable": true
+          },
+          "companyId": {
+            "type": "string",
+            "nullable": true
+          },
+          "companyName": {
+            "type": "string",
+            "nullable": true
+          },
+          "articleId": {
+            "type": "string",
+            "nullable": true
+          },
+          "articleName": {
+            "type": "string",
+            "nullable": true
+          },
+          "article": {
+            "type": "string",
+            "nullable": true
+          },
+          "color": {
+            "type": "string",
+            "nullable": true
+          },
+          "invoiceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "priceHint": {
+            "type": "number",
+            "nullable": true
+          },
+          "invoiceAmount": {
+            "type": "number",
+            "nullable": true
+          },
+          "invoiceNote": {
+            "type": "string",
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyRequestOwnPhotoDto"
+            }
+          },
+          "photo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupplyRequestPhotoLinksDto"
+              },
+              {
+                "type": "object",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          },
+          "materialPhoto": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SupplyRequestPhotoLinksDto"
+              },
+              {
+                "type": "object",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "_id",
+          "statusLabel",
+          "priorityLabel",
+          "materialName",
+          "categoryName",
+          "supplierName",
+          "companyName",
+          "articleId",
+          "articleName",
+          "photos",
+          "photo",
+          "materialPhoto"
+        ]
       },
       "RestoreSupplyRequestNoteDto": {
         "type": "object",

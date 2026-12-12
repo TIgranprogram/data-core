@@ -12,9 +12,10 @@ import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.inter
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiConsumes, ApiForbiddenResponse, ApiHeader,
-  ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse,
+  ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse, getSchemaPath,
 } from '@nestjs/swagger';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
+import { HttpErrorResponseDto } from '../../common/dto/http-error-response.dto';
 import { ConfirmTokenGuard } from '../../common/guards/confirm-token.guard';
 import { OwnerIdempotency } from '../../common/idempotency/owner-idempotency.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -31,6 +32,8 @@ import { SupplyDraftBasketReplayGuard } from './supply-draft-basket-replay.guard
 import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
+import { SupplierCatalogPageDto } from './supplier-catalog-response.dto';
+import { SupplyRequestPatchResultDto } from './supply-request-patch-result.dto';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -126,16 +129,17 @@ export class SupplyController {
   })
   @ApiHeader({
     name: 'Idempotency-Key', required: false, schema: { type: 'string' },
-    description: 'Повтор с тем же ключом, пользователем, учётными данными, доступом, адресом и нагрузкой возвращает сохранённый успешный ответ, если он доступен в кеше. '
+    description: 'Повтор с тем же ключом, пользователем, учётными данными, адресом и нагрузкой может вернуть сохранённый успешный ответ без новой записи. '
+      + 'Перед возвратом проверяются текущие права и доступ ко всем строкам сохранённого ответа. Если доступ утрачен, сервер возвращает 403 без содержимого этих строк. '
       + 'Если для ключа уже сохранён ответ, изменение нагрузки или параметров запроса даёт 409 IDEMPOTENCY_KEY_REUSED. '
       + 'На одновременные первые запросы сохранённый ответ ещё может отсутствовать.',
   })
   @ApiOkResponse({ type: SupplyInvoiceDraftBasketResult, description: 'Обновлённая карточка счёта с новой версией и строками. Схема описывает поля для сохранения состава. Карточка может содержать дополнительные доступные поля.' })
-  @ApiBadRequestResponse({ description: 'Некорректный ID, версия или состав. Нужна хотя бы одна правка; в счёте должна остаться хотя бы одна заявка.' })
-  @ApiUnauthorizedResponse({ description: 'Требуется авторизация' })
-  @ApiForbiddenResponse({ description: 'Нет права на операцию, доступа к разделу, деньгам, строкам счёта или добавлению заявок из каталога' })
-  @ApiNotFoundResponse({ description: 'Счёт или исходная корзина не найдены' })
-  @ApiConflictResponse({ description: 'Не совпадают версия или прежнее количество; состав, состояние или привязка изменились; операция запрещена для текущего счёта или ключ запроса уже использован с другой нагрузкой' })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Некорректный ID, версия или состав. Нужна хотя бы одна правка, в счёте должна остаться хотя бы одна заявка.' })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет права на операцию, доступа к разделу, деньгам, строкам счёта или исходной корзине. Применяется и при повторе.' })
+  @ApiNotFoundResponse({ type: HttpErrorResponseDto, description: 'Счёт или исходная корзина не найдены' })
+  @ApiConflictResponse({ type: HttpErrorResponseDto, description: 'Не совпадают версия или прежнее количество, изменились состав, состояние или привязка, либо ключ уже использован с другой нагрузкой' })
   async patchInvoiceDraftBasket(@Param('id') id: string, @Body() dto: PatchInvoiceDraftBasketDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     const draft = this.draftLineEdit(String(dto.version), scope, user)!;
     if (dto.items?.length && !canCreateRequestCart(user)) {
@@ -290,16 +294,27 @@ export class SupplyController {
   // ───────── Каталог поставщиков v2: просмотр/экспорт — все роли раздела; правка и импорт — admin, manager ─────────
   @AppSection('requests', 'suppliercatalog')
   @Get('catalog/items')
+  @ApiBearerAuth()
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiOperation({ summary: 'Страница каталога поставщиков', description: 'Выдача учитывает текущую складскую область и доступ к «Заявкам» или «Каталогу поставщиков».' })
+  @ApiOkResponse({ type: SupplierCatalogPageDto })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к разделу или неподходящая роль' })
   @ApiQuery({ name: 'supplierId', required: false }) @ApiQuery({ name: 'categoryId', required: false }) @ApiQuery({ name: 'materialId', required: false })
   @ApiQuery({ name: 'search', required: false }) @ApiQuery({ name: 'unmatched', required: false, description: '1 — без связи с материалом' })
   @ApiQuery({ name: 'noPrice', required: false, description: '1 — без цены' }) @ApiQuery({ name: 'stale', required: false, description: '1 — цена старше 180 дней' })
   @ApiQuery({ name: 'view', required: false, description: 'all — ещё и материалы без предложений (kind=material); с supplierId=none — только они' })
+  @ApiQuery({ name: 'sort', required: false, enum: ['name', 'price', 'priceDate', '-name', '-price', '-priceDate'],
+    description: 'По умолчанию название. Пустая цена или дата остаются в конце при сортировке по цене или дате цены.' })
+  @ApiQuery({ name: 'dir', required: false, enum: ['asc', 'desc'], description: 'desc или минус перед sort задаёт порядок по убыванию.' })
+  @ApiQuery({ name: 'withParts', required: false,
+    description: '1 или true — включить детали и сортаменты в материалы без предложений (view=all).' })
   @ApiQuery({ name: 'catalogFacets', required: false, description: '1 — счётчики каталога по всей доступной выборке' })
   @ApiQuery({ name: 'catalogFamily', required: false }) @ApiQuery({ name: 'catalogType', required: false })
   @ApiQuery({ name: 'catalogThread', required: false }) @ApiQuery({ name: 'catalogLength', required: false })
   @ApiQuery({ name: 'catalogPitch', required: false }) @ApiQuery({ name: 'catalogStandard', required: false })
-  @ApiQuery({ name: 'page', required: false }) @ApiQuery({ name: 'limit', required: false })
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 } })
+  @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 500, default: 100 } })
   catalogList(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null) {
     return this.catalog.list(q, scope);
   }
@@ -329,7 +344,24 @@ export class SupplyController {
 
   @AppSection('requests', 'suppliercatalog')
   @Get('catalog/export')
+  @ApiBearerAuth()
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiOperation({ summary: 'Выгрузить каталог поставщиков в XLSX',
+    description: 'До 20000 доступных предложений с учётом фильтров. Материалы без предложений в экспорт не включаются.' })
+  @ApiOkResponse({
+    description: 'Книга XLSX',
+    headers: { 'Content-Disposition': { description: 'Вложение с UTF-8 именем «Каталог поставщиков.xlsx»', schema: { type: 'string' } } },
+    content: { [XLSX]: { schema: { type: 'string', format: 'binary' } } },
+  })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к разделу или неподходящая роль' })
+  @ApiQuery({ name: 'supplierId', required: false, description: 'ID поставщика или список через запятую. none — пустая книга.' })
+  @ApiQuery({ name: 'categoryId', required: false, description: 'Категория или список через запятую с подкатегориями, none или ключ группы труб.' })
+  @ApiQuery({ name: 'materialId', required: false, description: 'ID материала или список через запятую.' })
+  @ApiQuery({ name: 'search', required: false, description: 'Поиск по названию, артикулу, примечанию и категории.' })
+  @ApiQuery({ name: 'unmatched', required: false, description: '1 — без связи с материалом.' })
+  @ApiQuery({ name: 'noPrice', required: false, description: '1 — без цены.' })
+  @ApiQuery({ name: 'stale', required: false, description: '1 — с ценой старше 180 дней или без известной даты цены.' })
   @ApiQuery({ name: 'catalogFacets', required: false, description: '1 — поиск и отбор по правилам списка каталога' })
   @ApiQuery({ name: 'catalogFamily', required: false }) @ApiQuery({ name: 'catalogType', required: false })
   @ApiQuery({ name: 'catalogThread', required: false }) @ApiQuery({ name: 'catalogLength', required: false })
@@ -531,10 +563,26 @@ export class SupplyController {
 
   /** C262: правка карточки. Флаг выключен — 409. Приход этим маршрутом не ставится. */
   @Patch('requests/:id')
+  @ApiBearerAuth()
   @Roles('admin', 'manager')
-  @ApiOkResponse({ description: 'Обновлённая заявка.' })
-  @ApiBadRequestResponse({ description: 'Ожидаемое количество должно сопровождаться новым числовым qty. Иные ограничения правки заявки сохраняются.' })
-  @ApiConflictResponse({ description: 'Количество или привязка заявки изменились после чтения: код STALE. Также возможен отказ при выключенном API.' })
+  @ApiOperation({ summary: 'Править заявку', description: 'При переданном expectedQty сервер сравнивает прочитанное количество несвязанной заявки с текущим. '
+    + 'null означает пустое количество. Новое qty передаётся числом. Прежняя правка без expectedQty сохраняется.' })
+  @ApiOkResponse({ type: SupplyRequestPatchResultDto, description: 'Обновлённая заявка.' })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Недопустимый ID или данные правки. С expectedQty требуется числовое неотрицательное qty.' })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет права на правку или доступа к заявке либо её новой складской позиции' })
+  @ApiNotFoundResponse({ type: HttpErrorResponseDto, description: 'Заявка не найдена' })
+  @ApiConflictResponse({
+    description: 'Заявка изменилась после чтения (код STALE). Возможен отдельный 409 без этого кода, например при выключенной правке через API.',
+    content: {
+      'application/json': {
+        schema: { $ref: getSchemaPath(HttpErrorResponseDto) },
+        examples: { stale: { value: { statusCode: 409, code: 'STALE', method: 'PATCH',
+          timestamp: '2026-01-01T10:00:00.000Z', path: '/api/supply/requests/000000000000000000000000',
+          message: 'Заявку уже изменили — обновите и повторите' } } },
+      },
+    },
+  })
   @AuditAction({ action: 'supply.request.updated', entityType: 'SupplyRequest', idParam: 'id' })
   async update(@Param('id') id: string, @Body() dto: PatchSupplyRequestDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     await this.supply.assertRequest(id, scope);
@@ -657,11 +705,11 @@ export class SupplyController {
       },
     },
   })
-  @ApiBadRequestResponse({ description: 'Некорректные данные или заявку нельзя принять, например она отменена' })
-  @ApiUnauthorizedResponse({ description: 'Требуется авторизация' })
-  @ApiForbiddenResponse({ description: 'Нет права на операцию или доступа к заявке' })
-  @ApiNotFoundResponse({ description: 'Заявка или складская позиция не найдены' })
-  @ApiConflictResponse({ description: 'Приёмка отключена, заявка или материал изменились, прежний приход нельзя подтвердить или ключ уже использован для другой команды' })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Некорректные данные или заявку нельзя принять, например она отменена' })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет права на операцию или доступа к заявке' })
+  @ApiNotFoundResponse({ type: HttpErrorResponseDto, description: 'Заявка или складская позиция не найдены' })
+  @ApiConflictResponse({ type: HttpErrorResponseDto, description: 'Приёмка отключена, заявка или материал изменились, прежний приход нельзя подтвердить или ключ уже использован для другой команды' })
   async receive(@Param('id') id: string, @Body() dto: SupplyReceiveDto, @StockScoped() scope: StockScope | null, @CurrentUser() user: AuthenticatedUser, @Ip() ipAddress: string) {
     await this.supply.assertRequest(id, scope);
     return this.supply.receive(id, dto, user.id, scope, { userId: user.id, userName: user.username, ipAddress });
