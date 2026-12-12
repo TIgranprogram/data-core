@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { instructionMirrors } from './instruction-mirrors.mjs';
 import { prepareCheckMirrors } from './dc.mjs';
+import { createGitFixture } from './test-support/git-fixture.mjs';
 
 const sourceRole = '.claude/agents/datacore-example.md';
 const mirrorRole = '.codex/agents/datacore-example.toml';
@@ -16,24 +17,14 @@ const mdRole = body => '---\nname: datacore-example\nmodel: sonnet\n---\n' + bod
 const mdSkill = body => '---\nname: datacore-sample\ndescription: Локальная задача, пригодная для проверки.\n---\n' + body + '\n';
 const toml = 'name = "datacore-example"\nmodel = "local-config"\ndeveloper_instructions = """\nСтрока.\n"""\n';
 
-function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'dc-instructions-'));
-  const root = join(dir, 'repo');
-  mkdirSync(root);
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+function fixture(t, options) {
+  const { dir, root, env, git, withEnv } = createGitFixture(t, 'dc-instructions-', options);
   const read = path => readFileSync(join(root, path), 'utf8');
   const write = (file, value) => {
     const path = join(root, file);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, value);
   };
-  git('init', '-q');
-  git('config', 'user.name', 'Fixture');
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'commit.gpgsign', 'false');
-  git('config', 'core.autocrlf', 'false');
-  git('config', 'core.hooksPath', join(dir, 'no-hooks'));
   write(sourceRole, mdRole('Строка.'));
   write(mirrorRole, toml);
   write(sourceSkill, mdSkill('Старое правило.'));
@@ -42,8 +33,8 @@ function fixture(t) {
   write('AGENTS.md', '- `datacore-sample` — локальный навык.\n');
   git('add', '.');
   git('commit', '-qm', 'Фикстура');
-  return { dir, root, git, write, read, check: () => instructionMirrors(root),
-    sync: () => instructionMirrors(root, { sync: true }) };
+  return { dir, root, env, git, write, read, check: () => withEnv(() => instructionMirrors(root)),
+    sync: () => withEnv(() => instructionMirrors(root, { sync: true })) };
 }
 
 test('зеркала обнаруживают правку источника и восстанавливаются без изменения метаданных или индекса', t => {
@@ -139,7 +130,7 @@ test('шаг обычного dc check синхронизирует зеркал
   for (const script of ['project-guard.mjs', 'instruction-mirrors.mjs']) {
     f.write('tools/' + script, readFileSync(fileURLToPath(new URL(script, import.meta.url))));
   }
-  const env = { ...process.env, CI: '', GITHUB_ACTIONS: '', DC_INSTRUCTIONS_READONLY: '' };
+  const env = { ...f.env, CI: '', GITHUB_ACTIONS: '', DC_INSTRUCTIONS_READONLY: '' };
   const run = (extra = {}) => prepareCheckMirrors(f.root, { ...env, ...extra });
   const previous = f.read(mirrorSkill);
   f.write(sourceSkill, mdSkill('Новое правило.'));
@@ -165,4 +156,98 @@ test('шаг обычного dc check синхронизирует зеркал
   assert.equal(run(), false);
   assert.equal(f.git('diff', '--cached'), staged);
   assert.equal(f.read(mirrorSkill), mdSkill('Самостоятельная правка зеркала.'));
+});
+
+function treeHashes(root) {
+  function walk(dir, base = '') {
+    return readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name)).flatMap(entry => {
+      const file = join(dir, entry.name);
+      const relative = base + entry.name;
+      return entry.isDirectory() ? walk(file, relative + '/') : [
+        [relative, createHash('sha256').update(readFileSync(file)).digest('hex')],
+      ];
+    });
+  }
+  return walk(root);
+}
+
+test('унаследованные Git-пути остаются в родительской фикстуре, а зеркала используют свой индекс', t => {
+  const parent = fixture(t);
+  const oldHead = parent.git('rev-parse', 'HEAD');
+  const index = join(parent.root, '.git', 'index');
+  const parentIndex = join(parent.dir, 'parent-index');
+  const hooks = join(parent.dir, 'sentinel-hooks');
+  mkdirSync(hooks);
+  writeFileSync(join(hooks, 'pre-commit'), 'Учебный маркер\n');
+  writeFileSync(parentIndex, readFileSync(index));
+  const inherited = {
+    ...parent.env,
+    GIT_DIR: join(parent.root, '.git'),
+    GIT_WORK_TREE: parent.root,
+    GIT_INDEX_FILE: parentIndex,
+  };
+  const beforeInit = treeHashes(parent.dir);
+  const child = fixture(t, { parentEnv: {
+    ...inherited,
+    GIT_COMMON_DIR: inherited.GIT_DIR,
+    GIT_OBJECT_DIRECTORY: join(inherited.GIT_DIR, 'objects'),
+    GIT_CONFIG_COUNT: '1',
+    GIT_CONFIG_KEY_0: 'core.hooksPath',
+    GIT_CONFIG_VALUE_0: hooks,
+    git_config_system: join(parent.dir, 'absent-system'),
+  } });
+  assert.deepEqual(treeHashes(parent.dir), beforeInit, 'инициализация не меняет ни один байт родительского Git');
+
+  // Отрицательный контроль исходного приёма: меняем только одноразовый родительский Git.
+  // Именно имя каталога cwd не изолировало init/config/add/commit.
+  const unguardedGit = (...args) => execFileSync('git', args, {
+    cwd: child.root, env: inherited, encoding: 'utf8', windowsHide: true,
+  }).trim();
+  assert.equal(unguardedGit('rev-parse', 'HEAD'), oldHead);
+  unguardedGit('init', '-q');
+  unguardedGit('config', '--local', 'fixture.baseline', 'redirected');
+  parent.write('baseline-marker', 'Изменено в учебном контроле.');
+  unguardedGit('add', 'baseline-marker');
+  unguardedGit('commit', '-qm', 'Небезопасный вызов в одноразовой фикстуре');
+  assert.notEqual(parent.git('rev-parse', 'HEAD'), oldHead);
+  assert.equal(parent.git('config', '--local', '--get', 'fixture.baseline'), 'redirected');
+
+  for (const script of ['project-guard.mjs', 'instruction-mirrors.mjs']) {
+    const bytes = readFileSync(fileURLToPath(new URL(script, import.meta.url)));
+    parent.write('tools/' + script, bytes);
+    child.write('tools/' + script, bytes);
+  }
+  parent.write(sourceSkill, mdSkill('Подготовленная родительская правка.'));
+  unguardedGit('add', sourceSkill);
+  parent.write(sourceSkill, mdSkill('Другая родительская правка.'));
+  const before = treeHashes(parent.dir);
+  assert.equal(prepareCheckMirrors(parent.root, { ...inherited, CI: '', GITHUB_ACTIONS: '', DC_INSTRUCTIONS_READONLY: '' }), false);
+  assert.deepEqual(treeHashes(parent.dir), before, 'родительская команда видит частично подготовленный исходник и ничего не пишет');
+
+  assert.equal(Object.keys(child.env).some(name => /^git_config_system$/i.test(name)), false);
+  assert.equal(child.git('log', '-1', '--format=%s'), 'Фикстура');
+  child.write(sourceSkill, mdSkill('Изменение только в дочерней фикстуре.'));
+  assert.equal(prepareCheckMirrors(child.root, { ...child.env, CI: '', GITHUB_ACTIONS: '', DC_INSTRUCTIONS_READONLY: '' }), true);
+  assert.equal(child.read(mirrorSkill), mdSkill('Изменение только в дочерней фикстуре.'));
+  child.git('add', sourceSkill, mirrorSkill);
+  child.git('commit', '-qm', 'Изменение в собственной фикстуре');
+  assert.equal(child.git('log', '-1', '--format=%s'), 'Изменение в собственной фикстуре');
+  assert.deepEqual(treeHashes(parent.dir), before);
+});
+
+test('Git-фикстура останавливается, если её .git заменили ссылкой', t => {
+  const parent = fixture(t);
+  const child = fixture(t);
+  const before = treeHashes(parent.dir);
+  const childGit = join(child.root, '.git');
+  const savedGit = join(child.dir, 'saved-git');
+  renameSync(childGit, savedGit);
+  try {
+    symlinkSync(join(parent.root, '.git'), childGit, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(() => child.git('config', '--local', 'fixture.escaped', 'true'), /собственный корень или \.git/u);
+  } finally {
+    rmSync(childGit, { force: true });
+    renameSync(savedGit, childGit);
+  }
+  assert.deepEqual(treeHashes(parent.dir), before);
 });

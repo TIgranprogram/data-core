@@ -1,13 +1,12 @@
 // node --test tools/dc.test.mjs — разбор и форматирование dc, без сети.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { ROOT, CHECK_PULT_TESTS, parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listLocalAppTests, parseGateArgs } from './dc.mjs';
 import { areaCheckSnapshot, areaGatePack, formatAreaGate, hasLocalReport, readAreaCoverage, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
 import { atlasCodeHashes } from './atlas-code.mjs';
+import { createGitFixture } from './test-support/git-fixture.mjs';
 
 const sample = JSON.stringify({ items: [
   { count: 8, lastAt: '2026-10-30T13:32:10.852Z', message: 'Медленно: products 7907 мс', name: 'SlowScreen', section: 'products', sampleStack: 'первая\nвторая' },
@@ -106,24 +105,17 @@ test('orderStats: экран чист, если его файлов нет ср�
 });
 
 test('C128: журнал берёт последний коммит участка, включает удаление и читает отметки карты', t => {
-  const temp = fs.realpathSync(os.tmpdir());
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(temp, 'dc-area-gate-')));
-  assert.equal(path.dirname(root), temp);
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const git = (args, env = process.env) => execFileSync('git', ['--no-optional-locks',
-    '-c', 'user.name=DataCore fixture', '-c', 'user.email=fixture@example.invalid',
-    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=' + path.join(root, '.git', 'hooks'),
-    ...args,
-  ], { cwd: root, env, encoding: 'utf8', windowsHide: true }).trim();
+  const { root, git, exec, withEnv } = createGitFixture(t, 'dc-area-gate-');
   const write = (file, text) => {
     const target = path.join(root, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text);
   };
   const commit = (message, date) => {
-    git(['add', '-A']);
-    git(['commit', '--quiet', '-m', message], { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
-    return git(['rev-parse', 'HEAD']);
+    git('add', '-A');
+    const result = exec('git', ['commit', '--quiet', '-m', message], { date });
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
+    return git('rev-parse', 'HEAD');
   };
   const nodes = [
     { id: 'stock', code: ['backend/src/modules/supply'] },
@@ -134,7 +126,8 @@ test('C128: журнал берёт последний коммит участк
   const update = 'backend/src/modules/supply/requests/строка заказа.ts';
   const removed = 'backend/src/modules/supply/requests/obsolete.ts';
   const reviewsFile = 'tools/atlas-code-reviewed.json';
-  git(['init', '--quiet']);
+  const readAreas = () => withEnv(() => readAreaGate(root, nodes));
+  const releaseAreas = base => withEnv(() => unverifiedReleaseAreas(root, nodes, base));
   write('starozhil/PLAN.md', '# Учебный план\n');
   write(update, '0');
   write(removed, '0');
@@ -143,7 +136,8 @@ test('C128: журнал берёт последний коммит участк
   write('backend/src/modules/orders/orders.ts', '0');
   write('tools/dc-fixture.mjs', '0');
   const initial = commit('initial', '2026-11-26T10:00:00+03:00');
-  write(reviewsFile, JSON.stringify(atlasCodeHashes(root, nodes.filter(node => node.id !== 'orders'))));
+  const hashes = withEnv(() => atlasCodeHashes(root, nodes.filter(node => node.id !== 'orders')));
+  write(reviewsFile, JSON.stringify(hashes));
   write(update, '1');
   fs.unlinkSync(path.join(root, removed));
   const changed = commit('requests', '2026-11-27T11:30:00+03:00');
@@ -151,10 +145,10 @@ test('C128: журнал берёт последний коммит участк
   write('tools/logs/routine.txt', 'skip');
   commit('orders', '2026-11-28T10:00:00+03:00');
   write('backend/admin/new.js', 'без коммита');
-  const before = git(['status', '--porcelain']);
+  const before = git('status', '--porcelain');
   const marks = fs.readFileSync(path.join(root, reviewsFile), 'utf8');
 
-  const areas = readAreaGate(root, nodes);
+  const areas = readAreas();
   const byId = Object.fromEntries(areas.map(area => [area.id, area]));
   assert.deepEqual(byId.requests, { id: 'requests', n: 1, mapStatus: 'changed', change: {
     commit: changed, date: '2026-11-27T11:30:00+03:00', files: [removed, update],
@@ -166,7 +160,7 @@ test('C128: журнал берёт последний коммит участк
   assert.equal(byId['tools-dc'].change.commit, changed, 'история игнорирует logs по общей схеме');
   assert.equal(byId['tools-dc'].mapStatus, 'outside');
   assert.equal(byId.admin.change, null, 'для нового файла нет истории HEAD');
-  assert.equal(git(['status', '--porcelain']), before);
+  assert.equal(git('status', '--porcelain'), before);
   assert.equal(fs.readFileSync(path.join(root, reviewsFile), 'utf8'), marks);
 
   const todo = formatAreaGate(areas, 'next');
@@ -178,30 +172,30 @@ test('C128: журнал берёт последний коммит участк
   assert.match(formatAreaGate(areas, 'requests').lines.join('\n'), /строка заказа\.ts/);
   assert.equal(formatAreaGate(areas, 'no-such-area').code, 1);
 
-  const check = { commit: git(['rev-parse', 'HEAD']), date: '2026-11-28T10:00:00+03:00', result: 'passed', report: 'tools/logs/fixture.log' };
+  const check = { commit: git('rev-parse', 'HEAD'), date: '2026-11-28T10:00:00+03:00', result: 'passed', report: 'tools/logs/fixture.log' };
   assert.equal(hasLocalReport(root, 'backend/admin'), false, 'каталог не является доказательством');
   assert.equal(hasLocalReport(root, '../'), false, 'цели за корнем проекта не сверяются');
   recordAreaCheck(root, byId.requests, check);
-  assert.deepEqual(areaCheckSnapshot(root).paths, ['backend/admin/new.js'], 'новая запись не помечает сам код изменённым');
-  const withoutReport = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  assert.deepEqual(withEnv(() => areaCheckSnapshot(root)).paths, ['backend/admin/new.js'], 'новая запись не помечает сам код изменённым');
+  const withoutReport = readAreas().find(area => area.id === 'requests');
   assert.deepEqual(withoutReport.checks['dc-check'], {
     ...check, changed, codeCurrent: true, reportAvailable: false, current: false,
   });
   assert.match(formatAreaGate([withoutReport], 'requests').lines.join('\n'), /не подтверждена · отчёт недоступен/);
-  assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'));
+  assert.ok(releaseAreas(initial).includes('requests'));
   write(check.report, 'локальный отчёт');
-  const verified = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  const verified = readAreas().find(area => area.id === 'requests');
   assert.equal(verified.checks['dc-check'].codeCurrent, true);
   assert.equal(verified.checks['dc-check'].reportAvailable, true);
   assert.equal(verified.checks['dc-check'].current, true);
-  const unverified = unverifiedReleaseAreas(root, nodes, initial);
+  const unverified = releaseAreas(initial);
   assert.ok(unverified.includes('orders') && !unverified.includes('requests'));
   fs.unlinkSync(path.join(root, check.report));
-  assert.equal(readAreaGate(root, nodes).find(area => area.id === 'requests').checks['dc-check'].current, false);
-  assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'), 'удалённый отчёт возвращает участок в advisory');
+  assert.equal(readAreas().find(area => area.id === 'requests').checks['dc-check'].current, false);
+  assert.ok(releaseAreas(initial).includes('requests'), 'удалённый отчёт возвращает участок в advisory');
   write(check.report, 'локальный отчёт снова доступен');
   recordAreaCheck(root, byId.requests, { ...check, result: 'findings' }, 'screen-walk');
-  assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'), 'актуальный отказ виден вместе с успешной проверкой');
+  assert.ok(releaseAreas(initial).includes('requests'), 'актуальный отказ виден вместе с успешной проверкой');
   const pack = areaGatePack(verified, nodes, [['stock', 'requests'], ['requests', 'home']]);
   assert.deepEqual(pack.related, ['stock', 'home']);
   assert.equal(pack.checks[0][1].commit, check.commit);
@@ -212,13 +206,13 @@ test('C128: журнал берёт последний коммит участк
   assert.ok(large.truncated && Buffer.byteLength(JSON.stringify(large)) <= 4096);
   write(update, '2');
   write('starozhil/PLAN.md', '## Код\n### Границы\n- [ ] **C100** · Проверить backend/src/modules/orders/orders.ts\n- [x] **C101** · Старый тест orders.ts\n- [ ] **C156** · Локальная разработка · участок: tools-dc\n- [ ] **C317** · Охват ворот · участок: tools-dc, local-ai\n- [ ] **C317-HIDDEN** · Невидимая строка · участок: ghost\n');
-  assert.match(readAreaGate(root, nodes).find(area => area.id === 'orders').open.join(), /starozhil\/PLAN\.md:3 C100 · готово к работе · Проверить/);
-  const tooling = readAreaGate(root, nodes).find(area => area.id === 'tools-dc');
+  assert.match(readAreas().find(area => area.id === 'orders').open.join(), /starozhil\/PLAN\.md:3 C100 · готово к работе · Проверить/);
+  const tooling = readAreas().find(area => area.id === 'tools-dc');
   assert.match(tooling.open.join('\n'), /:5 C156\b[\s\S]*:6 C317\b/);
   assert.deepEqual(readAreaCoverage(root, nodes), {
     total: 4, covered: 3, missing: [{ id: 'C317-HIDDEN', line: 7 }],
   });
-  const dirty = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  const dirty = readAreas().find(area => area.id === 'requests');
   assert.equal(dirty.checks['dc-check'].current, false, 'старый тест не относится к локальной правке');
   write('starozhil/PLAN.md', '## Код\n### Границы\n- [x] **C100** · Остаток закрыт\n');
   assert.deepEqual(readAreaCoverage(root, nodes), { total: 0, covered: 0, missing: [] });

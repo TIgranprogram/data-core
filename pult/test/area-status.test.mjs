@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { areaStatusFixture, files, lastDate, olderDate } from './area-status-git.fixture.mjs';
+import { areaStatusFixture, runAreaStatusTestIsolated, files, lastDate, olderDate } from './area-status-git.fixture.mjs';
 
 test('состояние участков доступно с ключом, различает проверки и только читает реестр', async t => {
+  if (runAreaStatusTestIsolated(t, import.meta.url)) return;
   const fixture = areaStatusFixture(t);
   const { pult, root, commit, git, write } = fixture;
   const port = await pult.listen(0);

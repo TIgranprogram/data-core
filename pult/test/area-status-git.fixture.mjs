@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createGitFixture } from '../../tools/test-support/git-fixture.mjs';
 import { createPult } from '../server.mjs';
 import * as catalog from '../catalog.mjs';
 
@@ -17,26 +18,30 @@ export const lastDate = '2026-11-29T13:05:00+03:00';
 export const olderDate = '2026-11-28T12:59:00+03:00';
 export const reportFile = 'tools/logs/fixture-area-report.log';
 
-export function areaStatusFixture(t) {
-  const temp = fs.realpathSync(os.tmpdir());
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(temp, 'pult-area-status-')));
-  assert.equal(path.dirname(root), temp);
-  let pult;
-  t.after(async () => {
-    try { await pult?.close(); }
-    finally { fs.rmSync(root, { recursive: true, force: true }); }
+export function runAreaStatusTestIsolated(t, url) {
+  if (process.env.DC_TEST_AREA_STATUS_ISOLATED === '1') return false;
+  const fixture = createGitFixture(t, 'pult-area-http-');
+  // Импорт карты асинхронный. Очищенное окружение принадлежит только дочернему Node.
+  const env = { ...fixture.env, DC_TEST_AREA_STATUS_ISOLATED: '1' };
+  delete env.NODE_TEST_CONTEXT;
+  const result = spawnSync(process.execPath, ['--test', fileURLToPath(url)], {
+    cwd: fixture.root, env, encoding: 'utf8', windowsHide: true, timeout: 45_000,
   });
-  const git = (...args) => execFileSync('git', ['--no-optional-locks',
-    '-c', 'user.name=DataCore fixture', '-c', 'user.email=fixture@example.invalid',
-    '-c', 'commit.gpgsign=false', '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=' + path.join(root, '.git', 'hooks'),
-    ...args,
-  ], { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(result.stdout, /(?:# pass|ℹ pass) 1\b/u, result.stdout);
+  return true;
+}
+export function areaStatusFixture(t) {
+  let pult;
+  t.after(() => pult?.close());
+  const fixture = createGitFixture(t, 'pult-area-status-');
+  const { root, git } = fixture;
   const write = (file, text) => {
     const target = path.join(root, file);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, text);
   };
-  git('init', '--quiet');
   fs.mkdirSync(path.join(root, 'backend', 'scripts'), { recursive: true });
   for (const file of Object.values(files)) write(file, 'Учебный файл\n');
   write('tools/atlas-code-reviewed.json', '{}\n');
@@ -56,5 +61,5 @@ export function areaStatusFixture(t) {
   register('server-common', { 'dc-audit': check(olderDate, 'findings', null), 'dc-check': check(lastDate, 'passed', null) });
   const sampleCatalog = { ...catalog, COMMANDS: catalog.COMMANDS.filter(command => command.run.open), NOT_ON_BUTTONS: { 'tools/dc.mjs': 'учебный файл' } };
   pult = createPult({ root, catalog: sampleCatalog, machine: {}, statusFn: async () => ({ gateFiles: [], branch: 'учебная' }) });
-  return { root, pult, commit, git, write };
+  return { ...fixture, pult, commit, write };
 }

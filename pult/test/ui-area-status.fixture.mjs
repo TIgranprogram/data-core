@@ -4,9 +4,10 @@ import path from 'node:path';
 import test from 'node:test';
 import { chromium } from '../../tools/design-checks/node_modules/playwright-core/index.mjs';
 import { findBrowser } from '../../tools/browser-path.mjs';
-import { areaStatusFixture, files, lastDate, olderDate, reportFile } from './area-status-git.fixture.mjs';
+import { areaStatusFixture, runAreaStatusTestIsolated, files, lastDate, olderDate, reportFile } from './area-status-git.fixture.mjs';
 
 test('Пульт показывает сохранённые проверки, обновляет их локально и раскрывает детали с клавиатуры', async t => {
+  if (runAreaStatusTestIsolated(t, import.meta.url)) return;
   const { pult, commit, write, root } = areaStatusFixture(t);
   const port = await pult.listen(0);
   const origin = `http://127.0.0.1:${port}`;

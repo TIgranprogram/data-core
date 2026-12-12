@@ -1,13 +1,13 @@
 // node --test tools/night.test.mjs — защита стенда, замок, разбор итогов. Без Docker.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { isNightDb, assertStandSafe, checkNightEnvFiles, lockState, acquireLock, releaseLock, tailBytes, failSignature, makeStep, summarize, stepLine, parseEnvFile, pickBackup, pushRunToControl, runAsync, readNightGateQueue } from './night.mjs';
+import { createGitFixture } from './test-support/git-fixture.mjs';
 
 test('C128: ночная сводка считает участки из stdout и сохраняет сбой ворот красным шагом', async t => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-night-queue-'));
@@ -336,23 +336,25 @@ test('T23: lifecycle не содержит удаления томов/колл�
 });
 
 test('ранний отказ ночной подготовки оставляет локальную сводку, исходный код выхода и свободный замок', t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dc-night-handoff-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const files = ['tools/night.mjs', 'tools/night/full-e2e.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs', 'tools/codex-handoff.mjs', 'pult/process.mjs', 'deploy/synology/lib/full-e2e.mjs'];
+  const { root, exec } = createGitFixture(t, 'dc-night-handoff-');
+  const files = [
+    'tools/night.mjs', 'tools/night/full-e2e.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs',
+    'tools/codex-handoff.mjs', 'tools/check-backend-deps.mjs', 'pult/process.mjs', 'deploy/synology/lib/full-e2e.mjs',
+  ];
   for (const file of files) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.copyFileSync(new URL('../' + file, import.meta.url), path.join(root, file));
   }
-  execFileSync('git', ['init', '-q', '.'], { cwd: root, windowsHide: true });
-  const result = execFileSync(process.execPath, ['--input-type=module', '-e', `
+  const result = exec(process.execPath, ['--input-type=module', '-e', `
     import { cmdNight } from './tools/night.mjs';
     const lines = [];
     let requests = 0;
     globalThis.fetch = async () => { requests++; throw new Error('unexpected request'); };
     const code = await cmdNight({ quick: true }, { say: line => lines.push(line), log() {} });
     console.log(JSON.stringify({ code, lines, requests }));
-  `], { cwd: root, encoding: 'utf8', windowsHide: true, timeout: 15000 });
-  const { code, lines, requests } = JSON.parse(result);
+  `], { timeout: 15000 });
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const { code, lines, requests } = JSON.parse(result.stdout);
   assert.equal(code, 2);
   assert.equal(requests, 0);
   assert.equal(fs.existsSync(path.join(root, 'tools/.night/lock.json')), false);

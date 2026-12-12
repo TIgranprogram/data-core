@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createGitFixture } from '../../tools/test-support/git-fixture.mjs';
 
 const source = dirname(fileURLToPath(import.meta.url));
 const registry = 'docs/roles/ownership.json';
@@ -15,15 +14,12 @@ const verdict = 'PASS проверены файлы и права';
 const ownership = resolve(source, '..', '..', registry);
 
 function fixture(t) {
-  const dir = mkdtempSync(join(tmpdir(), 'datacore-review-'));
-  const env = { ...process.env };
-  for (const key of Object.keys(env)) if (/^GIT_/.test(key)) delete env[key];
+  const { root: dir, git, exec } = createGitFixture(t, 'datacore-review-');
   const run = (cmd, args, expected = 0) => {
-    const result = spawnSync(cmd, args, { cwd: dir, env, encoding: 'utf8' });
+    const result = exec(cmd, args);
     assert.equal(result.status, expected, result.stderr || result.stdout || String(result.error));
     return result.stdout + result.stderr;
   };
-  const git = (...args) => run('git', args).trim();
   const cli = (mode, value, expected) => run(process.execPath, [script, 'owners', mode, ...[value].flat().filter(Boolean)], expected);
   const write = (file, text) => {
     const path = join(dir, file);
@@ -43,18 +39,6 @@ function fixture(t) {
     git('commit', '--no-verify', '-F', 'message.txt');
     return git('rev-parse', 'HEAD');
   };
-  t.after(() => {
-    const subpath = relative(resolve(tmpdir()), resolve(dir));
-    assert.ok(subpath.startsWith('datacore-review-') && !subpath.includes('/') && !subpath.includes('\\'));
-    rmSync(dir, { recursive: true, force: true });
-  });
-
-  git('init', '-b', 'main');
-  git('config', 'core.hooksPath', join(dir, 'no-hooks'));
-  git('config', 'user.name', 'Test');
-  git('config', 'user.email', 'test@example.invalid');
-  git('config', 'commit.gpgsign', 'false');
-  git('config', 'core.autocrlf', 'false');
   git('config', 'core.quotePath', 'true');
   copy(join(source, 'review-scope.mjs'), script);
   write(backend, 'base\n');

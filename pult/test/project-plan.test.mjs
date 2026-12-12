@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -10,7 +9,7 @@ import { createPult } from '../server.mjs';
 import { areaStatusFixture } from './area-status-git.fixture.mjs';
 
 test('единый план сохраняет ID и статус после перезапуска Пульта и повторной сверки', async t => {
-  const { root, write, pult } = areaStatusFixture(t);
+  const { root, write, pult, exec, withEnv } = areaStatusFixture(t);
   const before = '## Код\n### Контракты\n- [~] **C048-8** · Проверить сохранение · QA · M · P2 · На проверке · участок: admin\n'
     + '- [x] **C048** · Исторический ключ этого номера зарезервирован за C048-8\n';
   write(plan.planFile, before);
@@ -27,10 +26,11 @@ test('единый план сохраняет ID и статус после п�
     return (await res.json()).items;
   }
   function readOtherViews() {
-    execFileSync(process.execPath, ['tools/starozhil/tasks-facts.mjs'], { cwd: root, windowsHide: true });
+    const result = exec(process.execPath, ['tools/starozhil/tasks-facts.mjs']);
+    assert.equal(result.status, 0, result.error?.message ?? result.stderr);
     const facts = fs.readFileSync(path.join(root, 'tools/logs/starozhil/tasks-facts.md'), 'utf8');
     return {
-      open: readAreaGate(root, []).find(area => area.id === 'admin').open,
+      open: withEnv(() => readAreaGate(root, [])).find(area => area.id === 'admin').open,
       facts: facts.split('\n').filter(line => line.startsWith('| 3 |')),
       archive: devlog.readTasks(root, { C048: 'C048-8' }).map(({ key, status }) => [key, status]),
     };
