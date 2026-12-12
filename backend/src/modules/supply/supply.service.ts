@@ -16,6 +16,7 @@ import { CounterService } from '../counter/counter.service';
 import { AuditService, type LogEntry } from '../audit/audit.service';
 import { adminOverride, assertAdminActor, isAdminActor, overrideConfirm, type OverridePlan, type OverrideActor } from '../../common/admin-override';
 import { DataVersionService } from '../../common/data-version/data-version.service';
+import { staleError } from '../../common/versioned';
 import { customerNames } from '../partners/customer-names';
 import { DICT, type Doc } from '../dicts/dicts.defs';
 import { searchTokens, tokenRegex } from '../../common/text/search-norm';
@@ -53,6 +54,13 @@ import { hasStoredCutting } from './template-cutting';
 export interface SupplyBulkInput {
   clientUid: string;
   items: Array<{ materialId: string; qty: number; supplierId?: string; note?: string }>;
+}
+
+type RequestQuantityGuard = { expectedQty: number | null; scope: StockScope | null };
+
+function unchangedRequestStatus(label: string, current: { status?: unknown; paid?: unknown }): boolean {
+  const next = statusFromLabel(label);
+  return !next || (next.status === current.status && (['received', 'cancelled'].includes(next.status) || !!next.paid === !!current.paid));
 }
 
 export interface SupplyInput {
@@ -567,15 +575,16 @@ export class SupplyService {
   }
 
   /** Поля формы → поля схемы CRM (общая часть create/update). */
-  private async toFields(dto: SupplyInput): Promise<Record<string, unknown>> {
+  private async toFields(dto: SupplyInput, session?: ClientSession): Promise<Record<string, unknown>> {
     const f: Record<string, unknown> = {};
+    const options = session ? { session } : {};
     const str = (k: keyof SupplyInput, to: string = k) => { if (dto[k] !== undefined) f[to] = String(dto[k] ?? '').trim() || undefined; };
     str('title'); str('unit'); str('orderLabel'); str('requestedBy'); str('article'); str('color'); str('invoiceNo'); str('deliveryNote'); str('notes');
     if (dto.productUrl !== undefined) f.productUrl = productUrl(dto.productUrl);
     // Привязка к заказу заказчика: id проверяется; подпись заказа пишется в orderLabel — её видит и CRM
     if (dto.salesOrderId !== undefined) {
       if (dto.salesOrderId && Types.ObjectId.isValid(dto.salesOrderId)) {
-        const so = await this.connection.db!.collection('salesorders').findOne({ _id: new Types.ObjectId(dto.salesOrderId), deletedAt: null });
+        const so = await this.connection.db!.collection('salesorders').findOne({ _id: new Types.ObjectId(dto.salesOrderId), deletedAt: null }, options);
         if (!so) throw new BadRequestException('Заказ не найден');
         f.salesOrderId = so._id;
         if (dto.orderLabel === undefined) f.orderLabel = `Заказ № ${so.orderNo}${so.customer ? ' · ' + so.customer : ''}`;
@@ -588,7 +597,7 @@ export class SupplyService {
       if (!dto.responsibleId) f.responsibleId = undefined;
       else {
         if (!Types.ObjectId.isValid(dto.responsibleId)) throw new BadRequestException('Ответственный — выберите сотрудника из списка');
-        const p = await this.connection.db!.collection('persons').findOne({ _id: new Types.ObjectId(dto.responsibleId), deletedAt: null }, { projection: { lastName: 1, firstName: 1, patronymic: 1 } });
+        const p = await this.connection.db!.collection('persons').findOne({ _id: new Types.ObjectId(dto.responsibleId), deletedAt: null }, { ...options, projection: { lastName: 1, firstName: 1, patronymic: 1 } });
         if (!p) throw new BadRequestException('Сотрудник не найден — выберите из списка');
         f.responsibleId = p._id;
         f.responsible = personLabel(p); // текст — для CRM, она читает его
@@ -609,16 +618,16 @@ export class SupplyService {
       f.invoiceDate = d; // undefined → поле очищается
     }
     if (dto.categoryId && Types.ObjectId.isValid(dto.categoryId)) f.categoryId = new Types.ObjectId(dto.categoryId);
-    else if (dto.categoryName !== undefined) f.categoryId = await new CategoryResolver(this.connection).resolve(dto.categoryName);
+    else if (dto.categoryName !== undefined) f.categoryId = await new CategoryResolver(this.connection, session).resolve(dto.categoryName);
     if (dto.articleId !== undefined) {
       if (!dto.articleId) f.articleId = undefined;
       else {
-        const a = await this.financialArticles!.assertSelectable(dto.articleId, 'expense');
+        const a = await this.financialArticles!.assertSelectable(dto.articleId, 'expense', session ? { session } : undefined);
         f.articleId = a._id;
       }
     }
     if (dto.materialId && Types.ObjectId.isValid(dto.materialId)) f.materialId = new Types.ObjectId(dto.materialId);
-    const orgs = new OrgResolver(this.connection);
+    const orgs = new OrgResolver(this.connection, session);
     if (dto.supplierId) f.supplierId = new Types.ObjectId(dto.supplierId);
     else if (dto.supplierName !== undefined) f.supplierId = await orgs.resolve(dto.supplierName, 'supplier');
     if (dto.companyName !== undefined) f.companyId = await orgs.resolve(dto.companyName, 'own');
@@ -987,11 +996,7 @@ export class SupplyService {
     if (!cur) return dto;
     const out: T = { ...dto };
     // тот же статус: не трогаем paid/paidAt (иначе дата оплаты сдвигалась на «сейчас», а у «Получено» терялась оплата)
-    if ('statusLabel' in out) {
-      const s = statusFromLabel(out.statusLabel);
-      const same = !s || (s.status === cur.status && (['received', 'cancelled'].includes(s.status) || !!s.paid === !!cur.paid));
-      if (same) delete out.statusLabel;
-    }
+    if (out.statusLabel !== undefined && unchangedRequestStatus(out.statusLabel, cur)) delete out.statusLabel;
     if (!cur.invoiceId) return out;
     const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Math.round(Number(v) * 100) / 100);
     if ('priceHint' in out && num(out.priceHint) === num(cur.priceHint)) delete out.priceHint;
@@ -1003,15 +1008,50 @@ export class SupplyService {
     return out;
   }
 
-  async update(id: string, dto: SupplyInput, actor?: OverrideActor) {
+  async update(id: string, dto: SupplyInput, actor?: OverrideActor, guard?: RequestQuantityGuard) {
     await this.assertRequestApi();
-    // менеджер правит суммы заявок (решение 2026-10-29, docs/CHECKLIST-MANAGER-ROLE.md); роли без денег суммы не пришлют — их срезает MoneyMask
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Некорректный id заявки');
+    if (guard && (typeof dto.qty !== 'number' || !Number.isFinite(dto.qty) || dto.qty < 0)) {
+      throw new BadRequestException('С ожидаемым количеством укажите новое числовое количество');
+    }
+    const { fields, prev, prevResp } = guard
+      ? await this.withArticleReference(undefined, session => this.writeRequestPatch(id, dto, actor, session, guard), true)
+      : await this.writeRequestPatch(id, dto, actor);
+    if (dto.neededBy !== undefined && Object.keys(dto).length === 1) return this.get(id);
+    await this.adoptArticle(await this.model.findById(id, { materialId: 1, article: 1, num: 1 }).lean().exec() as Record<string, unknown> | null);
+    await this.afterStatus(prev, fields.status as string | undefined, actor?.id);
+    if (dto.responsibleId !== undefined) await this.afterResponsible(id, prevResp, actor?.id);
+    return this.get(id, guard?.scope);
+  }
+
+  private async writeRequestPatch(id: string, dto: SupplyInput, actor?: OverrideActor, session?: ClientSession, guard?: RequestQuantityGuard) {
+    const filter = { _id: id, deletedAt: null, ...(guard ? {
+      invoiceId: null,
+      // Не даём Mongoose привести историческое '' к null по типу Number.
+      $expr: { $eq: [{ $ifNull: ['$qty', ''] }, { $literal: guard.expectedQty ?? '' }] },
+    } : {}) };
+    const options = session ? { session } : {};
+    let protectedRow: Record<string, unknown> | undefined;
+    if (guard) {
+      const current = await this.model.findById(id, {
+        materialId: 1, categoryId: 1, invoiceId: 1, deletedAt: 1, qty: 1, status: 1, paid: 1,
+      }, options).setOptions({ includeSoftDeleted: true }).lean().exec() as Record<string, unknown> | null;
+      if (!current) throw new NotFoundException('Заявка не найдена');
+      await assertDocInScope(this.connection, guard.scope, current, undefined, session);
+      const quantity = current.qty === '' ? null : current.qty ?? null;
+      if (current.deletedAt != null || current.invoiceId != null || quantity !== guard.expectedQty) throw staleError('Заявку');
+      protectedRow = current;
+      if (dto.statusLabel !== undefined && unchangedRequestStatus(dto.statusLabel, current)) {
+        dto = { ...dto };
+        delete dto.statusLabel;
+      }
+    }
+    // менеджер правит суммы заявок (решение 2026-10-29, docs/CHECKLIST-MANAGER-ROLE.md); роли без денег суммы не пришлют — их срезает MoneyMask
     // Цена и количество строки счёта — только через PATCH строки с пересчётом amount в транзакции.
     // Финансовая блокировка учитывает приёмку любой строки счёта, а не только текущей заявки.
     const financial = ['priceHint', 'qty', 'invoiceNo', 'invoiceDate', 'supplierName', 'supplierId', 'companyName'].some((k) => k in dto);
     if (financial || dto.statusLabel !== undefined) {
-      const cur = await this.model.findById(id, { invoiceId: 1, status: 1, paid: 1, invoiceNo: 1, invoiceDate: 1, supplierName: 1, supplierId: 1, companyId: 1 }).lean().exec() as (Record<string, unknown> & { invoiceId?: unknown; status?: string; paid?: boolean }) | null;
+      const cur = await this.model.findById(id, { invoiceId: 1, status: 1, paid: 1, invoiceNo: 1, invoiceDate: 1, supplierName: 1, supplierId: 1, companyId: 1 }, options).lean().exec() as (Record<string, unknown> & { invoiceId?: unknown; status?: string; paid?: boolean }) | null;
       if (cur?.invoiceId) {
         // строка счёта — часть счёта: сумма и количество идут через правку строки (контроллер), реквизиты — общие для счёта
         if ('priceHint' in dto || 'qty' in dto) throw new BadRequestException('Сумма и количество позиции счёта меняются в самом счёте — откройте счёт');
@@ -1032,38 +1072,41 @@ export class SupplyService {
     }
     const analytics = ['articleId', 'categoryId', 'salesOrderId', 'costCenter', 'costObject'] as const;
     if (analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined) {
-      const source = await this.model.findOne({ _id: id, deletedAt: null }).lean().exec() as Record<string, unknown> | null;
-      const header = source?.invoiceId ? await this.connection.db!.collection('supplyinvoices').findOne({ _id: source.invoiceId as Types.ObjectId, deletedAt: null }, { projection: { status: 1, paymentAccountingVersion: 1, paymentSnapshot: 1, undatedPaymentEvidence: 1 } }) : null;
+      const source = await this.model.findOne({ _id: id, deletedAt: null }, null, options).lean().exec() as Record<string, unknown> | null;
+      const header = source?.invoiceId ? await this.connection.db!.collection('supplyinvoices').findOne({ _id: source.invoiceId as Types.ObjectId, deletedAt: null }, { ...options, projection: { status: 1, paymentAccountingVersion: 1, paymentSnapshot: 1, undatedPaymentEvidence: 1 } }) : null;
       if (header?.undatedPaymentEvidence?.state === 'pending') throw new ConflictException('Сначала укажите дату оплаты или снимите подтверждение');
       const paidTruth = source?.paid || header?.status === 'paid' || !!header?.paymentSnapshot;
       if (source && paidTruth && header?.paymentAccountingVersion !== 1) {
         const changed = analytics.some(k => dto[k] !== undefined && String(dto[k] || '') !== String(source[k] || ''));
-        const category = dto.categoryName !== undefined && source.categoryId ? await this.connection.db!.collection('categories').findOne({ _id: source.categoryId as Types.ObjectId }, { projection: { name: 1 } }) : null;
+        const category = dto.categoryName !== undefined && source.categoryId ? await this.connection.db!.collection('categories').findOne({ _id: source.categoryId as Types.ObjectId }, { ...options, projection: { name: 1 } }) : null;
         if (changed || (dto.categoryName !== undefined && normText(dto.categoryName) !== normText(category?.name))) throw new ConflictException({ message: source.invoiceId ? 'Классификацию старой оплаты меняйте отдельным действием в денежных операциях' : 'Старая оплаченная заявка без счёта пока доступна только для просмотра классификации', code: 'CLASSIFICATION_SOURCE_LOCKED' });
       }
     }
     const saved = dto.articleId !== undefined || dto.productUrl !== undefined
-      ? await this.model.findOne({ _id: id, deletedAt: null }, { articleId: 1, productUrl: 1 }).lean().exec() : null;
+      ? await this.model.findOne({ _id: id, deletedAt: null }, { articleId: 1, productUrl: 1 }, options).lean().exec() : null;
     const fields = await this.toFields({
       ...dto,
       ...(saved && String(saved.articleId || '') === String(dto.articleId || '') ? { articleId: undefined } : {}),
       ...(saved && dto.productUrl != null && dto.productUrl === saved.productUrl ? { productUrl: undefined } : {}),
-    });
+    }, session);
+    if (protectedRow && ('materialId' in fields || 'categoryId' in fields)) {
+      await assertDocInScope(this.connection, guard?.scope, { ...protectedRow, ...fields }, undefined, session);
+    }
     // «Получено» без прихода на склад запрещено — иначе товар «висит в воздухе» (решение 2026-10-20)
     let resetReceipt = false;
     if (fields.status) {
-      const cur = await this.model.findById(id, { status: 1 }).lean().exec();
+      const cur = await this.model.findById(id, { status: 1 }, options).lean().exec();
       if (cur && fields.status === 'received' && cur.status !== 'received') throw new BadRequestException('«Получено» ставится только кнопкой «Принять» — так товар приходует на склад и ничего не теряется');
       // принятая заявка не откатывается правкой статуса: приход на складе остался бы без заявки (HARDEN-1 п.3)
       if (cur && cur.status === 'received' && fields.status !== 'received') {
         // откат разрешён, только когда приход по заявке уже отменён в «Движениях»; формат ссылки — SupplyRequest:<id>
-        const active = await this.connection.db!.collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${id}`, type: 'in', cancelledAt: null, deletedAt: null });
+        const active = await this.connection.db!.collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${id}`, type: 'in', cancelledAt: null, deletedAt: null }, options);
         if (active) throw new BadRequestException('Сначала отмените приход в Движениях');
         resetReceipt = true;
       }
     }
-    const prev = fields.status ? await this.model.findOne({ _id: id, deletedAt: null }, { status: 1, createdBy: 1, num: 1, title: 1, salesOrderId: 1, paid: 1 }).lean().exec() as Record<string, unknown> | null : null;
-    const prevResp = dto.responsibleId !== undefined ? ((await this.model.findOne({ _id: id, deletedAt: null }, { responsibleId: 1 }).lean().exec()) as { responsibleId?: unknown } | null)?.responsibleId : undefined;
+    const prev = fields.status ? await this.model.findOne({ _id: id, deletedAt: null }, { status: 1, createdBy: 1, num: 1, title: 1, salesOrderId: 1, paid: 1 }, options).lean().exec() as Record<string, unknown> | null : null;
+    const prevResp = dto.responsibleId !== undefined ? ((await this.model.findOne({ _id: id, deletedAt: null }, { responsibleId: 1 }, options).lean().exec()) as { responsibleId?: unknown } | null)?.responsibleId : undefined;
     const photoIds = dto.photoIds ? await this.photoOids(dto.photoIds) : undefined;
     const set: Record<string, unknown> = {}, unset: Record<string, ''> = {};
     for (const [k, v] of Object.entries(fields)) (v === undefined ? (unset[k] = '') : (set[k] = v));
@@ -1073,7 +1116,7 @@ export class SupplyService {
     const analyticsWrite = analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined;
     const guardedSourceWrite = analyticsWrite || financial || dto.statusLabel !== undefined;
     const auditFields = isAdminActor(actor) ? (['qty', 'priceHint'] as const).filter(field => field in fields) : [];
-    const res = await this.withArticleReference(set.articleId, async (session) => {
+    const write = async (session?: ClientSession) => {
       await this.claimRequest(id, session!, fields);
       const row = session && guardedSourceWrite
         ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1 }).session(session).lean().exec()
@@ -1086,7 +1129,8 @@ export class SupplyService {
         if (!touched.matchedCount) throw new ConflictException('Счёт изменился или оплата подтверждена без даты — перечитайте карточку');
       }
       if (photoIds) set.photoIds = photoIds;
-      const written = await this.model.updateOne({ _id: id, deletedAt: null }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session, ...(photoIds ? { strict: false } : {}) }).exec();
+      const written = await this.model.updateOne(filter, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session, ...(photoIds ? { strict: false } : {}) }).exec();
+      if (guard && !written.matchedCount) throw staleError('Заявку');
       if (written.matchedCount && row?.status === 'received' && !row.invoiceId) {
         const changed = auditFields.filter(field => (row[field] ?? null) !== (fields[field] ?? null));
         if (changed.length) {
@@ -1104,13 +1148,10 @@ export class SupplyService {
         }
       }
       return written;
-    }, true);
+    };
+    const res = session ? await write(session) : await this.withArticleReference(set.articleId, write, true);
     if (!res.matchedCount) throw new NotFoundException('Заявка не найдена');
-    if (dto.neededBy !== undefined && Object.keys(dto).length === 1) return this.get(id);
-    await this.adoptArticle(await this.model.findById(id, { materialId: 1, article: 1, num: 1 }).lean().exec() as Record<string, unknown> | null);
-    await this.afterStatus(prev, fields.status as string | undefined, actor?.id);
-    if (dto.responsibleId !== undefined) await this.afterResponsible(id, prevResp, actor?.id);
-    return this.get(id);
+    return { fields, prev, prevResp };
   }
 
   /**

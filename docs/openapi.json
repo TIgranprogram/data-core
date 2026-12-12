@@ -6574,14 +6574,20 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SupplyRequestDto"
+                "$ref": "#/components/schemas/PatchSupplyRequestDto"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Обновлённая заявка."
+          },
+          "400": {
+            "description": "Ожидаемое количество должно сопровождаться новым числовым qty. Иные ограничения правки заявки сохраняются."
+          },
+          "409": {
+            "description": "Количество или привязка заявки изменились после чтения: код STALE. Также возможен отказ при выключенном API."
           }
         },
         "tags": [
@@ -25717,7 +25723,7 @@
           }
         }
       },
-      "SupplyRequestDto": {
+      "PatchSupplyRequestDto": {
         "type": "object",
         "properties": {
           "title": {
@@ -25850,6 +25856,11 @@
           "reason": {
             "type": "string",
             "description": "Причина (от 3 символов) — нужна администратору, когда он правит то, что заблокировано остальным; уходит в журнал"
+          },
+          "expectedQty": {
+            "type": "number",
+            "nullable": true,
+            "description": "Прочитанное количество несвязанной заявки. null означает пустое значение. Передаётся только вместе с новым qty."
           }
         }
       },

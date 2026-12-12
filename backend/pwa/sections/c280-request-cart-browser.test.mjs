@@ -4329,3 +4329,105 @@ for (const width of [1155, 1440]) test('C309: стрелка поставщик�
   assert.deepEqual(posts, []);
   assert.deepEqual(errors, []);
 });
+
+for (const theme of ['light', 'dark']) test('C287: конфликт количества сохраняет ввод до перечитывания · ' + theme, async t => {
+  const row = { id: '5f0000000000000000001287', num: 1287, title: 'Профиль C287', article: 'C287-A',
+    qty: 7, unit: 'м', status: 'requested', notes: 'Исходная заметка' };
+  const sibling = { ...row, id: '5f0000000000000000001288', num: 1288, article: 'C287-B', qty: 91 };
+  const siblingBefore = structuredClone(sibling);
+  const { page, requests, errors } = await fixture(t, { theme, initialRequests: [row, sibling] });
+  const commands = [];
+  let reads = 0;
+  await page.route('**/api/supply/requests/' + row.id, async route => {
+    const req = route.request();
+    const current = requests.get(row.id);
+    if (req.method() === 'GET') {
+      reads++;
+      return route.fulfill({ json: current });
+    }
+    const body = req.postDataJSON();
+    commands.push(body);
+    if (body.expectedQty !== current.qty) {
+      return route.fulfill({ status: 409, json: { code: 'STALE', message: 'Количество заявки изменилось. Перечитайте карточку.' } });
+    }
+    const { expectedQty, ...fields } = body;
+    Object.assign(current, fields);
+    return route.fulfill({ json: current });
+  });
+  const address = origin + '/app/#requests?open=' + row.id;
+  await page.goto(address);
+  const panel = page.locator('.drawer');
+  const edit = async () => {
+    await btn(panel, 'Ещё действия').click();
+    await panel.getByRole('menuitem', { name: 'Изменить', exact: true }).click();
+  };
+  await edit();
+  const qty = panel.locator('[name=qty]');
+  const note = panel.locator('[name=notes]');
+  const save = btn(panel, 'Сохранить');
+  assert.equal(await qty.inputValue(), '7');
+  const openedReads = reads;
+  requests.get(row.id).qty = 11;
+  await qty.fill('22,125');
+  await note.fill('Моя несохранённая заметка');
+  await save.click();
+  const error = panel.getByRole('alert');
+  await error.getByText(/Количество заявки изменилось/).waitFor();
+  assert.equal(await qty.inputValue(), '22,125');
+  assert.equal(await note.inputValue(), 'Моя несохранённая заметка');
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(reads, openedReads);
+  assert.deepEqual(commands, [{ qty: 22.125, expectedQty: 7, notes: 'Моя несохранённая заметка' }]);
+  assert.equal(requests.get(row.id).notes, 'Исходная заметка');
+  assert.equal(await page.getByText('Сохранено', { exact: true }).count(), 0);
+  await shot(page, 'request-qty-conflict-' + theme);
+
+  const reload = btn(error, 'Перечитать карточку');
+  await reload.click();
+  const prompt = page.locator('.modal');
+  await btn(prompt, 'Отмена').click();
+  assert.equal(await note.inputValue(), 'Моя несохранённая заметка');
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(reads, openedReads);
+
+  await reload.click();
+  await btn(prompt, 'Выйти').click();
+  await qty.waitFor({ state: 'hidden' });
+  assert.equal(reads, openedReads + 1);
+  assert.equal(commands.length, 1);
+  await edit();
+  assert.equal(await qty.inputValue(), '11');
+  assert.equal(await note.inputValue(), 'Исходная заметка');
+  await qty.fill('33,25');
+  await save.click();
+  await qty.waitFor({ state: 'hidden' });
+  assert.deepEqual(commands[1], { qty: 33.25, expectedQty: 11 });
+  assert.deepEqual(requests.get(sibling.id), siblingBefore);
+
+  await page.reload();
+  await edit();
+  assert.equal((await qty.inputValue()).replace(',', '.'), '33.25');
+  assert.deepEqual(errors, []);
+});
+
+test('C287: условие количества только у фактической правки несвязанной заявки', async t => {
+  const { page } = await fixture(t);
+  await page.goto(origin + '/app/#requests');
+  const measured = await page.evaluate(async () => {
+    const { requestBody, requestPatch } = await import('/app/sections/request-form-payload.js');
+    const changed = (qty, old, extra = {}) => {
+      const row = { qty: old, ...extra };
+      const values = { qty, notes: 'Как было' };
+      const patch = requestPatch(values, { ...row, notes: values.notes }, requestBody(values, row));
+      return ['qty', 'expectedQty'].reduce((out, key) => {
+        if (Object.hasOwn(patch, key)) out[key] = patch[key];
+        return out;
+      }, {});
+    };
+    return [changed(1, undefined), changed(1, null), changed(1, ''), changed(1.125, 0), changed(0, 7.75),
+      changed(7.75, 7.75), changed(3, 2, { invoiceId: 'invoice' }), Object.hasOwn(requestBody({ qty: 1 }), 'expectedQty'),
+      requestPatch({ qty: 7, notes: 'Новая заметка' }, { qty: 7, notes: 'Исходная' }, { qty: 7, notes: 'Новая заметка' })];
+  });
+  assert.deepEqual(measured, [{ qty: 1, expectedQty: null }, { qty: 1, expectedQty: null },
+    { qty: 1, expectedQty: null }, { qty: 1.125, expectedQty: 0 }, { qty: 0, expectedQty: 7.75 }, {}, { qty: 3 }, false, { notes: 'Новая заметка' }]);
+});

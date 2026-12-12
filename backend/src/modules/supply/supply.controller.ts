@@ -21,7 +21,7 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { StockScoped } from '../../common/decorators/stock-scoped.decorator';
 import type { StockScope } from '../../common/stock-scope';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
-import { CreateSupplyRequestDto, RestoreSupplyRequestDeliveryNoteDto, RestoreSupplyRequestNoteDto, SupplyBulkDto, SupplyPhotoDto, SupplyReceiveDto, SupplyRequestDto } from './dto';
+import { CreateSupplyRequestDto, PatchSupplyRequestDto, RestoreSupplyRequestDeliveryNoteDto, RestoreSupplyRequestNoteDto, SupplyBulkDto, SupplyPhotoDto, SupplyReceiveDto } from './dto';
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
@@ -521,13 +521,18 @@ export class SupplyController {
   /** C262: правка карточки. Флаг выключен — 409. Приход этим маршрутом не ставится. */
   @Patch('requests/:id')
   @Roles('admin', 'manager')
+  @ApiOkResponse({ description: 'Обновлённая заявка.' })
+  @ApiBadRequestResponse({ description: 'Ожидаемое количество должно сопровождаться новым числовым qty. Иные ограничения правки заявки сохраняются.' })
+  @ApiConflictResponse({ description: 'Количество или привязка заявки изменились после чтения: код STALE. Также возможен отказ при выключенном API.' })
   @AuditAction({ action: 'supply.request.updated', entityType: 'SupplyRequest', idParam: 'id' })
-  async update(@Param('id') id: string, @Body() dto: SupplyRequestDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  async update(@Param('id') id: string, @Body() dto: PatchSupplyRequestDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     await this.supply.assertRequest(id, scope);
     if (dto.materialId || dto.categoryId || dto.categoryName) await this.supply.assertNew(dto, scope);
     const actor = { id: user?.id, role: user?.role, isOwner: user?.isOwner, username: user?.username };
+    const { expectedQty, ...patch } = dto;
+    if (expectedQty !== undefined) return this.supply.update(id, patch, actor, { expectedQty, scope });
     // карточка шлёт все поля разом: неизменённые сумма/количество/компания строки счёта — не финансовая правка
-    let body = await this.supply.dropUnchanged(id, dto);
+    let body = await this.supply.dropUnchanged(id, patch);
     // ЗЯ-1 п.3: сумма и количество строки счёта у администратора идут в правку строки счёта (пересчёт amount, журнал)
     // менеджер — та же правка строки счёта до приёмки (решение Б 2026-11-06), без причины
     if ((body.priceHint !== undefined || body.qty !== undefined) && (await this.invoices.adminEditLine(id, body, actor))) {

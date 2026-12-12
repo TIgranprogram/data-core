@@ -42,6 +42,11 @@ export class SupplyRequestDto {
   @ApiPropertyOptional({ description: 'Причина (от 3 символов) — нужна администратору, когда он правит то, что заблокировано остальным; уходит в журнал' }) @IsOptional() @IsString() @Length(0, 500) reason?: string;
 }
 
+export class PatchSupplyRequestDto extends SupplyRequestDto {
+  @ApiPropertyOptional({ type: Number, nullable: true, description: 'Прочитанное количество несвязанной заявки. null означает пустое значение. Передаётся только вместе с новым qty.' })
+  @IsOptional() @IsNumber() expectedQty?: number | null;
+}
+
 /** Дополнительные поля только для POST /supply/requests. */
 export class CreateSupplyRequestDto extends SupplyRequestDto {
   @ApiPropertyOptional({ description: 'Проверенная строка документа без создания номенклатуры. Обязательны clientUid, title, unit, qty, priceHint (сумма строки), supplierId, payerCompanyId, invoiceNo, invoiceDate (ГГГГ-ММ-ДД). Допускается salesOrderId.' })

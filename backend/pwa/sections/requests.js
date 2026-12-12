@@ -457,6 +457,11 @@ export const requests = {
   },
 
   form: {
+    onStale: (form, error, ctx) => {
+      form.conflicted = true;
+      error.append(h('div', null, button({ label: 'Перечитать карточку', size: 'S', onClick: ctx.reload })));
+      form.revealSaveError?.(error);
+    },
     fields: (row) => fields(row),
     initial: () => ({ qty: 1, unit: 'шт', status: 'requested', priority: 'normal', requestedBy: session.name, requestDate: isoDay() }),
     toInitial,

@@ -63,9 +63,19 @@ export function requestPatch(values, row, body, initialArticleId) {
     return [key, normalized.trim() || null];
   }));
   const previous = requestBody(initialValues, row);
-  return Object.fromEntries(Object.entries(body).filter(([key, value]) => {
+  const patch = Object.fromEntries(Object.entries(body).filter(([key, value]) => {
     if (value === undefined) return false;
     if (key === 'photoIds') return JSON.stringify(value) !== JSON.stringify(previous.photoIds);
     return !Object.is(value, previous[key]);
   }));
+  if (!row.invoiceId && Number.isFinite(values.qty)) {
+    const expectedQty = parseNum(row.qty) ?? null;
+    // Пустое исходное количество отличается от единицы по умолчанию в requestBody.
+    if (values.qty !== expectedQty) {
+      if (Number.isNaN(expectedQty)) throw new Error('В заявке указано некорректное исходное количество. Перечитайте карточку.');
+      patch.qty = values.qty;
+      patch.expectedQty = expectedQty;
+    }
+  }
+  return patch;
 }
