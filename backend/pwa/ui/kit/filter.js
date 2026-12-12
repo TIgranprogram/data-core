@@ -3,7 +3,8 @@ import { loadZones, zoneNow } from '../../core/zone.js';
 import { h } from '../../core/dom.js';
 import { patch } from '../../core/router.js';
 import { PREFIX } from '../../core/api.js';
-import { facetValues, FACETS, index, pick, facetLabel, parseFt, PIPE_KINDS, pipeParts, normSearch } from '../../core/facets.js';
+import { facetValues, FACETS, CATALOG_FACETS, formatFt, index, pick, facetLabel, parseFt, PIPE_KINDS, pipeParts, normSearch } from '../../core/facets.js';
+import catalogueFilter from './catalogue-filter.js';
 import { mark } from './mark.js';
 import { busyBlock } from './busy.js';
 import { searchBox } from './searchbox.js';
@@ -43,7 +44,6 @@ export function chipsFilter({ items, value, multi = false, pressed = multi, onCh
 }
 
 export { parseFt };
-const fmtFt = (sel) => Object.entries(sel).filter(([, v]) => v).map(([k, v]) => `${k}:${v}`).join('|') || undefined;
 /** Слова поиска из выбранного: длина — «х40» (как в «M8х40»), чтобы не цеплять любые «40». */
 export function ftQuery(s) {
   const sel = parseFt(s);
@@ -65,7 +65,9 @@ export function ftParams(s) {
 /** Воронка признаков: только позиции, которые сейчас в списке — склад, строка поиска, вкладка состояния; дальше pick по категории и выбранным признакам. */
 const inState = (it, st) => { if (!st) return true; const w = new Set(String(st).split(',')); return w.has(it.status) || (w.has('reserved') && it.reservedQty > 0) || (w.has('ordered') && it.ordered > 0); };
 function scope(items, P, categoryKey, sel) {
-  return pick(items.filter((it) => inState(it, P.status)), { q: P.q || '', cat: P[categoryKey] || '', sel });
+  return pick(items.filter((it) => inState(it, P.status) &&
+    (P.availability === 'in' ? it.quantity > 0 : P.availability === 'none' ? it.quantity === 0 : true)),
+  { q: P.q || '', cat: P[categoryKey] || '', sel });
 }
 
 const OPEN_MAX = 6; // группа до 6 значений раскрыта, длиннее — свёрнута
@@ -82,9 +84,10 @@ function numChips(key, vals, set, label) {
     }, h('span', { class: 'ff-nv' }, ...tileLabel(key, v)), h('span', { class: 'ff-nn' }, String(n)))));
 }
 
-export function facetFilter({ categoryKey = 'categoryId', inline = false, loadItems = heldStockList, loadZones: prepareZones = loadZones, onChange = patch, resizable = true } = {}) {
+export function facetFilter({ categoryKey = 'categoryId', inline = false, catalogue = false, loadItems = heldStockList, loadZones: prepareZones = loadZones, onChange = patch, resizable = true } = {}) {
   let items = null; let src = null; let P = {};
   const folded = new Map(); // key → открыто/свёрнуто, если пользователь сам нажал (иначе — по числу значений)
+  if (catalogue) return catalogueFilter(inline ? inlineFilter(categoryKey, loadItems, prepareZones, { supplementary: true }) : null, onChange, chipsFilter);
   if (inline) return inlineFilter(categoryKey, loadItems, prepareZones);
   const btn = button({ label: '⌕ Поиск и фильтры' });
   btn.setAttribute('aria-expanded', 'false');
@@ -110,7 +113,7 @@ export function facetFilter({ categoryKey = 'categoryId', inline = false, loadIt
     watch.observe(document.body, { childList: true, subtree: true });
   };
   function close(refocus = true) { watch?.disconnect(); watch = null; pop.hidden = true; shade.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('keydown', onKey); if (refocus) btn.focus(); }
-  const set = (k, v) => { const sel = parseFt(P.ft); sel[k] = sel[k] === v ? undefined : v; onChange({ ft: fmtFt(sel), page: undefined }); };
+  const set = (k, v) => { const sel = parseFt(P.ft); sel[k] = sel[k] === v ? undefined : v; onChange({ ft: formatFt(sel), page: undefined }); };
   async function renderPop() {
     if (!body.children.length) body.replaceChildren(busyBlock('', { cls: 'muted small' }));
     if (!await load()) return;
@@ -158,6 +161,7 @@ export function facetFilter({ categoryKey = 'categoryId', inline = false, loadIt
  * у которых есть позиции при уже выбранном. Выбор в группе один, повторный клик снимает.
  */
 const PIPE_SHOW = 24; // длинный список трубы: сначала столько, остальное — «Ещё»
+const CATALOG_KEYS = new Set(CATALOG_FACETS.map(([key]) => key));
 
 /** Кнопки: мойка — цветные; труба — те же плитки `.ff-num`, что длина/толщина (без «6м»). */
 function chipsOf(key, vals, label, set, { query = '', showAll = false, onQuery, onMore } = {}) {
@@ -197,30 +201,32 @@ function chipsOf(key, vals, label, set, { query = '', showAll = false, onQuery, 
     rest > 0 ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm ff-more', 'data-fk': 'pipe-more', onclick: () => onMore?.() }, `Ещё ${rest}`) : null);
 }
 
-function inlineFilter(categoryKey, loadItems, prepareZones) {
+function inlineFilter(categoryKey, loadItems, prepareZones, { supplementary = false } = {}) {
   let items = null; let src = null; let P = {}; let seq = 0;
   const folded = new Map();
+  const valueQuery = new Map(), fullValues = new Set();
   let pipeQ = ''; let pipeAll = false;
   const crumbs = h('div', { class: 'ff-crumbs', hidden: true });
   const body = h('div', { class: 'ff-body' });
   const el = mark(h('div', { class: 'ff ff-inline' }, h('div', { class: 'ls-h' }, 'Уточнить'), crumbs, body), 'filter');
   const load = async () => {
-    await prepareZones().catch(() => []); const scope = stockScopeKey(), zone = zoneNow(); const list = await loadItems(zone);
+    await prepareZones().catch(() => []); const scope = stockScopeKey(), zone = zoneNow(); const list = await loadItems(zone, P);
     if (scope !== stockScopeKey() || zone !== zoneNow()) return false;
     if (list !== src) { src = list; items = index(list.map(item => ({ ...item })), { stockSearch: true }); } return true;
   };
-  const set = (k, v) => { const sel = parseFt(P.ft); sel[k] = sel[k] === v ? undefined : v; patch({ ft: fmtFt(sel), page: undefined }); };
-  async function render() {
+  const set = (k, v) => { const sel = parseFt(P.ft); sel[k] = sel[k] === v ? undefined : v; patch({ ft: formatFt(sel), page: undefined }); };
+  async function render(preferredFocus) {
     const my = ++seq;
     if (!body.children.length) body.replaceChildren(busyBlock('', { cls: 'muted small' }));
     if (!await load()) return;
     if (my !== seq) return;
     const active = document.activeElement;
-    const fk = active?.dataset?.fk; // фокус и позицию ввода не теряем при перерисовке
-    const caret = fk === 'pipe-q' ? [active.selectionStart, active.selectionEnd] : null;
+    const fk = preferredFocus || active?.dataset?.fk; // фокус и позицию ввода не теряем при перерисовке
+    const caret = fk === 'pipe-q' || fk?.startsWith('value-q:') ? [active.selectionStart, active.selectionEnd] : null;
     const scroller = el.closest('.ls-body');
     const scroll = scroller?.scrollTop;
     const sel = parseFt(P.ft);
+    if (supplementary) for (const key of CATALOG_KEYS) delete sel[key];
     const names = Object.fromEntries(FACETS);
     const selEntries = FACETS.map(([k]) => [k, sel[k]]).filter(([, v]) => v);
     crumbs.hidden = !selEntries.length;
@@ -229,8 +235,10 @@ function inlineFilter(categoryKey, loadItems, prepareZones) {
         h('span', { class: 'ff-step-l' }, names[k]), h('span', { class: 'ff-step-v' }, facetLabel(k, v)), h('span', { class: 'ff-step-x', 'aria-hidden': 'true' }, '×'))));
     let first = true;
     const groups = FACETS.map(([key, label]) => {
+      if (supplementary && CATALOG_KEYS.has(key)) return null;
       if (sel[key]) return null; // выбранный шаг — уже строкой сверху
-      const vals = facetValues(scope(items, P, categoryKey, sel), key).slice(0, key === 'pipe' ? 200 : key === 'type' ? 30 : 40);
+      const all = facetValues(scope(items, P, categoryKey, sel), key);
+      const vals = supplementary ? all : all.slice(0, key === 'pipe' ? 200 : key === 'type' ? 30 : 40);
       if (vals.length < 2) return null; // один вариант — выбирать нечего
       // C266: длинную трубу не раскрывать сразу; мойку и короткий первый шаг — да
       const open = folded.has(key) ? folded.get(key) : (key === 'wash' || (first && key !== 'pipe' && vals.length <= OPEN_MAX));
@@ -243,25 +251,39 @@ function inlineFilter(categoryKey, loadItems, prepareZones) {
           onQuery: (q) => { pipeQ = q; pipeAll = false; render(); },
           onMore: () => { pipeAll = true; render(); },
         })
-        : numChips(key, vals, set, label);
+        : supplementary && vals.length > PIPE_SHOW ? searchableValues(key, vals, label) : numChips(key, vals, set, label);
       return h('div', { class: 'ff-group' + (open ? ' open' : '') },
         h('button', { type: 'button', class: 'ff-gh', 'data-fk': 'g:' + key, 'aria-expanded': String(open), onclick: () => { folded.set(key, !open); if (key === 'pipe' && open) { pipeQ = ''; pipeAll = false; } render(); } },
           h('span', { class: 'ff-gl' }, label), h('span', { class: 'ff-gn' }, String(vals.length)), h('span', { class: 'ff-chev', 'aria-hidden': 'true' }, '▾')),
         bodyNodes);
     }).filter(Boolean);
-    body.replaceChildren(...(groups.length ? groups : [h('div', { class: 'muted small' }, selEntries.length || P.q || P.status ? 'Уточнять больше нечего' : 'В этой категории признаков нет')]));
+    el.hidden = supplementary && !groups.length && !selEntries.length;
+    body.replaceChildren(...(groups.length ? groups : supplementary ? [] : [h('div', { class: 'muted small' }, selEntries.length || P.q || P.status ? 'Уточнять больше нечего' : 'В этой категории признаков нет')]));
     if (fk) {
       const nodes = [...el.querySelectorAll('[data-fk]')];
       const same = nodes.find((n) => n.dataset.fk === fk);
       const key = fk.split(':')[1];
       const fallback = nodes.find((n) => n.dataset.fk === 'x:' + key || n.dataset.fk === 'g:' + key) || nodes[0];
-      (same || fallback)?.focus({ preventScroll: !!same });
+      (same || fallback)?.focus({ preventScroll: !!same && !preferredFocus });
       if (caret && same) same.setSelectionRange(...caret);
       if (same && scroller) scroller.scrollTop = scroll;
     }
   }
+  function searchableValues(key, vals, label) {
+    const q = valueQuery.get(key) || '';
+    const matched = vals.filter(([v]) => !q || normSearch(facetLabel(key, v)).includes(normSearch(q)));
+    const shown = fullValues.has(key) ? matched : matched.slice(0, PIPE_SHOW);
+    const search = searchBox({ value: q, placeholder: 'Найти значение…', label: `Найти: ${label}`, delay: 0,
+      onSearch: (q) => { valueQuery.set(key, q); fullValues.delete(key); render(); } });
+    search.input.dataset.fk = 'value-q:' + key;
+    const rest = matched.length - shown.length;
+    return h('div', null, search.el,
+      shown.length ? numChips(key, shown, set, label) : h('div', { class: 'muted small', role: 'status' }, 'Значений не найдено'),
+      rest ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm ff-more', 'data-fk': 'more:' + key,
+        onclick: () => { fullValues.add(key); render(`v:${key}:${matched[shown.length][0]}`); } }, `Ещё ${rest}`) : null);
+  }
   return { el, update: (next) => {
-    if (P[categoryKey] !== next[categoryKey] || (P.ft && !next.ft)) { pipeQ = ''; pipeAll = false; folded.clear(); }
+    if (P[categoryKey] !== next[categoryKey] || (P.ft && !next.ft)) { pipeQ = ''; pipeAll = false; folded.clear(); valueQuery.clear(); fullValues.clear(); }
     P = { ...next }; render();
   }, reset: () => items && (items = null) };
 }

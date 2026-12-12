@@ -189,7 +189,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   if (tilesBox) loadTiles(false);
   function renderTiles() { paintTiles({ L, P, tiles, tilesBox, tileTagBox, side }); }
   const ganttFields = L.gantt ? h('div', { hidden: true }) : null;
-  const filters = side ? filterPanel({ key: section.id, search: sb.el, reset: resetBtn,
+  const filters = side ? filterPanel({ key: section.id, search: sb.el, reset: resetBtn, quick: extra?.quick, quickCategory: extra?.quick ? tileTagBox : null,
     fields: [tilesGroup, chipFilters.length && sideChips ? chipsBox : null, ...sideParts, ganttFields],
     content: [panel, boardBox, ganttBox] }) : null;
   const inlineChipTools = L.board?.inlineChips && chipFilters.length && !sideChips ? filters?.el.querySelector(':scope > .filter-tools') : null;
@@ -241,7 +241,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     galleryBox.replaceChildren(make());
   }
 
-  // ---------- Загрузка ----------
   let seq = 0; let destroyed = false;
   let loaded = false;
   const currentQuery = (isBoard = false) => listQuery(L, P, activeFilters(), isBoard);
@@ -326,6 +325,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     if (!timed) { timed = true; document.removeEventListener('visibilitychange', stopTiming); const ms = performance.now() - Math.max(t0, loadT0); if (ms > 2000) reportSlow(ms, Math.max(t0, loadT0)); }
     panel.classList.remove('loading');
     lastResp = resp; rawRows = resp.items;
+    extra?.receive?.(resp);
     tableSnapshot = snapshot;
     countEl.textContent = qty(resp.total);
     renderChips();

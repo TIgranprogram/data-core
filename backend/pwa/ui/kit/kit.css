@@ -1776,6 +1776,11 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 .filter-tools { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin-bottom: 0; }
 .filter-tools > .sb { width: min(100%, 340px); flex: 0 1 340px; }
 .filter-tools .sb input::placeholder { color: var(--muted); opacity: 1; }
+.k-filter-quick:has(> :not([hidden])) { display: flex; flex-direction: column; gap: var(--s1); margin-block-start: var(--s1); }
+.k-filter-quick > .ls-tile-tag { padding: 0; }
+.k-catalogue-value-search { margin-block-end: var(--s1); }
+.k-catalogue-values .chip { max-inline-size: 100%; min-inline-size: 0; height: auto; min-height: var(--control-height); padding-block: var(--s1); white-space: normal; overflow-wrap: anywhere; text-align: start; }
+@media (pointer: coarse), (max-width: 720px) { .k-catalogue-values .chip { min-height: var(--tap); } }
 .ls-grid.filters-closed { grid-template-columns: minmax(0, 1fr); }
 .list-side[hidden] { display: none; }
 .product-path { padding: var(--s3); }

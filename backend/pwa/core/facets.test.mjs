@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { facetLabel, facetsOf, familyOf, index, isTypeAdjective, parseFt, pick, pipeParts, pipeKey, typeGroups, typeValues, TYPE_ALL } from './facets.js';
+import { chooseCatalogFamily, facetLabel, facetsOf, familyOf, formatFt, index, isTypeAdjective, parseFt, pick, pipeParts, pipeKey, stockFacetQuery, typeGroups, typeValues, TYPE_ALL } from './facets.js';
 import { stockPositionCode, stockPositionName } from './stock-display.js';
 test('валидные ключи трубы сохраняют вид, сечение и длину',()=>{const value=pipeKey({name:'Труба профильная',assortment:'Труба 80×80×3',dims:{length:6000}});assert.deepEqual(pipeParts(value),{kind:'rect',section:'Труба 80×80×3',len:6000});assert.equal(facetLabel('pipe',value),'80×80×3');assert.equal(facetLabel('pipe','steel|Труба Ø57×3,5 (нерж.)|12000'),'Ø57×3,5');});
 test('старое выбранное сечение без разделителей не вызывает replace у undefined',()=>{assert.equal(facetLabel('pipe','Труба 80×80×3'),'80×80×3 куски');assert.deepEqual(pipeParts('Труба 80×80×3'),{kind:'rect',section:'Труба 80×80×3',len:0});});
@@ -90,4 +90,19 @@ test('C191: фильтр трубы сохраняет составной клю
   assert.deepEqual(pick([pipe, sheet], { sel: parseFt(`pipe:${pipe._f.pipe}`) }), [pipe]);
   assert.equal(sheet._f.section, undefined);
   assert.equal(sheet._f.thick, '2');
+});
+
+test('C318: старый ft с отрезком и метизами переводится в серверный запрос без списка ID', () => {
+  const query = stockFacetQuery('pipe:rect|Труба 80×80×3|0|diameter:10|wash:Не мытая|type:Болт Мебельный|thread:М 10|std:din934');
+  assert.deepEqual(query, {
+    catalogType: 'болт мебельный', catalogThread: 'M10', catalogStandard: 'DIN 934',
+    wash: '0', catalogPipe: 'rect|Труба 80×80×3|0', catalogDiameter: '10',
+  });
+});
+
+test('C318: смена семейства оставляет резьбу и только совместимые зависимые признаки', () => {
+  const current = { family: 'nut', thread: 'M10', type: 'гайка', pitch: '1.25', std: 'DIN 934', wash: 'Мытая' };
+  const next = chooseCatalogFamily(current, 'bolt', ['standard']);
+  assert.deepEqual(parseFt(formatFt(next)), { family: 'bolt', thread: 'M10', std: 'DIN 934', wash: 'Мытая' });
+  assert.equal(current.family, 'nut');
 });

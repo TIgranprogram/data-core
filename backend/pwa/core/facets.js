@@ -63,11 +63,49 @@ export function facetsOf(name) {
 }
 
 export const FACETS = [['wash', 'Мойка'], ['pipe', 'Труба'], ['section', 'Сечение'], ['grade', 'Марка'], ['thick', 'Толщина, мм'], ['type', 'Тип'], ['thread', 'Резьба'], ['diameter', 'Диаметр, мм'], ['length', 'Длина, мм'], ['std', 'Стандарт']];
-const facetSeparator = new RegExp(`\\|(?=(?:${FACETS.map(([key]) => key).join('|')}):)`);
+export const CATALOG_FACETS = [['family', 'Группа'], ['type', 'Тип'], ['thread', 'Резьба'], ['length', 'Длина, мм'], ['pitch', 'Шаг резьбы, мм'], ['std', 'Стандарт']];
+const facetSeparator = new RegExp(`\\|(?=(?:${[...new Set([...FACETS, ...CATALOG_FACETS].map(([key]) => key))].join('|')}):)`);
 export const parseFt = (s) => Object.fromEntries(String(s || '').split(facetSeparator).filter((x) => x.includes(':')).map((x) => {
   const i = x.indexOf(':');
   return [x.slice(0, i), x.slice(i + 1)];
 }));
+export const formatFt = (sel) => Object.entries(sel).filter(([, value]) => value).map(([key, value]) => `${key}:${value}`).join('|') || undefined;
+
+const catalogParams = { family: 'catalogFamily', type: 'catalogType', thread: 'catalogThread', length: 'catalogLength', pitch: 'catalogPitch', std: 'catalogStandard' };
+const facetId = (key, value) => {
+  const text = String(value).trim();
+  if (key === 'type') return text.toLowerCase().replace(/ё/g, 'е');
+  if (key === 'thread') return text.replace(/^[мm]\s*/i, 'M').replace(',', '.');
+  if (key === 'std') return text.toUpperCase().replace(/\s+/gu, ' ').replace(/^(DIN|ГОСТ(?: Р)?|GOST|ISO|ИСО|EN)\s*(?=\d)/u, '$1 ');
+  if (key === 'length' || key === 'pitch') return String(Number(text.replace(',', '.')) || text);
+  return text;
+};
+export function catalogFacetQuery(ft) {
+  const selected = parseFt(ft);
+  return Object.fromEntries(Object.entries(catalogParams).flatMap(([key, param]) => selected[key] ? [[param, facetId(key, selected[key])]] : []));
+}
+
+export function stockFacetQuery(ft) {
+  const { wash, pipe, diameter, grade, section, thick } = parseFt(ft);
+  return {
+    ...catalogFacetQuery(ft),
+    ...(wash ? { wash: wash === 'Мытая' ? '1' : '0' } : {}),
+    ...(pipe ? { catalogPipe: pipe } : {}),
+    ...(diameter ? { catalogDiameter: diameter } : {}),
+    ...(grade ? { grade } : {}),
+    ...(section ? { section } : {}),
+    ...(thick ? { thickness: thick } : {}),
+  };
+}
+
+export function chooseCatalogFamily(selected, family, keep = []) {
+  const next = { ...selected, family: selected.family === family ? undefined : family };
+  if (next.family) for (const key of ['type', 'length', 'pitch', 'std']) {
+    if (!keep.includes(key) && !(key === 'std' && keep.includes('standard'))) delete next[key];
+  }
+  return next;
+}
+
 /** Признаки металла (СМ.1) — из полей позиции, а не из названия; в «Остатках» уходят на сервер отдельными фильтрами. */
 /** Вид трубы для кнопки и цвета: профильная, круглая, нержавеющая. */
 export const PIPE_KINDS = [['rect', 'Профильная'], ['round', 'Круглая'], ['steel', 'Нержавейка']];
@@ -82,6 +120,7 @@ export const pipeParts = (v) => {
 };
 /** Подпись значения. Труба в фильтре — только сечение («20×20×2»), без «6м» (C266: одинаковые плитки). */
 export const facetLabel = (key, v) => {
+  if (key === 'family') return TYPE_FAMILIES.find(({ id }) => id === v)?.label || (v === 'other' ? OTHER_FAMILY.label : v);
   if (key === 'section') return String(v ?? '').replace(/^(Труба|Лист)\s+/i, '');
   if (key !== 'pipe') return v;
   const { section, len } = pipeParts(v);
