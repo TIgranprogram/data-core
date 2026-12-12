@@ -4720,6 +4720,8 @@
     "/api/stock/items/{id}/requests": {
       "get": {
         "operationId": "SupplyStockRequestController_list",
+        "summary": "Открытые заявки по складской позиции",
+        "description": "Для admin, director, manager и user с доступом к разделу «Склад» и позиции. Сначала новые заявки. Суммы и финансовые примечания не выдаются.",
         "parameters": [
           {
             "name": "id",
@@ -4728,21 +4730,68 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Страница и общее количество открытых заявок по позиции",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyStockRequestPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный ID позиции или параметры запроса"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "403": {
+            "description": "Нет доступа к разделу или позиции"
+          },
+          "404": {
+            "description": "Позиция не найдена"
           }
         },
         "tags": [
           "Склад"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
     "/api/stock/items/{id}/request": {
       "post": {
         "operationId": "SupplyStockRequestController_create",
+        "summary": "Создать заявку из карточки складской позиции",
+        "description": "Для admin и manager с доступом к разделу «Склад» и позиции. Передаются только qty и clientUid. При повторе от того же пользователя с тем же clientUid, позицией, количеством и единицей измерения возвращается текущая заявка без дубля. Доступ к позиции и доступность создания проверяются при каждом запросе.",
         "parameters": [
           {
             "name": "id",
@@ -4765,11 +4814,38 @@
         },
         "responses": {
           "201": {
-            "description": ""
+            "description": "Созданная заявка или её текущие значения при повторе",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyStockRequestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректный ID, тело или параметры запроса либо у позиции не задана единица измерения"
+          },
+          "401": {
+            "description": "Требуется авторизация"
+          },
+          "403": {
+            "description": "Нет права на операцию либо доступа к разделу или позиции"
+          },
+          "404": {
+            "description": "Позиция не найдена"
+          },
+          "409": {
+            "description": "Создание заявок через API выключено или clientUid уже использован для другой позиции, количества или единицы измерения"
           }
         },
         "tags": [
           "Склад"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
@@ -24203,9 +24279,151 @@
           "invoiceIds"
         ]
       },
+      "SupplyStockRequestListItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "num": {
+            "type": "integer",
+            "nullable": true
+          },
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "in_progress",
+              "ordered",
+              "paid"
+            ]
+          },
+          "statusLabel": {
+            "type": "string"
+          },
+          "supplierName": {
+            "type": "string",
+            "nullable": true
+          },
+          "invoiceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "invoiceNo": {
+            "type": "string",
+            "nullable": true
+          },
+          "invoiceDeliveryDate": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "num",
+          "materialId",
+          "qty",
+          "unit",
+          "status",
+          "statusLabel",
+          "supplierName",
+          "invoiceId",
+          "invoiceNo",
+          "invoiceDeliveryDate"
+        ]
+      },
+      "SupplyStockRequestPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyStockRequestListItem"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit"
+        ]
+      },
       "SupplyStockRequestDto": {
         "type": "object",
-        "properties": {}
+        "properties": {
+          "qty": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Положительное число в единице измерения позиции"
+          },
+          "clientUid": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
+            "description": "UUIDv4, один на намерение создать заявку. При повторе отправьте тот же ключ с теми же данными."
+          }
+        },
+        "required": [
+          "qty",
+          "clientUid"
+        ]
+      },
+      "SupplyStockRequestResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "num": {
+            "type": "integer"
+          },
+          "materialId": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Текущий статус возвращённой заявки"
+          }
+        },
+        "required": [
+          "id",
+          "num",
+          "materialId",
+          "qty",
+          "unit",
+          "status"
+        ]
       },
       "SupplyInvoiceIntakeLineDto": {
         "type": "object",

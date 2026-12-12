@@ -1,9 +1,11 @@
 import request from 'supertest';
 import { Types } from 'mongoose';
 import { randomUUID } from 'crypto';
+import { SwaggerModule } from '@nestjs/swagger';
 import { createTestApp, type TestContext } from '../setup/test-db';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { StockCoreService } from '../../src/modules/stock/stock-core.service';
+import { buildSwaggerConfig } from '../../src/swagger.config';
 
 /** C271: только изолированная test-БД; прод и чужые БД не трогаем. */
 describe('C271 — адресный контекст материала: HTTP и Mongo', () => {
@@ -41,8 +43,66 @@ describe('C271 — адресный контекст материала: HTTP и
   });
   afterAll(async () => { await ctx?.cleanup(); });
 
+  it('C287 — OpenAPI описывает страницы, узкие поля и повтор заявки со склада', () => {
+    const doc = SwaggerModule.createDocument(ctx.app, buildSwaggerConfig());
+    const get = doc.paths['/api/stock/items/{id}/requests'].get!;
+    const post = doc.paths['/api/stock/items/{id}/request'].post!;
+    const schemas = doc.components!.schemas!;
+    expect(get.security).toContainEqual({ bearer: [] });
+    expect(post.security).toContainEqual({ bearer: [] });
+    expect(get.parameters).toEqual(expect.arrayContaining([
+      expect.objectContaining({ name: 'page', in: 'query', required: false, schema: { type: 'integer', minimum: 1, default: 1 } }),
+      expect.objectContaining({ name: 'limit', in: 'query', required: false, schema: { type: 'integer', minimum: 1, maximum: 100, default: 20 } }),
+    ]));
+    expect(Object.keys(get.responses).sort()).toEqual(['200', '400', '401', '403', '404']);
+    expect(get.responses['200']).toMatchObject({
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/SupplyStockRequestPage' } } },
+    });
+    expect(schemas.SupplyStockRequestPage).toMatchObject({
+      required: expect.arrayContaining(['items', 'total', 'page', 'limit']),
+      properties: { items: { type: 'array', items: { $ref: '#/components/schemas/SupplyStockRequestListItem' } } },
+    });
+    expect(schemas.SupplyStockRequestListItem).toHaveProperty('properties');
+    expect(Object.keys((schemas.SupplyStockRequestListItem as { properties: object }).properties).sort()).toEqual([
+      'id', 'invoiceDeliveryDate', 'invoiceId', 'invoiceNo', 'materialId', 'num', 'qty', 'status', 'statusLabel', 'supplierName', 'unit',
+    ]);
+    expect(schemas.SupplyStockRequestListItem).toMatchObject({
+      properties: {
+        status: { type: 'string', enum: ['requested', 'in_progress', 'ordered', 'paid'] },
+        invoiceDeliveryDate: { type: 'string', format: 'date-time', nullable: true },
+      },
+    });
+
+    expect(post.parameters).toEqual([expect.objectContaining({ name: 'id', in: 'path', required: true })]);
+    expect(post.requestBody).toMatchObject({
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/SupplyStockRequestDto' } } },
+    });
+    expect(schemas.SupplyStockRequestDto).toMatchObject({
+      properties: {
+        qty: { type: 'number', minimum: 0, exclusiveMinimum: true },
+        clientUid: { type: 'string', format: 'uuid', pattern: expect.any(String) },
+      },
+      required: expect.arrayContaining(['qty', 'clientUid']),
+    });
+    const body = schemas.SupplyStockRequestDto as { properties: { clientUid: { pattern: string } } };
+    expect(Object.keys(body.properties).sort()).toEqual(['clientUid', 'qty']);
+    const uuid = new RegExp(body.properties.clientUid.pattern);
+    expect(uuid.test('a0b1c2d3-e4f5-4a6b-89ab-cdef01234567')).toBe(true);
+    expect(uuid.test('a0b1c2d3-e4f5-1a6b-89ab-cdef01234567')).toBe(false);
+    expect(Object.keys(post.responses).sort()).toEqual(['201', '400', '401', '403', '404', '409']);
+    expect(post.responses['201']).toMatchObject({
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/SupplyStockRequestResult' } } },
+    });
+    expect(Object.keys((schemas.SupplyStockRequestResult as { properties: object }).properties).sort()).toEqual([
+      'id', 'materialId', 'num', 'qty', 'status', 'unit',
+    ]);
+  });
+
   it('POST создаёт узкую заявку, строгая идемпотентность по UUID, чужой материал и readonly недоступны', async () => {
     const url = `/api/stock/items/${ownItem}/request`, uuid = randomUUID();
+    const anotherItem = (await http().post('/api/stock/items').set(auth())
+      .send({ name: 'C271 другая своя труба', unit: 'м', categoryId: ownCategory }).expect(201)).body.id;
     const first = await http().post(url).set(auth(manager)).send({ qty: 7, clientUid: uuid }).expect(201);
     expect(first.body).toMatchObject({ materialId: ownItem, qty: 7, unit: 'м', status: 'requested' });
     expect(typeof first.body.id).toBe('string'); expect(typeof first.body.num).toBe('number');
@@ -50,16 +110,20 @@ describe('C271 — адресный контекст материала: HTTP и
     const repeat = await http().post(url).set(auth(manager)).send({ qty: 7, clientUid: uuid.toUpperCase() }).expect(201);
     expect(repeat.body.id).toBe(first.body.id);
     await http().post(url).set(auth(manager)).send({ qty: 8, clientUid: uuid }).expect(409);
+    await http().post(`/api/stock/items/${anotherItem}/request`).set(auth(manager)).send({ qty: 7, clientUid: uuid }).expect(409);
     for (const body of [{ qty: '7', clientUid: randomUUID() }, { qty: 0, clientUid: randomUUID() },
       { qty: 7, clientUid: 'not-uuid' }, { qty: 7, clientUid: randomUUID(), price: 1 }, {}]) {
       await http().post(url).set(auth(manager)).send(body).expect(400);
     }
     await http().post(url).query({ unknown: '1' }).set(auth(manager)).send({ qty: 2, clientUid: randomUUID() }).expect(400);
+    await http().post(url).send({ qty: 2, clientUid: randomUUID() }).expect(401);
     await http().post(url).set(auth(observer)).send({ qty: 2, clientUid: randomUUID() }).expect(403);
     await http().post(`/api/stock/items/${foreignItem}/request`).set(auth(manager)).send({ qty: 2, clientUid: randomUUID() }).expect(403);
     await http().post('/api/stock/items/000000000000000000000000/request').set(auth(manager)).send({ qty: 2, clientUid: randomUUID() }).expect(404);
-    const docs = await db().collection('supplyrequests').find({ materialId: new Types.ObjectId(first.body.materialId) }).toArray();
+    const materialIds = [ownItem, anotherItem].map(id => new Types.ObjectId(id));
+    const docs = await db().collection('supplyrequests').find({ materialId: { $in: materialIds } }).toArray();
     expect(docs).toHaveLength(1); // повтор и все rejects без записи
+    expect(String(docs[0]._id)).toBe(first.body.id);
   });
 
   it('C262 off закрывает новый POST, общий requests раздел у stock-роли остаётся закрытым', async () => {
@@ -190,6 +254,10 @@ describe('C271 — адресный контекст материала: HTTP и
     ]);
     const url = `/api/stock/items/${ownItem}/requests`;
     const prior = await db().collection('supplyrequests').countDocuments({ materialId, requestDate: { $ne: requestDate }, deletedAt: null });
+    await http().get(url).expect(401);
+    const byDefault = await http().get(url).set(auth(observer)).expect(200);
+    expect(byDefault.body).toMatchObject({ total: 103 + prior, page: 1, limit: 20 });
+    expect(byDefault.body.items).toHaveLength(20);
     const first = await http().get(url).set(auth(manager)).query({ page: 1, limit: 100 }).expect(200);
     const second = await http().get(url).set(auth(observer)).query({ page: 2, limit: 100 }).expect(200);
     expect(first.body).toMatchObject({ total: 103 + prior, page: 1, limit: 100 });
