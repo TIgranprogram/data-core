@@ -33,6 +33,7 @@ const inventory = {
   'filter-panel.js': 'filterPanel',
   'filter.js': 'chipsFilter facetFilter stepFunnel || ftQuery ftParams | filter parseFt',
   'folder-tile.js': 'folderTile',
+  'form-errors.js': '|| default',
   'form.js': 'buildForm | formSaveControl',
   'funnel.js': 'funnel',
   'gallery.js': 'carousel openZoom',
@@ -86,6 +87,8 @@ function exportNames(file, source) {
     if (ts.isExportDeclaration(node)) {
       assert.ok(node.exportClause?.elements, 'Явно перечислите экспорт ' + node.getText(tree));
       exports.push(...node.exportClause.elements.map(element => element.name.text));
+    } else if (ts.isExportAssignment(node) && !node.isExportEquals) {
+      exports.push('default');
     } else if (node.modifiers?.some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)) {
       if (ts.isVariableStatement(node)) exports.push(...node.declarationList.declarations.map(d => d.name.getText(tree)));
       else exports.push(node.name.getText(tree));
