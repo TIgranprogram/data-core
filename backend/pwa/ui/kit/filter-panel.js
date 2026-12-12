@@ -6,7 +6,7 @@ import { button } from './index.js';
 let nextId = 0;
 
 /** Общая левая панель. Поля остаются в DOM, поиск и кнопка доступны в обоих состояниях. */
-export function filterPanel({ key, fields, search, content, quick, quickCategory, count = 0, reset, remember = true }) {
+export function filterPanel({ key, fields, search, content, quick, quickCategory, quickApplied, count = 0, reset, remember = true }) {
   const id = 'list-filters-' + ++nextId;
   const pref = 'dc:filters:open:' + key;
   const mobile = () => matchMedia('(max-width: 720px)').matches;
@@ -27,9 +27,10 @@ export function filterPanel({ key, fields, search, content, quick, quickCategory
   const categoryNext = quickCategory?.nextSibling;
   quickCategory?.addEventListener('click', () => { if (!open) toggle.focus(); });
   // C266: «Сбросить всё» — вверху рядом с «Фильтры», не внизу панели (сливалось с текстом)
+  const tools = h('div', { class: 'filter-tools' }, toggle, reset || null, search, quickApplied);
   const el = h('div', { class: 'filter-layout', onkeydown: (e) => {
     if (e.key === 'Escape' && open && !e.defaultPrevented) { e.stopPropagation(); close(); }
-  } }, h('div', { class: 'filter-tools' }, toggle, reset || null, search), quickWrap, grid, shade);
+  } }, tools, quickWrap, grid, shade);
   function sync() {
     side.hidden = shade.hidden = !open;
     side.classList.toggle('open', open);
@@ -37,6 +38,7 @@ export function filterPanel({ key, fields, search, content, quick, quickCategory
     toggle.setAttribute('aria-expanded', String(open));
     if (quickWrap && categoryHome) {
       if (open) categoryHome.insertBefore(quickCategory, categoryNext);
+      else if (quickApplied) tools.insertBefore(quickCategory, quickApplied);
       else quickWrap.prepend(quickCategory);
     }
   }

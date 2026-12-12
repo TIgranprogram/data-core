@@ -1778,9 +1778,27 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 .filter-tools .sb input::placeholder { color: var(--muted); opacity: 1; }
 .k-filter-quick:has(> :not([hidden])) { display: flex; flex-direction: column; gap: var(--s1); margin-block-start: var(--s1); }
 .k-filter-quick > .ls-tile-tag { padding: 0; }
-.k-catalogue-value-search { margin-block-end: var(--s1); }
+.k-catalogue-quick:not([hidden]), .k-catalogue-steps:not([hidden]) { display: grid; gap: var(--s2); }
+.k-catalogue-applied.ff-crumbs, .filter-tools > .ls-tile-tag { padding: 0; min-inline-size: 0; }
+@media (min-width: 721px) {
+  .filter-tools:has(> .k-catalogue-applied:not([hidden])) > .sb { flex-basis: clamp(14rem, 33%, 340px); }
+}
+.k-catalogue-step { display: grid; grid-template-columns: minmax(0, 7rem) minmax(0, 1fr); align-items: start; gap: var(--s1) var(--s2); min-inline-size: 0; }
+.k-catalogue-label { display: flex; align-items: center; min-block-size: var(--control-height); font-weight: 600; color: var(--heading); }
+.k-catalogue-facets { container-type: inline-size; }
+@container (max-width: 24rem) {
+  .k-catalogue-facets .k-catalogue-step { grid-template-columns: minmax(0, 1fr); }
+  .k-catalogue-facets .k-catalogue-label { min-block-size: 0; }
+}
+.k-catalogue-options { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-inline-size: 0; }
+.k-catalogue-value-search { flex: 0 1 min(100%, 12rem); }
+.k-catalogue-options > .k-catalogue-values { max-inline-size: 100%; min-inline-size: 0; }
 .k-catalogue-values .chip { max-inline-size: 100%; min-inline-size: 0; height: auto; min-height: var(--control-height); padding-block: var(--s1); white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.k-catalogue-values .chip:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.filter-layout:has(> .k-filter-quick) .ls-tile-tag:not([hidden]) + .ls-list .ls-opt.active:not(.open) { display: none; }
+.filter-layout:has(> .k-filter-quick) .ls-tile-tag:not([hidden]) + .ls-list:not(:has(.ls-opt:not(.active), .ls-opt.open)) { display: none; }
 @media (pointer: coarse), (max-width: 720px) { .k-catalogue-values .chip { min-height: var(--tap); } }
+@media (max-width: 720px) { .k-catalogue-step { grid-template-columns: minmax(0, 1fr); } .k-catalogue-label { min-block-size: 0; } }
 .ls-grid.filters-closed { grid-template-columns: minmax(0, 1fr); }
 .list-side[hidden] { display: none; }
 .product-path { padding: var(--s3); }

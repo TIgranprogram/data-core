@@ -191,7 +191,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const ganttFields = L.gantt ? h('div', { hidden: true }) : null;
   const filters = side ? filterPanel({ key: section.id, search: sb.el, reset: resetBtn, quick: extra?.quick, quickCategory: extra?.quick ? tileTagBox : null,
     fields: [tilesGroup, chipFilters.length && sideChips ? chipsBox : null, ...sideParts, ganttFields],
-    content: [panel, boardBox, ganttBox] }) : null;
+    content: [panel, boardBox, ganttBox], quickApplied: extra?.applied }) : null;
   const inlineChipTools = L.board?.inlineChips && chipFilters.length && !sideChips ? filters?.el.querySelector(':scope > .filter-tools') : null;
   const el = mark(h('div', { class: 'list-screen' + (side ? ' has-side' : '') }, head,
     filters ? filters.el : [tilesBox, panel, boardBox, ganttBox]), 'list');
