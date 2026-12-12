@@ -148,14 +148,17 @@ test('nested offer actions expose callable kit fields, preserve exclusion eviden
 // Исполняем тот же обработчик сохранения kit, включая toBody, ошибки и закрытие панели.
 async function submitThroughKit(panel, values, panelCtx = {}) {
   const card = source('../ui/kit/card.js');
-  const start = card.indexOf('save.onclick = async () => {');
+  const start = card.indexOf('async function saveAttempt(replay) {');
   const end = card.indexOf('\n    // readonly:', start);
+  assert.ok(start >= 0 && end > start, 'фрагмент штатного обработчика сохранения найден');
   const errors = [], changed = [], closed = [];
+  const editor = { read: () => ({ values }) };
   const sandbox = vm.createContext({
-    section: panel, form: { read: () => ({ values }) }, id: 'new.fixture', row: null, isNew: true,
+    section: panel, form: editor, editor, id: 'new.fixture', row: null, isNew: true, disposed: false,
     save: { disabled: false }, cancel: {}, err: {}, body: { querySelectorAll: () => [] },
-    saving: false, footerAction: undefined, busyBtn: () => () => {}, reportError: (e) => errors.push(e),
-    isFailure: () => false, errText: (e) => e.message,
+    saving: false, submit: { blocked: false, label: 'Сохранить' }, busyBtn: () => () => {},
+    captureRequestSession: () => ({ check() {} }), reportError: (e) => errors.push(e),
+    formErrors: { showCardSaveError() {} },
     ctx: { changed: () => { changed.push(true); panelCtx.changed?.(); }, close: () => { closed.push(true); panelCtx.close?.(); } },
     window: { dispatchEvent() {} }, CustomEvent: class {}, destroy() {},
   });

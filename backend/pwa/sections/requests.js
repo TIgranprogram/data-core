@@ -455,8 +455,9 @@ export const requests = {
     editable: () => false,
     extra: (r) => handoffLine('supplyrequest', r.id),
   },
-
   form: {
+    readAfterUnconfirmed: (id) => api('/supply/requests/' + id, { fresh: true }),
+    canRetryAfterUnconfirmed: (sent) => Object.hasOwn(sent, 'expectedQty'),
     onStale: (form, error, ctx) => {
       form.conflicted = true;
       error.append(h('div', null, button({ label: 'Перечитать карточку', size: 'S', onClick: ctx.reload })));
@@ -477,7 +478,6 @@ export const requests = {
       return r;
     },
   },
-
   /** Быстрая заявка одной строкой над списком (и на «Главной»). */
   quick: (after) => quickAdd({
     placeholder: 'Быстрая заявка: что нужно заказать?  (Enter — добавить)',
