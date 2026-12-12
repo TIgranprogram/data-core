@@ -473,3 +473,5 @@
 12.12.2026 · C287 GIT-ISOLATION на базе `fd8370ac`. Приняты адресный профиль 110/110, `project-guard` 8/8 и независимая рецензия. Отрицательный контроль проведён с двумя одноразовыми репозиториями. Файлы, индекс и настройки основной копии совпали до и после. [Доказательства](crew/C287-pre-release-readiness/evidence/git-isolation.md).
 
 12.12.2026 · C287 RESTORE-CLOSE. Chromium в учебной фикстуре подтвердил ручной пункт с единственной кнопкой «Сделано». Подменённый POST отметил выполнение и скрыл строку. Рабочая папка восстановления осталась вне этого прогона, очистка не подтверждена. [Протокол восстановления](crew/C287-pre-release-readiness/evidence/restore-isolated.md) · [Фикстура и журнал](../tools/logs/c287-restore-close/README.md).
+
+12.12.2026 · C287 PULL и PULT-LOG на базе `fe7804c6`. Координатор принял пять сверенных файлов. Общий `dc check` прошёл 4547/4547 и 1080/1080, профиль Пульта 143/143, `project-guard` 8/8. Первый вызов Windows PowerShell отклонён политикой, повтор в тестовом процессе прошёл 47/47. [PULL](crew/C287-pre-release-readiness/evidence/pull-reliability.md) · [Журнал Пульта](crew/C287-pre-release-readiness/evidence/pult-log.md).

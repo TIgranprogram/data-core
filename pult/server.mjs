@@ -316,29 +316,34 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     };
   }
 
-  function rotateLogs() {
+  function rotateLogs(keepFile) {
     const files = fs.readdirSync(logDir).filter((f) => f.endsWith('.log') && !/-ait-(run|stop|report|check|cleanup)\.log$/.test(f)).sort();
-    for (const f of files.slice(0, Math.max(0, files.length - KEEP_LOGS))) fs.unlinkSync(path.join(logDir, f));
+    const excess = Math.max(0, files.length - KEEP_LOGS);
+    for (const f of files.filter((f) => f !== keepFile).slice(0, excess)) fs.unlinkSync(path.join(logDir, f));
   }
 
   function startJob(cmd, spec, auto = false, secret) {
     fs.mkdirSync(logDir, { recursive: true });
-    const stamp = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().replace(/\D/g, '').slice(0, 14);
+    const time = now();
+    const stamp = new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().replace(/\D/g, '').slice(0, 17);
     const id = crypto.randomBytes(6).toString('hex');
-    const logFile = path.join(logDir, `${stamp}-${cmd.id}.log`);
-    const log = fs.createWriteStream(logFile);
-    const job = { id, cmdId: cmd.id, title: auto ? `⏰ ${cmd.title}` : cmd.title, auto, risk: cmd.risk, state: 'running', startedAt: Date.now(), lines: [], code: null, advice: [], logFile: path.relative(root, logFile) };
+    const logFile = path.join(logDir, `${stamp}-${id}-${cmd.id}.log`);
+    const partialLog = logFile + '.part';
+    const log = fs.createWriteStream(partialLog, { flags: 'wx' });
+    const logClosed = new Promise((resolve) => log.once('close', resolve));
+    let logFailed = false, logOpened = false;
+    log.once('open', () => { logOpened = true; });
+    log.on('error', () => { logFailed = true; });
+    const job = { id, cmdId: cmd.id, title: auto ? `⏰ ${cmd.title}` : cmd.title, auto, risk: cmd.risk, state: 'running', startedAt: Date.now(), lines: [], code: null, advice: [], logFile: null };
     jobs.set(id, job);
     sh('git', ['rev-parse', 'HEAD']).then((r) => { job.commit = r.out.trim(); });
     send({ type: 'start', job: summary(job) });
 
-    const child = spawn(spec.file, spec.args, { cwd: spec.cwd, env: { ...childEnv(machine), ...spec.env }, stdio: [secret ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true });
-    job.pid = child.pid;
     let pending = '';
     const emit = (raw) => {
       const line = cleanLine(secret ? raw.replaceAll(secret, '[скрыто]') : raw);
       if (job.lines.length < MAX_JOB_LINES) job.lines.push(line);
-      log.write(`${line}\n`);
+      if (!logFailed && !log.destroyed) log.write(`${line}\n`);
       send({ type: 'line', id, line });
     };
     // Вывод идёт целыми строками: иначе пароль, разорванный на два куска, прошёл бы мимо маски.
@@ -348,28 +353,51 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
       pending = parts.pop();
       parts.forEach(emit);
     };
-    child.stdout.on('data', feed(new StringDecoder('utf8')));
-    child.stderr.on('data', feed(new StringDecoder('utf8')));
-    let failedToStart = false;
-    child.on('error', (e) => { failedToStart = true; emit(`Не удалось запустить: ${e.message}`); finish(127); });
-    child.on('close', (code) => { if (!failedToStart) finish(code ?? 1); });
-    if (secret) {
-      child.stdin.on('error', () => emit('Не удалось передать ключ скрипту.'));
-      child.stdin.end(`${secret}\n`);
+    let child, completing = false;
+    function launchError(error) {
+      if (completing) return;
+      emit(`Не удалось запустить: ${error.message}`);
+      void finish(127);
+    }
+    try { child = spawn(spec.file, spec.args, { cwd: spec.cwd, env: { ...childEnv(machine), ...spec.env }, stdio: [secret ? 'pipe' : 'ignore', 'pipe', 'pipe'], windowsHide: true }); }
+    catch (error) { launchError(error); }
+    if (child) {
+      job.pid = child.pid;
+      child.stdout.on('data', feed(new StringDecoder('utf8')));
+      child.stderr.on('data', feed(new StringDecoder('utf8')));
+      child.on('error', launchError);
+      child.once('exit', () => { job.pid = null; });
+      child.on('close', (code) => { void finish(code ?? 1); });
+      if (secret) {
+        child.stdin.on('error', () => { if (!completing) emit('Не удалось передать ключ скрипту.'); });
+        child.stdin.end(`${secret}\n`);
+      }
     }
 
-    let closed = false;
-    function finish(code) {
-      if (closed) return;
-      closed = true;
+    async function finish(code) {
+      if (completing) return;
+      completing = true;
+      job.pid = null;
       if (pending) { emit(pending); pending = ''; }
+      if (!log.destroyed) log.end();
+      await logClosed;
+      if (!logFailed && log.writableFinished) {
+        try {
+          fs.renameSync(partialLog, logFile);
+          job.logFile = path.relative(root, logFile);
+        } catch { logFailed = true; }
+      }
+      if (!job.logFile) {
+        job.logError = 'Не удалось сохранить полный журнал.';
+        try { if (logOpened) fs.rmSync(partialLog, { force: true }); } catch { /* неполный файл не публикуется */ }
+      }
       job.code = code;
       job.state = job.stopped ? 'stopped' : code === 0 ? 'ok' : cmd.run.soft && code === 1 ? 'found' : 'fail';
       job.endedAt = Date.now();
       job.advice = adviceFor(job.lines.join('\n'), catalog.ADVICE);
-      log.end();
-      rotateLogs();
-      saveRun(job);
+      if (job.logError) job.advice.push(job.logError);
+      try { saveRun(job); } catch { job.advice.push('Не удалось записать результат в историю запусков.'); }
+      try { rotateLogs(path.basename(logFile)); } catch { job.advice.push('Не удалось выполнить ротацию журналов.'); }
       send({ type: 'end', job: summary(job) });
       checkIdle();
     }
@@ -613,6 +641,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     if (req.method === 'POST' && url.pathname === '/api/stop') {
       const job = jobs.get((await readBody(req)).id);
       if (!job || job.state !== 'running') return json(res, 404, { error: 'Команда уже завершена' });
+      if (!job.pid) return json(res, 409, { error: 'Результат команды ещё сохраняется' });
       await stopJob(job);
       return json(res, 200, { ok: true });
     }
