@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fromJest, verifyFullE2e } from './lib/full-e2e.mjs';
+import { createGitFixture } from '../../tools/test-support/git-fixture.mjs';
 import { fullGroups, groupEnvironment, runFullE2e } from '../../tools/night/full-e2e.mjs';
 import { chooseTestLoopbackPort, parseNetshDynamicRange } from '../../tools/night/loopback-port.mjs';
 
@@ -15,25 +16,12 @@ const journal = '| сегодня | полный E2E | [Итог](crew/C123-fixt
 const source = file => readFileSync(new URL(file, import.meta.url), 'utf8');
 
 function fixture(t, { changes = { 'backend/src/sample.ts': '// Дельта' }, size = 'L' } = {}) {
-  const repo = realpathSync(fileURLToPath(new URL('../..', import.meta.url)));
-  const work = path.join(repo, '.work');
-  mkdirSync(work, { recursive: true });
-  assert.equal(realpathSync(work), work);
-  const dir = mkdtempSync(path.join(work, 'dc-full-proof-'));
-  t.after(() => {
-    assert.equal(realpathSync(dir), path.join(realpathSync(work), path.basename(dir)));
-    rmSync(dir, { recursive: true, force: true });
-  });
-  const git = (...args) => execFileSync('git', ['-c', 'core.hooksPath=.no-hooks', ...args], { cwd: dir, encoding: 'utf8', windowsHide: true });
+  const { root: dir, git, env, withEnv } = createGitFixture(t, 'dc-full-proof-');
   const write = (file, text) => {
     mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     writeFileSync(path.join(dir, file), text);
   };
   const commit = message => { git('add', '.'); git('commit', '-qm', message); return git('rev-parse', 'HEAD').trim(); };
-  git('init', '-q', '-b', 'main');
-  git('config', 'core.autocrlf', 'false');
-  git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'user.name', 'Fixture');
   write('deploy/synology/preflight.sh', source('preflight.sh'));
   write('deploy/synology/lib/full-e2e.mjs', source('lib/full-e2e.mjs'));
   write('backend/scripts/review-scope.mjs', '');
@@ -72,10 +60,13 @@ function fixture(t, { changes = { 'backend/src/sample.ts': '// Дельта' }, 
   const run = () => {
     const bash = process.platform === 'win32' ? 'C:/Program Files/Git/bin/bash.exe' : 'bash';
     const bin = path.join(dir, 'bin');
-    return spawnSync(bash, ['deploy/synology/preflight.sh'], { cwd: dir, encoding: 'utf8', windowsHide: true,
-      env: { ...process.env, PATH: bin + path.delimiter + process.env.PATH } });
+    const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path');
+    assert.ok(pathKey, 'Для фикстуры preflight нужен PATH');
+    return withEnv(() => spawnSync(bash, ['deploy/synology/preflight.sh'], { cwd: dir, encoding: 'utf8', windowsHide: true,
+      env: { ...env, [pathKey]: bin + path.delimiter + env[pathKey] } }));
   };
-  return { dir, git, write, commit, base, tested, jest, report, publish, run };
+  const verify = () => withEnv(() => verifyFullE2e(dir));
+  return { dir, git, write, commit, base, tested, jest, report, publish, run, verify };
 }
 
 test('preflight останавливает выпуск с новой текстовой отметкой о старом E2E', t => {
@@ -178,11 +169,11 @@ test('изменённый эталон в документации, тест, l
   f.publish();
   for (const file of ['docs/PASSPORTS-STANDARD.md', 'backend/pnpm-lock.yaml', 'backend/test/e2e/sample.e2e-spec.ts', 'tools/night.mjs', 'new-fixture.json']) {
     f.write(file, 'новый вход');
-    assert.throws(() => verifyFullE2e(f.dir), /незакоммиченные входы/);
+    assert.throws(() => f.verify(), /незакоммиченные входы/);
     f.commit('test: изменить вход');
-    assert.throws(() => verifyFullE2e(f.dir), /После прогона изменился вход/);
+    assert.throws(() => f.verify(), /После прогона изменился вход/);
     f.git('revert', '--no-edit', 'HEAD');
-    assert.match(verifyFullE2e(f.dir), /E2E/);
+    assert.match(f.verify(), /E2E/);
   }
 });
 
@@ -194,7 +185,7 @@ test('пустые, частичные, повторные и упавшие г�
     { groups: [{ ...f.report.groups[0], files: ['wrong'], DC_NIGHT_E2E: '1' }] },
     { groups: [{ ...f.report.groups[0], files: ['backend/test/e2e/sample.e2e-spec.ts'], DC_NIGHT_E2E: '0' }] }]) {
     f.publish({ ...f.report, ...change });
-    assert.throws(() => verifyFullE2e(f.dir), /E2E/);
+    assert.throws(() => f.verify(), /E2E/);
   }
 });
 
@@ -268,6 +259,80 @@ test('локальный E2E ограничивает параллелизм и 
     const result = spawnSync(process.execPath, [fileURLToPath(cli), process.execPath, 'a'.repeat(40), ...value], { encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 1);
     assert.match(result.stderr, /Число параллельных групп должно быть от 1 до 4/);
+  }
+});
+
+test('четыре части E2E сохраняют план при 1, 2 или 4 процессах', async t => {
+  const f = fixture(t);
+  const ordinary = Array.from({ length: 125 }, (_, n) => 'ordinary-' + n);
+  const owned = { id: 'a'.repeat(24), port: 45555, uri: 'mongodb://127.0.0.1:45555/?directConnection=true&replicaSet=rs0' };
+  const special = {
+    'c172-release': ['c170-passport-source', 'composition-meaning', 'new-endpoints-1101', 'passport-import', 'passports'],
+    'c188-external': ['c188-external-writers'],
+    'c198-acts': ['c198-order-acts'],
+    'c240-c242': ['c240-stock-views', 'c242-stock-catalog-http'],
+    'c244-photo': ['c244-order-product-photo'],
+    'c274-stock': ['c274-stock-coordinate'],
+    ['t26-' + owned.id]: ['stock-catalog-atomicity'],
+    ['c318-' + owned.id]: ['c318-stock-catalog', 'c318-supplier-catalog'],
+  };
+  const toSuite = name => 'backend/test/e2e/' + name + '.e2e-spec.ts';
+  const files = [...ordinary, ...Object.values(special).flat()].map(toSuite);
+  f.write('backend/node_modules/jest/bin/jest.js', 'console.log(JSON.stringify(' + JSON.stringify(files.map(file => path.join(f.dir, file))) + '));');
+  const plan = fullGroups(files, owned.id);
+  const parts = plan.filter(group => group.database.endsWith('-night'));
+  assert.deepEqual(parts.map(group => group.files.length), [32, 31, 31, 31]);
+  assert.equal(new Set(parts.map(group => group.database)).size, 4);
+  assert.deepEqual(Object.fromEntries(plan.filter(group => !group.database.endsWith('-night')).map(group => [group.name, group.files])),
+    Object.fromEntries(Object.entries(special).map(([name, suites]) => [name, suites.map(toSuite)])));
+  for (const workers of [1, 2, 4]) {
+    const runDir = mkdtempSync(path.join(f.dir, 'parallel-'));
+    const outputs = new Set();
+    const ordinaryUploads = new Set();
+    let active = 0;
+    let peak = 0;
+    const result = await runFullE2e({ root: f.dir, commit: f.tested, owned, runDir, workers, env: {}, verifyOwner() {}, say() {},
+      async execute(cmd, args, { env }) {
+        const suites = args.slice(args.indexOf('--runTestsByPath') + 1);
+        const output = args[args.indexOf('--outputFile') + 1];
+        assert.ok(!outputs.has(output));
+        outputs.add(output);
+        assert.equal(new URL(env.MONGO_URI).pathname, '/' + env.MONGO_DB_TEST);
+        if (env.MONGO_DB_TEST.endsWith('-night')) ordinaryUploads.add(env.UPLOAD_DIR);
+        if (env.MONGO_DB_TEST === 'datacore-test-c172-release') assert.equal(env.UPLOAD_DIR, path.join(f.dir, 'backend/uploads'));
+        assert.deepEqual(suites, plan.find(group => group.database === env.MONGO_DB_TEST)?.files.map(file => path.join(f.dir, file)));
+        peak = Math.max(peak, ++active);
+        await new Promise(resolve => setImmediate(resolve));
+        writeFileSync(output, JSON.stringify({ ...f.jest, numTotalTestSuites: suites.length, numPassedTestSuites: suites.length,
+          numTotalTests: suites.length, numPassedTests: suites.length, testResults: suites.map(name => ({ name })) }));
+        active--;
+        return { code: 0, out: '' };
+      } });
+    assert.equal(result.code, 0, result.out);
+    assert.equal(peak, workers);
+    assert.equal(outputs.size, plan.length);
+    assert.equal(ordinaryUploads.size, 4);
+    assert.deepEqual(result.report.groups.flatMap(group => group.files).sort(), [...files].sort());
+  }
+});
+
+test('подложенный отчёт, отсутствие JSON и остановка Jest исключают успешный итог', async t => {
+  const f = fixture(t);
+  const owned = { id: 'a'.repeat(24), port: 45555, uri: 'mongodb://127.0.0.1:45555/?directConnection=true&replicaSet=rs0' };
+  const options = { root: f.dir, commit: f.tested, owned, env: {}, verifyOwner() {}, say() {} };
+  for (const mode of ['stale', 'missing', 'exit']) {
+    const runDir = mkdtempSync(path.join(f.dir, mode + '-'));
+    const [group] = fullGroups(['backend/test/e2e/sample.e2e-spec.ts'], owned.id);
+    const old = path.join(runDir, group.name + '.tmp.json');
+    if (mode === 'stale') writeFileSync(old, JSON.stringify(f.jest));
+    let called = 0;
+    const result = await runFullE2e({ ...options, runDir, execute() { called++; return { code: mode === 'exit' ? 134 : 0, out: '' }; } });
+    assert.equal(result.code, 1);
+    assert.equal(result.report, undefined);
+    assert.equal(called, mode === 'stale' ? 0 : 1);
+    if (mode === 'stale') assert.equal(readFileSync(old, 'utf8'), JSON.stringify(f.jest));
+    if (mode === 'missing') assert.match(result.out, /ENOENT/);
+    if (mode === 'exit') assert.match(result.out, /код 134/);
   }
 });
 

@@ -19,9 +19,9 @@ const databases = new Map(Object.entries({
 }));
 const c318 = new Set(['c318-stock-catalog', 'c318-supplier-catalog']);
 
-export function fullGroups(files, runId, workers = 1) {
-  if (!/^[a-f0-9]{24}$/.test(runId) || ![1, 2, 3, 4].includes(workers) || !files.length || new Set(files).size !== files.length) {
-    throw new Error('Неверный ID, число исполнителей или список E2E');
+export function fullGroups(files, runId, ordinaryGroups = 4) {
+  if (!/^[a-f0-9]{24}$/.test(runId) || ![1, 2, 3, 4].includes(ordinaryGroups) || !files.length || new Set(files).size !== files.length) {
+    throw new Error('Неверный ID, число обычных групп или список E2E');
   }
   const grouped = new Map();
   let i = 0;
@@ -29,7 +29,7 @@ export function fullGroups(files, runId, workers = 1) {
     if (!/^backend\/test\/(?:[\w-]+\/)*[\w.-]+\.e2e-spec\.ts$/u.test(file)) throw new Error('Неизвестный путь E2E: ' + file);
     const name = path.basename(file, '.e2e-spec.ts');
     const database = c318.has(name) ? 'datacore-test-c318-' + runId : databases.get(name) ?? (name === 'stock-catalog-atomicity'
-      ? 'datacore-test-t26-' + runId : 'datacore-test-' + runId + '-' + (++i % workers + 1) + '-night');
+      ? 'datacore-test-t26-' + runId : 'datacore-test-' + runId + '-' + (++i % ordinaryGroups + 1) + '-night');
     if (!grouped.has(database)) grouped.set(database, []);
     grouped.get(database).push(file);
   }
@@ -61,12 +61,13 @@ export function groupEnvironment(env, owned, group, uploads) {
 }
 
 export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, owned, verifyOwner, env, execute, say, signal, workers = 1 }) {
+  if (![1, 2, 3, 4].includes(workers)) throw new Error('Число одновременных процессов E2E должно быть от 1 до 4');
   const started = Date.now();
   const backend = path.join(root, 'backend');
   if (fs.realpathSync(backend) !== path.join(fs.realpathSync(root), 'backend')) throw new Error('backend выходит за пределы тестового снимка');
   assertBackendDeps(root);
   const files = suitePaths(root);
-  const groups = fullGroups(files, owned.id, workers);
+  const groups = fullGroups(files, owned.id);
   const totals = [];
   const failed = [];
   let next = 0;
@@ -74,8 +75,10 @@ export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, o
     while (next < groups.length && !signal?.aborted) {
       const group = groups[next++];
       const outFile = path.join(runDir, group.name + '.tmp.json');
+      let startedJest = false;
       try {
         await verifyOwner();
+        if (fs.lstatSync(outFile, { throwIfNoEntry: false })) throw new Error('Остался JSON другого запуска');
         // Два старых набора ожидают backend/uploads буквально. Другие группы
         // получают отдельные uploads, чтобы параллельные прогоны не делили файлы.
         const hardcoded = group.files.some(f => /\/(passports|new-endpoints-1101)\.e2e-spec\.ts$/.test(f));
@@ -85,6 +88,7 @@ export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, o
         const args = ['--max-old-space-size=8192', path.join(backend, 'node_modules/jest/bin/jest.js'), '--config', './test/jest-e2e.json',
           '--runInBand', '--forceExit', '--json', '--outputFile', outFile, '--runTestsByPath', ...group.files.map(f => path.join(root, f))];
         const groupEnv = groupEnvironment(env, owned, group, uploads);
+        startedJest = true;
         const run = await execute(process.execPath, args, { cwd: backend, env: groupEnv, timeoutMs: 30 * 60000, signal });
         const pw = decodeURIComponent(new URL(owned.uri).password);
         const safeLog = pw ? run.out.replaceAll(pw, '***') : run.out;
@@ -101,7 +105,9 @@ export async function runFullE2e({ root, commit, runDir, uploadsRoot = runDir, o
       } catch (e) {
         failed.push(group.name + ': ' + e.message.split('\n')[0]);
         say('E2E ' + failed.at(-1));
-      } finally { fs.rmSync(outFile, { force: true }); }
+      } finally {
+        if (startedJest) fs.rmSync(outFile, { force: true });
+      }
     }
   }
   await Promise.all(Array.from({ length: workers }, worker));

@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chooseTestLoopbackPort, readDynamicIpv4Range } from '../../../../tools/night/loopback-port.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
-const [binary, sha, workersArg = '4', ...extra] = process.argv.slice(2);
+const [binary, sha, workersArg = '1', ...extra] = process.argv.slice(2);
 assert.ok(/^[1-4]$/.test(workersArg) && extra.length === 0, 'Число параллельных групп должно быть от 1 до 4');
 const workers = Number(workersArg);
 assert.ok(binary && path.isAbsolute(binary) && /^[a-f0-9]{40}$/.test(sha), 'Нужны абсолютный путь к mongod 4.4 и полный SHA');

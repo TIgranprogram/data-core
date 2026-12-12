@@ -18,20 +18,23 @@ if (!/^\d+$/.test(port || '') || +port < 1024 || +port > 65535 || [27017, 27018,
 }
 const crew = process.env.PROOF_CREW || 'C141-passport-book-etalon';
 if (!/^C\d+-[a-z0-9-]+$/.test(crew)) throw new Error('Некорректный каталог задания Crew');
-fs.mkdirSync(path.join(root, 'tools/logs'), { recursive: true });
+const logs = path.join(root, 'tools/logs');
+fs.mkdirSync(logs, { recursive: true });
+const runDir = fs.mkdtempSync(path.join(logs, 'e2e-proof-'));
+console.log('Журналы E2E: ' + runDir);
 const auth = process.env.PROOF_NOAUTH === '1' ? '' : `${encodeURIComponent(process.env.MONGO_ROOT_USER)}:${encodeURIComponent(process.env.MONGO_ROOT_PASSWORD)}@`;
 const base = new URL(`mongodb://${auth}127.0.0.1:${port}/?authSource=admin&replicaSet=rs0&directConnection=true`);
 const uri = db => { const u = new URL(base); u.pathname = '/' + db; return u.toString(); };
 
 const files = suitePaths(root);
-const groups = fullGroups(files, runId, 1);
+const groups = fullGroups(files, runId);
 const totals = [];
 const failed = [];
 for (const group of groups) {
-  const outFile = path.join(root, 'tools/logs', 'e2e-proof-' + group.name + '.json');
-  const logFile = path.join(root, 'tools/logs', 'e2e-proof-' + group.name + '.log');
+  const outFile = path.join(runDir, group.name + '.json');
+  const logFile = path.join(runDir, group.name + '.log');
   const hardcoded = group.files.some(f => /\/(passports|new-endpoints-1101)\.e2e-spec\.ts$/.test(f));
-  const uploads = hardcoded ? path.join(backend, 'uploads') : path.join(root, 'tools/logs', 'e2e-proof-' + group.name + '-uploads');
+  const uploads = hardcoded ? path.join(backend, 'uploads') : path.join(runDir, group.name + '-uploads');
   fs.mkdirSync(uploads, { recursive: true });
   const env = { ...process.env, DC_NIGHT_E2E: '1', NODE_ENV: 'test', MONGO_HOST: '127.0.0.1', MONGO_PORT: port,
     MONGO_DB: group.database, MONGO_DB_TEST: group.database, MONGO_URI: uri(group.database),
