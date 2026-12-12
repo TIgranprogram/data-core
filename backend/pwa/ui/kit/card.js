@@ -1,4 +1,4 @@
-import { api, canEditSection, PREFIX, session } from '../../core/api.js';
+import { api, canEditSection, captureRequestSession, PREFIX, session } from '../../core/api.js';
 import { reportError } from '../../core/errors.js';
 import { mark } from './mark.js';
 import { cardParent, registerCardParent } from './card-parent.js';
@@ -82,7 +82,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
   function destroy() { if (disposed) return; disposed = true; clearMenu(); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', applyDock); if (!host) document.body.classList.remove('detail-open'); back.remove(); drawer.remove(); cardParent(drawer)?.destroy(); }
   async function canLeave() {
     if (saving || building || form?.busy?.() || (cardParent(drawer)?.child && !(await cardParent(drawer).child.canLeave()))) return false;
-    return !form?.dirty() || await confirmDlg('Выйти без сохранения?', 'Изменения в форме не сохранены.', { okText: 'Выйти' });
+    return formErrors.confirmClosingForm(form);
   }
   async function tryClose() {
     if (!(await canLeave())) return;
@@ -256,7 +256,6 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     } catch (e) { toastError(e); }
   }
 
-  // ---------- Правка / создание ----------
   async function showForm(m, init, revert) {
     const isNew = m === 'create';
     if (saving || building || disposed || (!isNew && section.form.editable?.(row) === false)) return;
@@ -266,7 +265,6 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     catch (e) { building = false; body.replaceChildren(failBlock(e, () => showForm(m, init, revert), { text: 'Форма не открылась' })); return; }
     const base = revert ? { ...base0, ...revert.values } : base0; // И.3: прежние значения поверх текущих
     clearMenu();
-    // заголовок — «что и о чём»: «Изделие · 32.11 Скамья», а не «Изменить»; режим — мелкой строкой ниже
     const who = isNew ? [] : parts(section.card.heading(row));
     const what = kindOf(row) || section.title;
     const custom = isNew ? null : section.card.editTitle?.(row);
@@ -283,49 +281,51 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     } catch (e) { body.replaceChildren(failBlock(e, () => showForm(m, init, revert), { text: 'Форма не открылась' })); return; }
     finally { building = false; }
     if (disposed) return;
+    const editor = form;
     const err = h('div', { class: 'form-error', hidden: true });
-    body.replaceChildren(...[err, revert ? h('div', { class: 'fill-note' }, revert.note) : null, form.el].filter(Boolean));
+    const outcome = h('div', { hidden: true });
+    body.replaceChildren(...[outcome, err, revert ? h('div', { class: 'fill-note' }, revert.note) : null, form.el].filter(Boolean));
     const saveLabel = section.form.saveLabel || (isNew ? 'Создать' : 'Сохранить');
     const save = h('button', { class: 'btn btn-primary', type: 'button' }, saveLabel);
     submit = formSaveControl(form, save, saveLabel);
-    const cancel = h('button', { class: 'btn', type: 'button', onclick: async () => {
-      if (saving || building || form?.busy?.()) return;
-      const closingForm = form;
-      if (!closingForm) return;
-      if (closingForm.readonly && closingForm.beforeClose) {
-        saving = true;
-        try { await closingForm.beforeClose(); }
-        catch (e) { toastError(e, 'сохранить'); return; }
-        finally { saving = false; }
-      }
-      if (disposed || form !== closingForm) return;
-      if (closingForm.dirty() && !(await confirmDlg('Отменить изменения?', 'Введённые данные не сохранятся.', { okText: 'Да, отменить' }))) return;
-      if (isNew && !row) { destroy(); ctx.close(); } else return showView(row);
-    } }, 'Отмена');
-    save.onclick = async () => {
-      let saved;
+    const cancel = formErrors.cancelFormButton(editor, {
+      isActive: () => !disposed && form === editor, busy: () => saving || building || editor.busy?.(),
+      setSaving: value => { saving = value; }, close: () => {
+        if (isNew && !row) { destroy(); ctx.close(); } else return showView(editor.writeOutcomeUnknown ? undefined : row);
+      },
+    });
+    async function saveAttempt(replay) {
+      let saved, sent, writeScope;
       const previousId = id;
-      if (save.disabled || saving || form?.busy?.()) return;
-      if (submit.action) return submit.action();
+      const record = row;
+      if (disposed || form !== editor || saving || editor.busy?.() || (!replay && (save.disabled || submit.blocked))) return;
+      if (!replay && submit.action) return submit.action();
       const done = busyBtn(save, 'Сохраняю…'); err.hidden = true;
       saving = true; cancel.disabled = true;
       const controls = [...body.querySelectorAll('input,textarea,select,button')].map((el) => ({ el, disabled: el.disabled }));
-      const unlock = () => controls.forEach(({ el, disabled }) => { el.disabled = disabled; });
+      const finish = () => {
+        controls.forEach(({ el, disabled }) => { el.disabled = disabled; });
+        saving = false; cancel.disabled = false; done(); save.disabled ||= editor.conflicted || submit.blocked; save.textContent = submit.label;
+      };
       try {
         const r = form.read();
-        if (r.errors) { saving = false; cancel.disabled = false; done(); return; }
+        if (r.errors) { finish(); return; }
         controls.forEach(({ el }) => { el.disabled = true; });
-        const bodyData = section.form.toBody(r.values, isNew ? null : row);
-        saved = isNew ? await section.form.create(bodyData) : await section.form.update(row.id, bodyData, row); // row — для версии записи (C049-1)
+        sent = section.form.toBody(r.values, isNew ? null : record);
+        if (replay && !replay.matches(sent)) { finish(); replay.changed(); return; }
+        writeScope = captureRequestSession();
+        saved = isNew ? await section.form.create(sent) : await section.form.update(record.id, sent, record); // record — для версии записи (C049-1)
       } catch (e) {
         reportError(e, { action: isNew ? 'создать запись' : 'сохранить' });
-        unlock();
-        if (form.onError?.(e) !== true) {
+        finish();
+        const unknown = e?.writeOutcomeUnknown === true && writeScope && !disposed && form === editor;
+        if (!unknown && !replay && !e?.sessionCancelled && !disposed && form === editor && editor.onError?.(e) !== true) {
           const onStale = !isNew && section.form.onStale && (() => section.form.onStale(form, err, actx()));
           formErrors.showCardSaveError(form, err, e, isNew ? 'создать запись' : 'сохранить', onStale, section.form.focusSaveError);
         }
-        saving = false; cancel.disabled = false;
-        done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
+        if (editor.conflicted) save.disabled = true;
+        if (unknown) showUnconfirmedWrite(e, record, sent, writeScope);
+        else if (replay && !e?.sessionCancelled) replay.failed(e);
         return;
       }
       // после успешного сохранения — вне try: сбой показа не выдаётся за «Не сохранено» (и повтор не создаст дубль)
@@ -347,31 +347,33 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       if (isNew) ctx.opened?.(saved.id);
       await showView(saved);
       return !disposed && row?.id === saved.id ? saved : undefined;
-    };
+    }
+    save.onclick = () => saveAttempt();
+    function showUnconfirmedWrite(error, record, sent, writeScope) {
+      editor.writeOutcomeUnknown = true;
+      submit.setBlocked(true);
+      formErrors.handleWriteOutcome(outcome, {
+        error, recordId: record?.id, sent, writeScope, fields: flds, initial: base, canLeave,
+        isActive: () => !disposed && !saving && form === editor && row === record,
+        allowRetry: section.form.canRetryAfterUnconfirmed?.(sent) === true,
+        read: !isNew && record?.id && section.form.readAfterUnconfirmed ? async () => {
+          saving = true;
+          try { return await section.form.readAfterUnconfirmed(record.id); } finally { saving = false; }
+        } : null,
+        open: fresh => { const shown = showView(fresh); ctx.changed(); return shown; },
+        retry: saveAttempt,
+      });
+    }
     function changedAfterSave() { ctx.changed(); if (ctx.publishChange) ctx.publishChange(); else window.dispatchEvent(new CustomEvent('data-changed')); }
     // readonly: одна кнопка (doneLabel или «Закрыть»); beforeClose пишет отложенные умолчания до возврата к карточке
     if (form.readonly) {
       cancel.textContent = form.doneLabel || 'Закрыть';
       if (form.doneLabel) cancel.classList.add('btn-primary');
-      // h() регистрирует onclick через addEventListener: второй onclick здесь вызвал бы закрытие дважды.
       foot.replaceChildren(...[].concat(form.foot || []).filter(Boolean), cancel); // C112 Ф1: form.foot — закреплённая полоса «Осталось N … → Выпустить» слева от «Закрыть»
     } else foot.replaceChildren(save, cancel);
-    // ИЗ-13: без автофокуса при открытии — курсор ставит сам человек (фокус только на поле с ошибкой)
-  }
-
-  // «Требуют заполнения» (TASKS ТЗ.3): fill=<ключ поля> — сразу правка, нужное поле подсвечено, раскрыто и в фокусе
-  function markFill(key) {
-    const input = body.querySelector(`[name="${key}"]`);
-    const label = input?.closest('.field');
-    if (!label) { body.prepend(h('div', { class: 'fill-note' }, 'Это поле здесь не заполняется — посмотрите подсказку в списке «Требуют заполнения».')); return; }
-    label.closest('.closed')?.classList.remove('closed');
-    label.classList.add('fill-here');
-    body.prepend(h('div', { class: 'fill-note' }, 'Заполните: ', h('b', null, (label.querySelector('span')?.textContent || '').replace(/\s*\*$/, '')), ' — поле подсвечено. Затем «Сохранить».'));
-    label.scrollIntoView({ block: 'center' });
-    setTimeout(() => input.focus(), 50);
   }
   if (mode === 'create') showForm('create', initial);
-  else if (fill && section.form && canEditSection(section)) showView().then(() => (row ? showForm('edit') : null)).then(() => { if (form && fill !== 'edit') markFill(fill); });
+  else if (fill && section.form && canEditSection(section)) showView().then(() => (row ? showForm('edit') : null)).then(() => { if (form && fill !== 'edit') formErrors.markFill(body, fill); });
   // card.startEdit(row) — открыть сразу правкой (текст пункта паспорта: панель = поле ввода)
   else if (section.card.startEdit && section.form && canEditSection(section)) showView().then(() => (row && section.card.startEdit(row) ? showForm('edit') : null));
   else showView();

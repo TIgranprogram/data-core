@@ -162,8 +162,8 @@ globalThis.document?.addEventListener?.('dc:view-as', () => resetRequestScope())
 /** SW-6: сколько записей сейчас ждут сервер (полоса «Нет соединения… запрос сохранён» — пока больше нуля). */
 /** Неудачный запрос, включая 4xx, — в журнал; ошибку бросить дальше без изменения сообщения/поведения формы.
  *  Обрыв связи на фоновом опросе (версии, колокольчик, чат — раз в 20 с) не сбой сайта: интернет моргнул у человека (14.11: 14 записей за минуту). */
-function failed(e, url, method) {
-  if (e?.sessionCancelled) throw e;
+function failed(e, url, method, signal) {
+  if (e?.sessionCancelled || (signal?.aborted && e === signal.reason)) throw e;
   const netBlip = e instanceof ApiError && e.status === 0 && method === 'GET' && isQuietPath(url);
   if (!netBlip && (!(e instanceof ApiError) || e.status === 0 || e.status >= 500 || reportableHttpError(e, url))) { try { events.onFail(e, { url, method }); } catch { /* сборщик не мешает */ } }
   throw e;
@@ -194,27 +194,38 @@ export function setConfirmToken(token) {
   return () => { if (scope === requestScope && confirmToken === grant) confirmToken = null; };
 }
 
-async function raw(path, opts = {}, token, scope = requestScope) {
+async function raw(path, { timeout, signal: callerSignal, readResponse, writeOutcome, ...opts }, token, scope = requestScope) {
   if (scope) assertScope(scope);
+  callerSignal?.throwIfAborted();
   const headers = { ...(opts.headers || {}) };
   if (token) headers.Authorization = 'Bearer ' + token;
   const isForm = opts.body instanceof FormData;
   if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), opts.timeout || (isForm ? 120000 : 20000));
+  const signals = [ctrl.signal, scope?.controller.signal, callerSignal].filter(Boolean);
+  const signal = signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+  const timer = setTimeout(() => ctrl.abort(), timeout || (isForm ? 120000 : 20000));
+  let res;
   try {
-    const { timeout: _t, readResponse, ...rest } = opts;
-    const signal = scope ? AbortSignal.any([ctrl.signal, scope.controller.signal]) : ctrl.signal;
-    const res = await fetch(API + path, { ...rest, headers, body: isForm || opts.body === undefined ? opts.body : JSON.stringify(opts.body), signal });
+    res = await fetch(API + path, { ...opts, headers, body: isForm || opts.body === undefined ? opts.body : JSON.stringify(opts.body), signal });
     if (scope) assertScope(scope);
+    signal.throwIfAborted();
     events.onNet(true);
-    return readResponse ? await (scope ? scopedResult(scope, readResponse(res)) : readResponse(res)) : res;
-  } catch {
+    if (!readResponse) return res;
+    const result = await readResponse(res);
     if (scope) assertScope(scope);
-    const timedOut = ctrl.signal.aborted;
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    if (scope) assertScope(scope);
+    if (callerSignal?.aborted && signal.reason === callerSignal.reason) throw callerSignal.reason;
+    const timedOut = ctrl.signal.aborted && signal.reason === ctrl.signal.reason;
+    const bodyLost = res?.ok && error instanceof TypeError;
+    if (res && !timedOut && !bodyLost) throw error;
     if (!timedOut) events.onNet(false);
-    const e = new ApiError(timedOut ? 'Сервер не ответил вовремя.' : HUMAN[0], 0);
-    if (timedOut) e.timeout = true; // долгий ответ — повтор не поможет (А5)
+    const unknownWrite = writeOutcome && (bodyLost || (timedOut && (!res || res.ok || res.status >= 500)));
+    const e = unknownWrite ? unconfirmedWrite() : new ApiError(timedOut ? 'Сервер не ответил вовремя.' : HUMAN[0], 0);
+    if (timedOut) e.timeout = true;
     throw e;
   } finally {
     clearTimeout(timer);
@@ -230,11 +241,13 @@ async function refreshAccess(scope) {
   assertScope(scope);
   if (!session.refresh) throw new AuthError('Войдите снова', 401);
   scope.refreshing ??= (async () => {
-    const res = await raw('/auth/refresh', { method: 'POST' }, session.refresh, scope);
-    // выход — только если сервер отверг токен (401/403); сбой сети, 5xx, перезапуск — не повод выкидывать из системы
-    if (res.status === 401 || res.status === 403) throw new AuthError('Сессия завершена — войдите снова', 401);
-    if (!res.ok) throw await scopedResult(scope, errorOf(res));
-    const j = await scopedResult(scope, res.json());
+    const j = await raw('/auth/refresh', { method: 'POST', async readResponse(res) {
+      // Только отказ токена завершает сеанс.
+      if (res.status === 401 || res.status === 403) throw new AuthError('Сессия завершена — войдите снова', 401);
+      if (!res.ok) throw await errorOf(res);
+      return res.json();
+    } }, session.refresh, scope);
+    assertScope(scope);
     session.access = j.access;
     if (j.refresh) session.refresh = j.refresh; // скользящий срок: новый refresh на полный срок
   })().finally(() => { scope.refreshing = null; });
@@ -248,6 +261,30 @@ async function recoverSession(scope) {
     if (e instanceof AuthError) events.onAuthLost();
     throw e;
   }
+}
+
+function waitForCaller(promise, signal) {
+  if (!signal) return promise;
+  let cancel;
+  return new Promise((resolve, reject) => {
+    cancel = () => reject(signal.reason);
+    promise.then(resolve, reject);
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+  }).finally(() => signal.removeEventListener('abort', cancel));
+}
+
+const REAUTHENTICATE = Symbol();
+const AUTH_REJECTED = Symbol();
+async function readWithRefresh(path, opts, scope) {
+  const { readResponse } = opts;
+  const first = await raw(path, { ...opts,
+    readResponse: res => res.status === 401 && session.refresh ? REAUTHENTICATE : readResponse(res),
+  }, session.access, scope);
+  if (first !== REAUTHENTICATE) return first;
+  opts.signal?.throwIfAborted();
+  await waitForCaller(recoverSession(scope), opts.signal);
+  return raw(path, opts, session.access, scope);
 }
 
 async function errorOf(res) {
@@ -300,56 +337,55 @@ function guardViewAsWrite(method = 'GET') {
 
 /** Скачать файл (PDF, ZIP) с сервера и сохранить: имя — из Content-Disposition (filename*). */
 export async function apiFile(path, opts = {}) {
-  return fileGet(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET'));
+  return fileGet(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET', opts.signal));
 }
 async function fileGet(path, opts, scope) {
   const { blob, name, failed } = await fileFetch(path, opts, scope);
   assertScope(scope);
+  opts.signal?.throwIfAborted();
   if (failed.length) opts.onFailed?.(failed); // Р5: часть паспортов не собралась — PDF скачан без них
   assertScope(scope);
+  opts.signal?.throwIfAborted();
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   return name;
 }
 /** Получить файл (PDF) в память без скачивания — для предпросмотра. POST с телом разрешён (предпросмотр КП: в базу не пишет). */
 export async function apiBlob(path, opts = {}) {
-  return fileFetch(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET'));
+  return fileFetch(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET', opts.signal));
 }
-async function fileFetch(path, { query, fallback = 'file', timeout = 180000, method, body }, scope) {
+async function fileFetch(path, { query, fallback = 'file', timeout = 180000, method, body, signal }, scope) {
   assertScope(scope);
   guardViewAsWrite(method || 'GET');
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString() : '';
-  const init = { timeout, ...(method ? { method, body } : {}), ...(method && method !== 'GET' ? { headers: { 'Idempotency-Key': newKey() } } : {}) };
-  let res = await raw(path + qs, init, session.access, scope);
-  if (res.status === 401 && session.refresh) {
-    await recoverSession(scope);
-    res = await raw(path + qs, init, session.access, scope);
-  }
-  if (!res.ok) throw await scopedResult(scope, errorOf(res));
-  const cd = res.headers.get('content-disposition') || '';
-  const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
-  const name = m ? decodeURIComponent(m[1]) : fallback;
-  let failed = []; // Р5: заголовок X-Failed-Passports = encodeURIComponent(JSON [{passportNumber,name,reason}])
-  try { const hv = res.headers.get('x-failed-passports'); if (hv) failed = JSON.parse(decodeURIComponent(hv)); } catch { /* заголовок не разобран — PDF всё равно отдаём */ }
-  return { blob: await scopedResult(scope, res.blob()), name, failed, headers: res.headers };
+  const headers = method && method !== 'GET' ? { 'Idempotency-Key': newKey() } : undefined;
+  return readWithRefresh(path + qs, { timeout, signal, ...(method ? { method, body, headers } : {}), async readResponse(res) {
+    if (!res.ok) throw await errorOf(res);
+    const cd = res.headers.get('content-disposition') || '';
+    const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+    const name = m ? decodeURIComponent(m[1]) : fallback;
+    let failed = []; // Р5: заголовок X-Failed-Passports = encodeURIComponent(JSON [{passportNumber,name,reason}])
+    try { const hv = res.headers.get('x-failed-passports'); if (hv) failed = JSON.parse(decodeURIComponent(hv)); } catch { /* заголовок не разобран — PDF всё равно отдаём */ }
+    return { blob: await res.blob(), name, failed, headers: res.headers };
+  } }, scope);
 }
 
 /** Проверка пароля текущего пользователя → токен подтверждения. Неверный пароль (401/403) не выбрасывает из системы. */
 export async function confirmPassword(password) {
   const scope = requestScope;
   guardViewAsWrite('POST');
-  const res = await raw('/auth/confirm', { method: 'POST', body: { password } }, session.access, scope);
-  assertScope(scope);
-  if (res.status === 401 || res.status === 403 || res.status === 400) throw new Error('Пароль неверный');
-  if (!res.ok) throw await scopedResult(scope, errorOf(res));
-  return (parse(await scopedResult(scope, res.text())) || {}).token;
+  return raw('/auth/confirm', { method: 'POST', body: { password }, async readResponse(res) {
+    if (res.status === 401 || res.status === 403 || res.status === 400) throw new Error('Пароль неверный');
+    if (!res.ok) throw await errorOf(res);
+    return (parse(await res.text()) || {}).token;
+  } }, session.access, scope);
 }
 
 /** Запрос к API. path — без /api. body — объект (JSON) или FormData.
  *  «Смотреть как роль»: любой не-GET не уходит на сервер. */
 export async function api(path, opts = {}) {
   guardViewAsWrite(opts.method || 'GET');
-  const p = call(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET'));
+  const p = call(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET', opts.signal));
   // фон (проверка версий, счётчики, настройки) полоску не показывает — она только для действий человека
   return opts.quiet || isQuietPath(path) || Date.now() < quietUntil ? p : trackLoad(p);
 }
@@ -404,32 +440,39 @@ export function trackLoad(p) {
   Promise.resolve(p).then(end, end);
   return p;
 }
-async function call(path, { method = 'GET', body, query, noWait, fresh }, scope) {
+async function call(path, { method = 'GET', body, query, noWait, fresh, timeout, signal }, scope) {
   assertScope(scope);
+  signal?.throwIfAborted();
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString() : '';
   // одинаковые GET, пока первый ещё в пути (меню и «Сегодня» просят одни и те же счётчики), — один запрос к серверу;
   // разбор — у каждого свой, чтобы правка ответа одним местом не задела другое
+  const url = path + qs;
   if (method !== 'GET') {
-    const out = parse(await writeSend(path + qs, method, body, noWait, scope));
+    const text = await writeSend(url, method, body, noWait, scope, { timeout, signal });
     assertScope(scope);
+    signal?.throwIfAborted();
+    let out;
+    try { out = parse(text); }
+    catch (cause) { throw unconfirmedWrite(cause); }
     for (const f of writeHooks) f(path, method);
     assertScope(scope);
     announceChange(path, method, out);
     return out;
   }
-  const key = path + qs;
   // Чтение после записи не должно ждать ответ GET, начатого до неё.
-  if (fresh) return parse(await scopedResult(scope, sendRetry(key, scope)));
+  if (fresh || signal) return parse(await scopedResult(scope, sendRetry(url, scope, { timeout, signal })));
+  const key = timeout === undefined ? url : JSON.stringify([url, timeout]);
   let p = scope.inflight.get(key);
   if (!p) {
-    p = sendRetry(key, scope).finally(() => scope.inflight.delete(key));
+    p = sendRetry(url, scope, { timeout }).finally(() => scope.inflight.delete(key));
     scope.inflight.set(key, p);
   }
   return parse(await scopedResult(scope, p));
 }
-function waitInScope(ms, scope) {
+function waitInScope(ms, scope, callerSignal) {
   assertScope(scope);
-  const signal = scope.controller.signal;
+  const signal = callerSignal ? AbortSignal.any([scope.controller.signal, callerSignal]) : scope.controller.signal;
+  signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       signal.removeEventListener('abort', abort);
@@ -443,13 +486,13 @@ function waitInScope(ms, scope) {
   });
 }
 /** SW-6: запись шлёт Idempotency-Key (один на все повторы) и, если сервер на паузе или нет связи, ждёт до 3 минут (core/write-retry.js). Фон — noWait или служебный путь. */
-function writeSend(url, method, body, noWait, scope) {
+function writeSend(url, method, body, noWait, scope, { timeout, signal }) {
   const key = newKey();
   const confirmation = method === 'DELETE' || /\/restore(?:\?|$)/.test(url) ? confirmToken?.token : null;
-  const once = () => send(url, method, body, key, scope, confirmation);
+  const once = () => send(url, { method, body, timeout, signal, key, confirmation }, scope);
   if (noWait || isBackgroundPath(url)) return once();
   return withWriteRetry(once, {
-    sleep: ms => waitInScope(ms, scope),
+    sleep: ms => waitInScope(ms, scope, signal),
     onStart() { if (++scope.waiters === 1) events.onWait(true, false); },
     onEnd(ok) {
       if (scope.controller.signal.aborted) return;
@@ -466,15 +509,22 @@ function announceChange(path, method, result) {
 /** А5: GET повторяем до 2 раз (через 0,7 и 2 с) при сбое связи, 502/503/504 — туннель моргнул; запись (POST/PATCH) не повторяем. */
 export const RETRY_WAIT = [700, 2000];
 export const retryable = (e) => (e?.status === 0 && !e.timeout) || e?.status === 502 || e?.status === 503 || e?.status === 504;
-async function sendRetry(url, scope) {
+async function sendRetry(url, scope, { timeout, signal }) {
   for (let i = 0; ; i++) {
-    try { return await send(url, 'GET', undefined, undefined, scope); } catch (e) {
+    try { return await send(url, { method: 'GET', timeout, signal }, scope); } catch (e) {
+      signal?.throwIfAborted();
       if (i >= RETRY_WAIT.length || !retryable(e)) throw e;
-      await waitInScope(RETRY_WAIT[i], scope);
+      await waitInScope(RETRY_WAIT[i], scope, signal);
     }
   }
 }
 const parse = (text) => (text ? JSON.parse(text) : null);
+function unconfirmedWrite(cause) {
+  const error = new ApiError('Сервер не подтвердил сохранение.');
+  error.writeOutcomeUnknown = true;
+  if (cause) error.cause = cause;
+  return error;
+}
 
 function jwtClaims(token) {
   try { return JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); }
@@ -495,23 +545,25 @@ export function clientErrorOwner(token = session.access) {
 }
 
 /** Запрос с продлением входа по 401; тело ответа — текстом (пустое — null). */
-async function send(url, method, body, key, scope, confirmation) {
+async function send(url, { method, body, key, confirmation, timeout, signal }, scope) {
   assertScope(scope);
+  signal?.throwIfAborted();
   const headers = key ? { 'Idempotency-Key': key } : undefined;
   if (confirmation) headers['X-Confirm-Token'] = confirmation;
   // срок входа истёк или вот-вот — продлить до запроса, а не после пачки отказов 401 (при открытии их ~20)
-  if (session.refresh && expiresSoon(session.access)) await refreshAccess(scope).catch(() => {});
-  let res = await raw(url, { method, body, headers }, session.access, scope);
-  if (res.status === 401 && session.refresh) {
-    await recoverSession(scope);
-    res = await raw(url, { method, body, headers }, session.access, scope);
-  }
+  if (session.refresh && expiresSoon(session.access)) await waitForCaller(refreshAccess(scope).catch(() => {}), signal);
+  const result = await readWithRefresh(url, { method, body, headers, timeout, signal, writeOutcome: !!key && method !== 'HEAD', async readResponse(res) {
+    if (res.status === 401) return AUTH_REJECTED;
+    if (!res.ok) throw await errorOf(res);
+    return res.status === 204 ? null : res.text();
+  } }, scope);
   assertScope(scope);
-  if (res.status === 401) { events.onAuthLost(); throw new AuthError('Сессия завершена — войдите снова', 401); }
-  if (!res.ok) throw await scopedResult(scope, errorOf(res));
-  // пустой ответ (204 или 200 без тела — например, удаление паспорта) — null, а не ошибка разбора JSON
-  if (res.status === 204) return null;
-  return scopedResult(scope, res.text());
+  signal?.throwIfAborted();
+  if (result === AUTH_REJECTED) {
+    events.onAuthLost();
+    throw new AuthError('Сессия завершена — войдите снова', 401);
+  }
+  return result;
 }
 
 /** Тихая запись без продления входа, хуков и сборщика (ОШ2: отправка ошибки не должна сама порождать ошибки). → HTTP-код. */
@@ -539,13 +591,13 @@ export async function sendClientError(body, owner) {
 
 export async function login(username, password, remember = true) {
   const scope = requestScope;
-  const res = await raw('/auth/login', { method: 'POST', body: { username, password, remember } }, undefined, scope);
-  if (!res.ok) {
+  const j = await raw('/auth/login', { method: 'POST', body: { username, password, remember }, async readResponse(res) {
     if (res.status === 401) throw new ApiError('Неверный логин или пароль', 401);
     if (res.status === 429) throw new ApiError('Слишком много попыток входа. Подождите минуту.', 429);
-    throw await scopedResult(scope, errorOf(res));
-  }
-  const j = await scopedResult(scope, res.json());
+    if (!res.ok) throw await errorOf(res);
+    return res.json();
+  } }, undefined, scope);
+  assertScope(scope);
   replaceSession(j, remember);
   try { localStorage.setItem('dca_last_user', username); } catch { /* приватный режим */ }
   return j.user;

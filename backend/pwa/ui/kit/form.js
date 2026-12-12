@@ -364,13 +364,24 @@ function setOpen(b, open, remember) {
 // Дополнительные команды редактора сохраняют ту же форму с теми же проверками, что и кнопка внизу.
 export function formSaveControl(form, save, initialLabel) {
   let label = initialLabel, action;
-  form.bindSave?.((enabled, nextLabel, nextAction) => {
-    action = nextAction; save.disabled = !enabled;
+  let enabled = !save.disabled;
+  let blocked = false;
+  const syncDisabled = () => { save.disabled = blocked || !enabled; };
+  form.bindSave?.((nextEnabled, nextLabel, nextAction) => {
+    enabled = nextEnabled;
+    action = nextAction;
+    syncDisabled();
     if (nextLabel) { label = nextLabel; save.textContent = label; }
   });
-  return { get label() { return label; }, get action() { return action; }, commit() {
-    if (!save.isConnected || action) return;
-    if (save.disabled) { toast('Проверьте заполнение формы перед сохранением', { tone: 'warn' }); return; }
-    return save.onclick();
-  } };
+  return {
+    get label() { return label; },
+    get action() { return action; },
+    get blocked() { return blocked; },
+    setBlocked(value) { blocked = value; syncDisabled(); },
+    commit() {
+      if (!save.isConnected || blocked || action) return;
+      if (save.disabled) { toast('Проверьте заполнение формы перед сохранением', { tone: 'warn' }); return; }
+      return save.onclick();
+    },
+  };
 }

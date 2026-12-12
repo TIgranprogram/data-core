@@ -8,16 +8,19 @@
 const GENERIC = 'Ошибка в приложении — она уже записана для разбора. Обновите страницу и повторите.'; // ОШ2: сбой уходит в /client-errors
 const NET = 'Нет связи с сервером. Проверьте интернет и повторите.';
 const SLOW = 'Сервер долго не отвечает. Повторите через минуту.';
+const WRITE_UNCONFIRMED = 'Сервер не подтвердил сохранение.';
 const INTERNAL = ['TypeError', 'ReferenceError', 'SyntaxError', 'RangeError', 'URIError', 'EvalError'];
 const ru = (s) => /[а-яё]/i.test(s);
 
 export function errText(e) {
   if (e == null) return GENERIC;
+  if (e.writeOutcomeUnknown === true) return WRITE_UNCONFIRMED;
   if (e.timeout === true) return SLOW;
   const msg = String(e?.message ?? e).trim();
   const name = e?.name || '';
   if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) return NET;
-  if (name === 'AbortError' || /aborted|timeout/i.test(msg)) return SLOW;
+  if (name === 'AbortError') return e?.sessionCancelled ? 'Сеанс изменился.' : 'Запрос отменён.';
+  if (/timeout/i.test(msg)) return SLOW;
   if (e?.status === 401) return msg && ru(msg) ? msg : 'Сессия закончилась — войдите снова.';
   if (e?.status === 429) return 'Слишком много запросов — подождите минуту.';
   // ответ сервера (ApiError) и наши проверки (throw new Error('Укажите…')) — уже по-русски
@@ -40,6 +43,7 @@ export function isFailure(e) {
 /** «Не удалось <действие>: <причина с маленькой>» — для ошибок действия человека; без действия — просто причина. */
 export function actionText(action, e) {
   const t = errText(e);
+  if (e?.writeOutcomeUnknown === true) return t + ' Проверьте результат перед повтором.';
   if (!action || !isFailure(e)) return t; // ответ сервера («Укажите артикул») — как есть, он уже про действие
   return `Не удалось ${String(action).replace(/^./, (c) => c.toLowerCase())}: ${t.replace(/^./, (c) => c.toLowerCase())}`;
 }

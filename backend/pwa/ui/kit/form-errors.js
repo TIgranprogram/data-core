@@ -1,4 +1,9 @@
+import { h } from '../../core/dom.js';
 import { actionText, errText, isFailure } from './errors.js';
+import { confirmDlg } from './dialog.js';
+import { readonlyGroup } from './readonly.js';
+import { warnCard } from './warn-card.js';
+import { toastError } from './toast.js';
 
 const previous = new WeakMap();
 
@@ -78,5 +83,134 @@ function showCardSaveError(form, box, error, action, onStale, ownFocus) {
   else revealSaveError(box);
 }
 
+function comparisonValue(value) {
+  if (value == null) return '';
+  if (['string', 'number', 'boolean'].includes(typeof value)) return String(value).trim().replace(/\r\n?/g, '\n');
+}
+
+/** Только обычные поля из отправленного запроса, доступные в свежей записи. */
+function compareWriteFields(fields, initial, sent, fresh) {
+  const facts = (fields || []).flatMap(field => {
+    const { key, label, type } = field || {};
+    if (typeof label !== 'string' || ['hidden', 'widget', 'photos'].includes(type) ||
+        !Object.hasOwn(sent, key) || !Object.hasOwn(fresh, key)) return [];
+    const previous = comparisonValue(initial[key]);
+    const asked = comparisonValue(sent[key]);
+    const current = comparisonValue(fresh[key]);
+    return [previous, asked, current].includes(undefined) || asked === previous ? [] : [{ key, label, previous, asked, current }];
+  });
+  const comparable = new Set(facts.map(({ key }) => key));
+  // expectedQty и подобные поля сравнения передают прежнее значение, а не правку.
+  for (const { key, previous } of facts) {
+    const expected = 'expected' + key[0].toUpperCase() + key.slice(1);
+    if (Object.hasOwn(sent, expected) && comparisonValue(sent[expected]) === previous) comparable.add(expected);
+  }
+  const complete = facts.length > 0 && Object.keys(sent).every(key => comparable.has(key));
+  return { facts, complete };
+}
+
+function showWriteOutcome(box, { error, message, facts = [], actions, showChecked }) {
+  const values = readonlyGroup({ title: 'На сервере сейчас', rows: facts.map(({ label, current }) => [label, current || '—']) });
+  const checked = showChecked && readonlyGroup({ title: 'Проверенные значения', rows: facts.map(({ label, asked }) => [label, asked || '—']) });
+  box.replaceChildren(warnCard({ tone: 'warn', title: errText(error), sub: message, actions }), ...[values, checked].filter(Boolean));
+  box.hidden = false;
+  box.tabIndex = -1;
+  box.scrollIntoView({ block: 'nearest' });
+  box.focus({ preventScroll: true });
+}
+
+function sameWriteBody(candidate, verified) {
+  if (!candidate || Object.getPrototypeOf(candidate) !== Object.prototype) return false;
+  const keys = Object.keys(candidate);
+  return keys.length === Object.keys(verified).length && keys.every(key => Object.hasOwn(verified, key) && Object.is(candidate[key], verified[key]));
+}
+
+function handleWriteOutcome(box, { error, fields, initial, sent, recordId, writeScope, isActive, read, canLeave, open, retry, allowRetry }) {
+  const verified = Object.freeze({ ...sent });
+  const render = (message, facts, actions, showChecked = false) => showWriteOutcome(box, { error, message, facts, actions, showChecked });
+  function active() {
+    if (!isActive()) return false;
+    try { writeScope.check(); return true; } catch { return false; }
+  }
+  async function check() {
+    if (!active()) return;
+    let fresh;
+    try {
+      fresh = await read();
+    } catch (e) {
+      if (active() && !e?.sessionCancelled) render('Проверка не удалась. ' + errText(e), [], [readAction]);
+      return;
+    }
+    if (!active()) return;
+    if (!fresh || String(fresh.id) !== String(recordId)) {
+      render('Не удалось проверить эту запись. Повторите проверку позже.', [], [readAction]);
+      return;
+    }
+    const { facts, complete } = compareWriteFields(fields, initial, verified, fresh);
+    const savedValues = complete && facts.every(({ asked, current }) => asked === current);
+    const mayRetry = allowRetry && complete && facts.every(({ previous, current }) => previous === current);
+    const openAction = { label: 'Открыть сохранённую карточку', run: async () => {
+      if (active() && await canLeave() && active()) return open(fresh);
+    } };
+    const retryAction = mayRetry ? { label: 'Повторить сохранение', run: () => {
+      if (!active()) return;
+      return retry({
+        matches: candidate => sameWriteBody(candidate, verified),
+        changed: () => render('Черновик изменился после проверки. Верните проверенные значения для повтора или откройте карточку.', facts, actions, true),
+        failed: (failure) => {
+          if (!active()) return;
+          const message = failure?.status === 409
+            ? 'Сервер отклонил повтор. Проверьте текущие значения на сервере.'
+            : 'Повтор не подтверждён. Проверьте текущие значения на сервере.';
+          render(message, [], [readAction]);
+        },
+      });
+    } } : null;
+    const actions = [openAction, retryAction];
+    const message = savedValues ? 'Значения на сервере совпадают с отправленными. Откройте карточку, чтобы проверить запись.'
+      : mayRetry ? 'На сервере пока прежние значения. Сравните их с введёнными перед повтором.'
+      : 'Проверьте сохранённую карточку. Введённые данные пока остаются в форме.';
+    render(message, facts, actions);
+  }
+  const readAction = { label: 'Проверить на сервере', run: check };
+  render(read ? 'Проверьте, какие данные сохранились. Введённые значения остаются в форме.'
+    : 'Перед повтором найдите результат в списке. Введённые значения остаются в форме до её закрытия.', [], read ? [readAction] : []);
+}
+
+function confirmClosingForm(form, cancel = false) {
+  if (form?.writeOutcomeUnknown) {
+    return confirmDlg('Закрыть форму?', 'Введённые данные исчезнут из формы. Перед повтором проверьте запись на сервере.', { okText: 'Закрыть форму' });
+  }
+  if (!form?.dirty()) return true;
+  return cancel ? confirmDlg('Отменить изменения?', 'Введённые данные не сохранятся.', { okText: 'Да, отменить' })
+    : confirmDlg('Выйти без сохранения?', 'Изменения в форме не сохранены.', { okText: 'Выйти' });
+}
+
+function cancelFormButton(form, { isActive, busy, setSaving, close }) {
+  return h('button', { class: 'btn', type: 'button', onclick: async () => {
+    if (!isActive() || busy()) return;
+    if (form.readonly && form.beforeClose) {
+      setSaving(true);
+      try { await form.beforeClose(); }
+      catch (e) { toastError(e, 'сохранить'); return; }
+      finally { setSaving(false); }
+    }
+    if (!isActive() || !(await confirmClosingForm(form, true)) || !isActive()) return;
+    return close();
+  } }, 'Отмена');
+}
+
+// «Требуют заполнения»: подсветить и раскрыть указанное поле.
+function markFill(body, key) {
+  const input = body.querySelector('[name="' + key + '"]');
+  const label = input?.closest('.field');
+  if (!label) { body.prepend(h('div', { class: 'fill-note' }, 'Это поле здесь не заполняется — посмотрите подсказку в списке «Требуют заполнения».')); return; }
+  label.closest('.closed')?.classList.remove('closed');
+  label.classList.add('fill-here');
+  body.prepend(h('div', { class: 'fill-note' }, 'Заполните: ', h('b', null, (label.querySelector('span')?.textContent || '').replace(/\s*\*$/, '')), ' — поле подсвечено. Затем «Сохранить».'));
+  label.scrollIntoView({ block: 'center' });
+  setTimeout(() => input.focus(), 50);
+}
+
 // Внутренние операции формы и карточки. Публичный интерфейс остаётся в buildForm.
-export default { clearFieldError, showFieldError, markFormErrors, revealSaveError, showCardSaveError };
+export default { clearFieldError, showFieldError, markFormErrors, revealSaveError, showCardSaveError, handleWriteOutcome, confirmClosingForm, cancelFormButton, markFill };

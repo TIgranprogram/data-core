@@ -77,10 +77,12 @@ async function fixture({ pending = true, commit, solo = false, viewed, popout, i
   const noop = () => {};
   const deps = {
     './garbage.js': { scrubText: (text) => text },
-    '../../core/api.js': { api: () => ({ items: history || [] }), canEditSection: (section) => section.canEdit?.() ?? true, PREFIX: '', session: {} },
+    '../../core/api.js': { api: () => ({ items: history || [] }), canEditSection: (section) => section.canEdit?.() ?? true,
+      captureRequestSession: () => ({ check: noop, signal: new AbortController().signal }), PREFIX: '', session: {} },
     '../../core/errors.js': { reportError: (error, meta) => reports.push({ error, action: meta.action }) },
     './mark.js': { mark: (el) => el },
-    './readonly.js': { readonlyGroups: () => null },
+    './readonly.js': { readonlyGroups: () => null, readonlyGroup: () => null },
+    './warn-card.js': { warnCard: ({ title }) => new Text(title) },
     '../../core/router.js': { go: noop },
     '../../core/format.js': { dateTime: noop, parseNum: Number },
     './dialog.js': { confirmDlg: confirm || (() => assert.fail('Шаблон не должен спрашивать об отмене изменений')) },
