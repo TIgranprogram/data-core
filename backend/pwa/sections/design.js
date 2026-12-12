@@ -1,4 +1,5 @@
 import { api, PREFIX, session } from '../core/api.js';
+import { pic } from '../ui/kit/stock-pic.js';
 import { h } from '../core/dom.js';
 import { date, isoDay } from '../core/format.js';
 import { current, go } from '../core/router.js';
@@ -47,13 +48,12 @@ const prioBadge = (r) => (r.priority && r.priority !== 'normal' ? badge(ORDER_PR
 const avatar = (r) => (r.assignee ? h('span', { class: 'avatar sm', title: r.assignee.name, 'aria-label': 'Исполнитель: ' + r.assignee.name }, r.assignee.initials) : h('span', { class: 't-none' }, 'не назначен'));
 const skuSub = (sku, text) => h('span', null, kitSku(sku), sku && text ? ' · ' : null, text);
 const subLine = (r, withCode = true) => [(r.seqNo ?? r.lineNo) != null && 'поз. ' + (r.seqNo ?? r.lineNo), clean(r.productionNo) && 'заказ № ' + clean(r.productionNo), withCode && r.code].filter(Boolean).join(' · ');
-const pic = (r) => (r.photo ? h('img', { class: 't-pic', src: PREFIX + r.photo, alt: '', loading: 'lazy', draggable: 'false', onerror: (e) => e.target.remove() }) : null);
 
 let stk = []; // видимые стикеры доски (грузятся один раз; пока нет — на карточке срок, приоритет, исполнитель)
 const footOf = (r) => (stk.length ? stickerRow(r, stk) : h('div', { class: 't-foot' }, dueNode(r), prioBadge(r), questionBadge(r), avatar(r)));
 function boardBody(r, c) {
   const sub = skuSub(clean(r.sku), (c.compact ? [c.key === 'paused' && r.pauseReason, subLine(r)] : [subLine(r)]).filter(Boolean).join(' · '));
-  return boardCard({ pic: pic(r), title: title(r), sub, compact: c.compact, extra: [footOf(r)] });
+  return boardCard({ pic: pic(r.photo, { cls: 't-pic' }), title: title(r), sub, compact: c.compact, extra: [footOf(r)] });
 }
 
 // ---------- перенос между стадиями ----------
@@ -144,7 +144,7 @@ export const design = {
     ],
     columns: [
       { key: 'code', label: 'Код', sort: 'seq', cls: 'nowrap', render: (r) => h('b', null, r.code) },
-      { key: 'pic', label: '', cls: 'pic-cell', render: (r) => (r.photo ? h('img', { class: 'pic', src: PREFIX + r.photo, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null) },
+      { key: 'pic', label: '', cls: 'pic-cell', render: r => pic(r.photo) },
       { key: 'title', label: 'Изделие', cls: 'clip', render: (r) => h('span', { title: title(r) }, kitSku(clean(r.sku)), r.sku ? ' ' : null, title(r), subLine(r, false) ? h('small', { class: 'muted' }, ' ' + subLine(r, false)) : null, questionBadge(r) ? ' ' : null, questionBadge(r)) },
       { key: 'due', label: 'Срок', cls: 'nowrap', render: dueNode },
       { key: 'priority', label: 'Приоритет', cls: 'nowrap md-hide', render: (r) => prioBadge(r) || '' },

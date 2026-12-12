@@ -1,8 +1,8 @@
 import { buildExtraFields } from './invoice-attachment-extra.js';
 import { h } from '../core/dom.js';
-import { PREFIX } from '../core/api.js';
 import { qty } from '../core/format.js';
 import { actions, buildForm, button, hint, link, photoField, section, stack, table, textInput } from '../ui/kit/index.js';
+import { pic } from '../ui/kit/stock-pic.js';
 import { lookups } from './lookups.js';
 import { invoiceTypeSummary, metaBody } from './invoice-workspace-state.js';
 
@@ -13,10 +13,7 @@ const currentOption = (options, id, label) => id && !options.some(o => o.value =
 
 function thumbnail(line) {
   const picture = line.photo || line.photos?.[0] || line.materialPhoto;
-  const src = typeof picture === 'string' ? picture : picture?.thumb || picture?.url;
-  const placeholder = () => h('span', { class: 'invoice-attach-no-photo', role: 'img', 'aria-label': 'Нет фото', title: 'Нет фото' }, '—');
-  return src ? h('img', { class: 'pic', alt: '', loading: 'lazy', src: PREFIX + src,
-    onerror: event => event.currentTarget.replaceWith(placeholder()) }) : placeholder();
+  return pic(picture, { empty: h('span', { class: 'invoice-attach-no-photo', role: 'img', 'aria-label': 'Нет фото', title: 'Нет фото' }, '—') });
 }
 
 function primaryAmount(invoice, line) {

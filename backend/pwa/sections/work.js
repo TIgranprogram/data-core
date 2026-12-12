@@ -1,4 +1,5 @@
 import { api, PREFIX, session } from '../core/api.js';
+import { pic } from '../ui/kit/stock-pic.js';
 import { h } from '../core/dom.js';
 import { date, isoDay, qty } from '../core/format.js';
 import { go } from '../core/router.js';
@@ -38,7 +39,6 @@ export function dueNode(r) {
 }
 const prioBadge = (r) => (r.priority && r.priority !== 'normal' ? badge(ORDER_PRIORITY, r.priority) : null);
 const avatar = (r) => (r.assignee ? h('span', { class: 'avatar sm', title: r.assignee.name, 'aria-label': 'Исполнитель: ' + r.assignee.name }, r.assignee.initials) : h('span', { class: 't-none' }, 'Без исполнителя'));
-const pic = (r) => (r.photo ? h('img', { class: 't-pic', src: PREFIX + r.photo, alt: '', loading: 'lazy', draggable: 'false', onerror: (e) => e.target.remove() }) : null);
 /** Точки маршрута: сделано / сейчас / впереди. */
 export function dots(r) {
   const route = r.route || [];
@@ -78,7 +78,7 @@ const nextStep = (r) => api(`/work-tasks/${r.id}/move`, { method: 'POST', body: 
 // ---------- доска ----------
 function boardBody(r, c) {
   const stepLine = h('div', { class: 'wk-step' }, dots(r), h('span', { class: 'wk-step-name' }, r.status === 'work' ? (r.currentStep || '') : ''));
-  return boardCard({ pic: pic(r), title: r.title, sub: [r.code, subLine(r)].filter(Boolean).join(' · '), compact: c.compact,
+  return boardCard({ pic: pic(r.photo, { cls: 't-pic' }), title: r.title, sub: [r.code, subLine(r)].filter(Boolean).join(' · '), compact: c.compact,
     extra: c.compact ? [] : [stepLine], meta: c.compact ? [dots(r), avatar(r)] : [dueNode(r), prioBadge(r), avatar(r)] });
 }
 
@@ -144,7 +144,7 @@ export const work = {
     ],
     columns: [
       { key: 'code', label: 'Код', sort: 'seq', cls: 'nowrap', render: (r) => h('b', null, r.code) },
-      { key: 'pic', label: '', cls: 'pic-cell', render: (r) => (r.photo ? h('img', { class: 'pic', src: PREFIX + r.photo, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null) },
+      { key: 'pic', label: '', cls: 'pic-cell', render: r => pic(r.photo) },
       { key: 'title', label: 'Изделие', cls: 'clip', render: (r) => h('span', { title: r.title }, r.title, subLine(r) ? h('small', { class: 'muted' }, ' ' + subLine(r)) : null) },
       { key: 'step', label: 'Где сейчас', cls: 'nowrap', render: (r) => h('span', { class: 'wk-where' }, dots(r), ' ', stepText(r)) },
       { key: 'due', label: 'Срок', cls: 'nowrap', render: dueNode },

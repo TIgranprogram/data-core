@@ -1,11 +1,10 @@
 import { filterPanel } from '../ui/kit/filter-panel.js';
-import { recentCardsButton } from '../ui/kit/recent-cards.js';
 import { openCard } from '../ui/kit/card.js'; // В редакторе openCard связывает formSaveControl с общей кнопкой сохранения.
 import { h } from '../core/dom.js';
 import { session } from '../core/api.js';
 import { srcBox, srcLegend, srcPaint } from '../ui/kit/src.js';
 const SRC_DEMO = { all: 'Общий — для всех изделий', type: 'Для этого типа паспорта', product: 'По этому изделию', manual: 'Вписан вручную' };
-import { pad, hint, catalogShelves, tileGrid, typeArt, typeIconList, landing, miniChart, navList, photoStrip, catArt, stat, searchBox, readonlyGroup, similarBox, posPic, posPicOf, sku, section, stack, button, iconButton, segmented, headbar, link, badge, card, empty, tabs, stats, toolbar, row, actions, boardStatic, layout, mobile, failBlock, autoMore, openPdfPreview, stageBar, headStats, clamp, funnel, planner, qtyInput, folderTile, targetPicker, toast, pick, filter, table, treeTable, textInput, fieldRow, panel, entityPanel, select, fileButton, links, guide, SUPPLY_STATUS } from '../ui/kit/index.js';
+import { pad, hint, catalogShelves, tileGrid, typeArt, typeIconList, landing, miniChart, navList, photoStrip, catArt, stat, readonlyGroup, similarBox, posPic, posPicOf, sku, section, stack, button, iconButton, segmented, headbar, link, badge, card, empty, tabs, stats, toolbar, row, actions, boardStatic, layout, mobile, failBlock, autoMore, openPdfPreview, stageBar, headStats, clamp, funnel, planner, qtyInput, folderTile, pick, filter, table, treeTable, textInput, fieldRow, panel, entityPanel, select, fileButton, links, guide, SUPPLY_STATUS } from '../ui/kit/index.js';
 import { buildCardTabs } from '../ui/kit/card-tabs.js';
 import { gallery, cardPhotos } from '../ui/kit/card-gallery.js';
 import { taskDiscussion } from '../ui/kit/task-discussion.js';
@@ -13,20 +12,17 @@ import { taskPhotos } from '../ui/kit/task-photos.js';
 import { atlasMap } from '../ui/kit/atlas-map.js';
 import { buildAtlasModel, traceAtlas } from './atlas-model.js';
 import { cardPhotoPanel, infoCard, overviewGrid, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
-import { liveBoard } from './kit-board.js'; // Доска с selectionActions и подтверждением withConfirm
+import { liveBoard } from './kit-board.js'; // Доска с selectionActions и boardDrag; withConfirm проверяет пароль только в рабочей операции.
+import { cardMenuDemo, demoToast as toast, feedbackDemo, fieldsDemo, filterFacets, listDemo, overlayDemo, paginationDemo, pdfDemo, photoFieldDemo, pictureDemo, scannerDemo, screenDemo, sideFormDemo, targetDemo } from './kit-demos.js';
+import { closePopMenu } from '../ui/kit/pop-menu.js';
+import { demoSearch, exampleBlock as block, showcase } from './kit-showcase.js';
 const categoryPreview = name => { const el = h('span'); el.innerHTML = catArt(name); return el; };
 /** Витрина эталонов (#kit, только admin): семейство × варианты × пусто / длинный текст / ошибка. */
 const LONG = 'Очень длинное название позиции для проверки переноса и обрезки текста в карточке эталона';
 const TONES = ['neutral', 'info', 'warn', 'danger', 'ok'];
 const PIC = 'data:image/svg+xml;utf8,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="60"><rect width="80" height="60" fill="#eee"/><path d="M10 50 L40 10 L70 50 Z" fill="#999"/></svg>');
-const block = (title, note, ...kids) => h('section', { class: 'panel' }, h('h2', null, title), note ? h('p', { class: 'k-note' }, note) : null, ...kids);
 const sample = (...kids) => h('div', { class: 'k-sample' }, ...kids);
 const cards = (size) => TONES.map((tone) => card({ size, tone, title: 'Заголовок ' + tone, meta: 'Мета · 12 шт', badges: badge(SUPPLY_STATUS, 'ordered'), onClick: () => toast('Клик: ' + tone) }));
-function filterFacets() {
-  const f = filter({ mode: 'facets' });
-  f.update({});
-  return f.el;
-}
 function filterFunnel() {
   const f = filter({ mode: 'funnel', title: 'Уточнить (пример)', steps: [{ key: 'year', label: 'Год', always: true, icon: () => h('span', { class: 'ff-ico', 'aria-hidden': 'true' }) }, { key: 'month', label: 'Месяц', when: (P) => !!P.year }],
     load: async (P) => ({ year: [{ value: '2025', n: 4 }, { value: '2026', n: 9 }], month: [{ value: '1', label: 'Январь', n: 2 }, { value: '2', label: 'Февраль', n: P.year ? 3 : 0 }] }) });
@@ -113,8 +109,12 @@ export const kit = {
     });
     const t = tabs({ items: [{ key: 'a', label: 'Первая', count: 3 }, { key: 'b', label: 'Вторая' }, { key: 'c', label: 'Третья', count: 0 }], value: 'a' });
     const dens = (d) => (d === 'compact' ? 'compact' : undefined);
-    el.append(
-      h('div', { class: 'page-head' }, h('h1', null, 'Эталоны'), button({ label: 'Сменить тему', kind: 'ghost', size: 'S', onClick: () => window.dcTheme?.cycle() })),
+    const list = listDemo(), facets = filterFacets(), lifetime = new AbortController();
+    const disposers = [() => lifetime.abort(), list.destroy, facets.destroy, closePopMenu];
+    const pictures = pictureDemo(PIC);
+    const exampleBoard = liveBoard(h('div', { class: 'k-board-demo' }), lifetime.signal);
+    disposers.push(exampleBoard.destroy);
+    el.append(showcase(lifetime.signal,
       block('Интерактивная карта (atlasMap)', 'Обзор областей и раскрытие связей колесом.', mapSample),
       block('Длинное действие на телефоне', 'Кнопка kit: минимум 44 px, подпись переносится.', sample(button({ label: 'Сохранить только в этом паспорте', kind: 'primary' }))),
       block('Кнопки', 'primary / secondary / ghost / danger × M и S; занята и выключена.',
@@ -122,9 +122,8 @@ export const kit = {
           button({ label: 'Занята', kind: 'primary', size, busy: true }), button({ label: 'Выключена', size, disabled: true })))),
       block('Мобильный рабочий экран (mobile)', 'Семейство kit mobile (docs/DESIGN-MOBILE.md): screen (шапка, шестерёнка), bigButton, choice, tiles, feed, dateChoice, qty (цифровая панель), drill (пошаговый выбор), done, error. Размеры — переменные --m-* в kit.css.',
         mobile.screen({ title: 'Сколько выдать? Болт М8', step: { n: 2, of: 4 }, back: () => toast('Назад'), body: [mobile.qty({ value: 20, unit: 'шт', max: 150 }).el, mobile.choice({ items: [{ value: 1, label: 'Заказ 1245', hint: 'Скамья парковая' }, { value: 2, label: 'Заказ 1250' }], onPick: (o) => toast(o.label) }), mobile.drill({ levels: [{ title: 'Раздел склада', load: async () => [{ value: 'a', label: 'Крепёж', hint: 'позиций: 40' }, { value: 'b', label: 'Труба' }] }, { title: 'Позиция', load: async () => [{ value: 1, label: 'Болт М8', hint: 'На складе: 150 шт' }] }], onPick: (o) => toast(o.label) }).el, mobile.tiles({ items: [{ value: 1, label: 'Скамьи', art: catArt('Скамьи') }, { value: 2, label: 'Урны', art: catArt('Урны') }], onPick: (o) => toast(o.label) }), mobile.dateChoice().el, mobile.feed({ items: [{ date: '01.11', text: 'Болт М8', qty: '20', unit: 'шт', kind: 'out' }, { date: '31.10', text: 'Труба 40', qty: '5', unit: 'м', kind: 'in' }] }), mobile.error('На складе только 150 шт.')], gear: () => toast('Настройки'), foot: mobile.bigButton({ label: 'Дальше', onClick: () => toast('Дальше') }), footHint: 'Впишите количество' }),
-        mobile.screen({ title: 'Готово', body: [mobile.done({ text: 'Выдано: Болт М8 · 20 шт · на заказ 1245', again: { label: 'Ещё выдать', onClick: () => {} }, home: { label: 'На главный экран', onClick: () => {} } })] })),
-      block('Мобильный сканер QR (mobile.scan)', 'Экран камеры: рамка, «Наведите на код», «Отмена». Камера включается только по нажатию.',
-        (() => { const box = h('div'); const open = () => { const sc = mobile.scan({ onCode: (t) => { box.replaceChildren(mobile.bigButton({ label: 'Сканировать QR', onClick: open })); toast('Считано: ' + t); }, onCancel: () => box.replaceChildren(mobile.bigButton({ label: 'Сканировать QR', onClick: open })) }); box.replaceChildren(sc.el); }; box.append(mobile.bigButton({ label: 'Сканировать QR', onClick: open })); return box; })()),
+        mobile.screen({ title: 'Готово', body: [mobile.textField({ label: 'Комментарий к выдаче' }).el, mobile.done({ text: 'Выдано: Болт М8 · 20 шт · на заказ 1245', again: { label: 'Ещё выдать', onClick: () => toast('Ещё выдать') }, home: { label: 'На главный экран', onClick: () => toast('Главный экран') } })] })),
+      block('Мобильный сканер QR (mobile.scan)', 'Экран камеры и отмена. Камера включается только по нажатию.', scannerDemo(disposers)),
       block('Кнопка-значок, переключатель, ссылка', 'iconButton (S и M, с меню); segmented; link (переход) и кнопка ghost S (действие).',
         sample(iconButton({ icon: '⋯', label: 'Ещё', menu: true }), iconButton({ icon: '😀', label: 'Смайлик', size: 'S' }), segmented({ items: [{ key: 'a', label: 'Первый' }, { key: 'b', label: 'Второй' }, { key: 'c', label: 'Опасный', tone: 'danger' }], value: 'a', label: 'Образец' }).el, segmented({ scroll: true, items: ['Профильная труба', 'Плитные материалы', 'Листовой материал', 'Крепёж и метизы'].map((l) => ({ key: l, label: l })), label: 'Образец с прокруткой' }).el, link({ label: 'Открыть раздел', href: '#kit' }))),
       block('Шапка формы (headbar)', 'headbar(контекст, segmented({ fit: true }).el): слева что открыто, справа режим; на узкой панели режим уходит под контекст. Вставка Ctrl+V в фото-зоны — одна цель (pasteTarget в ui/kit/photos.js): фокус сильнее мыши.',
@@ -181,16 +180,8 @@ export const kit = {
       block('Текст по источнику (srcBox, srcPaint, srcLegend)', 'Цвет показывает, откуда взят кусок текста: полоса слева и лёгкий фон. Подписи цветов — строкой над текстом.',
         stack(srcLegend(SRC_DEMO), srcBox('all', SRC_DEMO, h('p', null, 'Изделие хранить в сухом помещении.')), srcBox('type', SRC_DEMO, h('p', null, 'Тренажёр рассчитан на одного человека.')), srcBox('product', SRC_DEMO, h('p', null, 'Изготовлено из стальной трубы.')), srcPaint(h('p', null, 'Гарантия по договору — 24 месяца.'), 'manual', SRC_DEMO))),
       block('Кому / под что (targetPicker)', 'Выдача и возврат: «Под заказ» (заказ → позиция) · «Сотруднику» · «Без заказа». Заказы грузятся по первому нажатию в поле, не при открытии экрана. Рядом в kit: targetNote, targetShort (подписи в движениях), orderLines, lineCode (позиции заказа и их код).',
-        targetPicker({ mode: 'out' }).el),
-      block('Подгрузка порциями (autoMore)', 'Список растёт при прокрутке вниз; внизу «Показано N из M», сбой порции — «Повторить» в подвале, строки остаются. Без IntersectionObserver появляется «Показать ещё». Только наблюдатель (когда загрузку ведёт сам экран, как kit/list) — moreSentinel внутри kit. Здесь 45 строк по 10; каждая 3-я порция даёт ошибку один раз.',
-        (() => {
-          const box = h('div', { class: 'state' }); let failed = false;
-          const m = autoMore({ root: box, limit: 10, text: { fail: 'Список не загрузился', moreFail: 'Не удалось подгрузить строки' },
-            load: async (page, { limit }) => { await new Promise((r) => setTimeout(r, 300)); if (page === 3 && !failed) { failed = true; throw new Error('Нет связи с сервером'); } return { items: Array.from({ length: Math.min(limit, 45 - (page - 1) * limit) }, (_, i) => ({ n: (page - 1) * limit + i + 1 })), total: 45 }; },
-            render: (items) => box.replaceChildren(table({ label: 'Пример подгрузки', maxHeight: 'M', columns: [{ label: '№', num: true }, { label: 'Строка' }], rows: items.map((x) => ({ cells: [String(x.n), 'Позиция ' + x.n] })) })) });
-          m.reload();
-          return h('div', null, box, m.el);
-        })()),
+        targetDemo()),
+      block('Подгрузка порциями (autoMore)', 'Прокрутите до конца списка, чтобы moreSentinel запустил следующую порцию. В учебной выдаче 45 строк, за раз подгружаются 10.', paginationDemo(disposers)),
       block('Полоса этапов и значки шапки (stageBar, headStats)', 'Этапы — тонкая полоса «как заряд батареи» + одна строка текущего этапа; полные названия в подсказке сегмента. Значки — цифры справа в строке заголовка панели (card.headStats / card.headStrip).',
         stack(
           stageBar({ label: 'Пример', steps: [{ key: 'a', label: 'Проектирование', done: true }, { key: 'b', label: 'Производство', done: true }, { key: 'c', label: 'Готово к отгрузке', done: true }, { key: 'd', label: 'Отгружен', current: true, note: 'частично' }, { key: 'e', label: 'Закрыт' }], onPick: () => {} }),
@@ -207,7 +198,7 @@ export const kit = {
           return f.el;
         })()),
       block('Окно просмотра PDF (openPdfPreview)', 'Только просмотр (КП: предпросмотр до сохранения, карточка, проверка бланка): Обновить · Печать · Скачать PDF · «Вернуться к правке». Ввод остаётся в правой панели.',
-        button({ label: 'Открыть пример окна', onClick: () => openPdfPreview({ title: 'Пример', load: async () => { throw new Error('В витрине PDF не грузится'); } }) })),
+        button({ label: 'Открыть пример окна', onClick: () => openPdfPreview({ title: 'Пример PDF', load: async () => pdfDemo() }) })),
       block('Длинный текст (clamp)', 'Название позиции договора: 3 строки с «…», полный текст в подсказке; второй уровень — 2 строки мельче. В таблице у колонки wrap:true.', sample(clamp(LONG + ' ' + LONG + ' ' + LONG), clamp(LONG, { lines: 2, cls: 'muted small' }))),
       block('Карточка L (.db-order)', 'Заказ / шапка сущности.', sample(...cards('L'), card({ size: 'L', title: LONG, meta: LONG }))),
       block('Строка (.k-row)', 'Список позиций, корзина с количеством, строка с галочкой. tone — полоса слева.', sample(
@@ -216,22 +207,22 @@ export const kit = {
         row({ tag: 'label', lead: h('input', { type: 'checkbox', checked: true }), title: 'Лист 3 мм', meta: 'оплачено', side: [h('input', { value: '10' }), h('span', { class: 'muted small' }, 'шт')] }),
         row({ title: 'Круг 20', meta: 'на складе 5 м', qty: [h('input', { value: '8' }), h('span', { class: 'muted small' }, 'м')], diff: h('span', { class: 'k-diff num neg' }, 'свободно только 5 м'), action: button({ label: '×', kind: 'ghost', size: 'S' }), warn: h('div', { class: 'k-note neg' }, 'Меньше, чем в брони') }))),
       block('Похожее (kit.similarBox)', 'Под названием нового изделия и в сопоставлении: до 5 строк kit.row; клик — открыть/выбрать.', sample((() => { const b = similarBox({ pickLabel: 'Взять это' }); b.show([{ id: '1', name: 'Горка «Малыш»', sku: 'ГК-01', groupName: 'Горки', photo: null }, { id: '2', name: 'Горка «Малыш-2»', sku: 'ГК-02', groupName: 'Горки', photo: null }]); return b.el; })())),
-      block('Фото в строке (kit.posPic)', 'Миниатюра 36 px (sm) или 72 px (lg); posPicOf — из полей lines-lookup: клик — крупно; фото нет — «нет фото». Таблицы и строки выбора изделия.', sample(posPic(null, 'sm'), posPic(null, 'lg'), posPicOf({}, 'sm'))),
+      block('Фото в строке (kit.posPic)', 'Миниатюра 36 px (sm) или 72 px (lg); posPicOf — из полей lines-lookup: клик — крупно; фото нет — «нет фото». Таблицы и строки выбора изделия.', sample(posPic({ url: PIC }, 'lg'), posPicOf({ photoThumb: PIC }, 'sm'), posPic(null, 'sm'))),
       block('Выбор (pick)', 'single — список вместо select; combo — поле со списком и «+ Новое»; multi — через запятую; tags — метки. На телефоне (≤ 480 px) список — лист.', ...pickDemo()),
-      block('Левая панель фильтров (filterPanel)', 'Поиск доступен при закрытой панели. Кнопка показывает число выбранных условий.', filterPanel({ key: 'kit', search: searchBox({ placeholder: 'Поиск…' }).el, fields: textInput({ label: 'Категория' }).el, content: hint('Область списка') }).el),
+      block('Левая панель фильтров (filterPanel)', 'Поиск доступен при закрытой панели. Кнопка показывает число выбранных условий.', filterPanel({ key: 'kit', remember: false, search: demoSearch(lifetime.signal, { placeholder: 'Поиск…' }), fields: textInput({ label: 'Категория' }).el, content: hint('Область списка') }).el),
       block('Фильтр (kit.filter)', 'chips — фишки, один или несколько; facets — признаки склада (поиск и группы); funnel — шаги уточнения (параметры адреса).', sample(
         filter({ mode: 'chips', items: [{ key: 'a', label: 'Все', count: 12 }, { key: 'b', label: 'Новые', count: 3 }, { key: 'c', label: LONG }], value: 'a', label: 'Один выбор', onChange: (k) => toast('Выбрано: ' + k) }).el,
         filter({ mode: 'chips', multi: true, items: [{ key: 'a', label: 'Болты' }, { key: 'b', label: 'Гайки' }, { key: 'c', label: 'Шайбы' }], value: ['a', 'c'], label: 'Несколько', onChange: (k) => toast('Выбрано: ' + k.join(', ')) }).el,
         filter({ mode: 'chips', pressed: true, cls: 'k-variant-values', label: 'Длина хлыста', value: '4',
           items: [{ key: '2', label: '2 м' }, { key: '4', label: '4 м' }, { key: '6', label: '6 м' }] }).el),
-        sample(filterFacets(), filterFunnel(), filterFunnelLocal())),
+        sample(facets.el, filterFunnel(), filterFunnelLocal())),
       block('Бейджи', null, sample(...Object.keys(SUPPLY_STATUS).map((k) => badge(SUPPLY_STATUS, k)), badge('Одиночная', 'ok'), badge(LONG, 'warn'))),
       block('Вкладки', null, t.el),
       block('Показатели', null, stats([{ value: 12, label: 'Заказов' }, { value: '1 250 000', label: 'Сумма' }, { value: 0, label: 'Просрочено' }]), stats([{ value: 1, label: LONG }])),
       block('Панель инструментов', null, toolbar(button({ label: 'Создать', kind: 'primary' }), button({ label: 'Экспорт' }), badge('Фильтр', 'info'))),
       block('Блок с отступами панели (pad) · C116', 'Шапка панели и поиск — pad(…): ничего не прижато к рамке; действия справа.',
         h('section', { class: 'panel' }, pad(headbar(h('div', null, h('h2', null, 'Отделы'), hint('Применяется в: Остатки, Сотрудники')), actions(button({ label: '+ Добавить', kind: 'primary' })))),
-          pad(searchBox({ label: 'Поиск в справочнике', placeholder: 'Название, код или описание' }).el, toolbar(badge('Найдено 3 из 3', 'dim'))))),
+          pad(demoSearch(lifetime.signal, { label: 'Поиск в справочнике', placeholder: 'Название, код или описание' }), toolbar(badge('Найдено 3 из 3', 'dim'))))),
       ...['normal', 'compact', 'pics'].map((density) => block('Доска · плотность ' + density, 'Колонки с карточками M; пустые колонки; длинный текст.',
         boardStatic({ density, columns: [
           { key: 'a', label: 'Новые', tone: 'primary', hint: 'Что делать здесь', cards: [card({ size: 'M', title: 'Задача 1', meta: 'Иванов', photo: PIC, density: dens(density) }), card({ size: 'M', title: LONG, meta: 'срок завтра', tone: 'warn', density: dens(density) })] },
@@ -240,8 +231,8 @@ export const kit = {
       block('Доска с боковым списком (layout.split)', 'Слева список (карточки L и S), справа доска; на телефоне список за кнопкой сверху.',
         layout.split({ sideLabel: 'Список заказов', side: h('div', { class: 'k-side-item' }, card({ size: 'L', tone: 'info', title: '№ 20-26', meta: 'Заказчик', badges: badge('в работе 2', 'info') }), card({ size: 'S', title: 'поз. 1 · Изделие', meta: '2 шт' }), card({ size: 'S', title: 'поз. 2 · Длинное изделие', meta: '1 шт' })),
           main: boardStatic({ density: 'pics', columns: [{ key: 'a', label: 'Распределение', tone: 'dim', cards: [card({ size: 'M', title: 'Задача', meta: 'сюда перетаскивают изделие слева', photo: PIC })] }, { key: 'b', label: 'В работе', tone: 'info', cards: [] }] }) })),
-      block('Доска: меню «⋯», группы по заказу, цветная полоса (cardMenu, group, orderKey)', 'Живой пример доски на данных проектирования. Перетаскивание использует boardDrag. Группа по заказу (клик по карточке; в шапке колонки — «раскрыть все»), «⋯» — общее меню, полоса — цвет заказа.',
-        liveBoard(h('div', { class: 'k-board-demo' }))),
+      block('Доска: меню «⋯», группы по заказу, цветная полоса (cardMenu, group, orderKey)', 'Три учебные позиции. Перетащите карточку между колонками либо отметьте позиции, чтобы показать их коды.',
+        exampleBoard.el),
       block('Таблица (table)', 'Контекст списка: columnsFor и sortFor применяются после загрузки зоны; listQuery собирает один снимок фильтров для таблицы и экспорта. list — таблица списка: числа вправо, итог в подвале; money: true у колонки (и у поля panel) — скрыто без галочки «Деньги»; пустая — kit.empty. input — табличный ввод для форм (строки в ячейках, + Строка, Excel). На телефоне компактная строка — table({ cls: \'k-table-stack\' }): шапка скрыта, первая ячейка — название, управление переносится (панель «Состав и работы»).',
         table({ clickable: true, columns: [{ label: 'Название' }, { label: 'Кол-во', num: true }, { label: 'Цена', num: true, money: true }], rows: [{ cells: ['Болт М10', '120', '12,50'], onClick: () => toast('Строка') }, { cells: [LONG, '3', '1 200,00'], selected: true }],
           foot: [h('tr', null, h('td', null, 'Итого'), h('td', { class: 'num' }, '123'), h('td', { class: 'num' }, '1 212,50'))] }),
@@ -258,20 +249,24 @@ export const kit = {
           footer: [link({ label: 'Осталось 2: Вес и ещё 1 →', onClick: () => toast('К первому пробелу') }), button({ label: 'Выпустить', kind: 'ghost', disabled: true, title: 'Сначала: Вес и ещё 1' }), button({ label: 'Закрыть' })] }).el),
       // Внутренние cardParent/registerCardParent проверяются через публичный openCard(parent).
       block('Дочерний редактор справочника (openCard parent)', 'Введите черновик, откройте дочернюю панель и вернитесь: ввод и прокрутка остаются. Enter в многострочном поле переносит строку.',
-        button({ label: 'Проверить возврат из справочника', onClick: () => {
+        button({ label: 'Проверить возврат из справочника', onClick: event => {
+          const trigger = event.currentTarget, quietContext = { close() {}, changed() {}, notify: toast, publishChange() {} };
           const demo = {
             title: 'Шаблон', newTitle: 'Исходный шаблон', card: {},
             form: { build: () => {
               const draft = textInput({ label: 'Черновик', value: 'Не потерять при возврате' });
-              const next = button({ label: 'Добавить в справочник', onClick: () => openCard({
+              const next = button({ label: 'Добавить в справочник', onClick: () => {
+                const child = openCard({
                 title: 'Справочник', newTitle: 'Новый элемент', card: {},
                 form: { fields: () => [{ key: 'name', label: 'Название', required: true }, { key: 'rules', label: 'Правила', type: 'textarea' }],
                   toBody: (v) => v, create: async () => ({ id: 'demo' }), closeAfterCreate: true, saveLabel: 'Сохранить и вернуться' },
-              }, { mode: 'create', parent: next }, { close() {}, changed() {} }) });
+                }, { mode: 'create', parent: next, resizable: false }, quietContext); disposers.push(child.close);
+              } });
               return { el: stack(draft.el, next), readonly: true, dirty: () => false };
             } },
           };
-          openCard(demo, { mode: 'create' }, { close() {}, changed() {} });
+          const parent = openCard(demo, { mode: 'create', resizable: false }, { ...quietContext, close: () => trigger.focus({ preventScroll: true }) });
+          disposers.push(parent.close);
         } })),
       block('Правая панель v2 (entityPanel)', 'Сверху вниз: «раздел › сущность», главный блок раздела, карточки связей (сетка от 240 px, активная с рамкой), история внизу свёрнута. Нажатие на связь меняет главный блок, страница слева остаётся.',
         (() => { const p = entityPanel({ section: 'Деньги', title: 'Счёт № 4521', kind: 'Счёт', onClose: () => toast('Закрыть'), main: h('p', { class: 'muted' }, 'Главный блок: данные и кнопки раздела'), active: 'money',
@@ -346,7 +341,7 @@ export const kit = {
             { key: 'files', label: 'Файлы', blocks: () => h('p', { class: 'muted' }, 'Файлов пока нет') },
           ] })),
       block('Фото в карточке · gallery (C118 W7)', 'Большое фото + миниатюры, ★ — главное. «Убрать фото» — кнопка под зоной загрузки (card.js), только при наличии фото и права правки; в витрине без правки.',
-        sample(gallery([{ url: '/x.png' }], null, null))),
+        sample(gallery([{ url: PIC }], null, null), pictures.carousel)),
       block('Обсуждение и фото задачи · taskDiscussion, taskPhotos', 'Обсуждение показывает текст и приложения. Главное фото задачи отмечено в отдельном блоке.',
         taskDiscussion({ open: true, loadNotes: async () => [{ id: 'sample', text: 'Размер согласован.', author: { name: 'Учебный сотрудник', initials: 'УС' }, createdAt: new Date(), photos: [{ url: '/app/icon.svg' }] }] }),
         taskPhotos({ initial: { photos: [{ url: '/app/icon.svg' }] } })),
@@ -356,8 +351,7 @@ export const kit = {
         sample(nextCard({ text: 'Сейчас — проектирование. Дальше — «В производство».', primary: { label: 'В производство', run: async () => { toast('Дальше'); } } }), nextCard({ text: 'Заказ завершён. Вернуть в работу может администратор.' }))),
       block('Карточка предупреждения · warnCard (C118 W2)', 'warnCard({ tone, title, sub?, actions: [{ label, run }] }) — проблема и кнопка «исправить»; стоит над сведениями. Бывший noticeCard (ui/notice-card.js — реэкспорт).',
         sample(warnCard({ tone: 'warn', title: '3 поз. без изделия — «В производство» не сработает', actions: [{ label: 'Распределить', run: () => toast('Распределить') }] }), warnCard({ tone: 'error', title: 'В заказе нет позиций' }))),
-      block('Меню «⋯» карточки · fillCardMenu (C140)', 'fillCardMenu({ menuBox, rare, hasTabs, section, … }) — единственное «⋯» шапки: редкие действия и «Вид панели». Пункт rare: { label, run, danger?, sep? }; sep — черта перед пунктом (блоки меню). Где: openCard → card-menu.js.',
-        sample(h('p', { class: 'muted' }, 'Откройте любую карточку объекта — кнопка «⋯» в шапке.'))),
+      block('Меню «⋯» карточки · fillCardMenu (C140)', 'Редкие действия для учебной позиции. Откройте меню с клавиатуры и закройте через Escape.', cardMenuDemo(disposers)),
       block('Таблица позиций · positionsTable (C118 W2 / C140)', 'positionsTable({ columns, groups: [{ head, rows: [{ cells, expand | onOpen }], foot }] }) — строки объекта, в таблице только смотреть (C119). Две и больше групп с head (договоры) — каждая в рамке .k-pos-block. expand: () => узел — подробности под строкой (одна открыта). Колонка { phoneHide: true } — только на телефоне.',
         sample(positionsTable({ columns: [{ label: '№' }, { label: 'Название' }, { label: 'Кол-во', num: true, phoneHide: true }], groups: [
           { head: row({ title: 'Договор 109-П', meta: 'ООО «Ромашка»', side: [badge('в работе', 'info')] }), rows: [{ cells: [1, 'Скамья 32.11', '4 шт'], expand: () => h('p', { class: 'muted' }, 'Раскрытие позиции: «Состав», «Выполнение», «Вложения», «Документы».') }, { cells: [2, 'Стойка', '8 шт'], onOpen: () => toast('Панель позиции № 2') }], foot: h('p', { class: 'hint' }, 'Договор уже в работе — менять позиции может администратор.') },
@@ -378,18 +372,27 @@ export const kit = {
       block('Выпадающий список (select)', 'Без поиска, до ~10 значений. Длинные списки — pick.', sample(select({ options: [['a', 'Первый'], ['b', 'Второй']], value: 'a', label: 'Образец' }))),
       block('Кнопка выбора файла (fileButton)', 'Кнопка-подпись со скрытым полем файла; выбранный файл уходит в onFile.', sample(fileButton({ label: 'Загрузить файл…', accept: '.csv', onFile: (f) => toast(f.name) }))),
       block('Отметка происхождения (data-k)', 'Каждая фабрика kit (через mark / markEl из ui/kit/mark.js) ставит на корень data-k="<эталон>": button, badge, card, row, tabs, table, modal, panel, drawer, form, list, board, filter, pick, empty, mobile.* и др. Большая проверка сайта (правило s) считает элементы экрана без этой отметки — «не из kit».', sample(...[button({ label: 'button' }), badge('badge', 'ok'), empty({ title: 'empty' })].map((n) => h('span', { class: 'muted' }, n.dataset.k + ' → ', n)))),
-      block('Строка поиска (searchBox)', 'Единственное поле поиска: крестик, пауза ввода, Esc — очистить, подсказка про минимум знаков. Пусто = «без поиска». Сырой input type=search в разделе нельзя.', searchBox({ placeholder: 'Поиск…', onSearch: (q) => toast('Поиск: ' + (q || 'всё')) })),
+      block('Строка поиска (searchBox)', 'Крестик, пауза ввода, Esc — очистить; пустое поле означает поиск без ограничений.', demoSearch(lifetime.signal, { placeholder: 'Поиск…', onSearch: (q) => toast('Поиск: ' + (q || 'всё')) })),
       block('Поле ввода (textInput) · C044-T2', "Однострочное поле эталона формы: подпись сверху, подсказка под полем, Enter → onEnter. Ввод данных — не поиск: у поиска своя фабрика searchBox. Где используется: «Название новой части» в панели «Состав и работы».", sample(
-        textInput({ label: 'Название новой части', placeholder: 'Например, Стойка', onEnter: (v) => toast('Enter: ' + v) }),
-        textInput({ label: 'Часов на 1 шт.', value: '1.5', inputmode: 'decimal', hint: 'Можно дробное — 1,5' }))),
+        textInput({ label: 'Название новой части', placeholder: 'Например, Стойка', onEnter: (v) => toast('Enter: ' + v) }).el,
+        textInput({ label: 'Часов на 1 шт.', value: '1.5', inputmode: 'decimal', hint: 'Можно дробное — 1,5' }).el)),
       block('Ряд полей (fieldRow) · 2026-11-10', 'Короткие числовые поля в ряд с переносом: 2–4 в строке на широком экране, 1–2 на телефоне. Не stack — в колонке поле не растягивается по высоте. Где используется: «Эксплуатация и гарантия», «Габариты» в шаблоне паспорта.', sample(
-        fieldRow(textInput({ label: 'Срок службы, лет', value: '10', type: 'number' }), textInput({ label: 'Гарантия, мес.', value: '12', type: 'number' }), textInput({ label: 'Возраст от, лет', type: 'number' }), textInput({ label: 'Возраст до, лет', type: 'number' })))),
+        fieldRow(textInput({ label: 'Срок службы, лет', value: '10', type: 'number' }).el, textInput({ label: 'Гарантия, мес.', value: '12', type: 'number' }).el, textInput({ label: 'Возраст от, лет', type: 'number' }).el, textInput({ label: 'Возраст до, лет', type: 'number' }).el))),
       block('Планировщик цеха (planner)', 'Строки — люди или заказы, полосы — шаги работ. Перетащите полосу: по горизонтали — сдвиг дат, на другую строку — другой исполнитель (в демо возвращается на место). Красное — перегрузка дня, жёлтое — день почти полон. ←/→ на полосе — сдвиг на день.', plannerDemo()),
       block('Планировщик деревом (planner)', 'Заказ › позиция › шаги: узел показывает сводную полосу, шеврон раскрывает; у человека видна перегрузка и на свёрнутой строке. Цвет полосы — вид работ (легенда сверху, клик подсвечивает), рамка — статус: сплошная — идёт, пунктир — ждёт, бледная с галочкой — сделано, красная — просрочено. Ромб — срок заказа. Масштаб, «Уместить», «Сегодня», «Раскрыть всё».', plannerTreeDemo()),
-      block('Недавно открытые карточки', 'recentRecorder записывает успешный просмотр; до 20 карточек. pop-menu lead: миниатюра внутри ссылки, при отсутствии/ошибке фото — значок сущности (pm-thumb). Заказ содержит номер и заказчика; длинная подпись переносится. Проверять заполненную историю в обеих темах.', recentCardsButton(() => true)),
-      block('Пусто и ошибка (empty)', 'Единственная фабрика пустых состояний: kind "empty" (записей нет, подсказка и ссылка), "notFound" (поиск ничего не дал, сброс), "noData" (за период пусто). Тексты «Пусто / Ничего не найдено / Нет данных» — только через empty().', empty({ title: 'Ничего нет', hint: 'Добавьте запись в панели справа.' }), empty({ kind: 'notFound', query: 'болт М99', onReset: () => toast('Сброс') }), empty({ kind: 'notFound', onReset: () => toast('Сброс') }), empty({ kind: 'noData' }), failBlock(new Error('Тестовая ошибка'), () => toast('Повтор'))),
-    );
-    return { destroy: () => map?.destroy() };
+      block('Недавно открытые карточки', 'recentCardsButton показывает учебную историю. recentRecorder запоминает карточки в рабочих разделах.', pictures.recent),
+      block('Пусто и ошибка (empty)', 'Варианты для пустой выдачи, поиска и ошибки. Попробуйте сброс поиска и повтор.', empty({ title: 'Ничего нет', hint: 'Добавьте запись в панели справа.' }), empty({ kind: 'notFound', query: 'болт М99', onReset: () => toast('Сброс') }), empty({ kind: 'notFound', onReset: () => toast('Сброс') }), empty({ kind: 'noData' }), failBlock(new Error('Учебная ошибка'), () => toast('Повтор'), { report: false })),
+      block('Миниатюра позиции (pic)', 'Фото строки и состояние без снимка.', pictures.pic),
+      block('Окна и меню (modal, confirmDlg, openPopMenu, mountBodyLayer, isTopBodyLayer)', 'Короткий ввод, меню внутри диалога и подтверждение.', overlayDemo(lifetime.signal)), // Общая навигация moveMenuFocus в обоих меню.
+      block('Загрузка (busyBlock, busyBtn)', 'Состояние загрузки блока и занятая кнопка.', feedbackDemo(disposers, lifetime.signal)),
+      block('Подпись поля (field)', null, fieldsDemo()),
+      block('Данные списка (mountList)', 'Поиск по трём учебным складским позициям.', list.el),
+      block('Форма в панели (sideForm, buildForm)', 'Учебное примечание сохраняется без обращения к серверу.', sideFormDemo(disposers)),
+      block('Карточка объекта (screenCard)', 'Сведения, предупреждение и следующее действие.', screenDemo(disposers)),
+      block('Фотографии формы (photoField, photoDrop)', 'Выбор, удаление и главное фото для учебной позиции.', photoFieldDemo(PIC, disposers)),
+    ));
+    return { update: params => list.update(params),
+      destroy: () => { map?.destroy(); for (const dispose of disposers.splice(0)) dispose(); } };
   },
 };
 

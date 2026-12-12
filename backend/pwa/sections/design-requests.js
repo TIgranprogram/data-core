@@ -1,5 +1,6 @@
 import { productClassification } from './products/data.js';
-import { api, PREFIX, session } from '../core/api.js';
+import { api, session } from '../core/api.js';
+import { pic } from '../ui/kit/stock-pic.js';
 import { h } from '../core/dom.js';
 import { date, qty } from '../core/format.js';
 import { current, go } from '../core/router.js';
@@ -50,7 +51,7 @@ function requestsView(onCount) {
         return;
       }
       const rows = items.map((x) => h('tr', { tabindex: '0', class: 'clickable', onclick: () => openCard(x.id), onkeydown: (e) => { if (e.key === 'Enter') openCard(x.id); } },
-        h('td', { class: 'pic-cell' }, x.photo ? h('img', { class: 'pic', src: PREFIX + x.photo, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null),
+        h('td', { class: 'pic-cell' }, pic(x.photo)),
         h('td', { class: 'clip' }, h('b', null, clean(x.title) || 'Без названия'), x.status && x.status !== 'open' ? h('small', { class: 'muted' }, ' ' + (STATUS[x.status] || '')) : null),
         h('td', { class: 'num nowrap' }, qty(x.qtyTotal || 0)),
         h('td', { class: 'nowrap' }, `${x.lineCount || 0} поз.`),
