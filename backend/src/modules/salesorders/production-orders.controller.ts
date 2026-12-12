@@ -1,9 +1,12 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, UseInterceptors } from '@nestjs/common';
 import type { Response } from 'express';
-import { ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBearerAuth, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { HttpErrorResponseDto } from '../../common/dto/http-error-response.dto';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { openSectionsFor, sectionOpen } from '../../common/app-sections';
 import { canSeeMoney } from '../../common/roles-hierarchy';
@@ -62,6 +65,27 @@ export class ProductionOrdersController {
   /** Производственный лист заказа (PDF А4): фото, маршрут изготовления, проектирование; без цен. */
   @Get(':key/pdf')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'PDF позиций производственного заказа',
+    description: 'Требуется доступ к разделу «Заказы» и одна из эффективных ролей admin, director, manager или user с учётом наследования. '
+      + 'В Authorization: Bearer или X-Access-Token принимается токен доступа или машинный ключ '
+      + 'с допустимой областью действия и актуальными правами пользователя. Ключ собственного приложения к операции доступа не даёт.',
+  })
+  @ApiOkResponse({
+    description: 'Производственный лист без цен. Юридические примечания доступны при наличии права на финансовые данные.',
+    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } },
+    headers: {
+      'Content-Type': { schema: { type: 'string', enum: ['application/pdf'] } },
+      'Content-Disposition': {
+        description: 'Открытие в браузере (inline), имя файла в filename и имя в UTF-8 в filename*',
+        schema: { type: 'string' },
+      },
+      'Content-Length': { description: 'Размер файла в байтах', schema: { type: 'integer', minimum: 0 } },
+    },
+  })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к операции по роли, разделу или правам машинного ключа' })
   async pdf(@Param('key') key: string, @CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
     const r = await this.svc.pdf(key, canSeeMoney(user));
     res.set({

@@ -9300,6 +9300,8 @@
     "/api/production-orders/{key}/pdf": {
       "get": {
         "operationId": "ProductionOrdersController_pdf",
+        "summary": "PDF позиций производственного заказа",
+        "description": "Требуется доступ к разделу «Заказы» и одна из эффективных ролей admin, director, manager или user с учётом наследования. В Authorization: Bearer или X-Access-Token принимается токен доступа или машинный ключ с допустимой областью действия и актуальными правами пользователя. Ключ собственного приложения к операции доступа не даёт.",
         "parameters": [
           {
             "name": "key",
@@ -9312,11 +9314,67 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Производственный лист без цен. Юридические примечания доступны при наличии права на финансовые данные.",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            },
+            "headers": {
+              "Content-Type": {
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "application/pdf"
+                  ]
+                }
+              },
+              "Content-Disposition": {
+                "description": "Открытие в браузере (inline), имя файла в filename и имя в UTF-8 в filename*",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "Размер файла в байтах",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет доступа к операции по роли, разделу или правам машинного ключа",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Заказы производства"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
