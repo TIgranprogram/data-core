@@ -13,7 +13,7 @@ import { atlasMap } from '../ui/kit/atlas-map.js';
 import { buildAtlasModel, traceAtlas } from './atlas-model.js';
 import { cardPhotoPanel, infoCard, overviewGrid, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
 import { liveBoard } from './kit-board.js'; // Доска с selectionActions и boardDrag; withConfirm проверяет пароль только в рабочей операции.
-import { cardMenuDemo, demoToast as toast, feedbackDemo, fieldsDemo, filterFacets, listDemo, overlayDemo, paginationDemo, pdfDemo, photoFieldDemo, pictureDemo, scannerDemo, screenDemo, sideFormDemo, targetDemo } from './kit-demos.js';
+import { cardMenuDemo, catalogueFacetsDemo, demoToast as toast, feedbackDemo, fieldsDemo, filterFacets, listDemo, overlayDemo, paginationDemo, pdfDemo, photoFieldDemo, pictureDemo, scannerDemo, screenDemo, sideFormDemo, targetDemo } from './kit-demos.js';
 import { closePopMenu } from '../ui/kit/pop-menu.js';
 import { demoSearch, exampleBlock as block, showcase } from './kit-showcase.js';
 const categoryPreview = name => { const el = h('span'); el.innerHTML = catArt(name); return el; };
@@ -215,7 +215,7 @@ export const kit = {
         filter({ mode: 'chips', multi: true, items: [{ key: 'a', label: 'Болты' }, { key: 'b', label: 'Гайки' }, { key: 'c', label: 'Шайбы' }], value: ['a', 'c'], label: 'Несколько', onChange: (k) => toast('Выбрано: ' + k.join(', ')) }).el,
         filter({ mode: 'chips', pressed: true, cls: 'k-variant-values', label: 'Длина хлыста', value: '4',
           items: [{ key: '2', label: '2 м' }, { key: '4', label: '4 м' }, { key: '6', label: '6 м' }] }).el),
-        sample(facets.el, filterFunnel(), filterFunnelLocal())),
+        sample(facets.el, filterFunnel(), filterFunnelLocal()), catalogueFacetsDemo()),
       block('Бейджи', null, sample(...Object.keys(SUPPLY_STATUS).map((k) => badge(SUPPLY_STATUS, k)), badge('Одиночная', 'ok'), badge(LONG, 'warn'))),
       block('Вкладки', null, t.el),
       block('Показатели', null, stats([{ value: 12, label: 'Заказов' }, { value: '1 250 000', label: 'Сумма' }, { value: 0, label: 'Просрочено' }]), stats([{ value: 1, label: LONG }])),

@@ -1,4 +1,6 @@
 import { h } from '../core/dom.js';
+import { catalogPosition, catalogSelection } from '../core/catalog-match.js';
+import { parseFt } from '../core/facets.js';
 import { actions, autoMore, button, confirmDlg, field, filter, headbar, hint, link, mobile, modal, mountList, openCard, openPopMenu,
   photoField, select, sideForm, sideNote, stack, table, targetPicker, textInput, toast as appToast } from '../ui/kit/index.js';
 import { fillCardMenu } from '../ui/kit/card-menu.js';
@@ -122,6 +124,27 @@ export function filterFacets() {
     onChange: delta => { params = { ...params, ...delta }; ctl.update(params); } });
   ctl.update(params);
   return ctl;
+}
+
+export function catalogueFacetsDemo() {
+  const positions = [
+    { name: 'Гайка М10 DIN 934' }, { name: 'Гайка М10 DIN 985' }, { name: 'Шайба М10 DIN 125' },
+    ...Array.from({ length: 10 }, (_, i) => ({ name: `Болт М10×${i + 15} DIN 933` })),
+  ].map(catalogPosition);
+  const result = h('div', { role: 'status' });
+  let params = { ft: 'family:bolt' };
+  const ctl = filter({ mode: 'facets', catalogue: true, onChange: delta => {
+    params = { ...params, ...delta };
+    update();
+  } });
+  function update() {
+    ctl.update(params);
+    const data = catalogSelection(positions, { sel: parseFt(params.ft) });
+    ctl.receive(data);
+    result.textContent = 'Подходит: ' + data.items.length;
+  }
+  update();
+  return stack(ctl.quick, ctl.el, result);
 }
 
 export function listDemo() {

@@ -139,7 +139,7 @@ export function catalogFilterControls(getCounts) {
     }
   }
   return {
-    el, quick: technical.quick, update, receive: technical.receive,
+    el, quick: technical.quick, applied: technical.applied, update, receive: technical.receive,
     reset: technical.reset, destroy: () => { sequence++; technical.destroy(); },
   };
 }
