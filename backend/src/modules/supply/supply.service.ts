@@ -302,39 +302,44 @@ export class SupplyService {
       const first = own.get(String(ownIds(d).find(id => own.has(String(id)))));
       return first ? { url: first.url, thumb: first.thumb } : materialPhoto(d);
     };
-    return docs.map(({ receiveUid: _receiveUid, privateReceiveReplay: _privateReceiveReplay, ...d }) => ({
-      ...d,
-      id: String(d._id), _id: String(d._id),
-      supplierName: d.supplierId ? sup.get(String(d.supplierId)) ?? null : null,
-      companyName: d.companyId ? sup.get(String(d.companyId)) ?? null : null,
-      categoryName: d.categoryId ? cat.get(String(d.categoryId)) ?? null : null,
-      articleId: d.articleId ? String(d.articleId) : null,
-      articleName: d.articleId ? art.get(String(d.articleId)) ?? null : null,
-      materialName: d.materialId ? mat.get(String(d.materialId)) ?? null : null,
-      statusLabel: labelFromStatus(d.status as string, d.paid as boolean),
-      priorityLabel: labelFromPriority(d.priority as string),
-      invoiceAmount: hiddenInvoices.has(String(d.invoiceId)) ? null : inv.get(String(d.invoiceId))?.amount ?? null,
-      invoiceRequiresPaymentDate: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending',
-      invoicePaymentState: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required'
-        : inv.get(String(d.invoiceId))?.status === 'issued' && Number(inv.get(String(d.invoiceId))?.paidAmount) > 0 ? 'partial' : undefined,
-      invoiceStatus: inv.get(String(d.invoiceId))?.status,
-      invoiceNote: inv.get(String(d.invoiceId))?.note ?? null,
-      invoiceDeliveryDate: inv.get(String(d.invoiceId))?.deliveryDate ?? null,
-      ...(boardReceipt && d.invoiceId ? { ...(hiddenInvoices.has(String(d.invoiceId)) ? { invoicePartial: true } : {}),
-        invoiceCanAttach: d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
-        invoiceCanReceive: d.deletedAt == null && d.status === 'ordered'
-        && !hiddenInvoices.has(String(d.invoiceId)) && ['issued', 'paid'].includes(inv.get(String(d.invoiceId))?.status ?? '') } : {}),
-      invoiceType: (d.sheetExtra as { invoiceType?: string } | undefined)?.invoiceType ?? null,
-      /** Свои фото заявки: [{ id, url, thumb }] — их можно добавлять и убирать. */
-      photos: ownIds(d).flatMap((p) => {
-        const image = own.get(String(p));
-        return image ? [{ id: image.id, url: image.url, thumb: image.thumb }] : [];
-      }),
-      /** Главное фото для списка: первое своё, иначе главное фото позиции склада. */
-      photo: mainPhoto(d),
-      /** Фото позиции склада (если заявка к ней привязана) — показывается, когда своих нет. */
-      materialPhoto: materialPhoto(d),
-    }));
+    return docs.map((doc) => {
+      const d = { ...doc };
+      delete d.receiveUid;
+      delete d.privateReceiveReplay;
+      return {
+        ...d,
+        id: String(d._id), _id: String(d._id),
+        supplierName: d.supplierId ? sup.get(String(d.supplierId)) ?? null : null,
+        companyName: d.companyId ? sup.get(String(d.companyId)) ?? null : null,
+        categoryName: d.categoryId ? cat.get(String(d.categoryId)) ?? null : null,
+        articleId: d.articleId ? String(d.articleId) : null,
+        articleName: d.articleId ? art.get(String(d.articleId)) ?? null : null,
+        materialName: d.materialId ? mat.get(String(d.materialId)) ?? null : null,
+        statusLabel: labelFromStatus(d.status as string, d.paid as boolean),
+        priorityLabel: labelFromPriority(d.priority as string),
+        invoiceAmount: hiddenInvoices.has(String(d.invoiceId)) ? null : inv.get(String(d.invoiceId))?.amount ?? null,
+        invoiceRequiresPaymentDate: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending',
+        invoicePaymentState: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required'
+          : inv.get(String(d.invoiceId))?.status === 'issued' && Number(inv.get(String(d.invoiceId))?.paidAmount) > 0 ? 'partial' : undefined,
+        invoiceStatus: inv.get(String(d.invoiceId))?.status,
+        invoiceNote: inv.get(String(d.invoiceId))?.note ?? null,
+        invoiceDeliveryDate: inv.get(String(d.invoiceId))?.deliveryDate ?? null,
+        ...(boardReceipt && d.invoiceId ? { ...(hiddenInvoices.has(String(d.invoiceId)) ? { invoicePartial: true } : {}),
+          invoiceCanAttach: d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
+          invoiceCanReceive: d.deletedAt == null && d.status === 'ordered'
+          && !hiddenInvoices.has(String(d.invoiceId)) && ['issued', 'paid'].includes(inv.get(String(d.invoiceId))?.status ?? '') } : {}),
+        invoiceType: (d.sheetExtra as { invoiceType?: string } | undefined)?.invoiceType ?? null,
+        /** Свои фото заявки: [{ id, url, thumb }] — их можно добавлять и убирать. */
+        photos: ownIds(d).flatMap((p) => {
+          const image = own.get(String(p));
+          return image ? [{ id: image.id, url: image.url, thumb: image.thumb }] : [];
+        }),
+        /** Главное фото для списка: первое своё, иначе главное фото позиции склада. */
+        photo: mainPhoto(d),
+        /** Фото позиции склада (если заявка к ней привязана) — показывается, когда своих нет. */
+        materialPhoto: materialPhoto(d),
+      };
+    });
   }
 
   /** Проверить, что фото загружены, и вернуть их ObjectId (без дублей, по порядку). */

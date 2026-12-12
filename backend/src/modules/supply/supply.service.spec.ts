@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, NotFoundException } from '@nest
 import { Types } from 'mongoose';
 import { SupplyService } from './supply.service';
 import { SUPPLY_RECEIVE_API_FLAG } from './supply-receive-flag';
+import { receiptEvidence } from './supply-receive-replay';
 import { SUPPLY_REQUEST_API_FLAG } from './supply-request-flag';
 import { labelFromPriority, labelFromStatus, priorityFromLabel, statusFromLabel } from './supply-labels';
 
@@ -635,6 +636,22 @@ describe('SupplyService', () => {
       expect(r.id).toBe(String(current._id));
     });
 
+    it('карточка и список скрывают поля повтора приёмки, не меняя исходную заявку', async () => {
+      const evidence = receiptEvidence('worker', { qty: 10, clientUid: 'r1' }, 10);
+      const row = Object.freeze(reqDoc({ status: 'received', receiveUid: 'r1', privateReceiveReplay: evidence }));
+      current = row;
+      model.find.mockReturnValue(chain([row]));
+      const card = await service.get(String(row._id));
+      const list = await service.list();
+      expect(list.items).toHaveLength(1);
+      for (const result of [card, list.items[0]]) {
+        expect(result).toMatchObject({ id: String(row._id), title: 'Болт М10', qty: 10, status: 'received' });
+        expect(result).not.toHaveProperty('receiveUid');
+        expect(result).not.toHaveProperty('privateReceiveReplay');
+      }
+      expect(row).toMatchObject({ receiveUid: 'r1', privateReceiveReplay: evidence });
+    });
+
     it('list: форма ответа {items,total,page,limit,sum,counts}', async () => {
       model.find.mockReturnValue(chain([reqDoc()]));
       model.countDocuments.mockReturnValue(chain(7));
@@ -742,6 +759,24 @@ describe('SupplyService', () => {
       const res = await service.receive(String(current._id), { clientUid: 'r1' });
       expect(res.id).toBe(String(current._id));
       expect(stock.move).not.toHaveBeenCalled();
+    });
+
+    it('точный повтор складской приёмки скрывает квитанцию, изменённый не пишет движение', async () => {
+      const actor = { userId: 'worker', userName: 'Кладовщик', ipAddress: '127.0.0.1' };
+      const command = { qty: 10, toStock: true, clientUid: 'r1' };
+      const evidence = receiptEvidence(actor.userId, command, 10);
+      const row = Object.freeze(reqDoc({ status: 'received', receivedTo: 'stock', receiveUid: 'r1', privateReceiveReplay: evidence }));
+      current = row;
+      colls.stockmovements = [{ documentRef: 'SupplyRequest:' + String(row._id) }];
+      const id = String(row._id);
+      const replay = await service.receive(id, command, actor.userId, null, actor);
+      expect(replay).toMatchObject({ id, qty: 10, status: 'received' });
+      expect(replay).not.toHaveProperty('receiveUid');
+      expect(replay).not.toHaveProperty('privateReceiveReplay');
+      await expect(service.receive(id, { ...command, qty: 9 }, actor.userId, null, actor)).rejects.toThrow(ConflictException);
+      expect(stock.move).not.toHaveBeenCalled();
+      expect(model.updateOne).not.toHaveBeenCalled();
+      expect(row).toMatchObject({ receiveUid: 'r1', privateReceiveReplay: evidence });
     });
 
     it('нулевое количество → BadRequest', async () => {
