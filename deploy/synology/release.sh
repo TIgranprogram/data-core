@@ -102,8 +102,8 @@ REPLAY_FIX=28bdc4eefbb93f5faf43ff1d4bee9724ff648bb9
 REPLAY_BASE=9ec8b91fac8c252ec8396b9faf5e395dae120b17
 REPLAY_SOURCE=backend/src/modules/supply/supply-receive-replay.ts
 # Один подтверждаемый переход. Переупаковка образа требует новой сверки и нового pin.
-REPLAY_RESERVE=27151bb90883488cf58dd75b26dc9bc9fa1be603
-REPLAY_RESERVE_IMAGE=sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68
+REPLAY_RESERVE=cec3eb1bcfdd2584a43e124169fb09ad1fd4c0a5
+REPLAY_RESERVE_IMAGE=sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5
 if [[ -f "$REPLAY_SOURCE" ]] && ! git merge-base --is-ancestor "$REPLAY_FIX" HEAD; then
   echo "СТОП: совместимость писателя не подтверждается историей Git"; exit 1
 fi

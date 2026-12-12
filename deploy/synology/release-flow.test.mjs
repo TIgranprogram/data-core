@@ -81,7 +81,7 @@ elif [[ "$cmd" == *'/app/version.json'* ]]; then
 fi
 `);
  for(const f of ['git','ssh','scp'])fs.chmodSync(path.join(root,'bin',f),0o755);
- const r=spawnSync(bash,['-c','if command -v cygpath >/dev/null; then export PATH="$(cygpath -u "$FIXTURE")/bin:$PATH"; else export PATH="$FIXTURE/bin:$PATH"; fi; if [[ "$FAIL_MODE" == fast ]]; then bash deploy/synology/release.sh; elif [[ "$FAIL_MODE" == manualDry ]]; then bash deploy/synology/release.sh --rollback --dry-run; elif [[ "$FAIL_MODE" == manual* ]]; then bash deploy/synology/release.sh --rollback; elif [[ "$FAIL_MODE" == protectedMissing ]]; then bash deploy/synology/release.sh --full; elif [[ "$FAIL_MODE" == protectedWrong ]]; then bash deploy/synology/release.sh --full --receive-reserve=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68; elif [[ "$FAIL_MODE" == protected* ]]; then bash deploy/synology/release.sh --full --receive-reserve=27151bb90883488cf58dd75b26dc9bc9fa1be603@sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68; else bash deploy/synology/release.sh --full; fi'],{cwd:root,env:{...process.env,FIXTURE:root,FAIL_MODE:mode,DC_RELEASE_LOGGED:'1',VM:'fake-test-host',KEY:'fake-key'},encoding:'utf8',timeout:15000});
+ const r=spawnSync(bash,['-c','if command -v cygpath >/dev/null; then export PATH="$(cygpath -u "$FIXTURE")/bin:$PATH"; else export PATH="$FIXTURE/bin:$PATH"; fi; if [[ "$FAIL_MODE" == fast ]]; then bash deploy/synology/release.sh; elif [[ "$FAIL_MODE" == manualDry ]]; then bash deploy/synology/release.sh --rollback --dry-run; elif [[ "$FAIL_MODE" == manual* ]]; then bash deploy/synology/release.sh --rollback; elif [[ "$FAIL_MODE" == protectedMissing ]]; then bash deploy/synology/release.sh --full; elif [[ "$FAIL_MODE" == protectedStale ]]; then bash deploy/synology/release.sh --full --receive-reserve=27151bb90883488cf58dd75b26dc9bc9fa1be603@sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68; elif [[ "$FAIL_MODE" == protectedWrong ]]; then bash deploy/synology/release.sh --full --receive-reserve=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5; elif [[ "$FAIL_MODE" == protected* ]]; then bash deploy/synology/release.sh --full --receive-reserve=cec3eb1bcfdd2584a43e124169fb09ad1fd4c0a5@sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5; else bash deploy/synology/release.sh --full; fi'],{cwd:root,env:{...process.env,FIXTURE:root,FAIL_MODE:mode,DC_RELEASE_LOGGED:'1',VM:'fake-test-host',KEY:'fake-key'},encoding:'utf8',timeout:15000});
  const trace=fs.readFileSync(path.join(root,'trace.log'),'utf8');
  const manifestPath=path.join(root,'remote/.ha-releases','a'.repeat(40),'manifest');
  const manifest=fs.existsSync(manifestPath)?fs.readFileSync(manifestPath,'utf8'):'';
@@ -122,7 +122,7 @@ test('подтверждённый явный откат освобождает 
 });
 
 test('опасный переход без принятого резерва не начинает замену',()=>{
- for(const mode of ['protectedMissing','protectedWrong','protectedRemote']){
+ for(const mode of ['protectedMissing','protectedWrong','protectedStale','protectedRemote']){
    const r=run(mode); assert.notEqual(r.status,0,r.stdout+r.stderr);
    assert.doesNotMatch(r.trace,/mv backend backend\.replacing|build backend|git push origin|DC_ROLLBACK_ROOT=/);
  }
