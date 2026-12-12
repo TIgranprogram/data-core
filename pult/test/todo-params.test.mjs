@@ -41,3 +41,33 @@ test('параметр часов — только из списка', async () 
 test('todo.json: время постановки не в будущем — иначе пункт никогда не закроется запуском', () => {
   for (const t of TODO) assert.ok(Date.parse(t.added) <= Date.now(), `${t.id}: added ${t.added} в будущем`);
 });
+
+test('C241: сверка канона остаётся ручным шагом перед загрузкой вида 1069', () => {
+  const updateId = 'c241-net10-update-rule';
+  const pictureId = 'c236-ready-model-1069';
+  const matches = TODO.filter(t => t.id === updateId);
+  assert.equal(matches.length, 1);
+  const [update] = matches;
+  const picture = TODO[TODO.indexOf(update) + 1];
+  assert.equal(update.link, 'https://kppdf-crm.ru/db/app/ilogic/passport-images.iLogicVb');
+  assert.equal(update.manual, true);
+  assert.equal(update.cmd, undefined);
+  assert.equal(picture?.id, pictureId);
+  assert.equal(picture.after, updateId);
+  assert.equal(TODO.filter(t => t.id === pictureId).length, 1);
+  assert.match(update.why, /краткого или полного паспорта/);
+  assert.match(update.why, /сравните с правилом, выбранным в Inventor/);
+  assert.match(update.why, /контрольной сумме согласованной версии/);
+  assert.match(update.why, /свою версию правила отдельной копией/);
+  assert.match(update.why, /как отдельное тестовое правило/);
+  assert.match(update.why, /два отдельных вопроса о записи габаритов и массы/);
+  assert.doesNotMatch(update.why, /достаточно AddReference/i);
+
+  const state = { site: true, route: 'vps' };
+  const chain = runs => advise(state, runs, [], Date.now(), TODO).items
+    .filter(i => i.todo === updateId || i.todo === pictureId);
+  assert.deepEqual(chain({}).map(i => i.todo), [updateId]);
+  assert.equal(chain({})[0].cmd, undefined);
+  assert.equal(chain({})[0].link, true);
+  assert.deepEqual(chain({ ['todo:' + updateId]: { at: Date.now() } }).map(i => i.todo), [pictureId]);
+});
