@@ -318,13 +318,13 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
         const bodyData = section.form.toBody(r.values, isNew ? null : row);
         saved = isNew ? await section.form.create(bodyData) : await section.form.update(row.id, bodyData, row); // row — для версии записи (C049-1)
       } catch (e) {
-        // ОШ2.4: сбой — «Не удалось сохранить: нет связи… Проверьте интернет…»; ответ сервера — «Не сохранено: Укажите…»
         reportError(e, { action: isNew ? 'создать запись' : 'сохранить' });
         unlock();
         const handled = form.onError?.(e) === true;
         err.hidden = handled;
         if (!handled) err.textContent = isFailure(e) ? actionText(isNew ? 'создать запись' : 'сохранить', e) : 'Не сохранено: ' + errText(e);
-        if (!handled && e?.fields) form.markErrors?.(e.fields);
+        if (!handled && !isNew && e?.stale && section.form.onStale) section.form.onStale(form, err, actx());
+        else if (!handled && e?.fields) form.markErrors?.(e.fields);
         else if (!handled && section.form.focusSaveError) form.revealSaveError?.(err);
         saving = false; cancel.disabled = false;
         done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
