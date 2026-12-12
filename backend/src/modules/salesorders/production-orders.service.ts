@@ -29,6 +29,12 @@ const FIELDS = { activeArchiveVersion: 1, cancelledAt: 1, 'legal.state':1, order
 const ts = (d: unknown) => (d ? new Date(d as Date).getTime() : Infinity);
 const designLineKey = (orderId: unknown, incomeId: unknown) => `${String(orderId)}/${String(incomeId)}`;
 
+/** Для юридических источников действует та же видимость примечаний, что и в карточке. */
+function printableNote(row: Doc, seeMoney: boolean) {
+  if (!seeMoney && (row.legal || row.legalSummary || row.sourceLine || row.sourceRowKey)) return undefined;
+  return row.notes;
+}
+
 /** Печать показывает задачу только для её договора и позиции. */
 function designTasksForPrint(tasks: Doc[], lines: Doc[], products: Doc[]) {
   const printed = new Set(lines.map(line => designLineKey(line.orderId, line._id)));
@@ -329,7 +335,7 @@ export class ProductionOrdersService {
    * по позициям — фото, количество, артикул/цвет/размер, маршрут изготовления с текущим шагом («В работе»),
    * проектирование (статус, исполнитель), примечание. Отменённые договоры и позиции не печатаются.
    */
-  async pdf(key: string) {
+  async pdf(key: string, seeMoney = false) {
     const card = await this.get(key, {});
     const live = (card.orders as Doc[]).filter((o) => o.stage !== 'cancelled');
     if (!live.length) throw new BadRequestException('В заказе нет действующих договоров — печатать нечего');
@@ -385,12 +391,13 @@ export class ProductionOrdersService {
           : route.length ? 'ещё не запущено в работу' : modulesOf.has(id) ? 'В работу переданы модули. Изделие ещё не завершено.' : 'маршрут не задан — запуск одной работой «Изготовление»';
         if (!w && route.length) route = route.map((s) => ({ ...s, state: 'next' as const }));
         const sku = (l.product as { sku?: string } | null)?.sku;
+        const note = printableNote(l, seeMoney);
         return {
           seqNo: (l.seqNo as number | null | undefined) ?? (l.lineNo as number | undefined) ?? null, title: String(l.title ?? ''), qty: l.qty as number | undefined, unit: l.unit as string | undefined,
           facts: [sku ? `арт. ${sku}` : '', l.kind ? String(l.kind) : '', l.color ? `цвет: ${l.color}` : '', l.size ? `размер: ${l.size}` : '', l.shipDate ? `отгрузка ${ruDate(l.shipDate as Date)}` : ''].filter(Boolean),
           photo: photoOf.get(id), route, workText: route.length && w && workText ? `Изготовление: ${workText.replace(/^ · /, '')}` : route.length ? undefined : workText,
           designText: t ? `Проектирование: ${DESIGN[String(t.status)] ?? String(t.status)}${t.assigneeId ? ` · ${who.get(String(t.assigneeId)) ?? ''}` : ''}${t.status === 'done' && t.completedAt ? ` (${ruDate(t.completedAt as Date)})` : ''}` : undefined,
-          note: l.notes ? `Примечание: ${String(l.notes)}` : undefined,
+          note: note ? `Примечание: ${String(note)}` : undefined,
         };
       }),
     }));
@@ -402,7 +409,7 @@ export class ProductionOrdersService {
     const buf = await renderOrderPdf({
       documentKind, number, stageLabel: card.stageLabel as string | undefined, customer: customers.join(', '), priority: PRIORITY[String(card.priority)] ?? undefined,
       productionDeadline: minDate('productionDeadline') ?? null, shipDate: minDate('shipDate') ?? null,
-      notes: live.map((o) => String(o.notes ?? '').trim()).filter(Boolean).join(' · ') || undefined,
+      notes: live.map((o) => String(printableNote(o, seeMoney) ?? '').trim()).filter(Boolean).join(' · ') || undefined,
       summary: `Позиций ${total} · изделий ${ruNum(pieces)} шт · в проектировании ${inDesign} · в работе ${inWork} · изготовлено ${ready}`,
       org: org ? { name: String(org.fullName || org.name || org.shortName || ''), inn: org.inn as string | undefined, address: org.legalAddress as string | undefined, phone: org.phone as string | undefined } : { name: '' },
       logo, contracts,

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, StreamableFile, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, UseInterceptors } from '@nestjs/common';
 import type { Response } from 'express';
 import { ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AppSection } from '../../common/decorators/app-section.decorator';
@@ -6,6 +6,7 @@ import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/cur
 import { Roles } from '../../common/decorators/roles.decorator';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { openSectionsFor, sectionOpen } from '../../common/app-sections';
+import { canSeeMoney } from '../../common/roles-hierarchy';
 import { AssignOrdersDto, MoveContractDto, ProductionStageDto } from './dto';
 import { ProductionOrdersService } from './production-orders.service';
 
@@ -61,10 +62,14 @@ export class ProductionOrdersController {
   /** Производственный лист заказа (PDF А4): фото, маршрут изготовления, проектирование; без цен. */
   @Get(':key/pdf')
   @Roles('admin', 'director', 'manager', 'user')
-  async pdf(@Param('key') key: string, @Res({ passthrough: true }) res: Response) {
-    const r = await this.svc.pdf(key);
-    res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="order.pdf"; filename*=UTF-8''${encodeURIComponent(r.filename)}` });
-    return new StreamableFile(r.buf);
+  async pdf(@Param('key') key: string, @CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
+    const r = await this.svc.pdf(key, canSeeMoney(user));
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="order.pdf"; filename*=UTF-8''${encodeURIComponent(r.filename)}`,
+      'Content-Length': String(r.buf.length),
+    });
+    res.end(r.buf);
   }
 
   @Get(':key')

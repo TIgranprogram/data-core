@@ -46,6 +46,31 @@ describe('Печать договора и производственного з
     expect(JSON.stringify(card)).toBe(original);
   });
 
+  it('скрывает юридические примечания от роли без денег, сохраняя обычные примечания и позиции', async () => {
+    const { service, card } = fixture('51-26', true);
+    const plain = { ...card.orders[0], notes: 'Обычное примечание договора' };
+    const legal = { ...card.orders[1], legalSummary: {}, notes: 'Юридическое примечание договора' };
+    const line = plain.lines[0];
+    const lines = [
+      { ...line, notes: 'Обычное примечание позиции' },
+      { ...line, id: String(new Types.ObjectId()), sourceRowKey: 'import', notes: 'Юридическое примечание позиции' },
+    ];
+    plain.lines = lines;
+    card.orders = [plain, legal];
+    const original = JSON.stringify(card);
+
+    await service.pdf('51-26', false);
+    await service.pdf('51-26', true);
+    const [restricted, full] = jest.mocked(renderOrderPdf).mock.calls.map(([input]) => input);
+    expect(restricted.notes).toBe('Обычное примечание договора');
+    expect(full.notes).toBe('Обычное примечание договора · Юридическое примечание договора');
+    expect(restricted.contracts[0].lines.map(item => [item.title, item.note])).toEqual([
+      ['Скамья', 'Примечание: Обычное примечание позиции'], ['Скамья', undefined],
+    ]);
+    expect(full.contracts[0].lines[1].note).toBe('Примечание: Юридическое примечание позиции');
+    expect(JSON.stringify(card)).toBe(original);
+  });
+
   it('C310: услуга остаётся в листе, статус и счётчик включают только действующее проектирование', async () => {
     const tasks: Array<Record<string, unknown>> = [];
     const { service, card } = fixture('51-26', false, tasks);
