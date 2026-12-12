@@ -109,9 +109,9 @@ function compareWriteFields(fields, initial, sent, fresh) {
   return { facts, complete };
 }
 
-function showWriteOutcome(box, { error, message, facts = [], actions, showChecked }) {
+function showWriteOutcome(box, { error, message, facts = [], actions, checkedTitle }) {
   const values = readonlyGroup({ title: 'На сервере сейчас', rows: facts.map(({ label, current }) => [label, current || '—']) });
-  const checked = showChecked && readonlyGroup({ title: 'Проверенные значения', rows: facts.map(({ label, asked }) => [label, asked || '—']) });
+  const checked = checkedTitle && readonlyGroup({ title: checkedTitle, rows: facts.map(({ label, asked }) => [label, asked || '—']) });
   box.replaceChildren(warnCard({ tone: 'warn', title: errText(error), sub: message, actions }), ...[values, checked].filter(Boolean));
   box.hidden = false;
   box.tabIndex = -1;
@@ -125,9 +125,9 @@ function sameWriteBody(candidate, verified) {
   return keys.length === Object.keys(verified).length && keys.every(key => Object.hasOwn(verified, key) && Object.is(candidate[key], verified[key]));
 }
 
-function handleWriteOutcome(box, { error, fields, initial, sent, recordId, writeScope, isActive, read, canLeave, open, retry, allowRetry }) {
+function handleWriteOutcome(box, { error, fields, initial, sent, recordId, writeScope, isActive, read, canLeave, open, retry, allowRetry, review }) {
   const verified = Object.freeze({ ...sent });
-  const render = (message, facts, actions, showChecked = false) => showWriteOutcome(box, { error, message, facts, actions, showChecked });
+  const render = (message, facts, actions, checkedTitle) => showWriteOutcome(box, { error, message, facts, actions, checkedTitle });
   function active() {
     if (!isActive()) return false;
     try { writeScope.check(); return true; } catch { return false; }
@@ -146,17 +146,22 @@ function handleWriteOutcome(box, { error, fields, initial, sent, recordId, write
       render('Не удалось проверить эту запись. Повторите проверку позже.', [], [readAction]);
       return;
     }
-    const { facts, complete } = compareWriteFields(fields, initial, verified, fresh);
-    const savedValues = complete && facts.every(({ asked, current }) => asked === current);
-    const mayRetry = allowRetry && complete && facts.every(({ previous, current }) => previous === current);
+    const result = review ? review.compare(fresh) : compareWriteFields(fields, initial, verified, fresh);
+    const { facts, complete } = result;
+    const savedValues = review ? result.savedValues : complete && facts.every(({ asked, current }) => asked === current);
+    const mayRetry = review ? result.mayRetry : allowRetry && complete && facts.every(({ previous, current }) => previous === current);
     const openAction = { label: 'Открыть сохранённую карточку', run: async () => {
       if (active() && await canLeave() && active()) return open(fresh);
     } };
     const retryAction = mayRetry ? { label: 'Повторить сохранение', run: () => {
       if (!active()) return;
       return retry({
-        matches: candidate => sameWriteBody(candidate, verified),
-        changed: () => render('Черновик изменился после проверки. Верните проверенные значения для повтора или откройте карточку.', facts, actions, true),
+        matches: review?.matches || (candidate => sameWriteBody(candidate, verified)),
+        changed: () => review
+          ? render('Черновик изменился после проверки. Отмените правки, сделанные после проверки, или откройте сохранённую карточку.',
+            facts, [readAction, openAction], 'Отправленные значения')
+          : render('Черновик изменился после проверки. Верните проверенные значения для повтора или откройте карточку.',
+            facts, actions, 'Проверенные значения'),
         failed: (failure) => {
           if (!active()) return;
           const message = failure?.status === 409

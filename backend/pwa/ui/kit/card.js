@@ -175,7 +175,6 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     const historyRow = row;
     refreshHistory = histUl ? () => loadHistory(histUl, histWrap, historyRow) : null;
     refreshHistory?.();
-
     if (canEditSection(section) && section.form && (!section.card.editable || section.card.editable(row))) foot.append(h('button', { class: 'btn btn-primary', type: 'button', onclick: () => showForm('edit') }, section.card.editLabel || 'Изменить'));
     buildMenu(rare, hasTabs);
   }
@@ -352,13 +351,14 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     function showUnconfirmedWrite(error, record, sent, writeScope) {
       editor.writeOutcomeUnknown = true;
       submit.setBlocked(true);
+      const review = !isNew && section.form.writeOutcomeReview?.(record, sent);
       formErrors.handleWriteOutcome(outcome, {
-        error, recordId: record?.id, sent, writeScope, fields: flds, initial: base, canLeave,
+        error, recordId: record?.id, sent, writeScope, fields: flds, initial: base, canLeave, review,
         isActive: () => !disposed && !saving && form === editor && row === record,
         allowRetry: section.form.canRetryAfterUnconfirmed?.(sent) === true,
-        read: !isNew && record?.id && section.form.readAfterUnconfirmed ? async () => {
+        read: !isNew && record?.id && (review?.read || section.form.readAfterUnconfirmed) ? async () => {
           saving = true;
-          try { return await section.form.readAfterUnconfirmed(record.id); } finally { saving = false; }
+          try { return await (review?.read || section.form.readAfterUnconfirmed)(record.id); } finally { saving = false; }
         } : null,
         open: fresh => { const shown = showView(fresh); ctx.changed(); return shown; },
         retry: saveAttempt,
