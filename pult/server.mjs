@@ -339,20 +339,42 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     sh('git', ['rev-parse', 'HEAD']).then((r) => { job.commit = r.out.trim(); });
     send({ type: 'start', job: summary(job) });
 
-    let pending = '';
     const emit = (raw) => {
       const line = cleanLine(secret ? raw.replaceAll(secret, '[скрыто]') : raw);
       if (job.lines.length < MAX_JOB_LINES) job.lines.push(line);
       if (!logFailed && !log.destroyed) log.write(`${line}\n`);
       send({ type: 'line', id, line });
     };
-    // Вывод идёт целыми строками: иначе пароль, разорванный на два куска, прошёл бы мимо маски.
-    const feed = (decoder) => (chunk) => {
-      pending += decoder.write(chunk);
-      const parts = pending.split(/\r\n|\n|\r/);
-      pending = parts.pop();
-      parts.forEach(emit);
-    };
+    // Каждый поток завершает свои строки до маскирования и публикации.
+    function collectStream() {
+      const decoder = new StringDecoder('utf8');
+      let pending = '';
+      let trailingCR = false;
+      let ended = false;
+
+      function feed(text) {
+        if (!text) return;
+        const skipLF = trailingCR && text.startsWith('\n');
+        trailingCR = text.endsWith('\r');
+        const parts = (pending + (skipLF ? text.slice(1) : text)).split(/\r\n|\n|\r/);
+        pending = parts.pop();
+        parts.forEach(emit);
+      }
+
+      return {
+        write(chunk) {
+          if (!ended) feed(decoder.write(chunk));
+        },
+        end() {
+          if (ended) return;
+          ended = true;
+          feed(decoder.end());
+          if (pending) emit(pending);
+        },
+      };
+    }
+    const stdout = collectStream();
+    const stderr = collectStream();
     let child, completing = false;
     function launchError(error) {
       if (completing) return;
@@ -363,8 +385,11 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     catch (error) { launchError(error); }
     if (child) {
       job.pid = child.pid;
-      child.stdout.on('data', feed(new StringDecoder('utf8')));
-      child.stderr.on('data', feed(new StringDecoder('utf8')));
+      for (const [stream, collector] of [[child.stdout, stdout], [child.stderr, stderr]]) {
+        stream.on('data', collector.write);
+        stream.once('end', collector.end);
+        stream.once('close', collector.end);
+      }
       child.on('error', launchError);
       child.once('exit', () => { job.pid = null; });
       child.on('close', (code) => { void finish(code ?? 1); });
@@ -378,7 +403,8 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
       if (completing) return;
       completing = true;
       job.pid = null;
-      if (pending) { emit(pending); pending = ''; }
+      stdout.end();
+      stderr.end();
       if (!log.destroyed) log.end();
       await logClosed;
       if (!logFailed && log.writableFinished) {
