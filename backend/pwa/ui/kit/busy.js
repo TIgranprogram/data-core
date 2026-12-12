@@ -15,23 +15,29 @@ import { addNotice } from '../notices.js';
 const LONG_MS = 10000;
 const retryBtn = (retry) => h('button', { type: 'button', class: 'btn btn-sm', onclick: retry }, 'Повторить');
 
-export function busyBlock(what = '', { retry, tag = 'div', cls = 'state' } = {}) {
+export function busyBlock(what = '', { retry, tag = 'div', cls = 'state', signal } = {}) {
   const text = h('span', null, 'Загружаю' + (what ? ' ' + what : '') + '…');
   const el = mark(h(tag, { class: cls + ' is-loading', role: 'status', 'aria-live': 'polite' }, text), 'busyBlock');
-  setTimeout(() => {
+  const timer = setTimeout(() => {
+    signal?.removeEventListener('abort', cancel);
     if (!el.isConnected) return; // уже загрузилось — блок заменён
     text.textContent = 'Долго… сервер ещё отвечает.';
     if (retry) el.append(' ', retryBtn(retry));
   }, LONG_MS);
+  const cancel = () => clearTimeout(timer);
+  if (signal?.aborted) cancel();
+  else signal?.addEventListener('abort', cancel, { once: true });
   return el;
 }
 
-export function failBlock(e, retry, { tag = 'div', cls = 'state', text = 'Не загрузилось' } = {}) {
+export function failBlock(e, retry, { tag = 'div', cls = 'state', text = 'Не загрузилось', report = true } = {}) {
   // 2026-10-25: сбой в блоке («Форма не открылась» и т. п.) — тоже на сервер, иначе его не видно в «ошибках с сайта» (повтор того же err не шлётся)
-  reportError(e, { kind: 'background', action: text });
   // тот же вид, что уведомление (DESIGN §4 «Уведомление»), но на месте блока; в историю колокольчика — одна запись на тот же текст за минуту
   const why = errText(e);
-  addNotice({ id: `f:${text}|${why}`, text, sub: why, tone: 'error', once: 60000 });
+  if (report) {
+    reportError(e, { kind: 'background', action: text });
+    addNotice({ id: `f:${text}|${why}`, text, sub: why, tone: 'error', once: 60000 });
+  }
   return mark(h(tag, { class: cls + ' is-failed' },
     noticeCard({ tone: 'error', title: text, sub: why, actions: retry ? [{ label: 'Повторить', run: retry }] : null })), 'failBlock');
 }

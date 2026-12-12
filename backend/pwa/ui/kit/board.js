@@ -43,7 +43,7 @@ import { selectionActions } from './selection-actions.js';
  * Перетаскивание — общее для всех досок, `ui/drag.js` (карточка едет за курсором, на месте пунктир, колонка-цель `.drop`;
  * мышь — после 6 px, палец — долгое нажатие 350 мс, Esc — отмена, в ту же колонку бросить нельзя).
  */
-export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTotal }) {
+export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTotal, loadRows = api, groupPrefs = { get: getPref, set: setPref } }) {
   let query = initialQuery;
   let destroyed = false, navTimer = 0;
   const el = mark(h('div', { class: 'board' + (board.density === 'pics' ? ' board-pics' : '') + (board.cls ? ' ' + board.cls : '') }), 'board');
@@ -128,7 +128,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   // раскрыта ли группа: ключ prefs = «колонка:группа», чтобы ⇕ в одной колонке не закрывал другие
   const prefKey = ('bgrp:' + (board.prefKey || board.cls || path)).replace(/[^A-Za-z0-9_:-]/g, '_').slice(0, 80);
   let gstate = {};
-  try { gstate = JSON.parse(getPref(prefKey) || '{}') || {}; } catch { gstate = {}; }
+  try { gstate = JSON.parse(groupPrefs.get(prefKey) || '{}') || {}; } catch { gstate = {}; }
   const gid = (colKey, k) => `${colKey}:${k}`;
   const isOpen = (colKey, k) => {
     const id = gid(colKey, k);
@@ -136,7 +136,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   };
   const setOpen = (colKey, k, on) => {
     gstate[gid(colKey, k)] = on ? 1 : 0;
-    try { const ks = Object.keys(gstate); if (ks.length > 200) delete gstate[ks[0]]; setPref(prefKey, JSON.stringify(gstate)); } catch { /* не запомнили */ }
+    try { const ks = Object.keys(gstate); if (ks.length > 200) delete gstate[ks[0]]; groupPrefs.set(prefKey, JSON.stringify(gstate)); } catch { /* не запомнили */ }
   };
   /** Шапка колонки: «Раскрыть все / Свернуть все» — только группы этой колонки. */
   function foldAll(col) {
@@ -160,7 +160,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   const fetchCol = async (c, page, my, signal = cols.find(col => col.c === c)?.pending?.signal) => {
     const q = { query: { ...query, ...c.query, page, limit: c.per || per }, fresh: c.freshRead };
     const col = cols.find(x => x.c === c);
-    const run = () => api(path, q).then((r) => (board.map && r?.items ? { ...r, items: r.items.map(board.map) } : r));
+    const run = () => loadRows(path, q).then((r) => (board.map && r?.items ? { ...r, items: r.items.map(board.map) } : r));
     let waiting;
     try {
       return await retryRateLimitedRead(run, { signal, current: () => !destroyed && my === seq, onWait: () => {

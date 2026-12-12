@@ -70,11 +70,11 @@ function recentGroups(entries) {
   });
 }
 /** Эталон pop-menu: на телефоне нижний лист, на широком экране меню у кнопки. */
-export function recentCardsButton(allowed) {
+export function recentCardsButton(allowed, { getStore = store } = {}) {
   const btn = h('button', { class: 'btn btn-ghost btn-icon', type: 'button', title: 'Недавно открытые карточки',
     'aria-label': 'Недавно открытые карточки', 'aria-haspopup': 'menu', onclick: () => {
       if (isOpenFor(btn)) { closePopMenu(); return; }
-      const cache = store();
+      const cache = getStore();
       const entries = cache?.list(allowed) || [];
       openPopMenu({ anchor: btn, side: 'down', cls: 'pm-recent',
         head: entries.length ? null : h('p', { class: 'hint' }, 'Здесь появятся карточки, которые вы откроете. История хранится только в этом браузере.'),

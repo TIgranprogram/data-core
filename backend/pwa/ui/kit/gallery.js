@@ -1,6 +1,7 @@
 import { photoUrl } from '../../core/photo-url.js';
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
+import { isTopBodyLayer, mountBodyLayer } from './body-layer.js';
 
 /**
  * Карусель фото `.pgal` (DESIGN §4): крупное 4:3, стрелки ‹ ›, счётчик «2 / 5», лента миниатюр, свайп, ←/→, клик — крупно.
@@ -53,6 +54,7 @@ function zoom(pics, start, sync) {
   const go = (d) => { cur = (cur + d + pics.length) % pics.length; img.src = photoUrl(pics[cur].url || pics[cur].medium || pics[cur].thumb); sync(cur); };
   const close = (e) => {
     if (e.type === 'keydown') {
+      if (!isTopBodyLayer(box)) return;
       if (e.key === 'Tab') {
         const controls = [...box.querySelectorAll('button')];
         const at = controls.indexOf(document.activeElement);
@@ -61,6 +63,7 @@ function zoom(pics, start, sync) {
       }
       if (e.key === 'ArrowLeft' && pics.length > 1) go(-1); else if (e.key === 'ArrowRight' && pics.length > 1) go(1); else if (e.key !== 'Escape') return;
       if (e.key !== 'Escape') { e.stopPropagation(); return; }
+      e.preventDefault(); e.stopImmediatePropagation();
     }
     box.remove(); document.removeEventListener('keydown', close, true); e.stopPropagation?.();
     const focusTarget = previousFocus?.isConnected ? previousFocus
@@ -73,6 +76,6 @@ function zoom(pics, start, sync) {
   const exit = h('button', { type: 'button', class: 'btn lightbox-close', 'aria-label': 'Закрыть фото', title: 'Закрыть фото (Esc)', onclick: close }, '✕ Закрыть фото');
   const box = h('div', { class: 'lightbox', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Фото', onclick: close }, img, exit, pics.length > 1 ? arrow(-1, 'Предыдущее фото', '‹') : null, pics.length > 1 ? arrow(1, 'Следующее фото', '›') : null);
   document.addEventListener('keydown', close, true);
-  document.body.append(box);
+  mountBodyLayer(box);
   exit.focus();
 }

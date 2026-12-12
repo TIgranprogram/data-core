@@ -17,6 +17,10 @@ export function noteField(el, key = '_note') {
 
 export function sideForm(cfg) {
   let cur = null;
+  const onSaved = cfg.onSaved ?? (() => {
+    window.dispatchEvent(new Event('data-changed'));
+    setTimeout(() => patch({ of: undefined, open: undefined }), 0); // Форма сброшена, панель закрывается без вопроса.
+  });
   return {
     id: cfg.id,
     title: cfg.title,
@@ -40,8 +44,7 @@ export function sideForm(cfg) {
       toBody: (v, row) => { cur = row; return cfg.toBody ? cfg.toBody(v, row) : v; },
       update: async (key, body) => {
         const saved = await cfg.save(body, cur);
-        window.dispatchEvent(new Event('data-changed'));
-        setTimeout(() => patch({ of: undefined, open: undefined }), 0); // форма уже сброшена — панель закрывается без вопроса
+        onSaved(saved);
         return { id: key, ...(saved && typeof saved === 'object' ? saved : {}) , ...(saved?.id ? { id: saved.id } : {}) };
       },
     },

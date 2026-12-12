@@ -20,7 +20,7 @@ async function fixture({section='products',open='000000000000000000000001',tab,r
  let route={section,params:{open,...(tab?{tab}:{})}},menu;
  const h=(tag,attrs,...kids)=>new Element(tag,attrs,...kids);
  const storage={getItem:k=>values.get(k),setItem:(k,v)=>values.set(k,v),removeItem:k=>values.delete(k)};
- const context=createContext({localStorage:storage,String,Event,setTimeout:()=>0,document:{body,addEventListener(){},removeEventListener(){},dispatchEvent(event){events.push(event.type);}},window:{matchMedia:()=>({matches:true}),addEventListener(){},removeEventListener(){}}});
+ const context=createContext({localStorage:storage,String,Event,setTimeout:()=>0,clearTimeout(){},document:{body,addEventListener(){},removeEventListener(){},dispatchEvent(event){events.push(event.type);}},window:{matchMedia:()=>({matches:true}),addEventListener(){},removeEventListener(){}}});
  const deps={
  '../../core/api.js':{session,PREFIX:'/db'}, '../../core/router.js':{current:()=>route},
  '../../core/dom.js':{h}, '../../core/recent-cards.js':{createRecentCards,recentHref,recentThumb,recentOrderNumber},
@@ -34,6 +34,7 @@ async function fixture({section='products',open='000000000000000000000001',tab,r
   await mod.link(key=>{
    if(key==='../../core/recent-session.js')return load(key);
    if(realMenu&&key==='./pop-menu.js')return load(key);
+   if(key==='./body-layer.js')return load(key);
    const dependency=name==='../../core/recent-session.js'?'../../core/'+key.slice(2):key;
    const d=deps[dependency];return new SyntheticModule(Object.keys(d),function(){for(const [k,v]of Object.entries(d))this.setExport(k,v);},{context});
   });return mod;

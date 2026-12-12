@@ -7,7 +7,7 @@ import { h } from '../../core/dom.js';
 import { failBlock } from './busy.js';
 import { moreSentinel } from './auto-more.js';
 import { qty, plural } from '../../core/format.js';
-import { patch, current } from '../../core/router.js';
+import { patch as patchRoute, current } from '../../core/router.js';
 import { mountBoard } from '../board.js';
 import { icon } from '../icons.js';
 import { openPopMenu } from './pop-menu.js';
@@ -22,13 +22,13 @@ import { periodState, paintPeriods } from './list-periods.js';
 import { rowActions, longPress, paintGallery, paintRows, emptyBlock } from './list-rows.js';
 import { selectionActions } from './selection-actions.js';
 // Контракт section.list (все опции) описан в ./list-view.js
-export function mountList(section, params, { onOpen, onCreate, quick, onChanged }) {
+export function mountList(section, params, { onOpen, onCreate, quick, onChanged, loadRows = api, patch = patchRoute }) {
   const L = { ...section.list, columns: section.list.columns.filter((c) => !c.money || session.canMoney) };
   let P = { ...params };
   const t0 = performance.now(); // замер первой отрисовки (SPEED-2): > 2 с — запись «Медленно» в ошибки сайта
-  let timed = document.hidden; // скрытая вкладка — не «медленно»: браузер её тормозит нарочно
+  let timed = document.hidden || loadRows !== api; // Скрытая вкладка и локальные примеры не участвуют в замере сайта.
   const stopTiming = () => { timed = true; }; const firstDrawn = () => { if (!timed) { timed = true; document.removeEventListener('visibilitychange', stopTiming); } }; // доска, диаграмма, стартовые плитки — уже нарисовано: дальше ждём человека, а не сервер
-  document.addEventListener('visibilitychange', stopTiming, { once: true });
+  if (!timed) document.addEventListener('visibilitychange', stopTiming, { once: true });
   // L.defaults: фильтры по умолчанию — только при входе в раздел без параметров в адресе; «Все» их снимает и они не возвращаются
   if (L.defaults && !Object.keys(params).length) {
     P = { ...L.defaults };
@@ -302,7 +302,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
     }
     if (append) { loadingMore = true; moreNote.textContent = 'Загрузка…'; } else if (!loaded) stateRow(() => h('div', { class: 'skel-block' }, ...Array.from({ length: 6 }, () => h('div', { class: 'skel' }))));
     if (!append) panel.classList.add('loading');
-    const pull = (pageNo) => api(L.path, { query: { ...query, page: pageNo, limit, sort } }).then((raw) => (L.normalize ? L.normalize(raw, { ...query, page: pageNo, limit, sort }) : raw));
+    const pull = (pageNo) => loadRows(L.path, { query: { ...query, page: pageNo, limit, sort } }).then((raw) => (L.normalize ? L.normalize(raw, { ...query, page: pageNo, limit, sort }) : raw));
     let resp;
     try {
       if (append) {
@@ -394,6 +394,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged 
     // после записи (dc:changed): строки, числа плиток и шаги «Уточнить» обновляются на месте, без мигания
     reload: (row) => { if (tilesBox) loadTiles(true); extra?.update(P, st()); if (st().gantt && gantt) return gantt.reload(); return st().board && board ? (row && board.reloadFor ? board.reloadFor(row) : board.reload()) : load({ keep: true }); },
     focusSearch: () => sb.focus(),
-    destroy: () => { destroyed = true; seq++; gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); watch.destroy(); watchIn.destroy(); },
+    destroy: () => { destroyed = true; seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); watch.destroy(); watchIn.destroy(); },
   };
 }

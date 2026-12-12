@@ -96,11 +96,14 @@ async function fixture({ pending = true, commit, solo = false, viewed, popout, i
     '../../core/popout.js': { isSolo: () => solo, popout: noop, setPopout: noop, returnToPanel: (sid) => returns.push(sid), soloGeometry: () => { geometryCalls++; } },
     '../notice-card.js': { noticeCard: ({ title }) => new Text(title), splitReason: (title) => ({ title }) },
     '../notices.js': { addNotice: noop },
+    '../icons.js': { icon: noop },
   };
   const sources = new Map(Object.entries({
     './card.js': './card.js', './form.js': './form.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
   }).map(([key, url]) => [key, new SourceTextModule(readFileSync(new URL(url, import.meta.url), 'utf8'), { context })]));
   sources.set('../core/dom.js', sources.get('../../core/dom.js'));
+  sources.set('./pop-menu.js', new SourceTextModule(readFileSync(new URL('./pop-menu.js', import.meta.url), 'utf8'), { context }));
+  sources.set('./body-layer.js', new SourceTextModule(readFileSync(new URL('./body-layer.js', import.meta.url), 'utf8'), { context }));
   sources.set('./kit/toast.js', sources.get('./toast.js'));
   deps['../core/api.js'] = deps['../../core/api.js'];
   deps['../core/format.js'] = { ...deps['../../core/format.js'], date: noop };

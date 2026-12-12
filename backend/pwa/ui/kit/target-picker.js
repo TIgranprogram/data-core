@@ -66,7 +66,7 @@ export function targetNote(m) {
 /** Короткая подпись без запросов (карточки на телефоне, строки поиска). */
 export const targetShort = (m) => (m.reason && !m.isReturn ? `Списано: ${m.reason}` : m.isReturn ? 'Возврат со сборки' : m.salesOrderLineId ? 'Выдано под позицию заказа' : '');
 
-export function targetPicker({ mode = 'out', onChange } = {}) {
+export function targetPicker({ mode = 'out', onChange, loadOrders = activeOrders, loadLines = orderLines } = {}) {
   const ret = mode === 'return';
   const res = mode === 'reserve';
   const noSeg = ret || res;
@@ -113,7 +113,7 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
   orderIn.addEventListener('focus', async () => {
     if (orders || loadingOrders) return;
     loadingOrders = true;
-    try { orders = await activeOrders(); } catch { orders = []; } finally { loadingOrders = false; }
+    try { orders = await loadOrders(); } catch { orders = []; } finally { loadingOrders = false; }
     if (document.activeElement === orderIn) orderCombo.refresh();
   });
 
@@ -123,7 +123,7 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
     renderOrder();
     onChange?.(null); // заказ выбран — слушатель (бронь) прячет дубль «Для чего»
     try {
-      const loaded = await orderLines(o.id);
+      const loaded = await loadLines(o.id);
       if (order !== selected) return;
       lines = loaded;
       if (lineId) { const l = lines.find((x) => String(x.id) === String(lineId)); if (l) line = l; }
@@ -218,7 +218,7 @@ export function targetPicker({ mode = 'out', onChange } = {}) {
   // ---------- просто выдано ----------
   const freeIn = h('input', { maxlength: 200, placeholder: 'Объект, бригада, заказ — из списка или своё (необязательно)', 'aria-label': 'Куда / кому выдано' });
   const freePanel = h('div', { class: 'tp-panel' }, h('label', { class: 'field wide' }, h('span', null, 'Куда выдано'), freeIn));
-  withOrders(freeIn); // после freePanel: freeIn должен иметь родителя до attachCombo
+  if (seg) withOrders(freeIn); // Поле свободного получателя монтируется вместе с переключателем.
 
   const init = { p: '', f: '' }; // подставленное само — не «несохранённое»
   if (seg) {

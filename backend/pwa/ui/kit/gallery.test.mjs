@@ -6,21 +6,27 @@ import vm from 'node:vm';
 function fixture() {
   const listeners = new Map();
   const document = { activeElement: null, addEventListener: (type, fn) => listeners.set(type, fn),
-    removeEventListener: (type) => listeners.delete(type), body: { append(node) { document.dialog = node; } } };
+    removeEventListener: (type) => listeners.delete(type), body: {
+      children: [], append(node) { this.children.push(node); document.dialog = node; },
+    } };
   const h = (tag, attrs = {}, ...children) => ({ tag, attrs, children: children.filter((child) => child && typeof child === 'object'), isConnected: true,
-    focus() { document.activeElement = this; }, remove() { this.isConnected = false; },
+    focus() { document.activeElement = this; },
+    remove() { this.isConnected = false; document.body.children = document.body.children.filter(node => node !== this); },
+    matches(selector) { return selector.split(', ').includes('.' + attrs.class); },
     querySelectorAll(selector) { return this.children.flatMap((child) => [...(child.tag === selector ? [child] : []), ...child.querySelectorAll(selector)]); } });
   const source = readFileSync(new URL('./gallery.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const scope = vm.createContext({ document, h, PREFIX: '/db', mark: (node) => node });
   const photoSource = readFileSync(new URL('../../core/photo-url.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replaceAll('export function ', 'function ');
   vm.runInContext(photoSource, scope);
+  const layers = readFileSync(new URL('./body-layer.js', import.meta.url), 'utf8').replaceAll('export function ', 'function ');
+  vm.runInContext(layers, scope);
   vm.runInContext(source, scope);
   const before = h('button'); before.focus();
   const openZoom = vm.runInContext('openZoom', scope);
   return { openZoom, document, listeners, before };
 }
-const event = (key) => ({ type: 'keydown', key, stopPropagation() {}, preventDefault() {} });
+const event = (key) => ({ type: 'keydown', key, stopPropagation() {}, stopImmediatePropagation() {}, preventDefault() {} });
 
 test('крупное фото имеет видимое закрытие и возвращает фокус исходной кнопке', () => {
   const f = fixture();

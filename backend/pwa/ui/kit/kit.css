@@ -12,7 +12,6 @@
 /* Витрина #kit: подписи и сетки образцов */
 .k-sample { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-start; margin-bottom: var(--s4); }
 .k-sample > .tile, .k-sample > .tcard, .k-sample > .db-order { width: 260px; }
-.k-note { color: var(--muted); font-size: var(--fs-sm); margin: var(--s1) 0 var(--s2); }
 .k-board-demo .board { min-height: 0; }
 /* layout.split: боковой список + основное */
 .k-split { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--s3); align-items: start; }
@@ -174,6 +173,7 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 /* меню «⋯»: пункт в одну строку, без переносов «Списать (брак, / потеря)» (пользователь 2026-11-06) */
 .menu { min-width: 280px; max-width: min(380px, calc(100vw - 24px)); }
 .menu button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.menu button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; background: var(--surface-2); }
 /* цвета категорий секций (к form.css main/info/money/who): золотой и серый */
 .form-block[data-tone='gold'] { --tone: var(--gold); --tone-soft: var(--gold-soft); }
 .form-block[data-tone='gold'] .form-sec { color: var(--gold-deep); } /* заголовок читается на светлом фоне (~5:1); полоса слева — --gold */

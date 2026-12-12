@@ -35,7 +35,7 @@ const docked = () => window.innerWidth >= DOCK_MIN;
 /** Заголовок панели: строка, узел или массив (с null) → список без пустых мест; узел никогда не склеивается в строку. */
 const parts = (x) => [].concat(x ?? []).filter((n) => n !== null && n !== undefined && n !== false && n !== '');
 let cardTitleSequence = 0;
-export function openCard(section, { id, mode = 'view', initial, fill, parent, host }, ctx) {
+export function openCard(section, { id, mode = 'view', initial, fill, parent, host, resizable = true }, ctx) {
   let row = null;
   let form = null;
   let saving = false;
@@ -55,6 +55,8 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
   const stripEl = h('div', { class: 'k-head-strip' }); // card.headStrip(row): полоса под заголовком на всю ширину
   const upEl = h('button', { class: 'btn btn-sm drawer-up', type: 'button', hidden: true }); // ТИ-2: явный возврат «← Заказ №…»
   const menuBox = h('div', { class: 'rel' });
+  let closeMenu;
+  const clearMenu = () => { closeMenu?.(); closeMenu = null; menuBox.replaceChildren(); };
   const solo = isSolo() && !parent && !host; const sid = section.id || ''; // в отдельном окне: панель на всё окно, ✕ закрывает окно
   const popBtn = parent || !sid || mode !== 'view' ? null : solo
     ? section.popout === false
@@ -68,7 +70,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     h('div', { class: 'drawer-head' }, h('div', { class: 't' }, upEl, kindEl, h('div', { class: 'k-head-row' }, titleEl, hstEl), subEl, stripEl), menuBox, popBtn,
       host ? null : h('button', { class: 'btn btn-ghost btn-icon k-close', type: 'button', title: solo ? 'Закрыть окно' : 'Закрыть панель', 'aria-label': 'Закрыть', onclick: () => tryClose() }, '✕')),
     body, foot), 'drawer');
-  if (!host) makeResizable(drawer, { prefKey: 'detailW', edge: 'left', label: 'Ширина правой панели' }); // ШП
+  if (!host && resizable) makeResizable(drawer, { prefKey: 'detailW', edge: 'left', label: 'Ширина правой панели' }); // ШП
   const back = h('div', { class: 'drawer-back', onclick: () => tryClose() });
   const onKey = (e) => { if (!host && !drawer.inert && e.key === 'Escape' && !solo && !document.querySelector('.modal-back')) tryClose(); };
   if (solo) { drawer.classList.add('solo'); back.hidden = true; soloGeometry(); }
@@ -77,7 +79,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
   window.addEventListener('resize', applyDock);
   if (host) { back.hidden = true; host.append(drawer); } else document.body.append(back, drawer);
   applyDock();
-  function destroy() { if (disposed) return; disposed = true; document.removeEventListener('keydown', onKey); window.removeEventListener('resize', applyDock); if (!host) document.body.classList.remove('detail-open'); back.remove(); drawer.remove(); cardParent(drawer)?.destroy(); }
+  function destroy() { if (disposed) return; disposed = true; clearMenu(); document.removeEventListener('keydown', onKey); window.removeEventListener('resize', applyDock); if (!host) document.body.classList.remove('detail-open'); back.remove(); drawer.remove(); cardParent(drawer)?.destroy(); }
   async function canLeave() {
     if (saving || building || form?.busy?.() || (cardParent(drawer)?.child && !(await cardParent(drawer).child.canLeave()))) return false;
     return !form?.dirty() || await confirmDlg('Выйти без сохранения?', 'Изменения в форме не сохранены.', { okText: 'Выйти' });
@@ -94,13 +96,11 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     }
     returnToPanel(sid);
   }
-
-  // ---------- Просмотр ----------
   async function showView(fresh, { openHistory = false } = {}) {
     // панель-форма без карточки просмотра (состав, «изменить выбранные», бронь…): после «Сохранить»/«Отмена» — закрыть
     if (typeof section.card?.view !== 'function') { destroy(); ctx.close(); return; }
     form = null;
-    menuBox.replaceChildren();
+    clearMenu();
     foot.replaceChildren();
     if (!fresh && !row) { body.replaceChildren(h('div', { class: 'skel', style: { width: '60%' } }), h('p', { class: 'muted' }, 'Загрузка…')); }
     if (!fresh && row) drawer.classList.add('loading'); // соседняя запись: старое содержимое видно, пока грузится новое
@@ -192,9 +192,9 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       flow.length ? h('div', { class: 'dz-flow', 'data-layout': mode }, ...flow) : null,
       bottom.length ? h('div', { class: 'dz-flow-wide' }, ...bottom) : null)];
   }
-  const buildMenu = (rare, hasTabs = false) => fillCardMenu({
+  const buildMenu = (rare, hasTabs = false) => { closeMenu?.(); closeMenu = fillCardMenu({
     menuBox, rare, hasTabs, layouts: LAYOUTS, layoutNow, section, row, body, showView, showForm, doRemove, runAction,
-  });
+  }); };
   async function loadHistory(ul, wrap, record) {
     if (!section.entityType || !record?.id) { ul.replaceChildren(); return; }
     const request = ++historyRequest;
@@ -265,7 +265,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     try { base0 = isNew ? (await init) || (section.form.initial ? await section.form.initial() : {}) : { ...(section.form.toInitial ? section.form.toInitial(row) : row), ...(init || {}) }; }
     catch (e) { building = false; body.replaceChildren(failBlock(e, () => showForm(m, init, revert), { text: 'Форма не открылась' })); return; }
     const base = revert ? { ...base0, ...revert.values } : base0; // И.3: прежние значения поверх текущих
-    menuBox.replaceChildren();
+    clearMenu();
     // заголовок — «что и о чём»: «Изделие · 32.11 Скамья», а не «Изменить»; режим — мелкой строкой ниже
     const who = isNew ? [] : parts(section.card.heading(row));
     const what = kindOf(row) || section.title;
@@ -333,14 +333,13 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       // после успешного сохранения — вне try: сбой показа не выдаётся за «Не сохранено» (и повтор не создаст дубль)
       saving = false;
       form = null;
-      // панель осталась открытой (отчёт внутри формы: спецификация) — только «Закрыть»
       if (saved && saved.stay) {
-        ctx.changed(); window.dispatchEvent(new CustomEvent('data-changed'));
+        changedAfterSave();
         foot.replaceChildren(h('button', { class: 'btn btn-primary', type: 'button', onclick: () => { destroy(); ctx.close(); } }, 'Закрыть'));
         return;
       }
-      if (section.form.closeAfterCreate) { ctx.changed(); window.dispatchEvent(new CustomEvent('data-changed')); destroy(); ctx.close(); return; }
-      toast(isNew ? 'Создано' : 'Сохранено');
+      if (section.form.closeAfterCreate) { changedAfterSave(); destroy(); ctx.close(); return; }
+      (ctx.notify || toast)(isNew ? 'Создано' : 'Сохранено');
       ctx.changed();
       id = saved.id;
       // Ошибка перехода после записи не превращает успешный API-save в «Не сохранено».
@@ -351,6 +350,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       await showView(saved);
       return !disposed && row?.id === saved.id ? saved : undefined;
     };
+    function changedAfterSave() { ctx.changed(); if (ctx.publishChange) ctx.publishChange(); else window.dispatchEvent(new CustomEvent('data-changed')); }
     // readonly: одна кнопка (doneLabel или «Закрыть»); beforeClose пишет отложенные умолчания до возврата к карточке
     if (form.readonly) {
       cancel.textContent = form.doneLabel || 'Закрыть';
@@ -384,7 +384,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     /** Другая запись в той же панели. false — если в форме несохранённые правки и пользователь остался. */
     async load(nextId) {
       if (!(await canLeave())) return false;
-      id = nextId; menuBox.replaceChildren();
+      id = nextId; clearMenu();
       await showView();
       // панель-правка (справочники): другая запись открывается сразу правкой, как первая
       if (section.card.startEdit && section.form && canEditSection(section) && row && section.card.startEdit(row)) showForm('edit');

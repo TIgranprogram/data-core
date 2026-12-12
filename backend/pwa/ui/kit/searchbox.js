@@ -7,7 +7,7 @@ import { mark } from './mark.js';
  * «Операции». Поле + свой крестик (браузерный type=search рисуется по-разному — не используем), пауза ввода,
  * Esc — очистить, минимум знаков с подсказкой. Пусто = «без поиска»: onSearch('') — экран возвращает всё.
  *   const sb = searchBox({ value, placeholder, delay: 300, minLength: 1, onSearch: (q) => …, onEnter: (q) => … });
- *   sb.el · sb.input · sb.set(v) (без события) · sb.focus() · sb.clear()
+ *   sb.el · sb.input · sb.set(v) (без события) · sb.focus() · sb.clear() · sb.destroy()
  */
 export function searchBox({ value = '', placeholder = 'Поиск…', label = 'Поиск', delay = 300, minLength = 1, onSearch, onEnter, className = '', centered = false }) {
   const decide = searchDecider(minLength);
@@ -35,5 +35,6 @@ export function searchBox({ value = '', placeholder = 'Поиск…', label = '
     set(v, force = false) { if (!force && document.activeElement === input) return; input.value = v || ''; x.hidden = !input.value; hint.hidden = true; decide(input.value); },
     focus: () => input.focus(),
     clear,
+    destroy: () => clearTimeout(t),
   };
 }

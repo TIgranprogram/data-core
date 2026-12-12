@@ -1,20 +1,63 @@
 import { confirmPassword, session, setConfirmToken } from '../../core/api.js';
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
+import { isTopBodyLayer, mountBodyLayer } from './body-layer.js';
+
+function tabStops(form) {
+  const selector = 'button, input, select, textarea, a[href], summary, iframe, [tabindex], [contenteditable="true"]';
+  return [...form.querySelectorAll(selector)].filter(el => el.tabIndex >= 0 && !el.matches(':disabled')
+    && !el.closest('[inert]') && el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
+}
 
 /** Модальное окно. Возвращает Promise: значение из onOk или null при отмене. */
-export function modal({ title, body, okText = 'OK', cancelText = 'Отмена', danger = false, wide = false, onOk }) {
+export function modal({ title, body, okText = 'OK', cancelText = 'Отмена', danger = false, wide = false, onOk, signal }) {
+  if (signal?.aborted) return Promise.resolve(null);
   return new Promise((resolve) => {
+    const opener = document.activeElement;
     const err = h('div', { class: 'form-error', hidden: true });
     const ok = h('button', { class: 'btn ' + (danger ? 'btn-danger' : 'btn-primary'), type: 'submit' }, okText);
-    const form = h('form', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true' },
+    const form = h('form', { class: 'modal' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', tabindex: '-1' },
       h('div', { class: 'modal-head' }, h('h2', null, title)),
       h('div', { class: 'modal-body' }, err, body),
       h('div', { class: 'modal-foot' },
         cancelText ? h('button', { class: 'btn', type: 'button', onclick: () => done(null) }, cancelText) : null, ok));
-    const back = mark(h('div', { class: 'modal-back', onmousedown: (e) => { if (e.target === back) done(null); } }, form), 'modal');
-    const onKey = (e) => { if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); done(null); } }; // Escape закрывает только окно, не панель под ним (ИИ-тестировщик 15.11: окно печати закрывало и заказ)
-    function done(v) { document.removeEventListener('keydown', onKey, true); back.remove(); resolve(v); }
+    const back = mark(h('div', { class: 'modal-back', onmousedown: (e) => {
+      if (e.target === back && isTopBodyLayer(back)) done(null);
+    } }, form), 'modal');
+    const isTop = () => isTopBodyLayer(back);
+    const focusForm = () => form.focus({ preventScroll: true });
+    const onFocus = (e) => { if (isTop() && !form.contains(e.target)) focusForm(); };
+    const onKey = (e) => {
+      if (!isTop()) return;
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation(); e.preventDefault(); done(null);
+      } else if (e.key === 'Tab') {
+        const stops = tabStops(form);
+        const active = document.activeElement;
+        const edge = stops.at(e.shiftKey ? 0 : -1);
+        if (stops.includes(active) && active !== edge) return;
+        e.stopImmediatePropagation(); e.preventDefault();
+        (stops.at(e.shiftKey ? -1 : 0) || form).focus();
+      } else if ((e.key === 'Enter' || e.key === ' ') &&
+        (!form.contains(document.activeElement) || document.activeElement === form)) {
+        e.stopImmediatePropagation(); e.preventDefault();
+      }
+    };
+    const onAbort = () => done(null);
+    function done(v) {
+      if (!back.isConnected) return;
+      const active = document.activeElement;
+      document.removeEventListener('keydown', onKey, true);
+      document.removeEventListener('focusin', onFocus, true);
+      signal?.removeEventListener('abort', onAbort);
+      back.remove();
+      resolve(v);
+      if (active !== document.body && !back.contains(active) || !opener?.isConnected) return;
+      if (!opener.disabled) opener.focus({ preventScroll: true });
+      else requestAnimationFrame(() => {
+        if (document.activeElement === document.body && opener.isConnected) opener.focus({ preventScroll: true });
+      });
+    }
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       ok.disabled = true; err.hidden = true;
@@ -22,14 +65,16 @@ export function modal({ title, body, okText = 'OK', cancelText = 'Отмена',
       catch (ex) { err.textContent = ex.message; err.hidden = false; ok.disabled = false; }
     });
     document.addEventListener('keydown', onKey, true);
-    document.body.append(back);
-    // ИЗ-13: без автофокуса на поле при открытии окна (Esc — обработчик выше)
+    document.addEventListener('focusin', onFocus, true);
+    signal?.addEventListener('abort', onAbort, { once: true });
+    mountBodyLayer(back);
+    focusForm(); // ИЗ-13: окно получает фокус, поле выбирает человек.
   });
 }
 
 /** Подтверждение: true/false. */
-export async function confirmDlg(title, text, { okText = 'Да', danger = false } = {}) {
-  return !!(await modal({ title, body: h('p', { style: { whiteSpace: 'pre-line' } }, text), okText, danger }));
+export async function confirmDlg(title, text, { okText = 'Да', danger = false, signal } = {}) {
+  return !!(await modal({ title, body: h('p', { style: { whiteSpace: 'pre-line' } }, text), okText, danger, signal }));
 }
 
 /**

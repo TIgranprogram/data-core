@@ -3,6 +3,20 @@
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
 import { icon } from '../icons.js';
+import { isTopBodyLayer, mountBodyLayer } from './body-layer.js';
+
+/** Перевод фокуса внутри списка пунктов. Tab остаётся обычным, если меню не удерживает фокус. */
+export function moveMenuFocus(event, items, { cycleTab = false } = {}) {
+  const { key } = event;
+  if ((!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(key) && !(cycleTab && key === 'Tab')) || !items.length) return;
+  const active = items.indexOf(document.activeElement);
+  const backward = key === 'ArrowUp' || (key === 'Tab' && event.shiftKey);
+  const last = items.length - 1;
+  const next = key === 'Home' ? 0 : key === 'End' ? last
+    : active < 0 ? (backward ? last : 0) : (active + (backward ? -1 : 1) + items.length) % items.length;
+  event.preventDefault();
+  items[next].focus();
+}
 
 let current = null;
 const isPhone = () => window.matchMedia?.('(max-width: 760px)').matches;
@@ -33,7 +47,7 @@ export function openPopMenu({ anchor, groups, head, side = 'up', align = 'end', 
   });
   const pop = mark(h('div', { class: 'pm ' + cls + (phone ? ' pm-sheet' : ''), role: 'menu', 'aria-label': 'Меню' }, ...body), 'menu');
   const back = phone ? h('div', { class: 'pm-back', onclick: () => done(true) }) : null;
-  document.body.append(...[back, pop].filter(Boolean));
+  mountBodyLayer(pop, back);
   anchor.setAttribute('aria-expanded', 'true');
   if (!phone) {
     const r = anchor.getBoundingClientRect();
@@ -51,22 +65,19 @@ export function openPopMenu({ anchor, groups, head, side = 'up', align = 'end', 
     }
   }
   const onKey = (e) => {
+    if (!isTopBodyLayer(pop)) return;
     if (e.key === 'Escape') { e.stopImmediatePropagation(); e.preventDefault(); done(true); return; }
-    if (!['ArrowDown', 'ArrowUp', 'Tab', 'Home', 'End'].includes(e.key) || !items.length) return;
-    e.preventDefault();
-    const i = items.indexOf(document.activeElement);
-    const step = e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1;
-    const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (i + step + items.length) % items.length;
-    items[next].focus();
+    moveMenuFocus(e, items, { cycleTab: true });
   };
-  const onDoc = (e) => { if (!pop.contains(e.target) && !anchor.contains(e.target)) done(false); };
+  const onDoc = (e) => { if (isTopBodyLayer(pop) && !pop.contains(e.target) && !anchor.contains(e.target)) done(false); };
   const onResize = () => done(false);
-  setTimeout(() => document.addEventListener('click', onDoc), 0);
+  const outsideTimer = setTimeout(() => document.addEventListener('click', onDoc), 0);
   document.addEventListener('keydown', onKey, true);
   window.addEventListener('resize', onResize);
   window.addEventListener('hashchange', onResize);
   function close(refocus) {
     if (current?.pop !== pop) return;
+    clearTimeout(outsideTimer);
     document.removeEventListener('click', onDoc);
     document.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', onResize);

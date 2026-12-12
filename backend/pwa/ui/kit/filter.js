@@ -82,24 +82,24 @@ function numChips(key, vals, set, label) {
     }, h('span', { class: 'ff-nv' }, ...tileLabel(key, v)), h('span', { class: 'ff-nn' }, String(n)))));
 }
 
-export function facetFilter({ categoryKey = 'categoryId', inline = false, loadItems = heldStockList } = {}) {
+export function facetFilter({ categoryKey = 'categoryId', inline = false, loadItems = heldStockList, loadZones: prepareZones = loadZones, onChange = patch, resizable = true } = {}) {
   let items = null; let src = null; let P = {};
   const folded = new Map(); // key → открыто/свёрнуто, если пользователь сам нажал (иначе — по числу значений)
-  if (inline) return inlineFilter(categoryKey, loadItems);
+  if (inline) return inlineFilter(categoryKey, loadItems, prepareZones);
   const btn = button({ label: '⌕ Поиск и фильтры' });
   btn.setAttribute('aria-expanded', 'false');
   const tags = h('span', { class: 'ff-tags' });
-  const sb = searchBox({ value: '', placeholder: 'Название, размер, стандарт…', className: 'ff-search', onSearch: (q) => patch({ q: q || undefined, page: undefined }) });
+  const sb = searchBox({ value: '', placeholder: 'Название, размер, стандарт…', className: 'ff-search', onSearch: (q) => onChange({ q: q || undefined, page: undefined }) });
   const body = h('div', { class: 'ff-body' });
   const pop = h('aside', { class: 'ff-pop', hidden: true, role: 'dialog', 'aria-label': 'Поиск и фильтры' },
     h('div', { class: 'ff-head', tabindex: '-1' }, h('b', {}, 'Поиск и фильтры'), h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Закрыть', onclick: () => close() }, '×')),
     h('div', { class: 'ff-find' }, sb.el), body,
-    h('div', { class: 'ff-foot' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => patch({ ft: undefined, page: undefined }) }, 'Сбросить признаки'), h('button', { type: 'button', class: 'btn btn-sm', onclick: () => close() }, 'Готово')));
-  makeResizable(pop, { prefKey: 'filterW', edge: 'right', label: 'Ширина панели фильтров' }); // ШП
+    h('div', { class: 'ff-foot' }, h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => onChange({ ft: undefined, page: undefined }) }, 'Сбросить признаки'), h('button', { type: 'button', class: 'btn btn-sm', onclick: () => close() }, 'Готово')));
+  if (resizable) makeResizable(pop, { prefKey: 'filterW', edge: 'right', label: 'Ширина панели фильтров' }); // ШП
   const shade = h('div', { class: 'ff-shade', hidden: true, onclick: () => close() });
   const el = mark(h('div', { class: 'ff' }, btn, tags, shade, pop), 'filter');
   const load = async () => {
-    await loadZones().catch(() => []); const scope = stockScopeKey(), zone = zoneNow(); const list = await loadItems(zone);
+    await prepareZones().catch(() => []); const scope = stockScopeKey(), zone = zoneNow(); const list = await loadItems(zone);
     if (scope !== stockScopeKey() || zone !== zoneNow()) return false;
     if (list !== src) { src = list; items = index(list.map(item => ({ ...item })), { stockSearch: true }); } return true;
   };
@@ -110,7 +110,7 @@ export function facetFilter({ categoryKey = 'categoryId', inline = false, loadIt
     watch.observe(document.body, { childList: true, subtree: true });
   };
   function close(refocus = true) { watch?.disconnect(); watch = null; pop.hidden = true; shade.hidden = true; btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('keydown', onKey); if (refocus) btn.focus(); }
-  const set = (k, v) => { const sel = parseFt(P.ft); sel[k] = sel[k] === v ? undefined : v; patch({ ft: fmtFt(sel), page: undefined }); };
+  const set = (k, v) => { const sel = parseFt(P.ft); sel[k] = sel[k] === v ? undefined : v; onChange({ ft: fmtFt(sel), page: undefined }); };
   async function renderPop() {
     if (!body.children.length) body.replaceChildren(busyBlock('', { cls: 'muted small' }));
     if (!await load()) return;
@@ -148,7 +148,7 @@ export function facetFilter({ categoryKey = 'categoryId', inline = false, loadIt
     sb.set(P.q || '');
     if (!pop.hidden) renderPop();
   }
-  return { el, update, reset: () => items && (items = null) };
+  return { el, update, reset: () => items && (items = null), destroy: () => close(false) };
 }
 
 /**
@@ -197,7 +197,7 @@ function chipsOf(key, vals, label, set, { query = '', showAll = false, onQuery, 
     rest > 0 ? h('button', { type: 'button', class: 'btn btn-ghost btn-sm ff-more', 'data-fk': 'pipe-more', onclick: () => onMore?.() }, `Ещё ${rest}`) : null);
 }
 
-function inlineFilter(categoryKey, loadItems) {
+function inlineFilter(categoryKey, loadItems, prepareZones) {
   let items = null; let src = null; let P = {}; let seq = 0;
   const folded = new Map();
   let pipeQ = ''; let pipeAll = false;
@@ -205,7 +205,7 @@ function inlineFilter(categoryKey, loadItems) {
   const body = h('div', { class: 'ff-body' });
   const el = mark(h('div', { class: 'ff ff-inline' }, h('div', { class: 'ls-h' }, 'Уточнить'), crumbs, body), 'filter');
   const load = async () => {
-    await loadZones().catch(() => []); const scope = stockScopeKey(), zone = zoneNow(); const list = await loadItems(zone);
+    await prepareZones().catch(() => []); const scope = stockScopeKey(), zone = zoneNow(); const list = await loadItems(zone);
     if (scope !== stockScopeKey() || zone !== zoneNow()) return false;
     if (list !== src) { src = list; items = index(list.map(item => ({ ...item })), { stockSearch: true }); } return true;
   };

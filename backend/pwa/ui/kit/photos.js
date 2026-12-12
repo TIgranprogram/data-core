@@ -1,4 +1,5 @@
-import { api, PREFIX } from '../../core/api.js';
+import { api } from '../../core/api.js';
+import { photoUrl } from '../../core/photo-url.js';
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
 import { toastError } from './toast.js';
@@ -28,7 +29,7 @@ export function pasteTarget(zones, { active, hovered, hostOf }) {
   return zones.find((z) => inHost(z, active)) || zones.find((z) => hovered(hostOf(z))) || null;
 }
 
-export function photoDrop({ attach, done, pdf = false, purpose, drawing = false, idleText, searchText, pickText = 'Выбрать файл' }) {
+export function photoDrop({ attach, done, pdf = false, purpose, drawing = false, idleText, searchText, pickText = 'Выбрать файл', uploadFile = uploadPhoto, signal }) {
   // searchText — название позиции: кнопка «Найти фото в интернете» откроет Яндекс.Картинки с ним (пользователь 2026-11-08);
   // картинку оттуда: правая кнопка → «Копировать изображение» → сюда Ctrl+V (вставка ниже уже умеет)
   // purpose — назначение файла на сервере (passport, drawing); drawing: true — чертежи (PDF, DWG, DXF и картинки)
@@ -52,15 +53,17 @@ export function photoDrop({ attach, done, pdf = false, purpose, drawing = false,
     let row = null;
     try {
       for (const [i, f] of imgs.entries()) {
+        if (signal?.aborted) return;
         label.textContent = `Загружаю ${i + 1} из ${imgs.length}… `;
-        const { id, ...pic } = await uploadPhoto(f, purpose);
+        const { id, ...pic } = await uploadFile(f, purpose);
+        if (signal?.aborted) return;
         row = await attach(id, pic);
       }
     } catch (e) { toastError(e); }
     finally {
       busy = false; zone.classList.remove('busy');
       label.textContent = idle;
-      if (row) done?.(row);
+      if (row && !signal?.aborted) done?.(row);
     }
   }
 
@@ -86,7 +89,7 @@ export function photoDrop({ attach, done, pdf = false, purpose, drawing = false,
     e.preventDefault();
     upload(files);
   };
-  document.addEventListener('paste', onPaste);
+  document.addEventListener('paste', onPaste, { signal });
   return zone;
 }
 
@@ -98,18 +101,19 @@ export function photoDrop({ attach, done, pdf = false, purpose, drawing = false,
  */
 export const isPdf = (p) => p?.mime === 'application/pdf' || /\.pdf$/i.test(String(p?.url || ''));
 
-export function photoField(initial = [], { pdf = false, main = false } = {}) {
+export function photoField(initial = [], { pdf = false, main = false, uploadFile } = {}) {
+  const events = new AbortController();
   let pics = [...initial];
   const strip = h('div', { class: 'pf-strip' });
   const render = () => strip.replaceChildren(...pics.map((p, i) => h('div', { class: 'pf-item' },
     isPdf(p)
-      ? h('a', { class: 'pf-pdf', href: PREFIX + p.url, target: '_blank', rel: 'noopener', title: 'Открыть PDF' }, h('span', { 'aria-hidden': 'true' }, '📄'), h('span', { class: 'pf-pdf-name' }, p.name || 'PDF'))
-      : h('img', { src: PREFIX + (p.thumb || p.url), alt: '', loading: 'lazy', decoding: 'async', title: 'Открыть фото', onclick: () => window.open(PREFIX + p.url, '_blank') }),
+      ? h('a', { class: 'pf-pdf', href: photoUrl(p.url), target: '_blank', rel: 'noopener', title: 'Открыть PDF' }, h('span', { 'aria-hidden': 'true' }, '📄'), h('span', { class: 'pf-pdf-name' }, p.name || 'PDF'))
+      : h('img', { src: photoUrl(p.thumb || p.url), alt: '', loading: 'lazy', decoding: 'async', title: 'Открыть фото', onclick: () => window.open(photoUrl(p.url), '_blank') }),
     main && !i ? h('span', { class: 'pf-tag' }, 'главное') : null,
     h('button', { type: 'button', class: 'pf-del', title: 'Убрать фото', 'aria-label': 'Убрать фото', onclick: () => { pics.splice(i, 1); render(); } }, '×'),
     // первое — главное; ★ у другого — поставить его первым
     pics.length > 1 ? h('button', { type: 'button', class: 'pf-main' + (i ? '' : ' on'), title: i ? 'Сделать главным' : 'Главное фото', 'aria-label': i ? 'Сделать главным' : 'Главное фото', onclick: () => { if (i) { pics.unshift(...pics.splice(i, 1)); render(); } } }, i ? '☆' : '★') : null)));
-  const drop = photoDrop({ attach: async (id, p) => { pics.push({ id, ...p }); return pics; }, done: render, pdf });
+  const drop = photoDrop({ attach: async (id, p) => { pics.push({ id, ...p }); return pics; }, done: render, pdf, uploadFile, signal: events.signal });
   render();
-  return { el: mark(h('div', { class: 'photo-field' }, strip, drop), 'photoField'), ids: () => pics.map((p) => p.id), set: (list) => { pics = [...(list || [])]; render(); }, focus: () => drop.focus() };
+  return { el: mark(h('div', { class: 'photo-field' }, strip, drop), 'photoField'), ids: () => pics.map((p) => p.id), set: (list) => { pics = [...(list || [])]; render(); }, focus: () => drop.focus(), destroy: () => events.abort() };
 }
