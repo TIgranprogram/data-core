@@ -83,8 +83,10 @@ export class SupplyReceiveDto {
   @ApiPropertyOptional({ description: 'Поставить на склад (по умолчанию да); false — сразу в работу / офис / объект, без склада' }) @IsOptional() @IsBoolean() toStock?: boolean;
   @ApiPropertyOptional({ description: 'Куда пошло: workshop | office | smr | order' }) @IsOptional() @IsIn(['workshop', 'office', 'smr', 'order']) costCenter?: string;
   @ApiPropertyOptional({ description: 'Объект СМР / уточнение' }) @IsOptional() @IsString() @Length(0, 200) costObject?: string;
-  @ApiPropertyOptional({ description: 'Получено (по умолчанию — количество в заявке)' }) @IsOptional() @IsNumber() @Min(0) qty?: number;
-  @ApiPropertyOptional() @IsOptional() @IsString() @Length(1, 100) clientUid?: string;
+  @ApiPropertyOptional({ description: 'При новой приёмке должно быть больше нуля. По умолчанию — количество в заявке.' })
+  @IsOptional() @IsNumber() @Min(0) qty?: number;
+  @ApiPropertyOptional({ minLength: 1, maxLength: 100, description: 'Ключ операции приёмки. Для повтора полной складской приёмки заявки без счёта отправьте тот же ключ с теми же данными.' })
+  @IsOptional() @IsString() @Length(1, 100) clientUid?: string;
   @ApiPropertyOptional({ description: 'Частично (ЗП.4): пришло меньше заказанного — заявка остаётся открытой на остаток' }) @IsOptional() @IsBoolean() partial?: boolean;
 }
 

@@ -27,6 +27,7 @@ import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
 import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
 import { SupplyInvoiceDraftBasketResult } from './dto-invoice-draft-basket-result';
+import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
 
@@ -617,10 +618,43 @@ export class SupplyController {
   @Post('requests/:id/receive')
   @HttpCode(200)
   @Roles('admin', 'manager', 'user')
-  @AuditAction({ action: 'supply.request.received', entityType: 'SupplyRequest', idParam: 'id' })
-  async receive(@Param('id') id: string, @Body() dto: SupplyReceiveDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  @UseGuards(SupplyReceiveAccessGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Принять заявку на склад или оформить прямую поставку',
+    description: 'Для admin, manager и user с доступом к заявке и одному из разделов «Заявки», «Склад» или «Мобильный склад». '
+      + 'При полной складской приёмке заявки без счёта повтор с тем же clientUid, автором и данными возвращает текущую карточку без повторного движения и события. '
+      + 'При изменённой команде, другом авторе или старом ключе без подтверждения операции сервер возвращает 409. Частичная, прямая и счётная приёмки имеют свои правила.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key', required: false, schema: { type: 'string' },
+    description: 'Общий кеш успешного ответа. До использования кеша проверяются доступность приёмки и текущий доступ к заявке. '
+      + 'Изменение данных с тем же ключом при сохранённом ответе даёт 409 IDEMPOTENCY_KEY_REUSED. '
+      + 'До фиксации успешного ответа кеш не гарантирует одиночное выполнение конкурирующих запросов.',
+  })
+  @ApiOkResponse({
+    description: 'Карточка заявки после приёмки или ответ на допустимый повтор. Прежний HTTP-ключ может вернуть сохранённый ответ.',
+    schema: {
+      type: 'object',
+      required: ['id', 'status'],
+      properties: {
+        id: { type: 'string' },
+        status: { type: 'string', enum: ['in_progress', 'requested', 'ordered', 'received', 'cancelled'] },
+        qty: { type: 'number', nullable: true },
+        receivedQty: { type: 'number', nullable: true },
+        receivedTo: { type: 'string', enum: ['stock', 'direct'], nullable: true },
+        materialId: { type: 'string', nullable: true },
+      },
+    },
+  })
+  @ApiBadRequestResponse({ description: 'Некорректные данные или заявку нельзя принять, например она отменена' })
+  @ApiUnauthorizedResponse({ description: 'Требуется авторизация' })
+  @ApiForbiddenResponse({ description: 'Нет права на операцию или доступа к заявке' })
+  @ApiNotFoundResponse({ description: 'Заявка или складская позиция не найдены' })
+  @ApiConflictResponse({ description: 'Приёмка отключена, заявка или материал изменились, прежний приход нельзя подтвердить или ключ уже использован для другой команды' })
+  async receive(@Param('id') id: string, @Body() dto: SupplyReceiveDto, @StockScoped() scope: StockScope | null, @CurrentUser() user: AuthenticatedUser, @Ip() ipAddress: string) {
     await this.supply.assertRequest(id, scope);
-    return this.supply.receive(id, dto, user?.id, scope);
+    return this.supply.receive(id, dto, user.id, scope, { userId: user.id, userName: user.username, ipAddress });
   }
 
   /** ЗЯ-1: откатить приёмку. C265: флаг прихода выключен — 409, в том числе план без записи. `?dryRun=1` или без confirm — план; confirm + reason — выполнить. */
