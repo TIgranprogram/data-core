@@ -374,6 +374,7 @@ export const NOT_ON_BUTTONS = {
   'deploy/synology/client-errors-report.js': 'подготовка сводки для проверок после выкладки и doctor',
   'deploy/synology/doctor-report.js': 'внутренняя часть doctor.sh',
   'deploy/synology/release.sh': 'кнопка выкладки выбирает его сама',
+  'deploy/synology/receive-reserve.sh': 'внутренняя подготовка совместимого резерва под блокировкой штатного выпуска',
   'deploy/synology/verify-restore.js': 'внутренняя часть восстановления',
   'deploy/synology/restore-drill.sh': 'кнопка «Учебное восстановление (дом)» зовёт по ssh',
   'deploy/synology/rollback.sh': 'откат — только через ИИ при аварии, не в пульте администратора',
