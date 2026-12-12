@@ -8,6 +8,7 @@
 #     полный  — всё остальное (бэкап → архив HEAD → замена backend/ deploy/ → build → up → проверка);
 #   --dry-run       — только показать, какой путь будет выбран, и выйти (ничего не меняет);
 #   --full          — всегда полный путь;
+#   --receive-reserve=<SHA>@sha256:<ID> — проверенный резерв для первого безопасного перехода с v2.203;
 #   --data          — плюс загрузка Excel-заказов с фото и привязка заказов «Спортсет» (повторно безопасно, ничего не задваивает);
 #   --drop-archive  — после бэкапа: архивные таблицы прежнего приложения (app_supply_*, app_warehouse_*) выгружаются
 #                     в /var/lib/datacore/backups/archive-<дата>/ и удаляются (разово, TASKS 7.2).
@@ -29,8 +30,19 @@ VM="${VM:-tiit@192.168.1.52}"
 KEY="${KEY:-$HOME/.ssh/kppdf80-vm}"
 ORDERS_DIR="${ORDERS_DIR:-для анализа/заказы}"
 SSH=(ssh -i "$KEY" -o BatchMode=yes "$VM")
-DATA=0; DROP=0; URGENT=""; DRY=0; FORCE_FULL=0
-for a in "$@"; do [[ "$a" == "--data" ]] && DATA=1; [[ "$a" == "--drop-archive" ]] && DROP=1; [[ "$a" == "--force-urgent" ]] && URGENT="--force-urgent"; [[ "$a" == "--dry-run" ]] && DRY=1; [[ "$a" == "--full" ]] && FORCE_FULL=1; done
+DATA=0; DROP=0; URGENT=""; DRY=0; FORCE_FULL=0; RESERVE=""; PROTECTED=0; WRITER=0
+for a in "$@"; do
+  case "$a" in
+    --data) DATA=1 ;;
+    --drop-archive) DROP=1 ;;
+    --force-urgent) URGENT=--force-urgent ;;
+    --dry-run) DRY=1 ;;
+    --full) FORCE_FULL=1 ;;
+    --receive-reserve=*) [[ -z "$RESERVE" ]] || { echo "СТОП: резерв указан повторно"; exit 1; }; RESERVE="$a" ;;
+    --rollback) ;;
+    *) echo "СТОП: неизвестный аргумент"; exit 1 ;;
+  esac
+done
 
 cd "$(git rev-parse --show-toplevel)"
 # Загружаем функции через stdin: первая выкладка работает и поверх моста до C166.
@@ -49,7 +61,7 @@ case "$1" in
       hold_watch_lock "$PWD" "$sw" "$2" || { release_operation_lock "$PWD" "$2"; echo "СТОП: хост-мост занят или не подтверждён его замок"; exit 1; } ;;
   release)
     [[ "$(cat .ha-operation/owner)" == "$2" ]]
-    rm -f .ha-operation/release.tgz
+    rm -f .ha-operation/release.tgz .ha-operation/receive-reserve.tgz .ha-operation/expected-writer-image
     release_operation_lock "$PWD" "$2" ;;
   *) exit 1 ;;
 esac
@@ -57,6 +69,7 @@ GATE
   } | "${SSH[@]}" "bash -s -- $operation $token"
 }
 if [[ " $* " == *" --rollback "* ]]; then
+  [[ $# == 1 ]] || { echo "СТОП: --rollback запускается отдельно от флагов выпуска"; exit 1; }
   TOKEN="rollback-$(date +%s)-$RANDOM"
   server_gate acquire "$TOKEN"
   if "${SSH[@]}" 'cd /opt/data-core && bash deploy/synology/rollback.sh'; then
@@ -70,7 +83,7 @@ fi
 
 # Выбор пути (быстрый / полный). Любое сомнение — полный. Пометка версии сервера — /opt/data-core/.release-commit,
 # пишется только после успешной проверки, удаляется в начале выкладки и при откате.
-PREV="$("${SSH[@]}" 'cat /opt/data-core/.release-commit 2>/dev/null; true' 2>/dev/null | tr -d '[:space:]' || true)"
+PREV="$("${SSH[@]}" 'cat /opt/data-core/.release-commit 2>/dev/null || cat /opt/data-core/.receive-replay-recovery 2>/dev/null; true' 2>/dev/null | tr -d '[:space:]' || true)"
 [[ "$PREV" =~ ^[0-9a-f]{7,40}$ ]] || PREV=""
 VMOK="$("${SSH[@]}" 'docker inspect -f "{{range .Mounts}}{{.Destination}} {{end}}" datacore-backend 2>/dev/null | grep -q "/app/pwa" && echo yes; true' 2>/dev/null || true)"
 MODE=full; WHY=""
@@ -84,6 +97,37 @@ else
   OTHER="$(git -c core.quotepath=off diff --no-renames --name-only "$PREV" HEAD | grep -vE '^backend/(pwa|admin)/|^(docs|tools|pult|apps)/|^[^/]+\.md$' || true)"
   if [[ -n "$OTHER" ]]; then WHY="менялся не только вид: $(echo "$OTHER" | head -3 | tr '\n' ' ')"; else MODE=fast; fi
 fi
+# Приёмка с квитанцией впервые меняет требования к допустимому предыдущему писателю.
+REPLAY_FIX=28bdc4eefbb93f5faf43ff1d4bee9724ff648bb9
+REPLAY_BASE=9ec8b91fac8c252ec8396b9faf5e395dae120b17
+REPLAY_SOURCE=backend/src/modules/supply/supply-receive-replay.ts
+# Один подтверждаемый переход. Переупаковка образа требует новой сверки и нового pin.
+REPLAY_RESERVE=27151bb90883488cf58dd75b26dc9bc9fa1be603
+REPLAY_RESERVE_IMAGE=sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68
+if [[ -f "$REPLAY_SOURCE" ]] && ! git merge-base --is-ancestor "$REPLAY_FIX" HEAD; then
+  echo "СТОП: совместимость писателя не подтверждается историей Git"; exit 1
+fi
+if git merge-base --is-ancestor "$REPLAY_FIX" HEAD; then
+  if [[ -n "$PREV" ]] && git merge-base --is-ancestor "$REPLAY_FIX" "$PREV" 2>/dev/null; then
+    WRITER=1
+  else
+    if [[ "$PREV" == "$REPLAY_RESERVE" ]]; then
+      WRITER=1
+    else
+      MODE=full; PROTECTED=1; WHY="переход на квитанции приёмки требует совместимого резерва"
+      if [[ "$PREV" != "$REPLAY_BASE" || ! "$RESERVE" =~ ^--receive-reserve=([a-f0-9]{40})@(sha256:[a-f0-9]{64})$ ]]; then
+        echo "СТОП: нужен подтверждённый --receive-reserve для точного предыдущего v2.203"; exit 1
+      fi
+      RESERVE_COMMIT="${BASH_REMATCH[1]}"; RESERVE_IMAGE="${BASH_REMATCH[2]}"
+      if [[ "$RESERVE_COMMIT" != "$REPLAY_RESERVE" || "$RESERVE_IMAGE" != "$REPLAY_RESERVE_IMAGE" ]] ||
+         ! git cat-file -e "$RESERVE_COMMIT^{commit}" ||
+         ! git diff --quiet "$RESERVE_COMMIT" HEAD -- backend/package.json backend/pnpm-lock.yaml; then
+        echo "СТОП: код или зависимости совместимого резерва не подтверждены"; exit 1
+      fi
+    fi
+  fi
+fi
+if [[ "$PROTECTED" == 0 && -n "$RESERVE" ]]; then echo "СТОП: резерв неприменим к этому переходу"; exit 1; fi
 echo "== Путь: $([[ $MODE == fast ]] && echo 'быстрый (только экраны)' || echo полный)${WHY:+ — $WHY}"
 [[ $DRY == 1 ]] && exit 0
 
@@ -131,7 +175,7 @@ cleanup_release() {
 trap cleanup_release EXIT
 server_gate acquire "$LOCK_ID" || { echo "СТОП: сервер занят выкладкой или переключением"; exit 1; }
 LOCKED=1
-PINNED_PREV="$("${SSH[@]}" 'cd /opt/data-core && { test ! -f .release-commit || cat .release-commit; }')"
+PINNED_PREV="$("${SSH[@]}" 'cd /opt/data-core && { if test -f .release-commit; then cat .release-commit; elif test -f .receive-replay-recovery; then cat .receive-replay-recovery; fi; }')"
 [[ "$PINNED_PREV" == "$PREV" ]] || { echo "СТОП: пока шли проверки, сервер сменил выпуск"; exit 1; }
 # версия приложения — последний коммит, менявший backend/pwa (выкладка без правок приложения не просит «Обновить»)
 # n — номер версии: число коммитов, менявших приложение (растёт с каждым обновлением; показ «v1.n»)
@@ -148,16 +192,38 @@ DIGEST="$(sha256sum "$TMP/release.tgz" | cut -d ' ' -f1)"
 scp -i "$KEY" -o BatchMode=yes "$TMP/release.tgz" "$VM:$REMOTE_ARCHIVE"
 "${SSH[@]}" "echo '$DIGEST  $REMOTE_ARCHIVE' | sha256sum -c -"
 # Резервируем неизменяемую пару образ/код до первой замены; чужие прошлые копии не перезаписываем.
-"${SSH[@]}" "TS=$TS MODE=$MODE bash -s" <<'EOS'
+if [[ $PROTECTED == 1 ]]; then
+  RESERVE_N="$(git rev-list --count "$RESERVE_COMMIT" -- backend/pwa)"
+  RESERVE_BACKEND="$(git log -1 --format=%h "$RESERVE_COMMIT" -- backend/src backend/package.json backend/Dockerfile docker-compose.prod.yml)"
+  RESERVE_VER="$(git log -1 --format='{"v":"%h","n":'"$RESERVE_N"',"b":"'"$RESERVE_BACKEND"'","date":"%cI"}' "$RESERVE_COMMIT" -- backend/pwa)"
+  git -c core.autocrlf=false archive --format=tar.gz -o "$TMP/receive-reserve.tgz" --add-virtual-file="backend/pwa/version.json:$RESERVE_VER" "$RESERVE_COMMIT" backend
+  RESERVE_DIGEST="$(sha256sum "$TMP/receive-reserve.tgz" | cut -d ' ' -f1)"
+  REMOTE_RESERVE="/opt/data-core/.ha-operation/receive-reserve.tgz"
+  scp -i "$KEY" -o BatchMode=yes "$TMP/receive-reserve.tgz" "$VM:$REMOTE_RESERVE"
+  {
+    cat deploy/synology/receive-reserve.sh
+    printf '\ncd /opt/data-core\nprepare_receive_reserve "$@"\n'
+  } | "${SSH[@]}" "bash -s -- $TS $REPLAY_BASE $RESERVE_COMMIT $RESERVE_IMAGE $RESERVE_DIGEST $REMOTE_ARCHIVE $REMOTE_RESERVE" ||
+    { echo "СТОП: совместимый резерв не подготовлен, приложение не менялось"; exit 1; }
+else
+  "${SSH[@]}" "TS=$TS MODE=$MODE WRITER=$WRITER EXPECTED=$PINNED_PREV bash -s" <<'EOS'
 set -euo pipefail; cd /opt/data-core
 test ! -e backend.prev-$TS; test ! -e .rollback-$TS
-OLD="$(cat .release-commit 2>/dev/null || true)"
+OLD="$(cat .release-commit 2>/dev/null || cat .receive-replay-recovery 2>/dev/null || true)"
 IMAGE="$(docker inspect -f '{{.Image}}' datacore-backend)"
+RECOVERY=0
+if [[ "$WRITER" == 1 ]]; then
+  [[ "$OLD" == "$EXPECTED" && "$(cat .receive-replay-writer 2>/dev/null)" == "$OLD $IMAGE" ]] ||
+    { echo "СТОП: предыдущий писатель не соответствует проверенным SHA и ID образа"; exit 1; }
+  [[ ! -f .receive-replay-recovery ]] || RECOVERY=1
+fi
 [[ "$IMAGE" =~ ^sha256:[0-9a-f]{64}$ ]]
 docker image inspect "$IMAGE" >/dev/null
 docker tag "$IMAGE" datacore-backend:prev
-printf 'image=%s\nrelease=%s\nmode=%s\n' "$IMAGE" "$OLD" "$MODE" > .rollback-$TS
+printf 'image=%s\nrelease=%s\nmode=%s\nreceive_replay=%s\nrecovery_state=%s\n' "$IMAGE" "$OLD" "$MODE" "$WRITER" "$RECOVERY" > .rollback-$TS
+[[ "$WRITER" != 1 ]] || touch .receive-replay-epoch
 EOS
+fi
 
 if [[ $MODE == fast ]]; then
   echo "== 1. Бэкап: копия базы моложе суток — пропуск, иначе бэкап"
@@ -174,7 +240,7 @@ for d in pwa admin; do
   if [ "$host" != "$inside" ]; then echo "привязка /app/$d устарела ($inside ≠ $host) — пересоздаю контейнер"; docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate backend >/dev/null; break; fi
 done
 cp -a backend backend.prev-$TS
-rm -f .release-commit
+rm -f .release-commit .receive-replay-recovery
 bash $R/deploy/synology/sync-dir.sh $R/backend/pwa backend/pwa --skip version.json
 bash $R/deploy/synology/sync-dir.sh $R/backend/admin backend/admin
 cp $R/backend/pwa/version.json backend/pwa/version.json
@@ -186,19 +252,39 @@ echo "== 1. Бэкап базы на VM"
 
 echo "== 2. Архив и замена файлов (старые → *.prev-<время>)"
 MUTATED=1
-"${SSH[@]}" "TS=$TS bash -s" <<'EOS'
+"${SSH[@]}" "TS=$TS PROTECTED=$PROTECTED bash -s" <<'EOS'
 set -e; R=/tmp/dc-rel-$TS; mkdir -p $R; tar -xzf /opt/data-core/.ha-operation/release.tgz -C $R
 cp /opt/data-core/deploy/synology/.env $R/deploy/synology/.env 2>/dev/null || true
 cd /opt/data-core
 test -d $R/backend; test -d $R/deploy; test -f $R/docker-compose.prod.yml
-cp -a backend backend.prev-$TS; cp -a deploy deploy.prev-$TS; cp -p docker-compose.prod.yml docker-compose.prod.yml.prev-$TS
-rm -f .release-commit
+if [[ $PROTECTED == 0 ]]; then
+  cp -a backend backend.prev-$TS; cp -a deploy deploy.prev-$TS; cp -p docker-compose.prod.yml docker-compose.prod.yml.prev-$TS
+else
+  test -d backend.prev-$TS && test -d deploy.prev-$TS && test -f docker-compose.prod.yml.prev-$TS && grep -qx reserve_format=1 .rollback-$TS
+fi
+rm -f .release-commit .receive-replay-recovery
 mv backend backend.replacing-$TS; mv deploy deploy.replacing-$TS
 mv $R/backend backend; mv $R/deploy deploy; cp $R/docker-compose.prod.yml docker-compose.prod.yml; rm -rf $R; echo "заменено, откат: deploy/synology/rollback.sh backend.prev-$TS"
 EOS
 
 echo "== 3. Сборка и перезапуск backend (mongo не трогаем)"
-"${SSH[@]}" 'set -e; cd /opt/data-core; docker compose -f docker-compose.prod.yml build backend >/tmp/dc-build.log 2>&1; tail -2 /tmp/dc-build.log; docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate backend'
+"${SSH[@]}" "WRITER=$WRITER PROTECTED=$PROTECTED bash -s" <<'EOS'
+set -euo pipefail; cd /opt/data-core
+docker compose -f docker-compose.prod.yml build backend >/tmp/dc-build.log 2>&1
+tail -2 /tmp/dc-build.log
+if [[ "$WRITER" == 1 || "$PROTECTED" == 1 ]]; then
+  # У backend есть build без image. Compose также перечисляет образы Mongo его зависимостей.
+  PROJECT="$(docker compose -f docker-compose.prod.yml config | sed -n 's/^name: //p')"
+  [[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+  NAME="$PROJECT-backend"
+  NAMES="$(docker compose -f docker-compose.prod.yml config --images backend)"
+  [[ "$(grep -Fxc "$NAME" <<<"$NAMES")" == 1 ]]
+  IMAGE="$(docker image inspect -f '{{.Id}}' "$NAME")"
+  [[ "$IMAGE" =~ ^sha256:[a-f0-9]{64}$ ]]
+  printf '%s\n' "$IMAGE" > .ha-operation/expected-writer-image
+fi
+docker compose -f docker-compose.prod.yml up -d --no-deps --force-recreate backend
+EOS
 # 2026-11-10 (ВЫКЛАДКА-404): --force-recreate обязателен. Образ не менялся (выложено только приложение/доки) → без него контейнер
 # не пересоздаётся и держит привязку к backend.replacing-$TS (папка удаляется ниже) → следующий быстрый путь кладёт экраны мимо → /app 404.
 
@@ -239,7 +325,26 @@ if ! grep -q 'ready: 200' <<<"$CHECK" || ! grep -q '/app/: 200' <<<"$CHECK" || !
   exit 1
 fi
 # проверка прошла — запомнить версию сервера (следующая выкладка сравнит с ней)
-"${SSH[@]}" "set -euo pipefail; cd /opt/data-core; source deploy/ha/switch/release-artifact.sh; publish_artifact /opt/data-core '$REMOTE_ARCHIVE' '$COMMIT' '$DIGEST' '$PWA_HASH'; rotate_artifacts /opt/data-core || true"
+"${SSH[@]}" "CHECK_WRITER=$((WRITER || PROTECTED)) MODE=$MODE TS=$TS bash -s -- '$REMOTE_ARCHIVE' '$COMMIT' '$DIGEST' '$PWA_HASH'" <<'EOS'
+set -euo pipefail; cd /opt/data-core
+if [[ "$CHECK_WRITER" == 1 ]]; then
+  if [[ "$MODE" == fast ]]; then
+    IMAGE="$(sed -n 's/^image=//p' ".rollback-$TS")"
+  else
+    IMAGE="$(cat .ha-operation/expected-writer-image)"
+  fi
+  [[ "$IMAGE" =~ ^sha256:[a-f0-9]{64}$ && "$(docker inspect -f '{{.Image}}' datacore-backend)" == "$IMAGE" ]] ||
+    { echo "СТОП: запущенный образ не совпал с ожидаемым после выпуска"; exit 1; }
+fi
+source deploy/ha/switch/release-artifact.sh
+publish_artifact /opt/data-core "$1" "$2" "$3" "$4"
+if [[ "$CHECK_WRITER" == 1 ]]; then
+  printf '%s %s\n' "$2" "$IMAGE" > .ha-operation/receive-writer
+  mv .ha-operation/receive-writer .receive-replay-writer
+  rm -f .receive-replay-recovery
+fi
+rotate_artifacts /opt/data-core || true
+EOS
 VERIFIED=1
 if [[ $MODE == full ]]; then
   "${SSH[@]}" "rm -rf /opt/data-core/backend.replacing-$TS /opt/data-core/deploy.replacing-$TS" || true

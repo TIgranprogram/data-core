@@ -103,11 +103,11 @@ fi
 if grep -qE '^deploy/synology/(preflight\.sh|lib/full-e2e\.mjs|full-e2e\.test\.mjs)$|^tools/night(\.mjs|/full-e2e\.mjs)$' <<<"$CHANGED"; then
   node --test deploy/synology/full-e2e.test.mjs >"$LOG" 2>&1 || { tail -25 "$LOG"; stop "изолированная проверка отчёта полного E2E"; }
 fi
-if grep -qE '^deploy/ha/switch/|^deploy/synology/(release|rollback|preflight)\.sh$|^tools/test/ha-(bridge|standby)\.sh$' <<<"$CHANGED"; then
-  for f in deploy/ha/switch/*.sh deploy/synology/release.sh; do
+if grep -qE '^deploy/ha/switch/|^deploy/synology/(release|rollback|preflight|receive-reserve)\.sh$|^deploy/synology/(release(-flow)?|receive-reserve)\.test\.mjs$|^tools/test/ha-(bridge|standby)\.sh$' <<<"$CHANGED"; then
+  for f in deploy/ha/switch/*.sh deploy/synology/{release,rollback,receive-reserve}.sh; do
     bash -n "$f" >"$LOG" 2>&1 || { tail -8 "$LOG"; stop "синтаксис HA: $f"; }
   done
-  node --test deploy/synology/release-flow.test.mjs deploy/synology/release.test.mjs >"$LOG" 2>&1 || { tail -25 "$LOG"; stop "изолированные тесты выпуска/отката"; }
+  node --test deploy/synology/release-flow.test.mjs deploy/synology/release.test.mjs deploy/synology/receive-reserve.test.mjs >"$LOG" 2>&1 || { tail -25 "$LOG"; stop "изолированные тесты выпуска/отката"; }
   for f in tools/test/ha-bridge.sh tools/test/ha-standby.sh; do
     bash "$f" >"$LOG" 2>&1 || { tail -25 "$LOG"; stop "изолированные проверки HA: $f"; }
   done
