@@ -218,20 +218,23 @@ describe('ClientErrorsService', () => {
 
   it('top: окно по hours (по умолч. 24, макс. 720), группировка по sig, убывание count', async () => {
     const { service, aggregate } = makeService();
-    const before = Date.now();
-    const res = await service.top();
-    expect(res).toEqual({ items: [{ sig: 'a', count: 3 }] });
-    const pipeline = (aggregate.mock.calls[0] as unknown as [Array<Record<string, any>>])[0];
-    const since: Date = pipeline[0].$match.createdAt.$gte;
-    expect(pipeline[0].$match).not.toHaveProperty('version');
-    expect(before - since.getTime()).toBeGreaterThanOrEqual(24 * 3600_000 - 5);
-    expect(before - since.getTime()).toBeLessThan(24 * 3600_000 + 5000);
-    expect(pipeline.find((s) => s.$group)!.$group._id).toBe('$sig');
-    expect(pipeline.filter((s) => s.$sort).pop()!.$sort).toEqual({ count: -1, lastAt: -1 });
+    const now = Date.UTC(2026, 11, 12, 9);
+    const clock = jest.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const res = await service.top();
+      expect(res).toEqual({ items: [{ sig: 'a', count: 3 }] });
+      const pipeline = (aggregate.mock.calls[0] as unknown as [Array<Record<string, any>>])[0];
+      expect(pipeline[0].$match).not.toHaveProperty('version');
+      expect(pipeline[0].$match.createdAt.$gte).toEqual(new Date(now - 24 * 3600_000));
+      expect(pipeline.find((s) => s.$group)!.$group._id).toBe('$sig');
+      expect(pipeline.filter((s) => s.$sort).pop()!.$sort).toEqual({ count: -1, lastAt: -1 });
 
-    await service.top('100000');
-    const p2 = (aggregate.mock.calls[1] as unknown as [Array<Record<string, any>>])[0];
-    expect(Date.now() - p2[0].$match.createdAt.$gte.getTime()).toBeLessThan(720 * 3600_000 + 5000);
+      await service.top('100000');
+      const capped = (aggregate.mock.calls[1] as unknown as [Array<Record<string, any>>])[0];
+      expect(capped[0].$match.createdAt.$gte).toEqual(new Date(now - 720 * 3600_000));
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it('top с версией ограничивает вход агрегации до группировки и лимита', async () => {
