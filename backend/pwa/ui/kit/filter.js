@@ -12,7 +12,8 @@ import { button } from './index.js';
 
 /**
  * kit.filter({ mode }) — эталон фильтра (DESIGN-KIT K-2.1):
- *   'chips'  — фишки .chips/.chip: { items:[{key,label,count?}], value, multi?, onChange(key|[keys]), label? } → { el, set(v), value }
+ *   'chips'  — фишки .chips/.chip: { items:[{key,label,count?}], value, multi?, pressed?, onChange(key|[keys]), label? } → { el, set(v), value }
+ *              pressed — одиночный выбор как группа кнопок с aria-pressed, вместо вкладок.
  *   'facets' — признаки склада (поиск + группы радио): { categoryKey, inline } → { el, update(P), reset() }
  *   'funnel' — воронка по шагам адреса: { steps, load, title } → { el, update(P) }
  */
@@ -22,15 +23,16 @@ export function filter({ mode = 'chips', ...opts } = {}) {
   return chipsFilter(opts);
 }
 
-export function chipsFilter({ items, value, multi = false, onChange, label, cls } = {}) {
+export function chipsFilter({ items, value, multi = false, pressed = multi, onChange, label, cls } = {}) {
   const cur = new Set(multi ? [].concat(value ?? []).map(String) : (value ?? items[0]?.key) != null ? [String(value ?? items[0]?.key)] : []);
-  const el = mark(h('div', { class: 'chips' + (cls ? ' ' + cls : ''), role: multi ? 'group' : 'tablist', 'aria-label': label || null }), 'filter');
-  const paint = () => el.querySelectorAll('.chip').forEach((c) => { const on = cur.has(c.dataset.key); c.classList.toggle('active', on); c.setAttribute(multi ? 'aria-pressed' : 'aria-selected', String(on)); });
-  el.append(...items.map((it) => h('button', { type: 'button', role: multi ? null : 'tab', class: 'chip', dataset: { key: String(it.key) }, title: it.title || null, onclick: () => {
+  const el = mark(h('div', { class: 'chips' + (cls ? ' ' + cls : ''), role: pressed ? 'group' : 'tablist', 'aria-label': label || null }), 'filter');
+  const paint = () => el.querySelectorAll('.chip').forEach((c) => { const on = cur.has(c.dataset.key); c.classList.toggle('active', on); c.setAttribute(pressed ? 'aria-pressed' : 'aria-selected', String(on)); });
+  el.append(...items.map((it) => h('button', { type: 'button', role: pressed ? null : 'tab', class: 'chip', dataset: { key: String(it.key) }, title: it.title || null, onclick: () => {
     const k = String(it.key);
     if (multi) { cur.has(k) ? cur.delete(k) : cur.add(k); } else { cur.clear(); cur.add(k); }
     paint(); onChange?.(multi ? [...cur] : it.key);
-  } }, it.label, it.count != null ? h('b', null, String(it.count)) : null)));
+  } }, pressed && !multi ? h('span', { class: 'k-chip-check', 'aria-hidden': 'true' }, '✓') : null, it.label,
+  it.count != null ? h('b', null, String(it.count)) : null)));
   paint();
   return {
     el,
