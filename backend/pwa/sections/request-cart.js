@@ -66,7 +66,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
     catalog = catalogRows(items = fresh);
     search = catalogSearch(items, linkedRows);
     catalogError = null;
-    if (!category || type === null || !catalogTable.isConnected) paint();
+    if (!category || category === 'Профили' || type === null || !catalogTable.isConnected) paint();
     else paintCatalog();
   }, error => feedback.replaceChildren(hint(error.message || 'Каталог не обновился', 'warn')));
   const el = h('div', { 'data-cart-basket': basket ? '' : null });
@@ -103,7 +103,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
   const typeRows = () => groupRows().filter(row => !type || row.type === type);
   let pickedMaterial;
   const matchesQuery = row => pickedMaterial ? catalogMaterialMatches(row, pickedMaterial) : search.matches(row, query);
-  const matchesFilters = (row, except) => Object.entries(filters).every(([key, value]) => key === except || !value || (key === 'availability'
+  const matchesFilters = (row, except = []) => Object.entries(filters).every(([key, value]) => except.includes(key) || !value || (key === 'availability'
     ? (Number(row.quantity) > 0) === (value === 'in') : String(catalogFacetValue(row, key)) === value));
   const filterRows = () => sortCatalogRows((allSearch ? catalog : typeRows()).flatMap(search.variants).filter(row => matchesQuery(row) && (allSearch || matchesFilters(row))), allSearch ? '' : category, allSearch ? 'name' : sort);
   const setSearchScope = (all) => { allSearch = all; page = 0; paint(); };
@@ -125,8 +125,8 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
     event.target.closest('tr')?.querySelector('.k-pipe-disclosure, [data-catalog-disclosure]')?.click();
   });
   function paintCatalog(focusTarget) {
-    updateProfileOptions?.();
     const filtered = filterRows();
+    updateProfileOptions?.(filtered.length);
     let nextFocus;
     const isPipe = allSearch ? filtered.length > 0 && filtered.every(row => row.pipe) : category === 'Трубы';
     const groups = isPipe ? groupPipeVariants(filtered, sort) : allSearch
@@ -138,7 +138,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
     const pages = Math.max(1, Math.ceil(groups.length / PAGE));
     page = Math.min(page, pages - 1);
     catalogTable.replaceChildren(catalogError ? empty({ title: 'Каталог не загрузился', hint: 'Закройте панель и откройте её ещё раз.' }) : filtered.length ? table({
-      label: 'Товары каталога', cls: isPipe ? 'k-pipe-table' : 'k-cart-review',
+      label: 'Товары каталога', cls: isPipe ? 'k-pipe-table' : category === 'Профили' ? 'k-cart-review k-profile-catalog' : 'k-cart-review',
       columns: columns.map(label => ({ label })),
       rows: groups.slice(page * PAGE, (page + 1) * PAGE).flatMap(variants => {
         const family = variants[0].pipe ? pipeFamilyKey(variants[0]) : null;
@@ -319,13 +319,14 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
         paintTiles();
         return;
       }
-      const controls = catalogFilters({ category, rows: typeRows(), values: filters, sort, matchesQuery, matchesFilters,
+      const controls = catalogFilters({ category, rows: typeRows(), values: filters, sort,
+        matchesQuery: row => search.variants(row).some(matchesQuery), matchesFilters,
         changeFilter: (key, value) => { filters[key] = value; page = 0; paintCatalog(); },
         changeSort: value => { sort = value; page = 0; paintCatalog(); },
-        clear: () => { clear(); paint(); },
+        clear: () => { clear(); paint(); body.querySelector('.k-catalog-clear')?.focus(); },
       });
       updateProfileOptions = controls.refresh;
-      body.replaceChildren(stack(header, controls.el, catalogTable));
+      body.replaceChildren(stack(header, controls.el, controls.status, catalogTable));
       paintCatalog();
       return;
     }

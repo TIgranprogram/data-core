@@ -221,7 +221,9 @@ export const kit = {
       block('Левая панель фильтров (filterPanel)', 'Поиск доступен при закрытой панели. Кнопка показывает число выбранных условий.', filterPanel({ key: 'kit', search: searchBox({ placeholder: 'Поиск…' }).el, fields: textInput({ label: 'Категория' }).el, content: hint('Область списка') }).el),
       block('Фильтр (kit.filter)', 'chips — фишки, один или несколько; facets — признаки склада (поиск и группы); funnel — шаги уточнения (параметры адреса).', sample(
         filter({ mode: 'chips', items: [{ key: 'a', label: 'Все', count: 12 }, { key: 'b', label: 'Новые', count: 3 }, { key: 'c', label: LONG }], value: 'a', label: 'Один выбор', onChange: (k) => toast('Выбрано: ' + k) }).el,
-        filter({ mode: 'chips', multi: true, items: [{ key: 'a', label: 'Болты' }, { key: 'b', label: 'Гайки' }, { key: 'c', label: 'Шайбы' }], value: ['a', 'c'], label: 'Несколько', onChange: (k) => toast('Выбрано: ' + k.join(', ')) }).el),
+        filter({ mode: 'chips', multi: true, items: [{ key: 'a', label: 'Болты' }, { key: 'b', label: 'Гайки' }, { key: 'c', label: 'Шайбы' }], value: ['a', 'c'], label: 'Несколько', onChange: (k) => toast('Выбрано: ' + k.join(', ')) }).el,
+        filter({ mode: 'chips', pressed: true, cls: 'k-variant-values', label: 'Длина хлыста', value: '4',
+          items: [{ key: '2', label: '2 м' }, { key: '4', label: '4 м' }, { key: '6', label: '6 м' }] }).el),
         sample(filterFacets(), filterFunnel(), filterFunnelLocal())),
       block('Бейджи', null, sample(...Object.keys(SUPPLY_STATUS).map((k) => badge(SUPPLY_STATUS, k)), badge('Одиночная', 'ok'), badge(LONG, 'warn'))),
       block('Вкладки', null, t.el),

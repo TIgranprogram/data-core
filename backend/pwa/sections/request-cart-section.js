@@ -7,6 +7,7 @@ import { orderedBasketRef, readOrderedBasket, saveOrderedBasket } from './reques
 import { renderBasketLines } from './request-basket-lines.js';
 import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
+import { lookupRequestCatalog } from './request-cart-catalog.js';
 
 export async function discardPendingFromBrowser(key, uid) {
   if (!(await confirmDlg('Убрать отправку из списка?',
@@ -78,8 +79,7 @@ export function linkedBasketDraft(basket, numberOf) {
 }
 
 export function requestCartSection(makeForm, numberOf, storageKey) {
-  // При повторном открытии после правки фото не присоединяемся к более раннему пакетному запросу.
-  const loadCatalog = async () => (await api('/stock/lookup', { query: { catalog: '1' }, fresh: true })).items || [];
+  const loadCatalog = async () => (await lookupRequestCatalog()).items || [];
   const editableBasket = basket => !!basket && (basket.orderedEditor ? basket.orderedEditable : !hasPendingBasketOrder(basket));
   const subtitle = basket => basketSubtitle(basket.orderedEditor ? { ...basket, id: basket.basketId } : basket);
   return {

@@ -127,13 +127,14 @@ test('C309: поиск и правка вариантов товаров и тр
   await page.getByRole('button', { name: 'Все позиции категории', exact: true }).click();
   const physical = page.getByRole('button', { name: '60×60×2', exact: true });
   await physical.click();
-  const lengths = page.getByRole('combobox', { name: 'Длина хлыста: 60×60×2' });
-  assert.deepEqual(await lengths.locator('option').allTextContents(), ['6 м', '12 м']);
+  const lengths = page.getByRole('group', { name: 'Длина хлыста: 60×60×2' });
+  assert.deepEqual(await lengths.getByRole('button').evaluateAll(nodes => nodes.map(node => node.lastChild.textContent)), ['6 м', '12 м']);
   const exceptional = page.getByRole('row').filter({ hasText: 'Арт. ПАРТИЯ-01' });
   const booked = page.getByRole('row').filter({ hasText: 'Арт. ТРУБА-6' });
   assert.equal(await exceptional.getByRole('textbox').inputValue(), '12');
   assert.equal(await booked.getByRole('textbox').inputValue(), '24');
-  await lengths.selectOption({ label: '12 м' });
+  await lengths.getByRole('button', { name: '12 м', exact: true }).click();
+  assert.equal(await lengths.getByRole('button', { name: '12 м', exact: true }).getAttribute('aria-pressed'), 'true');
   assert.equal(await booked.getByRole('textbox').inputValue(), '24');
   await search.fill('ПАРТИЯ-01');
   await booked.waitFor({ state: 'hidden' });

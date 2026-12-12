@@ -1,11 +1,11 @@
 import { canOpen } from '../core/route-access.js';
-import { api, canEditSection, session } from '../core/api.js';
+import { canEditSection, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { actions, button, catalogShelves, hint, link, searchBox, select, stack } from '../ui/kit/index.js';
 import { openCard } from '../ui/kit/card.js';
 import { materialCardLink } from './material-card-link.js';
 import { stock } from './stock.js';
-import { opensMetalList } from './request-cart-catalog.js';
+import { lookupRequestCatalog, opensMetalList } from './request-cart-catalog.js';
 import { cartPosition, cartToolbar } from './request-cart-layout.js';
 
 function openCatalogPosition(event, { id, copy = false, category, refreshed, closed, useExisting }) {
@@ -76,7 +76,7 @@ export function regularCatalogLine(row, { openPosition, focusTarget, signals, in
 
 export async function refreshCatalogItems(onLoaded, onError) {
   try {
-    const { items = [] } = await api('/stock/lookup', { query: { catalog: '1' }, fresh: true });
+    const { items = [] } = await lookupRequestCatalog();
     onLoaded(items);
   } catch (error) { onError(error); }
 }

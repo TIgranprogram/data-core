@@ -387,6 +387,41 @@ async function shot(page, file) {
   await page.screenshot({ path: join(dir, file + '.png'), animations: 'disabled' });
 }
 
+async function assertCatalogFits(panel, table, controls) {
+  const clip = await table.evaluate(node => {
+    const wrap = node.parentElement;
+    const { left } = wrap.getBoundingClientRect();
+    return { left, right: left + wrap.clientWidth, overflow: wrap.scrollWidth - wrap.clientWidth };
+  });
+  assert.ok(clip.overflow <= 1, 'каталог шире видимой области: ' + clip.overflow + ' px');
+  const headers = await table.getByRole('columnheader').all();
+  for (const control of [...headers, ...controls]) {
+    const box = await control.boundingBox();
+    assert.ok(box && box.x >= clip.left - 1 && box.x + box.width <= clip.right + 1,
+      'элемент обрезан в панели при ' + (await panel.boundingBox()).width + ' px');
+  }
+  for (const header of headers) await assertTextWithinCell(header);
+}
+
+async function assertTextWithinCell(locator) {
+  const problem = await locator.evaluate(node => {
+    const rect = node.closest('td, th').getBoundingClientRect();
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    while (walker.nextNode()) {
+      for (const match of walker.currentNode.textContent.matchAll(/\S+/gu)) {
+        range.setStart(walker.currentNode, match.index);
+        range.setEnd(walker.currentNode, match.index + match[0].length);
+        const parts = [...range.getClientRects()];
+        if (parts.length !== 1 || parts.some(part =>
+          part.left < rect.left - 1 || part.right > rect.right + 1 || part.top < rect.top - 1 || part.bottom > rect.bottom + 1)) return match[0];
+      }
+    }
+    return null;
+  });
+  assert.equal(problem, null, 'слово разбито или выходит за ячейку: ' + (await locator.innerText()));
+}
+
 async function sheetFrom(download) {
   assert.match(download.suggestedFilename(), /\.xlsx$/);
   const bytes = await readFile(await download.path());
@@ -406,6 +441,170 @@ const buildingProfile = (id, description, quantity, dims = { length: 3000 }) => 
   typeName: 'Профиль строительный', quantity, dims,
 });
 
+function profileAxis(panel, name, selectName = name) {
+  const group = panel.getByRole('group', { name, exact: true });
+  const select = panel.getByRole('combobox', { name: selectName, exact: true });
+  return {
+    options: async () => await group.count()
+      ? group.locator('button:not(:disabled)').evaluateAll(nodes => nodes.map(node => node.lastChild.textContent))
+      : select.locator('option').allTextContents(),
+    choose: async label => await group.count() ? btn(group, label).click() : select.selectOption({ label }),
+    value: async () => await group.count() ? group.locator('[aria-pressed=true]').getAttribute('data-key') : select.inputValue(),
+    count: async () => (await group.count()) + (await select.count()),
+  };
+}
+
+for (const theme of ['light', 'dark']) test('C315: профили · прямой выбор, смена сечения и сохранение строк · ' + theme, async t => {
+  const dims = (width, thickness, length = 3000) => ({ width, height: 40, thickness, length });
+  const profile = (id, label, size, color) => ({
+    ...buildingProfile(id, label, 7, size), color, photo: { url: '/uploads/c315-' + id + '.svg' },
+  });
+  const first = profile(41, 'ПН Объект', dims(50, 0.5), 'белый');
+  const second = profile(42, 'ПН Объект', dims(50, 0.5), 'чёрный');
+  const other = profile(43, 'ПН Объект 60', dims(60, 0.8), 'серый');
+  const economy = buildingProfile(46, 'ПН 50×40 эконом', 0, {});
+  const catalog = [first, second, other, profile(44, 'ПН Складское исполнение', dims(60, 0.5)),
+    profile(45, 'ПН Объект длинный', dims(50, 0.8, 4000)), economy];
+  const shared = new Map();
+  const { page, errors } = await fixture(t, { theme, catalog, shared });
+  await page.route('**/uploads/c315-*.svg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="40"><rect width="60" height="40" fill="' +
+      (route.request().url().endsWith('-41.svg') ? 'silver' : 'black') + '"/></svg>' }));
+  let lookups = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/stock/lookup') lookups++; });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Профили\s/u }).click();
+  const group = name => panel.getByRole('group', { name, exact: true });
+  const size = group('Сечение, мм'), wall = group('Толщина, мм'), length = group('Длина, мм');
+  const table = panel.getByRole('table', { name: 'Товары каталога' });
+  const row = item => table.getByRole('row').filter({ hasText: 'Арт. ' + item.article });
+  const query = panel.getByLabel('Поиск по каталогу', { exact: true });
+  await table.waitFor();
+  assert.equal(lookups, 1);
+  assert.equal(await panel.getByRole('combobox', { name: 'Толщина, мм', exact: true }).count(), 0);
+  await query.fill('Объект');
+  await panel.getByText('Подходит: 4 позиции', { exact: true }).waitFor();
+  await query.clear();
+  await qtyIn(first).fill('3');
+  await btn(size, '50×40').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await btn(size, '50×40').getAttribute('aria-pressed'), 'true');
+  assert.ok(await btn(size, '50×40').evaluate(node => document.activeElement === node && node.matches(':focus-visible')));
+  const controlTop = () => btn(panel, 'Сбросить фильтры').evaluate(node => node.getBoundingClientRect().top);
+  const top = await controlTop();
+  await row(economy).waitFor();
+  await btn(wall, '0,50').click();
+  await row(economy).waitFor({ state: 'hidden' });
+  assert.equal(await panel.getByText('Подходит: 2 позиции', { exact: true }).count(), 1);
+  await btn(length, '3000').click();
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await assertCatalogFits(panel, table, [row(first).getByText(first.name, { exact: true }),
+      row(first).getByText(/Арт\. ПР-41/), qtyIn(first), btn(row(first), 'В корзину: ' + first.name)]);
+    await shot(page, 'c315-profile-short-' + theme + '-' + width);
+  }
+  await query.fill('Объект');
+  await query.press('Enter');
+  await btn(size, '60×40').focus();
+  await page.keyboard.press('Enter');
+  assert.equal(await controlTop(), top, 'панель фильтров осталась на месте');
+  assert.equal(await btn(wall, 'Все').getAttribute('aria-pressed'), 'true', '0,50 есть вне поиска, но для выдачи несовместима');
+  assert.equal(await btn(wall, '0,50').isDisabled(), true);
+  assert.equal(await btn(length, '3000').getAttribute('aria-pressed'), 'true', 'общая длина сохранена');
+  await row(other).waitFor();
+  assert.ok(await btn(size, '60×40').evaluate(node => document.activeElement === node));
+  await btn(size, '50×40').click();
+  assert.equal(await qtyIn(first).inputValue(), '3');
+  assert.equal(await qtyIn(second).inputValue(), '1');
+  for (const item of [first, second]) {
+    const img = row(item).locator('img');
+    assert.ok(await img.evaluate(async node => { await node.decode(); return node.naturalWidth > 0; }));
+    assert.ok(await img.getAttribute('src').then(url => url.endsWith(item.photo.url)));
+    await btn(row(item), 'В корзину: ' + item.name).click();
+  }
+  await query.fill('неттакогопрофиля');
+  await panel.getByText('Ничего не найдено', { exact: true }).waitFor();
+  assert.equal(await panel.getByText('Подходит: 0 позиций', { exact: true }).count(), 1);
+  await btn(panel, 'Сбросить фильтры').click();
+  assert.ok(await btn(panel, 'Сбросить фильтры').evaluate(node => document.activeElement === node));
+  assert.equal(await table.getByRole('row').count(), catalog.length + 1);
+  assert.equal(lookups, 1, 'фильтры и добавление не повторяют загрузку каталога');
+  await btn(panel, 'Корзина (2)').click();
+  const done = page.waitForEvent('download');
+  await btn(panel, 'Скачать Excel').click();
+  const xml = await sheetFrom(await done);
+  assert.match(xml, /<row r="2">.*ПР-41.*<c r="D2"><v>3<\/v>/u);
+  assert.match(xml, /<row r="3">.*ПР-42.*<c r="D3"><v>1<\/v>/u);
+  await saveBasketToBoard(panel, page);
+  await panel.waitFor({ state: 'hidden' });
+  const saved = [...shared.values()][0];
+  assert.deepEqual(saved.rows.map(({ materialId, qty }) => [materialId, qty]), [[first.id, 3], [second.id, 1]]);
+  await page.reload();
+  await btn(page.getByRole('region', { name: 'Формировать' }), 'Открыть и редактировать корзину').click();
+  const review = panel.getByRole('table', { name: 'Корзина', exact: true });
+  for (const [item, amount] of [[first, '3'], [second, '1']]) {
+    const line = review.getByRole('row').filter({ hasText: 'Арт. ' + item.article });
+    assert.equal(await line.getByRole('textbox').inputValue(), amount);
+  }
+  assert.deepEqual(errors, []);
+
+  function qtyIn(item) { return row(item).getByLabel('Количество: ' + item.name, { exact: true }); }
+});
+
+test('C315: профили · длинный и смешанный наборы оставляют один список на ось', async t => {
+  const catalog = Array.from({ length: 9 }, (_, i) => buildingProfile(60 + i, 'ПН 0,5 · ' + i, 1,
+    { width: i < 5 ? 50 : 60, height: 40, thickness: i === 8 ? undefined : 0.5 + i / 10, length: 3000 + i * 100 }));
+  catalog[8].name = 'Профиль строительный ПН 60×40×0,7 запасная запись';
+  const missing = buildingProfile(69, 'ПН без обмера стенки', 1, { width: 60, height: 40, length: 3800 });
+  const { page } = await fixture(t, { catalog: [...catalog, missing] });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Профили\s/u }).click();
+  const size = panel.getByRole('group', { name: 'Сечение, мм', exact: true });
+  const wall = panel.getByRole('combobox', { name: 'Толщина, мм', exact: true });
+  const length = panel.getByRole('combobox', { name: 'Длина, мм', exact: true });
+  assert.equal(await panel.getByRole('group', { name: 'Толщина, мм', exact: true }).count(), 0);
+  assert.equal(await panel.getByRole('group', { name: 'Длина, мм', exact: true }).count(), 0);
+  assert.deepEqual(await length.locator('option').allTextContents(), ['Все', ...catalog.map((_, i) => String(3000 + i * 100))]);
+  await length.selectOption('3800');
+  assert.equal(await length.inputValue(), '3800');
+  await length.focus();
+  await shot(page, 'c315-profile-long');
+  await btn(size, '60×40').click();
+  assert.equal(await length.inputValue(), '3800');
+  assert.ok(await wall.locator('option', { hasText: '0,70' }).count(), 'доступен прежний разбор исторической строки');
+  const table = panel.getByRole('table', { name: 'Товары каталога' });
+  await table.getByText(catalog[8].name, { exact: true }).waitFor();
+  const unknown = table.getByText(missing.name, { exact: true });
+  await unknown.waitFor();
+  await wall.selectOption('0.7');
+  await unknown.waitFor({ state: 'hidden' });
+  await wall.selectOption('');
+  await unknown.waitFor();
+});
+
+test('C315: профили · исчезнувший после обновления размер не оставляет скрытый фильтр', async t => {
+  const profile = (id, width) => buildingProfile(id, 'ПН образец ' + width, 1, { width, height: 40, thickness: 0.5 });
+  const changed = profile(21, 50);
+  const { page } = await fixture(t, { catalog: [changed, profile(22, 60), profile(23, 70)], sections: ['requests', 'stock'] });
+  let lookups = 0;
+  await page.route('**/api/stock/lookup?*', route => {
+    if (++lookups === 2) changed.dims.width = 55;
+    return route.fallback();
+  });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Профили\s/u }).click();
+  const size = panel.getByRole('group', { name: 'Сечение, мм', exact: true });
+  await btn(size, '50×40').click();
+  await btn(panel, changed.name).click();
+  await btn(panel, 'Редактировать').click();
+  await panel.getByRole('textbox', { name: /Короткое название/ }).fill('Профиль строительный ПН обновлён');
+  await btn(panel, 'Сохранить').click();
+  await btn(size, '55×40').waitFor();
+  assert.equal(await btn(size, '50×40').count(), 0);
+  assert.equal(await btn(size, 'Все').getAttribute('aria-pressed'), 'true');
+  await panel.getByText('Подходит: 3 позиции', { exact: true }).waitFor();
+});
+
 for (const theme of ['light', 'dark']) test('C309: профили · совместимые фильтры, клавиатура и корзина · ' + theme, async t => {
   const economy = buildingProfile(21, 'ПН 28х27 эконом · дл=3.0м', 0);
   const target = buildingProfile(22, 'ПС 50х50 х0,60 · дл=3.0м', 7);
@@ -419,28 +618,28 @@ for (const theme of ['light', 'dark']) test('C309: профили · совме�
   await panel.getByRole('button', { name: /^Профили\s/u }).click();
   const table = panel.getByRole('table', { name: 'Товары каталога' });
   const by = name => panel.getByRole('combobox', { name, exact: true });
-  const types = by('Тип профиля'), sizes = by('Сечение'), thickness = by('Толщина, мм');
+  const types = by('Тип профиля'), sizes = profileAxis(panel, 'Сечение, мм', 'Сечение'), thickness = profileAxis(panel, 'Толщина, мм');
   const names = control => control.locator('option').allTextContents();
   assert.deepEqual(await names(types), ['Все', 'ПН', 'ПС']);
-  assert.deepEqual(await names(sizes), ['Все', '28×27', '50×50', '75×50', '100×40']);
-  assert.deepEqual(await names(thickness), ['Все', '0,45', '0,50', '0,60']);
-  assert.equal(await by('Длина, мм').count(), 0);
+  assert.deepEqual(await sizes.options(), ['Все', '28×27', '50×50', '75×50', '100×40']);
+  assert.deepEqual(await thickness.options(), ['Все', '0,45', '0,50', '0,60']);
+  assert.equal(await profileAxis(panel, 'Длина, мм').count(), 0);
   assert.equal(await table.getByText(economy.name, { exact: true }).count(), 1);
   await types.focus();
   await page.keyboard.press('End');
   assert.equal(await types.inputValue(), 'ПС');
   assert.equal(await types.evaluate(node => document.activeElement === node), true);
-  assert.deepEqual(await names(sizes), ['Все', '50×50', '75×50']);
-  await sizes.selectOption('50×50');
-  assert.deepEqual(await names(thickness), ['Все', '0,45', '0,60']);
-  await thickness.selectOption({ label: '0,60' });
+  assert.deepEqual(await sizes.options(), ['Все', '50×50', '75×50']);
+  await sizes.choose('50×50');
+  assert.deepEqual(await thickness.options(), ['Все', '0,45', '0,60']);
+  await thickness.choose('0,60');
   await by('Наличие').selectOption('in');
   await by('Сортировка').selectOption('thickness');
   assert.equal(await table.locator('tbody tr').count(), 1);
   await table.getByText(target.name, { exact: true }).waitFor();
   await panel.getByLabel('Поиск по каталогу', { exact: true }).fill('ПР-22');
   await table.getByText(target.name, { exact: true }).waitFor();
-  assert.equal(await sizes.inputValue(), '50×50');
+  assert.equal(await sizes.value(), '50×50');
   await shot(page, 'c309-profile-filters-' + theme);
   await quantity(panel, target).fill('3');
   await add(panel, target);
@@ -468,16 +667,17 @@ test('C309: профили · характеристики приоритетн�
   await panel.getByRole('button', { name: /^Профили\s/u }).click();
   const by = name => panel.getByRole('combobox', { name, exact: true });
   assert.deepEqual(await by('Тип профиля').locator('option').allTextContents(), ['Все', 'ПН', 'ПП']);
-  assert.deepEqual(await by('Сечение').locator('option').allTextContents(), ['Все', '60×27', '90×45']);
-  assert.deepEqual(await by('Толщина, мм').locator('option').allTextContents(), ['Все', '0,12', '0,55', '0,90']);
-  assert.deepEqual(await by('Длина, мм').locator('option').allTextContents(), ['Все', '950', '3000', '12000']);
+  assert.deepEqual(await profileAxis(panel, 'Сечение, мм', 'Сечение').options(), ['Все', '60×27', '90×45']);
+  assert.deepEqual(await profileAxis(panel, 'Толщина, мм').options(), ['Все', '0,12', '0,55', '0,90']);
+  const length = profileAxis(panel, 'Длина, мм');
+  assert.deepEqual(await length.options(), ['Все', '950', '3000', '12000']);
   const body = panel.getByRole('table', { name: 'Товары каталога' }).locator('tbody');
   await by('Сортировка').selectOption('length');
   const rowNames = () => body.locator('tr td:first-child strong').allTextContents();
   assert.deepEqual(await rowNames(), [c.name, b.name, a.name]);
   await by('Сортировка').selectOption('thickness');
   assert.deepEqual(await rowNames(), [b.name, c.name, a.name]);
-  await by('Длина, мм').selectOption('3000');
+  await length.choose('3000');
   await body.getByText(b.name, { exact: true }).waitFor();
   assert.equal(await body.locator('tr').count(), 1);
   assert.deepEqual(errors, []);
@@ -744,7 +944,7 @@ for (const theme of ['light', 'dark']) test('C280: общие типы поку�
   assert.deepEqual(errors, []);
 });
 
-test('C280: один сортамент, остатки по мойке и закупка целыми трубами через корзину', async t => {
+for (const theme of ['light', 'dark']) test('C280/C315: один сортамент, остатки по мойке и закупка целыми трубами через корзину · ' + theme, async t => {
   const raw = stockPipe(5, false, 24, 4);
   const catalog = [stockPipe(4, true, 12, 4), raw, stockPipe(6, true, 8, 2), stockPipe(7, false, 10, 2)];
   for (const item of catalog) item.reservedQty = 0;
@@ -757,7 +957,9 @@ test('C280: один сортамент, остатки по мойке и за�
   raw.lastPurchase = { date: '2026-11-25', num: 456 };
   catalog[2].openPurchases = [{ status: 'requested', qty: 3, unit: 'м' }, { status: 'received', qty: 100, unit: 'м' },
     { status: 'ordered', qty: 0, unit: 'шт' }];
-  const { page, posts, errors } = await fixture(t, { catalog });
+  const { page, posts, errors } = await fixture(t, { catalog, theme });
+  let lookups = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/stock/lookup') lookups++; });
   const panel = await enter(page);
   await panel.getByRole('button', { name: /^Трубы/ }).click();
   await panel.getByRole('button', { name: /^Круглые трубы/ }).click();
@@ -770,7 +972,7 @@ test('C280: один сортамент, остатки по мойке и за�
     ['Сортамент', 'Материал', 'Штуки', 'Метры', 'Действие']);
   await rows.getByText('Сталь', { exact: true }).waitFor();
   assert.doesNotMatch(await rows.innerText(), /СКЛ-|Труба круглая|Немытые/);
-  const length = panel.getByLabel('Длина хлыста: ' + profile, { exact: true });
+  const length = panel.getByRole('group', { name: 'Длина хлыста: ' + profile, exact: true });
   assert.equal(await length.isVisible(), false);
   assert.doesNotMatch(await rows.innerText(), /Уже в заявках|Ожидаем поставку|Оплачено/);
   await toggle.click();
@@ -799,13 +1001,17 @@ test('C280: один сортамент, остатки по мойке и за�
   await toggle.click();
   const pieces = panel.getByLabel('Штуки: ' + profile, { exact: true });
   const metres = panel.getByLabel('Метры: ' + profile, { exact: true });
-  await length.selectOption(catalog[3].materialId);
+  assert.equal(await btn(length, '2 м').getAttribute('aria-pressed'), 'true');
   await stockBalance('Мытые', 8);
   await stockBalance('Немытые', 10);
   await stockTotals(9, 18);
   await metres.fill('7');
   assert.equal(await pieces.inputValue(), '4');
-  await length.selectOption(raw.materialId);
+  await btn(length, '4 м').focus();
+  await page.keyboard.press('Space');
+  assert.equal(await btn(length, '4 м').getAttribute('aria-pressed'), 'true');
+  assert.ok(await btn(length, '4 м').evaluate(node => document.activeElement === node && node.matches(':focus-visible')));
+  assert.equal(await metres.inputValue(), '4', 'ввод 7 м остаётся у двухметрового хлыста');
   await stockBalance('Мытые', 12);
   await stockBalance('Немытые', 24);
   await stockTotals(9, 36);
@@ -814,10 +1020,50 @@ test('C280: один сортамент, остатки по мойке и за�
     assert.equal(await cells.nth(1).innerText(), pieces);
     assert.equal(await cells.nth(2).innerText(), metres);
   }
-  const lastPurchase = await detail.getByText(/^Последний заказ:/).innerText();
+  const history = table.locator('tr[data-pipe-history]');
+  const lastPurchase = await history.getByText(/^Последний заказ:/).innerText();
   assert.match(lastPurchase, /25\.11\.2026/);
   assert.match(lastPurchase, /456/);
-  await shot(page, 'pipe-paid-stock');
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await assertCatalogFits(panel, table, [toggle, pieces, metres, rows.getByRole('button', { name: /В корзину/ })]);
+    const paid = history.getByText('Оплачено, ждём поставку: 9 м', { exact: true });
+    await assertTextWithinCell(paid);
+    for (const label of await table.locator('[data-stock-label], tr[data-pipe-commitment] > td:first-child').all()) {
+      await assertTextWithinCell(label);
+    }
+    const orderRow = await table.locator('tr[data-pipe-commitment="ordered"]').boundingBox();
+    assert.ok((await paid.boundingBox()).y >= orderRow.y + orderRow.height - 1, 'плашка не перекрывает «Заказано»');
+    const lengths = await Promise.all(['2 м', '4 м'].map(label => btn(length, label).boundingBox()));
+    assert.ok(Math.abs(lengths[0].y - lengths[1].y) <= 1, 'длины видны рядом');
+    for (const label of [toggle, table.getByRole('columnheader', { name: 'Материал' })]) {
+      assert.equal(await label.evaluate(node => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getClientRects().length;
+      }), 1, 'сортамент и заголовок «Материал» читаются целиком');
+    }
+    for (const field of [pieces, metres]) {
+      const geometry = await field.evaluate(node => {
+        const { font, paddingLeft, paddingRight } = getComputedStyle(node);
+        const ctx = document.createElement('canvas').getContext('2d');
+        ctx.font = font;
+        const unit = node.closest('.k-actions').querySelector('span');
+        const range = document.createRange();
+        range.selectNodeContents(unit);
+        return { unitLines: range.getClientRects().length, input: node.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight),
+          digits: ctx.measureText('1234').width };
+      });
+      assert.ok(geometry.unitLines === 1 && geometry.input >= geometry.digits,
+        width + ' px: единица не разрывается, поле вмещает четыре цифры · ' + JSON.stringify(geometry));
+    }
+    await shot(page, 'c315-pipe-paid-stock-' + theme + '-' + width);
+  }
+  await btn(length, '2 м').click();
+  assert.equal(await metres.inputValue(), '8');
+  assert.equal(await pieces.inputValue(), '4');
+  assert.equal(lookups, 1, 'смена длины не запрашивает каталог повторно');
+  await btn(length, '4 м').click();
   await metres.fill('4');
   assert.equal(await pieces.inputValue(), '1');
   await metres.fill('7');
@@ -844,6 +1090,82 @@ test('C280: один сортамент, остатки по мойке и за�
   assert.equal(posts.length, 1);
   assert.deepEqual(posts[0].items, [{ materialId: raw.materialId, qty: 20 }]);
   assert.deepEqual(errors, []);
+});
+
+test('C315: трубы · обе длины сохраняются и возвращаются отдельными строками', async t => {
+  const short = stockPipe(46, false, 16, 2), long = stockPipe(47, false, 24, 4), shared = new Map();
+  const { page, errors } = await fixture(t, { catalog: [short, long], shared });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Трубы/ }).click();
+  await panel.getByRole('button', { name: /^Круглые трубы/ }).click();
+  await btn(panel, profile).click();
+  const group = panel.getByRole('group', { name: 'Длина хлыста: ' + profile, exact: true });
+  const pieces = panel.getByLabel('Штуки: ' + profile, { exact: true });
+  const addLength = btn(panel, 'В корзину: ' + profile);
+  await pieces.fill('3');
+  await addLength.click();
+  await btn(group, '4 м').click();
+  assert.equal(await pieces.inputValue(), '1', 'количество соседней длины не перенесено');
+  await pieces.fill('2');
+  await addLength.click();
+  await btn(panel, 'Корзина (2)').click();
+  await saveBasketToBoard(panel, page);
+  await panel.waitFor({ state: 'hidden' });
+  assert.deepEqual([...shared.values()][0].rows.map(({ materialId, qty }) => [materialId, qty]), [[short.id, 6], [long.id, 8]]);
+  await page.reload();
+  await btn(page.getByRole('region', { name: 'Формировать' }), 'Открыть и редактировать корзину').click();
+  const review = panel.getByRole('table', { name: 'Корзина', exact: true });
+  const line = item => review.getByRole('row').filter({ hasText: new RegExp(item.article) });
+  for (const [item, count, metres] of [[short, '3', '6'], [long, '2', '8']]) {
+    assert.equal(await line(item).getByLabel('Штуки: ' + profile, { exact: true }).inputValue(), count);
+    assert.equal(await line(item).getByLabel('Метры: ' + profile, { exact: true }).inputValue(), metres);
+  }
+  const download = page.waitForEvent('download');
+  await btn(panel, 'Скачать Excel').click();
+  const xml = await sheetFrom(await download);
+  assert.match(xml, /<row r="2">.*СКЛ-46.*<c r="F2"><v>2<\/v><\/c><c r="G2"><v>3<\/v><\/c><c r="H2"><v>6<\/v>/u);
+  assert.match(xml, /<row r="3">.*СКЛ-47.*<c r="F3"><v>4<\/v><\/c><c r="G3"><v>2<\/v><\/c><c r="H3"><v>8<\/v>/u);
+  assert.deepEqual(errors, []);
+});
+
+test('C315: трубы · одинаковая, неизвестная и многочисленные длины в полном списке', async t => {
+  const duplicate = stockPipe(32, false, 40, 4);
+  duplicate.standardRef = 'СТАНДАРТ Б';
+  const original = stockPipe(31, false, 20, 4);
+  original.standardRef = 'СТАНДАРТ А';
+  const unknown = stockPipe(33, false, 30, null);
+  delete unknown.dims.length;
+  for (const [label, catalog] of [
+    ['неоднозначный', [original, duplicate, unknown]],
+    ['длинный', Array.from({ length: 8 }, (_, i) => stockPipe(51 + i, false, 40, i + 2))],
+  ]) {
+    const { page } = await fixture(t, { catalog });
+    const panel = await enter(page);
+    await panel.getByRole('button', { name: /^Трубы/ }).click();
+    await panel.getByRole('button', { name: /^Круглые трубы/ }).click();
+    await btn(panel, profile).click();
+    const select = panel.getByRole('combobox', { name: 'Длина хлыста: ' + profile, exact: true });
+    assert.equal(await panel.getByRole('group', { name: 'Длина хлыста: ' + profile, exact: true }).count(), 0);
+    assert.equal(await select.locator('option').count(), catalog.length);
+    if (label === 'неоднозначный') {
+      assert.deepEqual(await select.locator('option').allTextContents(), ['4 м · СТАНДАРТ А', '4 м · СТАНДАРТ Б', 'Не указана · Без стандарта']);
+      await select.selectOption(duplicate.id);
+      assert.equal(await select.inputValue(), duplicate.id);
+      assert.equal(await panel.locator('[data-pipe-variant-detail]').innerText(), 'СТАНДАРТ Б');
+      assert.equal(await panel.locator('[data-stock-total=metres]').innerText(), '40 м');
+      await select.selectOption(unknown.id);
+      const manual = panel.getByLabel('Длина хлыста для заказа, м: ' + profile, { exact: true });
+      await manual.fill('5');
+      await select.selectOption(original.id);
+      assert.equal(await manual.count(), 0);
+      await select.selectOption(unknown.id);
+      assert.equal(await manual.inputValue(), '5');
+    } else {
+      await select.selectOption(catalog.at(-1).id);
+      assert.equal(await select.inputValue(), catalog.at(-1).id);
+    }
+    await shot(page, 'c315-pipe-select-' + label);
+  }
 });
 
 test('C280: длина для заказа и раскрытие строки трубы с неизвестной складской длиной', async t => {
@@ -944,8 +1266,10 @@ for (const theme of ['light', 'dark']) test('C280: ровные строки и 
   const filter = panel.getByRole('combobox', { name: 'Материал', exact: true });
   const rows = panel.getByRole('table').locator('tbody tr');
   assert.equal(await rows.count(), 2);
+  await shot(page, 'pipe-table-material-' + theme);
   const geometry = await rows.evaluateAll(nodes => nodes.map(row => [row.offsetHeight, ...Array.from(row.cells, cell => cell.offsetLeft)]));
   assert.deepEqual(geometry[0], geometry[1]);
+  await assertTextWithinCell(rows.nth(1).getByRole('cell', { name: 'Нержавейка', exact: true }));
   assert.doesNotMatch(await panel.getByRole('table').innerText(), /Уже в заявках|Указать длину/);
   await filter.selectOption('Нержавейка');
   assert.equal(await rows.count(), 1);

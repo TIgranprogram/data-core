@@ -1,9 +1,14 @@
 import { normSearch } from '../core/facets.js';
+import { api } from '../core/api.js';
 import { addPurchasePipe } from './request-cart-pipes.js';
 import { requestCatalogType } from './request-cart-types.js';
 import { catalogProfile } from './request-cart-profile.js';
 
 export const UNCATEGORIZED = 'Без категории';
+export const MAX_VARIANT_BUTTONS = 7;
+
+// После правки номенклатуры или фото не используем результат более раннего запроса.
+export const lookupRequestCatalog = () => api('/stock/lookup', { query: { catalog: '1' }, fresh: true });
 
 // В заявках это семейства проката. Учётные категории и ID материалов остаются складскими.
 const families = [
