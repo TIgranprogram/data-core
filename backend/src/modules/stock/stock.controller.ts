@@ -4,7 +4,7 @@ import { AppSection } from '../../common/decorators/app-section.decorator';
 import { openSectionsFor, sectionOpen } from '../../common/app-sections';
 import { Throttle } from '@nestjs/throttler';
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, UseGuards, UseInterceptors } from '@nestjs/common';
-import { ApiConflictResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { ConfirmTokenGuard } from '../../common/guards/confirm-token.guard';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -12,11 +12,14 @@ import { canSeeMoney } from '../../common/roles-hierarchy';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { CreateWarehouseDto, PatchWarehouseDto, StockCorrectDto, StockBatchDto, StockCompositionAcceptDto, StockIssueDto, StockIssueOrderDto, StockItemDto, StockOffcutDto, StockMoveDto, StockPhotoDto, StockReservationUpdateDto, StockReserveListDto, StockSpecApplyDto, StockSpecPreviewDto } from './dto';
 import { StockScoped } from '../../common/decorators/stock-scoped.decorator';
+import { HttpErrorResponseDto } from '../../common/dto/http-error-response.dto';
 import { narrowToZone, type StockScope } from '../../common/stock-scope';
 import { StockZonesService } from '../stock-zones/stock-zones.service';
 import { StockCoordinateDto } from './stock-coordinate.dto';
 import { StockService } from './stock.service';
 import { StockItemReservationsDto } from './stock-item-reservations.dto';
+import { StockItemsPageDto, StockLookupResultDto } from './stock-search-response.dto';
+import { ITEM_SORT } from './stock.types';
 
 /**
  * Склад на общих коллекциях CRM (materials + storageitems + stockmovements + reservations).
@@ -75,16 +78,32 @@ export class StockController {
 
   /** Позиции склада по умолчанию: материал + остаток / бронь / свободно; counts — для чипов «к закупке / нет / в брони». */
   @Get('items')
-  @ApiOperation({ summary: 'Номенклатура и остатки склада', description: 'quantity/reservedQty — сумма живых ячеек материала в складе по умолчанию. Read-only countMode=single (0/1 ячейка) или multiple (>1): общий пересчёт count/batch(count) при multiple отклоняется409 без изменения остатков.' })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Номенклатура и остатки склада',
+    description: 'Доступен admin, director, manager и user с разделом «Склад». quantity и reservedQty — суммы живых ячеек в физическом складе по умолчанию. '
+      + 'zoneId ограничивает доступную номенклатуру. countMode=single означает 0 или 1 ячейку, multiple — больше одной. '
+      + 'При multiple общий пересчёт count/batch(count) возвращает 409 без изменения остатков.',
+  })
   @Roles('admin', 'director', 'manager', 'user')
-  @ApiQuery({ name: 'page', required: false }) @ApiQuery({ name: 'limit', required: false, description: '≤1000, по умолчанию 1000' })
+  @ApiOkResponse({ type: StockItemsPageDto, description: 'Страница позиций, счётчики и признаки каталога, если они запрошены' })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Недопустимое наличие или поле сортировки либо неизвестная складская зона для пользователя без ограничений' })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к разделу, роли или зоне склада' })
+  @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 } })
+  @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 10000, default: 1000 },
+    description: 'Размер страницы. Значения выше 10000 ограничиваются до 10000.' })
   @ApiQuery({ name: 'search', required: false, description: 'наименование, артикул, код, примечание' })
-  @ApiQuery({ name: 'sort', required: false, description: 'name | categoryName | unit | article | quantity | reservedQty | free | minQuantity | status | updatedAt | deletedAt | lastCountedAt | sectionSize | sheetSize | woodSize | thickness | width | height | depth | length | diameter; «-» — по убыванию. Размеры численно до страниц, неизвестные в конце.' })
-  @ApiQuery({ name: 'status', required: false, description: 'через запятую: ok, low, none, reserved' })
+  @ApiQuery({ name: 'sort', required: false, schema: { type: 'string', default: 'name', enum: ITEM_SORT.flatMap(field => [field, '-' + field]) },
+    description: 'Минус перед полем — по убыванию. Размеры сортируются численно до пагинации, неизвестные остаются в конце.' })
+  @ApiQuery({ name: 'status', required: false, description: 'Через запятую: ok, low, none, reserved, ordered (есть открытые заявки по позиции).' })
   @ApiQuery({ name: 'availability', required: false, enum: ['none', 'in'], description: 'none — физический остаток равен 0, in — больше 0, включая полностью забронированное. Без параметра ограничение по наличию не применяется. При catalogFacets=1 counts учитывает наличие и признаки каталога до отбора по status. Без catalogFacets=1 counts рассчитывается до этих ограничений.' })
   @ApiQuery({ name: 'priority', required: false, description: '1 — «заканчивается» и «в брони» сверху' })
   @ApiQuery({ name: 'grade', required: false, description: 'марка стали' }) @ApiQuery({ name: 'section', required: false, description: 'сортамент / сечение' }) @ApiQuery({ name: 'thickness', required: false, description: 'толщина, мм' })
-  @ApiQuery({ name: 'categoryId', required: false }) @ApiQuery({ name: 'deleted', required: false, description: '1 — корзина' })
+  @ApiQuery({ name: 'noGrade', required: false, description: 'Непустое значение, обычно 1 — только позиции без марки. Учитывается при отсутствии grade.' })
+  @ApiQuery({ name: 'pipeLength', required: false, schema: { type: 'number', exclusiveMinimum: true, minimum: 0 }, description: 'Точная длина трубы в мм.' })
+  @ApiQuery({ name: 'wash', required: false, enum: ['0', '1'], description: '0 — немытая, 1 — мытая. Без параметра фильтр не применяется.' })
+  @ApiQuery({ name: 'categoryId', required: false, description: 'Один ID категории или список через запятую.' }) @ApiQuery({ name: 'deleted', required: false, description: '1 или true — корзина' })
   @ApiQuery({ name: 'zoneId', required: false, description: 'склад из GET /stock/zones; чужой — 403' })
   @ApiQuery({ name: 'held', required: false, description: '1 — только закупаемые позиции с положительным физическим остатком, включая полностью забронированные' })
   @ApiQuery({ name: 'withParts', required: false, description: '0 — исключить детали и сортаменты, сохранив позиции с нулевым остатком' })
@@ -108,8 +127,17 @@ export class StockController {
   /** SK-8d: короткий список позиций для выбора из «Заявок» и «Продукции» (без фото, броней, заявок) — `{items}`. */
   @AppSection('stock', 'requests', 'products')
   @Get('lookup')
+  @ApiBearerAuth()
   @Roles('admin', 'director', 'manager', 'user')
-  @ApiQuery({ name: 'catalog', required: false, description: '1 — добавить тип, сортамент, марку, размеры и standardRef для разрешённой витрины' })
+  @ApiOperation({ summary: 'Короткий складской список для подбора',
+    description: 'Доступен admin, director, manager и user с одним из разделов «Склад», «Заявки» или «Продукция». '
+      + 'catalog=1 расширяет проекцию только при доступе к «Заявкам». Складские ограничения действуют в обоих режимах.' })
+  @ApiOkResponse({ type: StockLookupResultDto, description: 'Массив доступных позиций. Поля витрины возвращаются только в расширенном режиме.' })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Неизвестная зона склада для пользователя без ограничений' })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к разделу, роли или зоне склада' })
+  @ApiQuery({ name: 'zoneId', required: false, description: 'ID доступной зоны из GET /stock/zones.' })
+  @ApiQuery({ name: 'catalog', required: false, enum: ['1'], description: '1 — витрина с типом, сортаментом, маркой, размерами, стандартом, сведениями о закупке и фото.' })
   lookup(@Query('zoneId') zoneId: string | undefined, @StockScoped() own: StockScope | null, @Query('catalog') catalog?: string, @CurrentUser() user?: AuthenticatedUser) {
     const withPurchases = catalog === '1' && sectionOpen(openSectionsFor(user), 'requests');
     return this.stock.lookup(narrowToZone(own, zoneId), withPurchases);

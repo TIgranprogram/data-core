@@ -2899,7 +2899,7 @@
       "get": {
         "operationId": "StockController_list",
         "summary": "Номенклатура и остатки склада",
-        "description": "quantity/reservedQty — сумма живых ячеек материала в складе по умолчанию. Read-only countMode=single (0/1 ячейка) или multiple (>1): общий пересчёт count/batch(count) при multiple отклоняется409 без изменения остатков.",
+        "description": "Доступен admin, director, manager и user с разделом «Склад». quantity и reservedQty — суммы живых ячеек в физическом складе по умолчанию. zoneId ограничивает доступную номенклатуру. countMode=single означает 0 или 1 ячейку, multiple — больше одной. При multiple общий пересчёт count/batch(count) возвращает 409 без изменения остатков.",
         "parameters": [
           {
             "name": "catalogDiameter",
@@ -3001,13 +3001,45 @@
             "name": "deleted",
             "required": false,
             "in": "query",
-            "description": "1 — корзина",
+            "description": "1 или true — корзина",
             "schema": {}
           },
           {
             "name": "categoryId",
             "required": false,
             "in": "query",
+            "description": "Один ID категории или список через запятую.",
+            "schema": {}
+          },
+          {
+            "name": "wash",
+            "required": false,
+            "in": "query",
+            "description": "0 — немытая, 1 — мытая. Без параметра фильтр не применяется.",
+            "schema": {
+              "enum": [
+                "0",
+                "1"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "pipeLength",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": true,
+              "minimum": 0
+            },
+            "description": "Точная длина трубы в мм."
+          },
+          {
+            "name": "noGrade",
+            "required": false,
+            "in": "query",
+            "description": "Непустое значение, обычно 1 — только позиции без марки. Учитывается при отсутствии grade.",
             "schema": {}
           },
           {
@@ -3055,15 +3087,62 @@
             "name": "status",
             "required": false,
             "in": "query",
-            "description": "через запятую: ok, low, none, reserved",
+            "description": "Через запятую: ok, low, none, reserved, ordered (есть открытые заявки по позиции).",
             "schema": {}
           },
           {
             "name": "sort",
             "required": false,
             "in": "query",
-            "description": "name | categoryName | unit | article | quantity | reservedQty | free | minQuantity | status | updatedAt | deletedAt | lastCountedAt | sectionSize | sheetSize | woodSize | thickness | width | height | depth | length | diameter; «-» — по убыванию. Размеры численно до страниц, неизвестные в конце.",
-            "schema": {}
+            "schema": {
+              "type": "string",
+              "default": "name",
+              "enum": [
+                "name",
+                "-name",
+                "categoryName",
+                "-categoryName",
+                "unit",
+                "-unit",
+                "article",
+                "-article",
+                "quantity",
+                "-quantity",
+                "reservedQty",
+                "-reservedQty",
+                "free",
+                "-free",
+                "minQuantity",
+                "-minQuantity",
+                "status",
+                "-status",
+                "updatedAt",
+                "-updatedAt",
+                "deletedAt",
+                "-deletedAt",
+                "lastCountedAt",
+                "-lastCountedAt",
+                "sectionSize",
+                "-sectionSize",
+                "sheetSize",
+                "-sheetSize",
+                "woodSize",
+                "-woodSize",
+                "thickness",
+                "-thickness",
+                "width",
+                "-width",
+                "height",
+                "-height",
+                "depth",
+                "-depth",
+                "length",
+                "-length",
+                "diameter",
+                "-diameter"
+              ]
+            },
+            "description": "Минус перед полем — по убыванию. Размеры сортируются численно до пагинации, неизвестные остаются в конце."
           },
           {
             "name": "search",
@@ -3076,23 +3155,74 @@
             "name": "limit",
             "required": false,
             "in": "query",
-            "description": "≤1000, по умолчанию 1000",
-            "schema": {}
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 1000
+            },
+            "description": "Размер страницы. Значения выше 10000 ограничиваются до 10000."
           },
           {
             "name": "page",
             "required": false,
             "in": "query",
-            "schema": {}
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Страница позиций, счётчики и признаки каталога, если они запрошены",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockItemsPageDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Недопустимое наличие или поле сортировки либо неизвестная складская зона для пользователя без ограничений",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет доступа к разделу, роли или зоне склада",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Склад"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       },
       "post": {
@@ -3140,24 +3270,78 @@
     "/api/stock/lookup": {
       "get": {
         "operationId": "StockController_lookup",
+        "summary": "Короткий складской список для подбора",
+        "description": "Доступен admin, director, manager и user с одним из разделов «Склад», «Заявки» или «Продукция». catalog=1 расширяет проекцию только при доступе к «Заявкам». Складские ограничения действуют в обоих режимах.",
         "parameters": [
           {
             "name": "catalog",
             "required": false,
             "in": "query",
-            "description": "1 — добавить тип, сортамент, марку, размеры и standardRef для разрешённой витрины",
+            "description": "1 — витрина с типом, сортаментом, маркой, размерами, стандартом, сведениями о закупке и фото.",
             "schema": {
+              "enum": [
+                "1"
+              ],
               "type": "string"
             }
+          },
+          {
+            "name": "zoneId",
+            "required": false,
+            "in": "query",
+            "description": "ID доступной зоны из GET /stock/zones.",
+            "schema": {}
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Массив доступных позиций. Поля витрины возвращаются только в расширенном режиме.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockLookupResultDto"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неизвестная зона склада для пользователя без ограничений",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется действующая авторизация",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Нет доступа к разделу, роли или зоне склада",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
           "Склад"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
@@ -23352,6 +23536,768 @@
             }
           }
         }
+      },
+      "StockDimensionsDto": {
+        "type": "object",
+        "properties": {
+          "length": {
+            "type": "number"
+          },
+          "width": {
+            "type": "number"
+          },
+          "height": {
+            "type": "number"
+          },
+          "depth": {
+            "type": "number"
+          },
+          "thickness": {
+            "type": "number"
+          },
+          "diameter": {
+            "type": "number"
+          }
+        }
+      },
+      "StockSectionProfileDto": {
+        "type": "object",
+        "properties": {
+          "shape": {
+            "type": "string",
+            "enum": [
+              "rect",
+              "round",
+              "unknown"
+            ]
+          },
+          "widthMm": {
+            "type": "number"
+          },
+          "heightMm": {
+            "type": "number"
+          },
+          "diameterMm": {
+            "type": "number"
+          },
+          "wallMm": {
+            "type": "number"
+          },
+          "label": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "incomplete",
+              "conflict",
+              "unknown"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "dimensions",
+              "assortment",
+              "mixed"
+            ]
+          }
+        },
+        "required": [
+          "shape",
+          "label",
+          "state",
+          "source"
+        ]
+      },
+      "StockOffcutSummaryDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "length": {
+            "type": "number",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "qty",
+          "length"
+        ]
+      },
+      "StockItemPhotoDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "thumb": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "thumb",
+          "id"
+        ]
+      },
+      "StockItemsRowDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "materialId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "categoryName": {
+            "type": "string",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "free": {
+            "type": "number"
+          },
+          "article": {
+            "type": "string",
+            "nullable": true
+          },
+          "sku": {
+            "type": "string",
+            "nullable": true
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "materialKind": {
+            "type": "string",
+            "nullable": true
+          },
+          "pdmCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "pdmAliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "standardRef": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierArticle": {
+            "type": "string",
+            "nullable": true
+          },
+          "internalCode": {
+            "type": "string",
+            "nullable": true
+          },
+          "articleSource": {
+            "type": "string",
+            "nullable": true
+          },
+          "categoryId": {
+            "type": "string",
+            "nullable": true
+          },
+          "notes": {
+            "type": "string",
+            "nullable": true
+          },
+          "fullName": {
+            "type": "string",
+            "nullable": true
+          },
+          "invoiceName": {
+            "type": "string",
+            "nullable": true
+          },
+          "reservedQty": {
+            "type": "number"
+          },
+          "minQuantity": {
+            "type": "number"
+          },
+          "ordered": {
+            "type": "number"
+          },
+          "assortment": {
+            "type": "string",
+            "nullable": true
+          },
+          "materialGrade": {
+            "type": "string",
+            "nullable": true
+          },
+          "typeName": {
+            "type": "string",
+            "nullable": true
+          },
+          "washed": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "dims": {
+            "$ref": "#/components/schemas/StockDimensionsDto"
+          },
+          "metal": {
+            "type": "string",
+            "enum": [
+              "pipe",
+              "sheet",
+              null
+            ],
+            "nullable": true
+          },
+          "sectionProfile": {
+            "$ref": "#/components/schemas/StockSectionProfileDto"
+          },
+          "offcutOf": {
+            "type": "string",
+            "nullable": true
+          },
+          "offcuts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockOffcutSummaryDto"
+            }
+          },
+          "weightKg": {
+            "type": "number",
+            "nullable": true
+          },
+          "weightG": {
+            "type": "number",
+            "nullable": true
+          },
+          "zoneName": {
+            "type": "string",
+            "nullable": true
+          },
+          "storageItemId": {
+            "type": "string",
+            "nullable": true
+          },
+          "countMode": {
+            "type": "string",
+            "enum": [
+              "single",
+              "multiple"
+            ]
+          },
+          "lastCountedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "low",
+              "none"
+            ]
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deletedAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "hangingQty": {
+            "type": "number"
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockItemPhotoDto"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "materialId",
+          "name",
+          "categoryName",
+          "quantity",
+          "free",
+          "materialKind",
+          "pdmCode",
+          "pdmAliases",
+          "standardRef",
+          "supplierArticle",
+          "internalCode",
+          "articleSource",
+          "categoryId",
+          "fullName",
+          "invoiceName",
+          "reservedQty",
+          "minQuantity",
+          "ordered",
+          "assortment",
+          "materialGrade",
+          "typeName",
+          "washed",
+          "dims",
+          "metal",
+          "offcutOf",
+          "offcuts",
+          "weightG",
+          "zoneName",
+          "storageItemId",
+          "countMode",
+          "lastCountedAt",
+          "status",
+          "deletedAt",
+          "hangingQty",
+          "photos"
+        ]
+      },
+      "StockItemsCountsDto": {
+        "type": "object",
+        "properties": {
+          "all": {
+            "type": "integer"
+          },
+          "ok": {
+            "type": "integer"
+          },
+          "low": {
+            "type": "integer"
+          },
+          "none": {
+            "type": "integer"
+          },
+          "reserved": {
+            "type": "integer"
+          },
+          "ordered": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "ok",
+          "low",
+          "none",
+          "reserved",
+          "ordered"
+        ]
+      },
+      "CatalogChoiceDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer"
+          },
+          "keep": {
+            "type": "array",
+            "description": "Признаки, сохраняемые при смене семейства",
+            "items": {
+              "type": "string",
+              "enum": [
+                "family",
+                "type",
+                "thread",
+                "length",
+                "pitch",
+                "standard"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "count"
+        ]
+      },
+      "CatalogFacetsResponseDto": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "thread": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "length": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "pitch": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "standard": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          }
+        },
+        "required": [
+          "family",
+          "type",
+          "thread",
+          "length",
+          "pitch",
+          "standard"
+        ]
+      },
+      "StockItemsPageDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockItemsRowDto"
+            }
+          },
+          "total": {
+            "type": "integer"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "limit": {
+            "type": "integer"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StockItemsCountsDto"
+          },
+          "warehouseId": {
+            "type": "string"
+          },
+          "warehouseName": {
+            "type": "string"
+          },
+          "catalogFacets": {
+            "description": "Присутствует при catalogFacets=1",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CatalogFacetsResponseDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "limit",
+          "counts",
+          "warehouseId",
+          "warehouseName"
+        ]
+      },
+      "HttpErrorResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "integer"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "path": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "message": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statusCode",
+          "timestamp",
+          "path",
+          "method",
+          "message"
+        ]
+      },
+      "StockLastPurchaseDto": {
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "dateKind": {
+            "type": "string",
+            "enum": [
+              "order",
+              "invoice"
+            ]
+          },
+          "num": {
+            "type": "integer",
+            "nullable": true
+          }
+        },
+        "required": [
+          "date",
+          "dateKind",
+          "num"
+        ]
+      },
+      "StockPhotoLinksDto": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "thumb": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "thumb"
+        ]
+      },
+      "StockOpenPurchaseDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "in_progress",
+              "ordered"
+            ]
+          },
+          "paid": {
+            "type": "boolean"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "paid",
+          "qty",
+          "unit"
+        ]
+      },
+      "StockLookupRowDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "materialId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "categoryName": {
+            "type": "string",
+            "nullable": true
+          },
+          "quantity": {
+            "type": "number"
+          },
+          "free": {
+            "type": "number"
+          },
+          "article": {
+            "type": "string",
+            "nullable": true
+          },
+          "unit": {
+            "type": "string",
+            "nullable": true
+          },
+          "reservedQty": {
+            "type": "number"
+          },
+          "openPurchases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockOpenPurchaseDto"
+            }
+          },
+          "lastPurchase": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StockLastPurchaseDto"
+              },
+              {
+                "type": "object",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          },
+          "typeName": {
+            "type": "string",
+            "nullable": true
+          },
+          "assortment": {
+            "type": "string",
+            "nullable": true
+          },
+          "materialGrade": {
+            "type": "string",
+            "nullable": true
+          },
+          "dims": {
+            "$ref": "#/components/schemas/StockDimensionsDto"
+          },
+          "metal": {
+            "type": "string",
+            "enum": [
+              "pipe",
+              "sheet",
+              null
+            ],
+            "nullable": true
+          },
+          "fullName": {
+            "type": "string",
+            "nullable": true
+          },
+          "invoiceName": {
+            "type": "string",
+            "nullable": true
+          },
+          "standardRef": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierName": {
+            "type": "string"
+          },
+          "photo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StockPhotoLinksDto"
+              },
+              {
+                "type": "object",
+                "nullable": true,
+                "enum": [
+                  null
+                ]
+              }
+            ]
+          },
+          "photos": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockPhotoLinksDto"
+            }
+          },
+          "color": {
+            "type": "string"
+          },
+          "washed": {
+            "type": "boolean",
+            "nullable": true
+          }
+        },
+        "required": [
+          "id",
+          "materialId",
+          "name",
+          "categoryName",
+          "quantity",
+          "free",
+          "article",
+          "unit"
+        ]
+      },
+      "StockLookupResultDto": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StockLookupRowDto"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
       },
       "StockCorrectDto": {
         "type": "object",
