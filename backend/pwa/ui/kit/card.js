@@ -12,7 +12,7 @@ import { withConfirm } from '../confirm-password.js';
 import { buildForm, formSaveControl } from './form.js';
 import { cardPhotos } from './card-gallery.js';
 import { toast, toastError } from './toast.js';
-import { actionText, errText, isFailure } from './errors.js';
+import formErrors from './form-errors.js';
 import { busyBlock, busyBtn, failBlock } from './busy.js';
 import { buildCardTabs } from './card-tabs.js';
 import { fillCardMenu } from './card-menu.js';
@@ -320,12 +320,10 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       } catch (e) {
         reportError(e, { action: isNew ? 'создать запись' : 'сохранить' });
         unlock();
-        const handled = form.onError?.(e) === true;
-        err.hidden = handled;
-        if (!handled) err.textContent = isFailure(e) ? actionText(isNew ? 'создать запись' : 'сохранить', e) : 'Не сохранено: ' + errText(e);
-        if (!handled && !isNew && e?.stale && section.form.onStale) section.form.onStale(form, err, actx());
-        else if (!handled && e?.fields) form.markErrors?.(e.fields);
-        else if (!handled && section.form.focusSaveError) form.revealSaveError?.(err);
+        if (form.onError?.(e) !== true) {
+          const onStale = !isNew && section.form.onStale && (() => section.form.onStale(form, err, actx()));
+          formErrors.showCardSaveError(form, err, e, isNew ? 'создать запись' : 'сохранить', onStale, section.form.focusSaveError);
+        }
         saving = false; cancel.disabled = false;
         done(); if (form.conflicted) save.disabled = true; save.textContent = submit.label;
         return;

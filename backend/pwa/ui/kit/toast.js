@@ -48,7 +48,7 @@ function liftOverFoot(box, doc = document, vh = window.innerHeight) {
 // Одинаковые подряд: сбой (сеть, 5xx, код) — один раз в 30 с; ответ сервера («Укажите…») — в 4 с, чтобы повторное нажатие не было «тишиной».
 const lastShown = new Map();
 export const toastError = (e, action) => {
-  if (e?.viewAs) return; // текст уже показан в api() — второе окно не нужно
+  if (e?.sessionCancelled || e?.viewAs) return;
   reportError(e, { action: typeof action === 'string' ? action : undefined });
   const t = actionText(typeof action === 'string' ? action : '', e);
   const gap = isFailure(e) ? 30000 : 4000;

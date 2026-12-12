@@ -28,6 +28,7 @@ class Element {
   remove() { if (this.parent) this.parent.children = this.parent.children.filter((c) => c !== this); }
   closest() { return this; }
   focus() { this.focused = true; }
+  scrollIntoView() { this.revealed = true; }
   querySelectorAll() { return []; }
   setAttribute() {}
   removeAttribute() {}
@@ -99,7 +100,7 @@ async function fixture({ pending = true, commit, solo = false, viewed, popout, i
     '../icons.js': { icon: noop },
   };
   const sources = new Map(Object.entries({
-    './card.js': './card.js', './form.js': './form.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
+    './card.js': './card.js', './form.js': './form.js', './form-errors.js': './form-errors.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
   }).map(([key, url]) => [key, new SourceTextModule(readFileSync(new URL(url, import.meta.url), 'utf8'), { context })]));
   sources.set('../core/dom.js', sources.get('../../core/dom.js'));
   sources.set('./pop-menu.js', new SourceTextModule(readFileSync(new URL('./pop-menu.js', import.meta.url), 'utf8'), { context }));
@@ -270,6 +271,8 @@ test('ошибка дочерней записи сохраняет многос
   assert.equal(body.find((el) => el === entry), entry);
   assert.equal(entry.value, 'Первая строка\nВторая строка');
   assert.equal(closed, 0); assert.equal(parent.inert, true);
+  const error = body.find(el => el.className === 'form-error' && !el.hidden);
+  assert.ok(error?.focused && error.revealed);
   await save.click();
   assert.equal(closed, 1); assert.equal(parent.hidden, false);
   assert.equal(body.children.filter((el) => el.localName === 'aside').length, 1);
@@ -315,3 +318,31 @@ test("Успешный просмотр сообщает карточку для
 });
 
 for(const mode of['create','update'])for(const behavior of['default','handled','navigation error'])test(`afterSave: ${mode}/${behavior}, API остаётся однократным`,async()=>{const f=await fixture();let writes=0,views=0,opened=0,changed=0,hookArgs;const error=new Error('Не удалось перейти');const form={build:()=>({el:new Element('form'),dirty:()=>true,read:()=>({values:{name:'Новое'}})}),toBody:v=>v,create:async()=>{writes++;return{id:'saved',name:'Новое'}},update:async()=>{writes++;return{id:'saved',name:'Новое'}}};if(behavior!=='default')form.afterSave=async(saved,meta)=>{hookArgs={saved,meta};if(behavior==='navigation error')throw error;return true;};const card=f.openCard({id:'qa',title:'QA',get:async id=>({id,name:'Прежнее'}),card:{noHistory:true,startEdit:()=>true,heading:r=>r.name,view:()=>{views++;return[];}},form},{id:'new.synthetic',mode:mode==='create'?'create':'view',initial:{}},{close(){},changed(){changed++},opened(){opened++}});await tick();const before=views;const save=f.body.find(el=>el.localName==='button'&&['Создать','Сохранить'].includes(el.textContent));assert.ok(save);await save.click();assert.equal(writes,1);assert.equal(changed,1);assert.equal(card.editing,false);if(behavior==='handled'){assert.equal(views,before);assert.equal(opened,0);}else{assert.equal(views,before+1);assert.equal(opened,mode==='create'?1:0);}if(hookArgs){assert.equal(hookArgs.meta.previousId,'new.synthetic');assert.equal(hookArgs.meta.isNew,mode==='create');assert.equal(hookArgs.saved.id,'saved');}if(behavior==='navigation error'){assert.equal(f.reports.at(-1).action,'открыть сохранённую запись');assert.doesNotMatch(f.body.textContent,/Не сохранено/);assert.equal(writes,1);}});
+
+for (const handled of [true, false]) test('общая карточка сохраняет обработчик специальной формы, handled=' + handled, async () => {
+  const { body, openCard } = await fixture();
+  const entry = new Element('textarea');
+  let errorCalls = 0, focusCalls = 0;
+  let receivedError;
+  openCard({ title: 'Специальная форма', card: {}, form: {
+    focusSaveError: true,
+    build: () => ({
+      el: entry, dirty: () => false, read: () => ({ values: {} }),
+      onError: (error) => { errorCalls++; receivedError = error; return handled; },
+      revealSaveError: (box) => { focusCalls++; box.focus(); },
+    }),
+    toBody: (values) => values,
+    create: async () => { throw new Error('Сбой специальной формы'); },
+  } }, { mode: 'create' }, { close() {}, changed() {} });
+  await tick();
+  await body.find(el => el.localName === 'button' && el.textContent === 'Создать').click();
+  assert.equal(errorCalls, 1);
+  assert.match(receivedError.message, /Сбой специальной формы/);
+  const alert = body.find(el => el.className === 'form-error' && !el.hidden);
+  assert.equal(focusCalls, handled ? 0 : 1);
+  if (handled) assert.equal(alert, undefined);
+  else {
+    assert.equal(alert?.focused, true);
+    assert.equal(alert.revealed, undefined);
+  }
+});

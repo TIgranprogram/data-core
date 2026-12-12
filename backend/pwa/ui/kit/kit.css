@@ -1343,6 +1343,7 @@ table.cal.k-tree-disclosing .k-tree-ins table.list :is(th, td):not(.num) { text-
 /* C089: шапка и подвал не сжимаются; прокрутка внутри тела панели. */
 .drawer-head, .drawer-foot { flex-shrink: 0; }
 .drawer-body { min-height: 0; min-width: 0; }
+.drawer-body > .form-error:focus { outline: 2px solid var(--danger); outline-offset: -2px; }
 .drawer-head { padding: var(--s3) var(--s4); }
 
 /* pop-menu lead: миниатюра истории внутри общей ссылки, без отдельной кнопки. */

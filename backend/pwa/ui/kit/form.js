@@ -9,6 +9,7 @@ import { attachSuggest } from './index.js';
 import { attachPhrases } from '../phrases.js';
 import { enhanceSelect } from './index.js';
 import { segmented } from './index.js';
+import formErrors from './form-errors.js';
 
 /**
  * Форма из описания полей (CANON §2 «Карточка»). Поле:
@@ -152,11 +153,11 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
       });
       input.value = v ?? '';
     }
-    const err = h('div', { class: 'err', hidden: true });
+    const err = h('div', { class: 'err', id: id + '-error', hidden: true });
     // f.warn(value) → текст или null: предупреждение под полем при вводе (не мешает сохранить) — «такой артикул уже есть» (ФИ)
     const warn = f.warn ? h('div', { class: 'warn', hidden: true, role: 'status' }) : null;
     const label = h(input.el ? 'div' : 'label', { class: 'field' + (f.wide ? ' wide' : '') + (f.span ? ' span-' + f.span : '') + (f.type === 'segment' ? ' is-seg' : ''), for: input.el ? undefined : id },
-      h('span', null, f.label, f.required ? h('span', { class: 'req' }, ' *') : null), input.el || input, f.hint ? h('div', { class: 'hint' }, f.hint) : null, warn, err);
+      h('span', { id: id + '-label' }, f.label, f.required ? h('span', { class: 'req' }, ' *') : null), input.el || input, f.hint ? h('div', { class: 'hint' }, f.hint) : null, warn, err);
     grid.append(label);
     inputs.set(f.key, { f, input, err, label, blk });
     blk?.keys.push(f.key);
@@ -312,9 +313,10 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
 
   function read() {
     const values = {}, errors = {};
-    for (const [key, { f, input, err, label, validChoice }] of inputs) {
+    for (const [key, field] of inputs) {
+      const { f, input, validChoice } = field;
       const raw = input.value.trim();
-      err.hidden = true; label.classList.remove('has-error');
+      formErrors.clearFieldError(field);
       if (f.type === 'photos' || f.type === 'widget') { values[key] = raw ? JSON.parse(raw) : null; continue; }
       let val = raw === '' ? null : raw;
       if (val !== null && (f.type === 'number' || f.type === 'money')) {
@@ -324,7 +326,7 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
       }
       if (f.required && (val === null || val === '')) errors[key] = 'Заполните поле';
       if (validChoice && !validChoice(raw)) errors[key] = f.strictText || 'Выберите из списка';
-      if (errors[key]) { err.textContent = errors[key]; err.hidden = false; label.classList.add('has-error'); }
+      if (errors[key]) formErrors.showFieldError(field, errors[key]);
       values[key] = val;
     }
     if (Object.keys(errors).length) {
@@ -336,25 +338,13 @@ const setCat = (name) => { catSel = name; item.placeholder = name ? `Позиц�
     return { values };
   }
 
-  /** ОШ: поля из ответа сервера ([{ key, label? }]) — подсветить и раскрыть блок, фокус на первое. */
-  function markErrors(list) {
-    let first = null;
-    for (const f of list || []) {
-      const x = inputs.get(f.key); if (!x) continue;
-      x.err.textContent = f.message || 'Заполните поле'; x.err.hidden = false; x.label.classList.add('has-error');
-      if (x.blk) setOpen(x.blk, true, false);
-      first ??= x;
-    }
-    first?.input.focus?.();
-    return !!first;
-  }
-
   return {
     el: mark(root || grid, 'form'),
     get: fapi.get,
     set: fapi.set,
     read,
-    markErrors, revealSaveError,
+    markErrors: (list) => formErrors.markFormErrors(inputs, list, ({ blk }) => { if (blk) setOpen(blk, true, false); }),
+    revealSaveError: formErrors.revealSaveError,
     dirty: () => snapshot() !== start,
     // фокус — на первое видимое поле ввода (ОШ.1: первым бывает виджет / фото / скрытое — у них нет focus(), форма падала)
     focus: () => {
@@ -369,13 +359,6 @@ function setOpen(b, open, remember) {
   b.block.classList.toggle('closed', !open);
   if (b.head.tagName === 'BUTTON') b.head.setAttribute('aria-expanded', String(open));
   if (remember) { try { localStorage.setItem(b.store, open ? '0' : '1'); } catch { /* нет хранилища */ } }
-}
-
-function revealSaveError(error) {
-  error.setAttribute('role', 'alert');
-  error.tabIndex = -1;
-  error.scrollIntoView({ block: 'nearest' });
-  error.focus({ preventScroll: true });
 }
 
 // Дополнительные команды редактора сохраняют ту же форму с теми же проверками, что и кнопка внизу.

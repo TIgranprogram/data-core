@@ -1,4 +1,4 @@
-import { confirmPassword, session, setConfirmToken } from '../../core/api.js';
+import { captureRequestSession, confirmPassword, session, setConfirmToken } from '../../core/api.js';
 import { mark } from './mark.js';
 import { h } from '../../core/dom.js';
 import { isTopBodyLayer, mountBodyLayer } from './body-layer.js';
@@ -11,7 +11,14 @@ function tabStops(form) {
 
 /** Модальное окно. Возвращает Promise: значение из onOk или null при отмене. */
 export function modal({ title, body, okText = 'OK', cancelText = 'Отмена', danger = false, wide = false, onOk, signal }) {
-  if (signal?.aborted) return Promise.resolve(null);
+  const context = captureRequestSession();
+  const closeSignal = signal ? AbortSignal.any([signal, context.signal]) : context.signal;
+  if (closeSignal.aborted) return Promise.resolve(null);
+  try { context.check(); }
+  catch (error) {
+    if (error?.sessionCancelled) return Promise.resolve(null);
+    throw error;
+  }
   return new Promise((resolve) => {
     const opener = document.activeElement;
     const err = h('div', { class: 'form-error', hidden: true });
@@ -49,24 +56,32 @@ export function modal({ title, body, okText = 'OK', cancelText = 'Отмена',
       const active = document.activeElement;
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus, true);
-      signal?.removeEventListener('abort', onAbort);
+      closeSignal.removeEventListener('abort', onAbort);
       back.remove();
       resolve(v);
-      if (active !== document.body && !back.contains(active) || !opener?.isConnected) return;
+      if (context.signal.aborted || (active !== document.body && !back.contains(active)) || !opener?.isConnected) return;
       if (!opener.disabled) opener.focus({ preventScroll: true });
       else requestAnimationFrame(() => {
-        if (document.activeElement === document.body && opener.isConnected) opener.focus({ preventScroll: true });
+        if (!context.signal.aborted && document.activeElement === document.body && opener.isConnected) opener.focus({ preventScroll: true });
       });
     }
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (!back.isConnected || closeSignal.aborted || ok.disabled) return;
       ok.disabled = true; err.hidden = true;
-      try { done(onOk ? await onOk(form) : true); }
-      catch (ex) { err.textContent = ex.message; err.hidden = false; ok.disabled = false; }
+      try {
+        context.check();
+        const value = onOk ? await onOk(form) : true;
+        context.check();
+        done(value);
+      } catch (ex) {
+        if (ex?.sessionCancelled) done(null);
+        else if (back.isConnected) { err.textContent = ex.message; err.hidden = false; ok.disabled = false; }
+      }
     });
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus, true);
-    signal?.addEventListener('abort', onAbort, { once: true });
+    closeSignal.addEventListener('abort', onAbort, { once: true });
     mountBodyLayer(back);
     focusForm(); // ИЗ-13: окно получает фокус, поле выбирает человек.
   });
@@ -83,8 +98,10 @@ export async function confirmDlg(title, text, { okText = 'Да', danger = false,
  * Возвращает результат fn или null, если человек отказался вводить пароль.
  */
 export async function withConfirm(fn, { text = 'Удаление защищено: введите пароль, которым вы входите в программу. Отдельный пароль задавать не нужно.' } = {}) {
-  if (session.role === 'admin') return fn();
-  const token = await modal({
+  const context = captureRequestSession();
+  context.check();
+  const requiresPassword = session.role !== 'admin';
+  const token = requiresPassword ? await modal({
     title: 'Введите пароль', okText: 'Подтвердить',
     body: h('div', null, h('p', { class: 'muted' }, text),
       h('label', null, 'Пароль для входа в программу', h('input', { type: 'password', name: 'password', autocomplete: 'current-password', required: true }))),
@@ -92,8 +109,13 @@ export async function withConfirm(fn, { text = 'Удаление защищен�
       const password = form.querySelector('input[name=password]').value;
       return confirmPassword(password);
     },
-  });
-  if (!token) return null;
-  setConfirmToken(token);
-  try { return await fn(); } finally { setConfirmToken(null); }
+  }) : null;
+  if (requiresPassword && !token) return null;
+  context.check();
+  const release = token ? setConfirmToken(token) : null;
+  try { return await fn(); }
+  finally {
+    release?.();
+    context.check();
+  }
 }
