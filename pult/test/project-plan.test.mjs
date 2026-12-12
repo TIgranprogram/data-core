@@ -66,6 +66,37 @@ test('повтор главного ID виден всем читателям к
   assert.throws(() => plan.parsePlan(['## Данные', '### Сохранение', line + ' · Принято'].join('\n')), /состояние ЗА-5 расходятся/);
 });
 
+test('Пульт читает только локальный документ, привязанный к указанной строке плана', async t => {
+  const { root, write, pult } = areaStatusFixture(t);
+  const header = '## Код\n### Контракты\n';
+  write(plan.planFile, header
+    + '- [ ] **C317** · Проверить план · [ТЗ](../docs/TASKS.md) · [Архив](../docs/old.md) · [Выход](../docs/../backend/private.md) · [Копия](../docs/alias/private.md)\n'
+    + '- [ ] **C318** · Сверить отдельный отчёт · [Отчёт](../docs/other.md)\n');
+  write('docs/TASKS.md', '# Учебное ТЗ\n<script>только текст</script>');
+  write('docs/other.md', 'Другой отчёт');
+  write('backend/private.md', 'Учебный файл за пределами docs');
+  fs.symlinkSync(path.join(root, 'backend'), path.join(root, 'docs', 'alias'), 'junction');
+  const port = await pult.listen(0);
+  const origin = `http://127.0.0.1:${port}`;
+  const headers = { 'X-Pult-Token': pult.token };
+  const endpoint = (task, href) => `${origin}/api/project-plan/document?${new URLSearchParams({ task, href })}`;
+  const document = (task, href) => fetch(endpoint(task, href), { headers });
+  const { items } = await (await fetch(origin + '/api/project-plan', { headers })).json();
+  assert.deepEqual(items[0].links.map(link => link.label), ['ТЗ', 'Архив', 'Копия']);
+  const res = await document('C317', '../docs/TASKS.md');
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await res.json(), { file: 'docs/TASKS.md', text: '# Учебное ТЗ\n<script>только текст</script>' });
+  const missing = await document('C317', '../docs/old.md');
+  assert.equal(missing.status, 404);
+  assert.match((await missing.json()).error, /архив|отсутствует/);
+  for (const href of ['../docs/../backend/private.md', '../docs/other.md', '../docs/alias/private.md', 'https://example.invalid/TZ.md']) {
+    assert.equal((await document('C317', href)).status, 404);
+  }
+  assert.equal((await fetch(endpoint('C317', '../docs/TASKS.md') + '&t=' + pult.token)).status, 401);
+  assert.equal((await fetch(endpoint('C317', '../docs/TASKS.md'), { method: 'POST', headers })).status, 404);
+});
+
 test('новая строка плана управляет экспортом, прежние и снятые ключи сохраняют владельца', t => {
   const { root, write } = areaStatusFixture(t);
   const header = '## Код\n### Контракты\n';

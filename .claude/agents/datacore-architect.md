@@ -14,7 +14,7 @@ model: sonnet
 - В конце — якоря в карту, `коммит:` обновить; «карта обновлена». Уроки — `docs/roles/architect.md`.
 
 ## Объём
-`node backend/scripts/review-scope.mjs architect` → только эти файлы, через `git diff <прошлая проверка>..HEAD -- <файл>`; остальное не открывать. Автопроверки — только затронутого (skill `datacore-verify` §0) + `node scripts/audit-cycles.js`. В конце, если всё просмотрено, — `… architect --done`.
+Рабочую дельту смотри по путям ТЗ и разнице с его базой, включая новые файлы из `git status --short`. Для индекса используй `node backend/scripts/review-scope.mjs owners --staged`, для коммита — `node backend/scripts/review-scope.mjs owners --commit <SHA>`. Автопроверки — по `datacore-verify` §0, для границ модулей — `node backend/scripts/audit-cycles.js`. Вердикт с путями и результатами запиши в Crew. Отпечаток и отметку в коммите фиксирует координатор.
 
 ## Что проверять (must-keep)
 - 🔴 **Данные и контракт:** нет `dropDatabase`/массовых правок без фильтра; `/api`, `kppd_`, `{items,total,page,limit}` целы; схемы общих с CRM коллекций не ломаются; Mongo 4.4; скрипты — план → `--apply` + бэкап.

@@ -75,6 +75,24 @@ export function recordAreaCheck(root, area, check, source = 'dc-check') {
   }
 }
 
+export function hasLocalReport(root, report) {
+  if (!report?.trim()) return false;
+  const inside = (base, target) => {
+    const relative = path.relative(base, target);
+    return relative !== '' && !path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep);
+  };
+  const filename = path.resolve(root, report);
+  if (!inside(root, filename)) return false;
+  try {
+    const resolved = fs.realpathSync(filename);
+    if (!inside(fs.realpathSync(root), resolved) || !fs.statSync(resolved).isFile()) return false;
+    fs.accessSync(resolved, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function lastChanges(root, index) {
   const log = gitLocal(root, ['log', '--format=%x00%H%x00%cI', '--name-only', '--no-renames', '-z',
     '--first-parent', '--diff-merges=first-parent', '--no-ext-diff', '--no-textconv', 'HEAD', '--', ...checkoutPaths]);
@@ -96,7 +114,7 @@ function lastChanges(root, index) {
   return latest;
 }
 
-function documentedOpenTasks(root, index, nodes) {
+function documentedOpenTasks(root, index, nodes, areas) {
   const sources = gitLocal(root, ['ls-files', '-z', '--', ...checkoutPaths]).split('\0').filter(isAreaFile);
   const filesByName = new Map();
   for (const source of sources) {
@@ -114,9 +132,10 @@ function documentedOpenTasks(root, index, nodes) {
     }
   }
   const open = new Map();
-  const knownAreas = new Set(index.map(entry => entry.area));
-  for (const row of plan.readPlan(root)) {
-    if (row.mark === 'x') continue;
+  const missing = [];
+  const knownAreas = new Set(areas.map(area => area.id));
+  const rows = plan.readPlan(root).filter(row => row.mark !== 'x');
+  for (const row of rows) {
     const ids = new Set();
     for (const [, list] of row.detail.matchAll(/участ(?:ок|ки):\s*([a-z][a-z0-9_-]*(?:,\s*[a-z][a-z0-9_-]*)*)/gu)) {
       for (const id of list.split(/,\s*/u)) if (knownAreas.has(id)) ids.add(id);
@@ -128,12 +147,19 @@ function documentedOpenTasks(root, index, nodes) {
     for (const [, crew] of row.detail.matchAll(/\b(?:docs\/)?crew\/([\w-]+)/gu)) {
       for (const id of crewAreas.get(crew) ?? []) ids.add(id);
     }
-    for (const id of ids) {
+    const visible = [...ids].filter(id => knownAreas.has(id));
+    for (const id of visible) {
       if (!open.has(id)) open.set(id, []);
       open.get(id).push(`${plan.planFile}:${row.line} ${row.id} · ${row.state} · ${row.detail.replace(/[`*]/gu, '').slice(0, 100)}`);
     }
+    if (!visible.length) missing.push({ id: row.id, line: row.line });
   }
-  return open;
+  return { open, total: rows.length, missing };
+}
+
+export function readAreaCoverage(root, nodes) {
+  const { total, missing } = documentedOpenTasks(root, buildIndex(nodes), nodes, scan(nodes, { root }).areas);
+  return { total, covered: total - missing.length, missing };
 }
 
 export function readAreaGate(root, nodes) {
@@ -143,7 +169,7 @@ export function readAreaGate(root, nodes) {
   const hashes = atlasCodeHashes(root, nodes.filter(node => !node.plan && node.code?.length));
   const reviews = readAtlasCodeReviews(root);
   const dirty = new Set(areaCheckSnapshot(root).paths.map(file => areaOf(file, index)));
-  const open = documentedOpenTasks(root, index, nodes);
+  const { open } = documentedOpenTasks(root, index, nodes, areas);
   return areas.map(area => {
     let mapStatus = 'outside';
     if (Object.hasOwn(hashes, area.id)) {
@@ -152,9 +178,11 @@ export function readAreaGate(root, nodes) {
     }
     const change = changes.get(area.id) ?? null;
     const entry = readAreaRegistry(root, area.id);
-    const checks = Object.fromEntries(Object.entries(entry.checks).map(([source, check]) => [source, {
-      ...check, current: !dirty.has(area.id) && check.changed === (change?.commit ?? null),
-    }]));
+    const checks = Object.fromEntries(Object.entries(entry.checks).map(([source, check]) => {
+      const codeCurrent = !dirty.has(area.id) && check.changed === (change?.commit ?? null);
+      const reportAvailable = hasLocalReport(root, check.report);
+      return [source, { ...check, codeCurrent, reportAvailable, current: codeCurrent && reportAvailable }];
+    }));
     return { ...area, mapStatus, change, checks, open: open.get(area.id) ?? [] };
   });
 }
@@ -185,8 +213,8 @@ export function summarizeAreaGate(areas) {
 }
 
 function verifiedArea(area) {
-  const recent = Object.values(area.checks).filter(check => check.current);
-  return recent.length > 0 && recent.every(check => check.result === 'passed');
+  const recent = Object.values(area.checks).filter(check => check.codeCurrent);
+  return recent.length > 0 && recent.every(check => check.current && check.result === 'passed');
 }
 
 export function unverifiedReleaseAreas(root, nodes, base) {
@@ -229,8 +257,9 @@ export function formatAreaGate(areas, id, { json = false } = {}) {
     if (id === area.id) {
       for (const file of area.change?.files ?? []) lines.push('  ' + file);
       for (const [source, check] of Object.entries(area.checks)) {
-        const state = !check.current ? 'устарела' : check.result === 'passed' ? 'прошла' : 'есть находки';
-        lines.push(`  ${source} · ${state} · ${check.date} · ${check.report}`);
+        const state = !check.codeCurrent ? 'устарела' : !check.reportAvailable ? 'не подтверждена' : check.result === 'passed' ? 'прошла' : 'есть находки';
+        const missing = check.reportAvailable ? '' : ' · отчёт недоступен';
+        lines.push(`  ${source} · ${state}${missing} · ${check.date} · ${check.report}`);
       }
       if (!Object.keys(area.checks).length) lines.push('  Проверки в реестре ещё не записаны.');
       if (area.open.length) lines.push('  Открыто — ' + area.open.join(', '));

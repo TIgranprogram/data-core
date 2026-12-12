@@ -5,6 +5,8 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C317 | Роли, навыки и покрытие проекта | [ТЗ](C317-project-coverage/TZ.md) · [Отчёт](C317-project-coverage/REPORT.md) · [План](../../starozhil/PLAN.md#task-C317) |
+| C317-ПУЛЬТ | План, отчёты и обновление Пульта | [Доказательства](C317-project-coverage/PULT.md) · [Дизайн](C317-project-coverage/UI-REVIEW.md) · [План](../../starozhil/PLAN.md#task-C317-ПУЛЬТ) |
 | C316 | Общие представления позиций и библиотека «Эталоны» | [ТЗ](C316-shared-components/TZ.md) · [Витрина](C316-shared-components/TZ-KIT.md) · [Отчёт](C316-shared-components/REPORT.md) · [План](../../starozhil/PLAN.md#task-C316) · [План «Эталонов»](../../starozhil/PLAN.md#task-C316-ЭТАЛОНЫ) · [Фото на копии](../../starozhil/PLAN.md#task-C316-ФОТО) |
 | C315 | Подбор профилей по размерам и длины хлыста в раскрытой строке трубы | [ТЗ](C315-variant-picker/TZ.md) · [Трубы](C315-variant-picker/TZ-PIPE.md) · [Отчёт](C315-variant-picker/REPORT.md) · [План](../../starozhil/PLAN.md#task-C315) |
 | C307 | Вид корзины после переноса и возврат в «Формировать» | локальный стенд · [ТЗ](C307-basket-board-return/TZ.md) · [Отчёт](C307-basket-board-return/REPORT.md) · [План](../../starozhil/PLAN.md#task-C307) |

@@ -14,7 +14,7 @@ model: sonnet
 - В конце — якоря в карту, `коммит:` обновить; «карта обновлена». Уроки — `docs/roles/designer.md`.
 
 ## Объём
-`node backend/scripts/review-scope.mjs designer` → только эти файлы, через `git diff`; `base.css` — grep по классам из разницы; DESIGN — §2, §4, §6, §8 через Grep. Приёмка — `docs/UI-ACCEPTANCE.md`; без стенда/данных только PARTIAL. `… designer --done` запускать только после PASS, не после чтения кода.
+Рабочую дельту смотри по путям ТЗ и разнице с его базой. Для индекса используй `node backend/scripts/review-scope.mjs owners --staged`, для коммита — `node backend/scripts/review-scope.mjs owners --commit <SHA>`. Приёмка — `docs/UI-ACCEPTANCE.md`. Без заполненного браузерного сценария — PARTIAL. Запиши доказательства и вердикт в `UI-REVIEW.md` в Crew. Отпечаток и отметку в коммите фиксирует координатор.
 
 ## Первым делом — соответствие эталонам (пользователь, 2026-10-31)
 1. Экран собран только из эталонов (`ui/kit/`, до готовности — общие `ui/*.js` и классы base/list/panels.css): grep импортов и классов в изменённых файлах. Новый класс/блок CSS раздела/inline style/новый компонент вне kit — **нужны правки**, без исключений.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Локальный прогон WIP: dc check и все unit инструментов. Docker/production/E2E не вызываются.
+// Локальный прогон WIP: dc check, адресные тесты инструментов и тесты Пульта. Docker/production/E2E не вызываются.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,10 @@ export function allSteps(root = ROOT) {
   const tests = fs.readdirSync(path.join(root, 'pult', 'test')).filter((name) => name.endsWith('.test.mjs')).sort().map((name) => `pult/test/${name}`);
   return [
     { name: 'Проверка кода (типы, юнит, импорты, дизайн, пульт)', args: ['tools/dc.mjs', 'check'], coversPult: true },
-    { name: 'Все юнит-тесты инструментов', args: ['--test', 'tools/dc.test.mjs', 'tools/atlas-code.test.mjs', 'tools/codex-handoff.test.mjs', 'tools/night.test.mjs', 'tools/night-uploads.test.mjs', 'tools/work-modes.test.mjs', ...tests], skipCheckedPult: true },
+    { name: 'Адресные тесты инструментов и тесты Пульта', args: ['--test',
+      'tools/dc.test.mjs', 'tools/areas.test.mjs', 'tools/atlas-code.test.mjs', 'tools/check-backend-deps.test.mjs',
+      'tools/codex-handoff.test.mjs', 'tools/local-checks.test.mjs', 'tools/night.test.mjs',
+      'tools/night-uploads.test.mjs', 'tools/work-modes.test.mjs', ...tests], skipCheckedPult: true },
   ];
 }
 export function runAll({ root = ROOT, logDir = path.join(root, 'tools', 'logs'), runFn = spawnSync, now = () => new Date(), steps = allSteps(root) } = {}) {

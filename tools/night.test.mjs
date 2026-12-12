@@ -408,6 +408,10 @@ test('run-all: явные файлы тестов, без повторного b
   const steps = allSteps();
   assert.equal(steps.length, 2); assert.deepEqual(steps[0].args, ['tools/dc.mjs', 'check']);
   assert.ok(steps[1].args.includes('pult/test/process.test.mjs'));
+  for (const file of ['tools/areas.test.mjs', 'tools/check-backend-deps.test.mjs', 'tools/local-checks.test.mjs']) {
+    assert.ok(steps[1].args.includes(file), file);
+  }
+  assert.match(steps[1].name, /^Адресные тесты/);
   assert.equal(steps[1].args[0], '--test');
   for (const file of steps[1].args.slice(1)) assert.match(file, /^(?:tools|pult\/test)\/[\w-]+\.test\.mjs$/);
 });

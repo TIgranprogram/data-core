@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { createPult, todoTarget } from '../server.mjs';
+import { areaStatusFixture } from './area-status-git.fixture.mjs';
 
 const say = (js) => ({ node: ['-e', js] });
 const fake = {
@@ -206,6 +207,50 @@ test('T23: фоновый статус только локальный; legacy d
 test('T23: /api/status использует statusFn-заглушку, без production', async () => {
   const result = await api('/api/status');
   assert.equal(result.status, 200); assert.equal(result.json().fake, true);
+});
+
+test('C317: неудачное локальное сравнение Git не равно совпадению', async () => {
+  for (const [result, expected] of [
+    [{ ok: false, out: '' }, [null, null]],
+    [{ ok: true, out: 'пусто' }, [null, null]],
+    [{ ok: true, out: '0\t0\n' }, [0, 0]],
+    [{ ok: true, out: '2\t3\n' }, [2, 3]],
+  ]) {
+    const calls = [];
+    const state = await readStatus({}, {}, { standFn: () => null, shFn: async (file, args) => {
+      calls.push([file, ...args]);
+      return args[0] === 'rev-list' ? result : { ok: true, out: '' };
+    } });
+    assert.deepEqual([state.ahead, state.behind], expected);
+    assert.ok(calls.every(([, cmd]) => cmd !== 'fetch' && cmd !== 'pull'));
+  }
+});
+
+test('C317: смена версии не прерывает команду, просмотр или ввод', async t => {
+  const { root } = areaStatusFixture(t);
+  const restarts = [];
+  const p2 = createPult({ catalog: fake, machine: {}, root, statusFn: async () => ({}), stampFn: () => 'учебная новая версия',
+    onRestart: (port, relaunch) => restarts.push({ port, relaunch }) });
+  t.after(() => p2.close());
+  const port = await p2.listen(0);
+  const get = async (hold = false) => (await fetch(`http://127.0.0.1:${port}/api/status`, {
+    headers: { 'X-Pult-Token': p2.token, ...(hold ? { 'X-Pult-Hold': '1' } : {}) },
+  })).json();
+  p2.jobs.set('учебный запуск', { id: 'fixture', state: 'running', cmdId: 'hello' });
+  assert.equal((await get()).restarting, false);
+  assert.equal((await get()).activeJobs, 1);
+  p2.jobs.clear();
+  const held = await get(true);
+  assert.equal(held.pult.deferred, true);
+  assert.equal(held.restarting, false);
+  assert.deepEqual(restarts, []);
+  assert.equal((await get()).restarting, true);
+  const launch = await fetch(`http://127.0.0.1:${port}/api/run`, { method: 'POST',
+    headers: { 'X-Pult-Token': p2.token, 'Content-Type': 'application/json' }, body: JSON.stringify({ id: 'hello' }) });
+  assert.equal(launch.status, 409);
+  assert.equal(p2.jobs.size, 0);
+  await new Promise(resolve => setTimeout(resolve, 350));
+  assert.deepEqual(restarts, [{ port, relaunch: true }]);
 });
 test('T23: ошибка cancellation transport возвращается пользователю; job остаётся running', async () => {
   const logs = fs.mkdtempSync(path.join(os.tmpdir(), 'pult-cancel-'));

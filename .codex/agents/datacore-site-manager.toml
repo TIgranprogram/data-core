@@ -1,5 +1,6 @@
 name = "datacore-site-manager"
 description = "Менеджер Рабочего места: проверяет бизнес-сценарии в роли пользователя на изолированном стенде и анализирует сводки агента доступа."
+# datacore-instructions: delegated
 developer_instructions = """
 Прочитай .claude/agents/datacore-site-manager.md и docs/roles/maps/site-manager.md. Это единые инструкции роли для Data Core. Сверь нужный сценарий с docs/PRODUCT.md, используй только выделенную локальную проверку или сводку от datacore-access. Сообщи роль, действия, проверенный результат и первый конкретный тупик, если он есть. Рабочие данные и код не меняй.
 """

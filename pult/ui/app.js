@@ -24,9 +24,11 @@ function el(tag, cls, text) {
 }
 
 async function api(path, body) {
+  const hold = path === '/api/status' && (document.querySelector('dialog[open]') ||
+    document.activeElement?.matches('input, select, textarea, [contenteditable="true"]'));
   const r = await fetch(path, {
     method: body ? 'POST' : 'GET',
-    headers: { 'X-Pult-Token': token, 'Content-Type': 'application/json', ...(chainOn ? { 'X-Pult-Chain': '1' } : {}) },
+    headers: { 'X-Pult-Token': token, 'Content-Type': 'application/json', ...(chainOn ? { 'X-Pult-Chain': '1' } : {}), ...(hold ? { 'X-Pult-Hold': '1' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await r.json().catch(() => ({}));
@@ -61,10 +63,14 @@ const allMode = () => { try { return localStorage.getItem('pult.all') === '1'; }
 const shownCmd = (c) => !c.hidden && (S.all || !c.extra);
 const sectionCount = (s) => (s.id === 'auto' && S.schedule ? S.schedule.items.filter((r) => r.enabled).length
   : S.catalog.commands.filter((c) => c.section === s.id && shownCmd(c)).length + (S.all ? S.catalog.switches.filter((w) => w.section === s.id).length : 0));
-const sectionShown = (s) => s.id === 'now' || standaloneSections.has(s.id) || ((S.all || !s.extra) && sectionCount(s) > 0);
+const sectionShown = (s) => s.id === 'now' || standaloneSections.has(s.id) ||
+  ((S.all || !s.extra) && (sectionCount(s) > 0 || (s.id === 'auto' && S.schedule?.items.length)));
 
 function renderNav() {
   const box = $('nav');
+  const scroller = box.closest('nav');
+  const scrollTop = scroller.scrollTop;
+  const activeSection = box.contains(document.activeElement) ? document.activeElement.dataset.section : null;
   box.replaceChildren();
   const todo = (S.advice?.items || []).filter((x) => x.level !== 'soon');
   if (!S.catalog.sections.some((s) => s.id === S.section && sectionShown(s))) S.section = 'now';
@@ -74,6 +80,7 @@ function renderNav() {
     if (g.title) { const h = el('div', 'nav-group', g.title); h.dataset.color = g.color; box.append(h); }
     for (const s of secs) {
       const b = el('button', `nav-item${s.id === S.section && !S.query ? ' on' : ''}`);
+      b.dataset.section = s.id;
       b.dataset.color = g.color;
       b.title = s.hint;
       const n = s.id === 'now' ? el('span', `n${todo.length ? ' alert' : ''}`, todo.length ? String(todo.length) : '') : el('span', 'n', String(sectionCount(s)));
@@ -91,9 +98,12 @@ function renderNav() {
     }
   }
   const t = el('button', 'nav-item nav-all', S.all ? 'Скрыть служебные кнопки' : 'Все кнопки (служебные)');
+  t.dataset.section = 'all';
   t.title = 'Проверки, отчёты, копии и стенды делают Claude и расписание сами. Нужны — откройте здесь';
   t.onclick = () => { S.all = !S.all; try { localStorage.setItem('pult.all', S.all ? '1' : '0'); } catch { /* без памяти */ } render(); };
   box.append(t);
+  if (activeSection) [...box.querySelectorAll('button')].find(button => button.dataset.section === activeSection)?.focus({ preventScroll: true });
+  scroller.scrollTop = scrollTop;
 }
 
 function renderLegend() {
@@ -144,18 +154,22 @@ function buttonClass(c) {
   return 'primary';
 }
 
+function updateCardMeta(meta, c) {
+  const auto = S.schedule?.items.find((r) => r.id === c.id && r.enabled);
+  const nodes = [el('span', `badge ${c.risk}`, S.catalog.risks[c.risk].label), el('span', '', `≈ ${c.time}`)];
+  const last = S.runs[c.id];
+  if (last) nodes.push(el('span', last.code === 0 ? '' : 'neg', `Запуск: ${whenText(last.at)}${last.code === 0 ? '' : ', ошибка'}`));
+  if (auto) nodes.push(el('span', 'auto-tag', `⏰ ${auto.text.toLowerCase()}`));
+  meta.replaceChildren(...nodes);
+}
+
 function card(c) {
   const box = el('article', `card${c.blocked.length ? ' off' : ''}`);
   box.dataset.id = c.id;
   box.dataset.color = colorOf(c.section);
-  const auto = S.schedule?.items.find((r) => r.id === c.id && r.enabled);
-  box.append(el('h3', '', c.title), el('p', '', c.hint));
   const meta = el('div', 'meta');
-  meta.append(el('span', `badge ${c.risk}`, S.catalog.risks[c.risk].label), el('span', '', `≈ ${c.time}`));
-  const last = S.runs[c.id];
-  if (last) meta.append(el('span', last.code === 0 ? '' : 'neg', `Запуск: ${whenText(last.at)}${last.code === 0 ? '' : ', ошибка'}`));
-  if (auto) meta.append(el('span', 'auto-tag', `⏰ ${auto.text.toLowerCase()}`));
-  box.append(meta);
+  updateCardMeta(meta, c);
+  box.append(el('h3', '', c.title), el('p', '', c.hint), meta);
   for (const p of c.params) {
     const label = el('label', 'param', p.label);
     const sel = el('select');
@@ -188,11 +202,11 @@ function card(c) {
   return box;
 }
 /** Пары команд: основная → её «выключить» (вторая кнопка в той же карточке; своей карточки у неё нет). */
-var PAIRS = { 'sz-on': 'sz-off', 'ait-run': 'ait-stop' }; // var — первая отрисовка может прийти раньше этой строки
+var PAIRS = { 'sz-on': 'sz-off' }; // var — первая отрисовка может прийти раньше этой строки
 var PAIRED = new Set(Object.values(PAIRS));
 
 // Один путь проверки; установка остаётся частью существующего --detach.
-function renderTester() {
+function updateTester(box, c) {
   const t = S.status?.tester;
   const states = {
     empty: ['Проверок ещё нет', 'Выберите длительность и нажмите «Проверить сайт».'],
@@ -209,30 +223,40 @@ function renderTester() {
   const preparing = S.testerPending || live.some(j => j.cmdId === 'ait-run');
   const state = preparing ? 'preparing' : t?.state;
   const [title, hint] = states[state] || ['Проверяем состояние…', 'Читаем сохранённые журналы.'];
+  const heading = box.querySelector('h3');
+  const description = box.querySelector('p');
+  if (heading.textContent !== title) heading.textContent = title;
+  if (description.textContent !== hint) description.textContent = hint;
+  const b = box.querySelector('button.run');
+  const action = preparing ? 'Подготовка…' : 'Проверить сайт';
+  if (b.textContent !== action) b.textContent = action;
+  b.disabled = c.blocked.length > 0 || !t || t.busy || !!preparing;
+  const stop = box.querySelector('.tester-stop');
+  stop.hidden = !(t?.active || t?.state === 'interrupted');
+  stop.disabled = t?.state === 'stopping' || live.some(j => j.cmdId === 'ait-stop');
+  const path = box.querySelector('.tester-path');
+  const report = t?.report ? `Последний сохранённый отчёт: ${t.report.path}` : 'Сохранённых отчётов пока нет.';
+  if (path.textContent !== report) path.textContent = report;
+}
+
+function renderTester() {
   const c = S.catalog.commands.find(x => x.id === 'ait-run');
   const box = card(c);
   box.classList.add('tester-main');
-  box.querySelector('h3').textContent = title;
-  box.querySelector('p').textContent = hint;
   box.setAttribute('aria-live', 'polite');
   const b = box.querySelector('button.run');
-  b.textContent = preparing ? 'Подготовка…' : 'Проверить сайт';
-  b.disabled = b.disabled || !t || t.busy || !!preparing;
   b.onclick = async () => {
-    S.testerPending = true; renderTester();
-    await press(c); S.testerPending = false; await loadStatus(); render();
+    S.testerPending = true; updateTester(box, c);
+    try { await press(c); } finally { S.testerPending = false; await loadStatus(); }
   };
   const actions = el('div', 'tester-actions');
   const report = el('button', 'ghost', 'Результаты');
   report.onclick = () => press(S.catalog.commands.find(x => x.id === 'ait-report'));
-  actions.append(report);
-  if (t?.active || t?.state === 'interrupted') {
-    const stop = el('button', 'ghost', 'Остановить');
-    stop.disabled = t.state === 'stopping' || live.some(j => j.cmdId === 'ait-stop');
-    stop.onclick = async () => { stop.disabled = true; await press(S.catalog.commands.find(x => x.id === 'ait-stop')); await loadStatus(); };
-    actions.append(stop);
-  }
-  box.append(actions, el('p', 'tester-path', t?.report ? `Последний сохранённый отчёт: ${t.report.path}` : 'Сохранённых отчётов пока нет.'), el('p', 'tester-path', 'Ошибки и снимки: tools/logs/ai-tester · журнал запуска: pult/logs'));
+  const stop = el('button', 'ghost tester-stop', 'Остановить');
+  stop.onclick = async () => { stop.disabled = true; await press(S.catalog.commands.find(x => x.id === 'ait-stop')); await loadStatus(); };
+  actions.append(report, stop);
+  box.append(actions, el('p', 'tester-path'), el('p', 'tester-path', 'Ошибки и снимки: tools/logs/ai-tester · журнал запуска: pult/logs'));
+  updateTester(box, c);
   const details = el('details', 'tester-extra');
   details.open = !!S.testerExtra;
   details.ontoggle = () => { S.testerExtra = details.open; };
@@ -243,22 +267,33 @@ function renderTester() {
   $('cards').replaceChildren(box, details);
 }
 
-function switchCard(w) {
+function updateSwitchCard(box, w) {
   const on = S.status ? !!S.status[w.state] : null;
   const live = [...S.jobs.values()].find((j) => [w.start, w.stop].includes(j.cmdId) && j.state === 'running');
   const c = S.catalog.commands.find((x) => x.id === (on ? w.stop : w.start));
-  const box = el('article', `card switch${on ? ' on' : ''}`);
-  box.dataset.color = colorOf(w.section);
-  const head = el('div', 'sw-head');
-  const text = live ? 'Выполняется…' : on === null ? 'Проверяю…' : on ? 'Запущен' : 'Остановлен';
-  head.append(el('h3', '', w.title), el('span', `sw-state${on && !live ? ' on' : ''}`, text));
-  box.append(head, el('p', '', w.hint));
+  box.classList.toggle('on', !!on);
+  const state = box.querySelector('.sw-state');
+  state.textContent = live ? 'Выполняется…' : on === null ? 'Проверяю…' : on ? 'Запущен' : 'Остановлен';
+  state.classList.toggle('on', !!on && !live);
   const blocked = c.blocked[0] || (S.status && !S.status.docker ? 'Docker выключен: сначала запустите Docker Desktop' : '');
-  if (blocked) box.append(el('div', 'why', blocked));
-  const b = el('button', `${on ? 'ghost' : 'primary'} run`, live ? 'Идёт…' : on ? 'Остановить' : 'Запустить');
+  const why = box.querySelector('.why');
+  why.textContent = blocked;
+  why.hidden = !blocked;
+  const b = box.querySelector('button');
+  b.className = `${on ? 'ghost' : 'primary'} run`;
+  b.textContent = live ? 'Идёт…' : on ? 'Остановить' : 'Запустить';
   b.disabled = !!live || !!blocked || on === null;
   b.onclick = () => press(c);
-  box.append(b);
+}
+
+function switchCard(w) {
+  const box = el('article', 'card switch');
+  box.dataset.color = colorOf(w.section);
+  box.dataset.switch = w.id;
+  const head = el('div', 'sw-head');
+  head.append(el('h3', '', w.title), el('span', 'sw-state'));
+  box.append(head, el('p', '', w.hint), el('div', 'why'), el('button'));
+  updateSwitchCard(box, w);
   return box;
 }
 
@@ -281,6 +316,7 @@ async function todoAction(id, action) {
 function todoRow(item, level, first) {
   const c = S.catalog.commands.find((x) => x.id === item.cmd);
   const row = el('article', `todo ${level.id}${first ? ' first' : ''}`);
+  row.dataset.todoItem = item.todo || item.cmd;
   const main = el('div', 'todo-main');
   if (first) main.append(el('em', 'todo-first', 'Начните с этого'));
   main.append(el('b', '', item.title || c.title), el('span', '', item.why));
@@ -427,6 +463,7 @@ async function saveRule(id, patch) {
 function autoRow(r) {
   const row = el('div', `auto-row${r.enabled ? '' : ' off'}`);
   row.dataset.color = colorOf(r.section);
+  row.dataset.ruleId = r.id;
   const sw = el('input');
   sw.type = 'checkbox';
   sw.checked = r.enabled;
@@ -470,6 +507,51 @@ function renderAuto() {
   $('now').replaceChildren(box);
 }
 
+function refreshAuto() {
+  const view = $('now').querySelector('.auto');
+  const existing = new Map([...(view?.querySelectorAll('[data-rule-id]') || [])].map(row => [row.dataset.ruleId, row]));
+  const items = S.schedule?.items || [];
+  if (!view || existing.size !== items.length || items.some(rule => !existing.has(rule.id))) return renderAuto();
+  for (const rule of items) {
+    const row = existing.get(rule.id);
+    const next = autoRow(rule);
+    if (row.contains(document.activeElement)) row.querySelector('.auto-when').replaceWith(next.querySelector('.auto-when'));
+    else row.replaceWith(next);
+  }
+}
+
+function refreshNow() {
+  const view = $('now');
+  const active = document.activeElement;
+  const oldRow = view.contains(active) && active.closest('[data-todo-item]');
+  const index = oldRow ? [...oldRow.querySelectorAll('button')].indexOf(active) : -1;
+  const scroller = view.closest('main');
+  const top = scroller.scrollTop;
+  renderNow();
+  if (index >= 0) [...view.querySelectorAll('[data-todo-item]')]
+    .find(row => row.dataset.todoItem === oldRow.dataset.todoItem)?.querySelectorAll('button')[index]?.focus({ preventScroll: true });
+  scroller.scrollTop = top;
+}
+
+function refreshVisibleStatus() {
+  const section = S.section;
+  renderNav();
+  if (section !== S.section) return render();
+  if (S.section === 'now' && !S.query) return refreshNow();
+  if (S.section === 'auto' && !S.query) refreshAuto();
+  const commands = new Map(S.catalog.commands.map(command => [command.id, command]));
+  const switches = new Map(S.catalog.switches.map(item => [item.id, item]));
+  for (const box of $('cards').querySelectorAll('.card[data-id]')) {
+    const command = commands.get(box.dataset.id);
+    if (!command) continue;
+    updateCardMeta(box.querySelector('.meta'), command);
+    if (box.classList.contains('tester-main')) updateTester(box, command);
+  }
+  for (const box of $('cards').querySelectorAll('.card[data-switch]')) {
+    const item = switches.get(box.dataset.switch);
+    if (item) updateSwitchCard(box, item);
+  }
+}
 
 // ---------- запуск ----------
 
@@ -642,7 +724,7 @@ function onEvent(ev) {
   if (ev.type === 'start') {
     addJob({ ...ev.job, lines: [] });
     renderTabs();
-    if (!S.query && ['now', 'stand', 'auto'].includes(S.section)) render();
+    refreshVisibleStatus();
   } else if (ev.type === 'line') {
     const j = S.jobs.get(ev.id);
     if (!j) return;
@@ -688,26 +770,53 @@ function pill(kind, text, title) {
   return p;
 }
 
-async function loadStatus() {
+function showCatalogStatus(hasMismatch) {
+  const banner = $('banner');
+  banner.hidden = !hasMismatch;
+  banner.textContent = hasMismatch ? 'Каталог действий не совпадает с текущими файлами проекта.' : '';
+}
+
+function gitPill(status) {
+  const { ahead, behind, branch } = status;
+  if (!Number.isSafeInteger(ahead) || !Number.isSafeInteger(behind)) {
+    return pill('warn', `${branch}: сравнение Git недоступно`, 'У ветки нет отслеживаемой ветки или локальное сравнение не удалось.');
+  }
+  const parts = [ahead ? `локально впереди ${ahead}` : '', behind ? `локально позади ${behind}` : ''].filter(Boolean);
+  return pill(parts.length ? 'warn' : 'ok', `${branch}: ${parts.join(', ') || 'совпадает с загруженной копией ветки'}`, 'Сравнение с последней загруженной копией отслеживаемой ветки. Подключение к GitHub не выполнялось.');
+}
+
+let statusRequest, reloadTimer;
+const queueReload = ms => { if (!reloadTimer) reloadTimer = setTimeout(() => location.reload(), ms); };
+
+function loadStatus() {
+  if (!statusRequest) statusRequest = readStatus().finally(() => { statusRequest = null; });
+  return statusRequest;
+}
+
+async function readStatus() {
   let s;
   try { s = await api('/api/status'); } catch (e) {
-    // пульт перезапустился с новым кодом: старый ключ сессии не подходит или сервер ещё поднимается — перезагрузить окно
-    if (/401|ключа сессии|Failed to fetch|NetworkError/i.test(String(e.message))) setTimeout(() => location.reload(), 1500);
+    // Потеря связи сама по себе не означает перезапуск процесса или утрату текущего ввода.
+    const indicator = $('pultVer');
+    indicator.className = 'pill warn';
+    indicator.textContent = 'Пульт · нет связи';
+    indicator.title = 'Последние данные сохранены. Нажмите «Обновить», чтобы повторить чтение.';
+    if (/401|ключа сессии/i.test(String(e.message))) queueReload(1500);
     return;
   }
-  if (s.restarting) { toast('Пульт обновился — перезагружаю окно…'); setTimeout(() => location.reload(), 2500); }
-  const testerChanged = JSON.stringify(S.status?.tester) !== JSON.stringify(s.tester);
+  const busy = s.documentIntakeBusy || (s.activeJobs ?? [...S.jobs.values()].filter(job => job.state === 'running').length) > 0;
+  if (s.restarting && !busy) { toast('Пульт обновился — перезагружаю окно…'); queueReload(2500); }
   S.status = s;
   S.advice = s.advice;
-  S.runs = s.runs;
+  S.runs = s.runs || {};
   S.schedule = await api('/api/schedule').catch(() => S.schedule);
-  if (S.query || !['now', 'stand', 'auto', 'aitester'].includes(S.section) || (S.section === 'aitester' && !testerChanged)) renderNav(); else render();
+  refreshVisibleStatus();
   const list = [
     s.site == null ? pill('warn', 'Прод не проверялся', 'Отдельная кнопка «Проверить прод» выполняет live-запрос') : s.site ? pill('ok', `Сайт работает${s.version ? ` · ${s.version}` : ''}`) : pill('bad', 'Сайт не отвечает', 'Запустите «Сервер сайта → Осмотр сайта»'),
     s.gateFiles.length
       ? pill('warn', `Выкладка закрыта: файлов без коммита ${s.gateFiles.length}`, s.gateFiles.join('\n'))
       : pill('ok', 'Незакоммиченного кода нет', 'Ворота проверяют backend, deploy, docker-compose.prod.yml'),
-    pill(s.ahead || s.behind ? 'warn' : 'ok', `${s.branch}: GitHub ${s.ahead ? `впереди ${s.ahead}` : ''}${s.behind ? ` позади ${s.behind}` : ''}${!s.ahead && !s.behind ? 'совпадает' : ''}`),
+    gitPill(s),
     s.docker ? pill('ok', 'Docker запущен') : pill('', 'Docker выключен', 'Нужен только для стендов и e2e'),
     s.route ? pill('ok', `Сервер: ${s.route}`) : pill('warn', 'Нет ключа сервера'),
     s.admin ? pill('ok', 'Администратор') : pill('', 'Обычные права', 'Для кнопок пульта права администратора не обязательны'),
@@ -716,20 +825,20 @@ async function loadStatus() {
   const pv = $('pultVer');
   if (pv) {
     const p = s.pult;
+    if (typeof p?.catalogOk === 'boolean') showCatalogStatus(!p.catalogOk);
     if (!p) {
       pv.className = 'pill';
       pv.textContent = 'Пульт · ?';
       pv.title = 'Сервер не прислал версию пульта';
     } else if (s.restarting || (p.disk && p.stamp && p.disk !== p.stamp)) {
       // обновится сам, как только закончатся идущие запуски (их нельзя оборвать)
-      const busy = s.documentIntakeBusy || [...S.jobs.values()].some((j) => j.state === 'running');
       pv.className = 'pill warn';
-      pv.textContent = busy ? 'Пульт · обновится после текущего запуска' : 'Пульт · обновляется';
+      pv.textContent = busy ? 'Пульт · обновится после текущего запуска' : p.deferred ? 'Пульт · обновится после завершения действия' : 'Пульт · обновляется';
       pv.title = p.reason || `Отпечаток ${p.stamp} → ${p.disk}`;
     } else if (!p.current) {
       pv.className = 'pill warn';
-      pv.textContent = 'Пульт · не последняя';
-      pv.title = p.reason || 'Каталог или файлы пульта отстали от проекта';
+      pv.textContent = 'Пульт · каталог требует сверки';
+      pv.title = 'Список действий расходится с текущими файлами проекта.';
     } else {
       pv.className = 'pill ok';
       pv.textContent = `Пульт · актуален · ${p.stamp}`;
@@ -747,11 +856,7 @@ async function start() {
   S.schedule = await api('/api/schedule').catch(() => null);
   renderLegend();
   render();
-  const { problems } = S.catalog;
-  if (problems.length) {
-    $('banner').hidden = false;
-    $('banner').textContent = `Пульт отстал от проекта: ${problems.join('; ')}. Попросите Claude обновить pult/catalog.mjs.`;
-  }
+  showCatalogStatus(S.catalog.problems.length > 0);
   const jobs = await api('/api/jobs');
   for (const j of jobs.items) addJob(j);
   if (S.order.length) select(S.order[S.order.length - 1]);

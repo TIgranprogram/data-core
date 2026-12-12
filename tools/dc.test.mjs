@@ -5,8 +5,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listPwaTests, parseGateArgs } from './dc.mjs';
-import { areaCheckSnapshot, areaGatePack, formatAreaGate, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
+import { ROOT, CHECK_PULT_TESTS, parseErrors, formatErrors, parseFill, parseGitStatus, parseAheadBehind, lastTestLog, parseJest, fmtTime, orderStats, listLocalAppTests, parseGateArgs } from './dc.mjs';
+import { areaCheckSnapshot, areaGatePack, formatAreaGate, hasLocalReport, readAreaCoverage, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
 import { atlasCodeHashes } from './atlas-code.mjs';
 
 const sample = JSON.stringify({ items: [
@@ -78,11 +78,26 @@ test('T23: check и full не вызывают dc status неявно', () => {
   for (const [start, end] of [['function cmdCheck()', 'export function cmdStatus'], ['function cmdFull()', 'function cmdLogs']]) assert.doesNotMatch(source.slice(source.indexOf(start), source.indexOf(end)), /cmdStatus\s*\(|['"]status['"]|prodGet\s*\(/);
 });
 
-test('dc check: тест рисунка паспорта исключён из общего набора PWA', () => {
-  const tests = listPwaTests().map(file => file.replaceAll('\\', '/'));
+test('C317: dc check берёт PWA и админку, рисунок паспорта проверяется отдельно', () => {
+  const tests = listLocalAppTests().map(file => file.replaceAll('\\', '/'));
   assert.ok(fs.existsSync(new URL('../backend/pwa/sections/passports/modules.test.mjs', import.meta.url)));
   assert.ok(!tests.includes('backend/pwa/sections/passports/modules.test.mjs'));
   assert.ok(tests.includes('backend/pwa/sections/passports/funnel/pick-steps.test.mjs'));
+  assert.ok(tests.includes('backend/admin/control-switch.test.mjs'));
+  assert.ok(tests.includes('backend/admin/c240-role-stock-views.test.mjs'));
+});
+
+test('C317: все открытые строки главного плана видимы хотя бы в одном штатном gate', async t => {
+  const { NODES } = await import('../backend/pwa/sections/atlas-data.js');
+  const { total, covered, missing } = readAreaCoverage(ROOT, NODES);
+  t.diagnostic(`Охват открытого плана: ${covered}/${total}`);
+  assert.deepEqual(missing, [], `Нет участка dc gate: ${missing.map(({ id, line }) => id + '@' + line).join(', ')}`);
+});
+
+test('C317: обычный dc check включает каталог со справкой и оба теста плана', () => {
+  for (const file of ['pult/test/catalog.test.mjs', 'pult/test/project-plan.test.mjs', 'tools/dc.test.mjs']) {
+    assert.ok(CHECK_PULT_TESTS.includes(file), file);
+  }
 });
 
 test('orderStats: экран чист, если его файлов нет среди нарушений', () => {
@@ -164,12 +179,27 @@ test('C128: журнал берёт последний коммит участк
   assert.equal(formatAreaGate(areas, 'no-such-area').code, 1);
 
   const check = { commit: git(['rev-parse', 'HEAD']), date: '2026-11-28T10:00:00+03:00', result: 'passed', report: 'tools/logs/fixture.log' };
+  assert.equal(hasLocalReport(root, 'backend/admin'), false, 'каталог не является доказательством');
+  assert.equal(hasLocalReport(root, '../'), false, 'цели за корнем проекта не сверяются');
   recordAreaCheck(root, byId.requests, check);
   assert.deepEqual(areaCheckSnapshot(root).paths, ['backend/admin/new.js'], 'новая запись не помечает сам код изменённым');
+  const withoutReport = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  assert.deepEqual(withoutReport.checks['dc-check'], {
+    ...check, changed, codeCurrent: true, reportAvailable: false, current: false,
+  });
+  assert.match(formatAreaGate([withoutReport], 'requests').lines.join('\n'), /не подтверждена · отчёт недоступен/);
+  assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'));
+  write(check.report, 'локальный отчёт');
   const verified = readAreaGate(root, nodes).find(area => area.id === 'requests');
+  assert.equal(verified.checks['dc-check'].codeCurrent, true);
+  assert.equal(verified.checks['dc-check'].reportAvailable, true);
   assert.equal(verified.checks['dc-check'].current, true);
   const unverified = unverifiedReleaseAreas(root, nodes, initial);
   assert.ok(unverified.includes('orders') && !unverified.includes('requests'));
+  fs.unlinkSync(path.join(root, check.report));
+  assert.equal(readAreaGate(root, nodes).find(area => area.id === 'requests').checks['dc-check'].current, false);
+  assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'), 'удалённый отчёт возвращает участок в advisory');
+  write(check.report, 'локальный отчёт снова доступен');
   recordAreaCheck(root, byId.requests, { ...check, result: 'findings' }, 'screen-walk');
   assert.ok(unverifiedReleaseAreas(root, nodes, initial).includes('requests'), 'актуальный отказ виден вместе с успешной проверкой');
   const pack = areaGatePack(verified, nodes, [['stock', 'requests'], ['requests', 'home']]);
@@ -181,10 +211,17 @@ test('C128: журнал берёт последний коммит участк
   const large = areaGatePack({ ...verified, open: Array.from({ length: 100 }, () => 'длинное название задачи '.repeat(5)) }, nodes, []);
   assert.ok(large.truncated && Buffer.byteLength(JSON.stringify(large)) <= 4096);
   write(update, '2');
-  write('starozhil/PLAN.md', '## Код\n### Границы\n- [ ] **C100** · Проверить backend/src/modules/orders/orders.ts\n- [x] **C101** · Старый тест orders.ts\n');
+  write('starozhil/PLAN.md', '## Код\n### Границы\n- [ ] **C100** · Проверить backend/src/modules/orders/orders.ts\n- [x] **C101** · Старый тест orders.ts\n- [ ] **C156** · Локальная разработка · участок: tools-dc\n- [ ] **C317** · Охват ворот · участок: tools-dc, local-ai\n- [ ] **C317-HIDDEN** · Невидимая строка · участок: ghost\n');
   assert.match(readAreaGate(root, nodes).find(area => area.id === 'orders').open.join(), /starozhil\/PLAN\.md:3 C100 · готово к работе · Проверить/);
+  const tooling = readAreaGate(root, nodes).find(area => area.id === 'tools-dc');
+  assert.match(tooling.open.join('\n'), /:5 C156\b[\s\S]*:6 C317\b/);
+  assert.deepEqual(readAreaCoverage(root, nodes), {
+    total: 4, covered: 3, missing: [{ id: 'C317-HIDDEN', line: 7 }],
+  });
   const dirty = readAreaGate(root, nodes).find(area => area.id === 'requests');
   assert.equal(dirty.checks['dc-check'].current, false, 'старый тест не относится к локальной правке');
+  write('starozhil/PLAN.md', '## Код\n### Границы\n- [x] **C100** · Остаток закрыт\n');
+  assert.deepEqual(readAreaCoverage(root, nodes), { total: 0, covered: 0, missing: [] });
 });
 
 test('parseGateArgs: свой запуск, чужой источник с отчётом, --since и ошибки', () => {

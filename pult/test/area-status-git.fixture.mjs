@@ -15,6 +15,7 @@ export const files = {
 };
 export const lastDate = '2026-11-29T13:05:00+03:00';
 export const olderDate = '2026-11-28T12:59:00+03:00';
+export const reportFile = 'tools/logs/fixture-area-report.log';
 
 export function areaStatusFixture(t) {
   const temp = fs.realpathSync(os.tmpdir());
@@ -44,7 +45,8 @@ export function areaStatusFixture(t) {
   git('add', '-A');
   git('commit', '--quiet', '-m', 'fixture');
   const commit = git('rev-parse', 'HEAD');
-  const check = (date, result, changed = commit) => ({ date, commit, changed, result, report: 'Служебный путь отчёта' });
+  write(reportFile, 'Учебное подтверждение\n');
+  const check = (date, result, changed = commit) => ({ date, commit, changed, result, report: reportFile });
   const register = (id, checks) => write('tools/registry/' + id + '.json', JSON.stringify({ checks, open: [] }));
   register('admin', { 'dc-audit': check(olderDate, 'findings', null), 'dc-check': check(lastDate, 'passed') });
   register('requests', {

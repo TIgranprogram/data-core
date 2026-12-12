@@ -9,18 +9,18 @@ description: Безопасный выпуск DataCore на Synology VM ряд�
 
 ## Основной путь
 
-1. Прочитать AGENTS.md и MANUS.md. Проверить чистый release candidate и GitHub.
+1. Сверить [AGENTS.md](../../../AGENTS.md), [порядок выпуска](../../../deploy/synology/README.md#порядок) и действующее решение о готовности в [отчёте C287](../../../docs/crew/C287-pre-release-readiness/REPORT.md). Проверить чистый release candidate и его точный SHA в GitHub.
 2. Перед L/XL выполнить полный backend unit/E2E только на отдельной test Mongo 4.4, обновить TEST-LOG, принять вид изменённых экранов.
 3. Коммитить только перечисленные пути. Поставить Класс, Дизайнер, Проверка и эстафету; отправить в origin/main.
 4. Запустить preflight.sh: красные ворота не обходить. --force-urgent применять только при уже сломанном сайте и явной срочной причине.
 5. Из домашней сети — bash deploy/synology/release.sh; с рабочего ПК — bash remote-access/deploy.sh. Это один release-поток через VPS/SSH.
 6. release.sh сохраняет бэкап, код, статические каталоги и точный прежний image; обновляет только backend без зависимостей.
-7. Проверить health, вход, /app/, новый hash version.json и ответ CRM :3000. Успех создаёт и отправляет release-tag.
+7. Сверить версию, health, readiness и штатный смоук Data Core. Ответ прежнего порта CRM фиксируется как наблюдение. Условия её запуска определены отдельно [протоколом C274](../../../docs/crew/C274-agent-architecture-audit/WRITER-HANDOFF.md).
 8. После выпуска — doctor через datacore-access, запись HISTORY; post-check через 1–2 часа запускает пользователь кнопкой пульта либо отдельно согласованная автоматизация.
 
 ## Данные и секреты
 
-DataCore: /opt/data-core, :3001, datacore-*; CRM: /opt/kppdf*, :3000. База общая; Mongo 4.4 без AVX. Не останавливать и не пересоздавать datacore-mongo, не выполнять compose down, не трогать CRM, Mongo-тома и данные.
+Data Core работает в /opt/data-core на :3001. Прежняя конфигурация CRM сохранена в /opt/kppdf*. Действующие границы записи и совместимости — в [сводке C283](../../../docs/crew/C283-project-reliability/ARCHITECTURE.md). При выпуске сохраняются Mongo 4.4, тома и состояние CRM.
 
 Секреты .env/config.env/CREDENTIALS и SSH-ключи не читать, не печатать, не коммитить. Настройки на VM не заменять. API-доступ — только datacore-access через штатный api.sh. Вызов стандартного SSH release не требует раскрытия ключа.
 

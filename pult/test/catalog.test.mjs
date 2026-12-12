@@ -24,6 +24,14 @@ test('стенды: у каждой карточки есть команды з�
   for (const w of catalog.SWITCHES) for (const id of [w.start, w.stop]) assert.ok(COMMANDS.some((c) => c.id === id && c.hidden), id);
 });
 
+test('остановка Старожила представлена один раз, остановку тестировщика показывает его карточка', () => {
+  const stop = COMMANDS.filter(c => c.run?.node?.join(' ') === 'tools/starozhil/run.mjs --stop');
+  assert.deepEqual(stop.map(c => c.id), ['sz-off']);
+  const tester = COMMANDS.find(c => c.id === 'ait-stop');
+  assert.equal(tester?.hidden, true);
+  assert.deepEqual(tester?.run.node, ['tools/ai-tester/run.mjs', '--stop']);
+});
+
 test('записи каталога заполнены', () => {
   const ids = COMMANDS.map((c) => c.id);
   assert.equal(new Set(ids).size, ids.length, 'повтор id');

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { chromium } from '../../tools/design-checks/node_modules/playwright-core/index.mjs';
 import { findBrowser } from '../../tools/browser-path.mjs';
-import { areaStatusFixture, files, lastDate, olderDate } from './area-status-git.fixture.mjs';
+import { areaStatusFixture, files, lastDate, olderDate, reportFile } from './area-status-git.fixture.mjs';
 
 test('Пульт показывает сохранённые проверки, обновляет их локально и раскрывает детали с клавиатуры', async t => {
-  const { pult, commit, write } = areaStatusFixture(t);
+  const { pult, commit, write, root } = areaStatusFixture(t);
   const port = await pult.listen(0);
   const origin = `http://127.0.0.1:${port}`;
   const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
@@ -77,6 +77,44 @@ test('Пульт показывает сохранённые проверки, �
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   if (evidence) await page.screenshot({ path: path.join(evidence, 'area-status-dark-1024.png'), animations: 'disabled' });
 
+  const firstOnScreen = () => page.locator('main').evaluate(main => {
+    const top = main.getBoundingClientRect().top;
+    const row = [...main.querySelectorAll('[data-area-id]')].find(tile => tile.getBoundingClientRect().bottom > top);
+    return { id: row.dataset.areaId, top: row.getBoundingClientRect().top };
+  });
+  const count = await page.locator('.area-card').count();
+  await page.locator('main').evaluate(main => { main.scrollTop = 320; });
+  const anchor = await firstOnScreen();
+  fail = true;
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await page.getByText('Не удалось прочитать проверки. Нажмите «Обновить». Показаны результаты последнего чтения.', { exact: true }).waitFor();
+  assert.equal(await page.locator('.area-card').count(), count);
+  assert.equal(await admin.getAttribute('open'), '');
+  assert.equal(await admin.getAttribute('data-state'), 'snapshot');
+  assert.equal(await page.locator('.area-status .pill.ok').count(), 0);
+  const failedAnchor = await firstOnScreen();
+  assert.equal(failedAnchor.id, anchor.id);
+  assert.ok(Math.abs(failedAnchor.top - anchor.top) <= 1);
+  assert.ok(await page.locator('.area-load-status').evaluate(node => {
+    const banner = node.getBoundingClientRect(), main = node.closest('main').getBoundingClientRect();
+    return banner.top >= main.top && banner.bottom <= main.bottom;
+  }));
+  if (evidence) {
+    await page.screenshot({ path: path.join(evidence, 'area-status-snapshot-dark-1024.png'), animations: 'disabled' });
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.screenshot({ path: path.join(evidence, 'area-status-snapshot-light-1024.png'), animations: 'disabled' });
+    await page.emulateMedia({ colorScheme: 'dark' });
+  }
+  fail = false;
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await admin.getByText('Проверено', { exact: true }).waitFor();
+  assert.equal(await admin.getAttribute('open'), '');
+  assert.equal(await page.locator('.area-load-status').isVisible(), false);
+  const recoveredAnchor = await firstOnScreen();
+  assert.equal(recoveredAnchor.id, anchor.id);
+  assert.ok(Math.abs(recoveredAnchor.top - anchor.top) <= 1);
+  await page.locator('main').evaluate(main => { main.scrollTop = 0; });
+
   const previousStatusCalls = calls.filter(x => x === '/api/status').length;
   write(files.admin, 'Редактирование после проверки');
   await page.getByRole('button', { name: 'Обновить', exact: true }).click();
@@ -84,13 +122,14 @@ test('Пульт показывает сохранённые проверки, �
   assert.equal(await admin.locator('time').isVisible(), true);
   assert.equal(calls.filter(x => x === '/api/status').length, previousStatusCalls);
 
-  fail = true;
+  await unlink(path.join(root, reportFile));
   await page.getByRole('button', { name: 'Обновить', exact: true }).click();
-  await page.getByText('Не удалось прочитать проверки. Нажмите «Обновить».', { exact: true }).waitFor();
-  assert.equal(await admin.count(), 0);
-  fail = false;
+  await requests.getByText('Отчёт недоступен', { exact: true }).waitFor();
+  assert.equal(await requests.getAttribute('data-state'), 'report-unavailable');
+  write(reportFile, 'Подтверждение снова доступно\n');
   await page.getByRole('button', { name: 'Обновить', exact: true }).click();
-  await admin.getByText('Проверка устарела', { exact: true }).waitFor();
+  await requests.getByText('Есть находки', { exact: true }).waitFor();
+
   await page.getByRole('button', { name: /Что делать сейчас/ }).click();
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(await page.locator('.area-card').count(), 0);

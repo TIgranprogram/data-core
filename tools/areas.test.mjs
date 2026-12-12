@@ -17,6 +17,16 @@ test('C128: файл без префикса — null', () => {
   assert.equal(areaOf('docs/BACKLOG.md', index), null);
 });
 
+test('C317: действующие участки инструментов разделены по назначению', () => {
+  const index = buildIndex([]);
+  for (const file of ['tools/work-modes.mjs', 'tools/area-gate.mjs', 'tools/project-guard.mjs', 'tools/run-all.mjs']) {
+    assert.equal(areaOf(file, index), 'tools-dc', file);
+  }
+  assert.equal(areaOf('tools/local-ai-order/run.mjs', index), 'local-ai');
+  assert.equal(areaOf('tools/starozhil/run.mjs', index), 'starozhil');
+  assert.equal(areaOf('pult/server.mjs', index), 'pult');
+});
+
 test('C128: общий модуль — atlas раньше rule при той же длине', () => {
   const index = buildIndex(
     [{ id: 'requests', code: ['backend/src/modules/supply'] }],

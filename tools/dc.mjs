@@ -12,13 +12,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { cmdStand, cmdNight } from './night.mjs';
 import { atlasCodeHashes, atlasCodeWarnings, readAtlasCodeReviews, recordAtlasCodeReview } from './atlas-code.mjs';
-import { areaCheckSnapshot, areaGatePack, formatAreaGate, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
+import { areaCheckSnapshot, areaGatePack, formatAreaGate, hasLocalReport, readAreaGate, recordAreaCheck, summarizeAreaGate, unverifiedReleaseAreas } from './area-gate.mjs';
 import { ETALON_GATES } from './etalon-gate.mjs';
 import { assertBackendDeps } from './check-backend-deps.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const CHECK_PULT_TESTS = [
-  'pult/test/catalog.test.mjs', 'pult/test/server.test.mjs', 'pult/test/advisor.test.mjs', 'pult/test/area-status.test.mjs',
+  'pult/test/catalog.test.mjs', 'pult/test/server.test.mjs', 'pult/test/advisor.test.mjs',
+  'pult/test/area-status.test.mjs', 'pult/test/project-plan.test.mjs', 'tools/dc.test.mjs',
 ];
 const PASSPORT_DRAWING_TEST = 'backend/pwa/sections/passports/modules.test.mjs';
 const LOGS = path.join(ROOT, 'tools', 'logs');
@@ -251,7 +252,9 @@ function checkAndRecordArea(area) {
     console.error('Для записи результата нужна сохранённая версия кода, инструментов и Пульта.');
     return 1;
   }
-  const result = run(process.execPath, ['tools/dc.mjs', 'check'], { timeout: 900000 });
+  const result = run(process.execPath, ['tools/dc.mjs', 'check'], {
+    timeout: 900000, env: { ...process.env, DC_INSTRUCTIONS_READONLY: '1' },
+  });
   console.log(result.out.trim());
   if (![0, 1].includes(result.code)) return 2;
   const after = areaCheckSnapshot(ROOT);
@@ -308,10 +311,11 @@ function recordExternalArea(area, { record: source, report, result }) {
     return 2;
   }
   if (!['passed', 'findings'].includes(result)) { console.error('--result: passed или findings.'); return 2; }
-  if (!fs.existsSync(path.resolve(ROOT, report))) { console.error('Отчёта нет: ' + report); return 2; }
+  if (!hasLocalReport(ROOT, report)) { console.error('Нужен доступный файл отчёта в папке проекта: ' + report); return 2; }
   const snap = areaCheckSnapshot(ROOT);
   if (snap.paths.length) { console.error('Для записи результата нужна сохранённая версия кода, инструментов и Пульта.'); return 1; }
-  recordAreaCheck(ROOT, area, { commit: snap.commit, date: new Date().toISOString(), result, report }, source);
+  const relativeReport = path.relative(ROOT, path.resolve(ROOT, report)).replaceAll('\\', '/');
+  recordAreaCheck(ROOT, area, { commit: snap.commit, date: new Date().toISOString(), result, report: relativeReport }, source);
   console.log(`Результат «${source}» записан для участка ${area.id}.`);
   return 0;
 }
@@ -343,7 +347,7 @@ async function cmdGate(args) {
   }
 }
 
-export function listPwaTests(root = ROOT) {
+export function listLocalAppTests(root = ROOT) {
   const drawing = path.resolve(root, PASSPORT_DRAWING_TEST);
   const tests = [];
   const walk = (dir) => {
@@ -354,11 +358,20 @@ export function listPwaTests(root = ROOT) {
     }
   };
   walk(path.resolve(root, 'backend/pwa'));
+  walk(path.resolve(root, 'backend/admin'));
   return tests.sort();
+}
+
+export function prepareCheckMirrors(root = ROOT, env = process.env) {
+  const mode = env.CI || env.GITHUB_ACTIONS || env.DC_INSTRUCTIONS_READONLY ? '--check-instructions' : '--sync-instructions';
+  const mirrors = step('профили и навыки', process.execPath, ['tools/project-guard.mjs', mode], { cwd: root, env });
+  say(mirrors.out.trim() || 'профили и навыки: ОШИБКА запуска — tools/logs');
+  return mirrors.code === 0;
 }
 
 async function cmdCheck() {
   assertBackendDeps(ROOT);
+  if (!prepareCheckMirrors()) return 1;
   const be = path.join(ROOT, 'backend');
   let bad = 0;
   const tsc = step('tsc', process.execPath, [path.join(be, 'node_modules', 'typescript', 'bin', 'tsc'), '--noEmit'], { cwd: be });
@@ -373,10 +386,10 @@ async function cmdCheck() {
   say(imp.code === 0 ? 'импорты pwa/admin: ок — ' + cut(imp.out.trim().split('\n').pop(), 80) : 'импорты pwa/admin: ОШИБКА — ' + cut(imp.out.trim().split('\n')[0], 110));
   if (imp.code) bad++;
   // У теста рисунка отдельный результат PASS/SKIP ниже.
-  const pwaTests = listPwaTests();
-  const pt = step('тесты приложения', process.execPath, ['--experimental-vm-modules', '--test', '--test-concurrency=2', ...pwaTests]);
+  const appTests = listLocalAppTests();
+  const pt = step('тесты приложения', process.execPath, ['--experimental-vm-modules', '--test', '--test-concurrency=2', ...appTests]);
   const ptFail = (pt.out.match(/ℹ fail (\d+)/) || [])[1];
-  say(pt.code === 0 ? `тесты приложения: ок (${pwaTests.length} файлов)` : `тесты приложения: УПАЛИ ${ptFail || '?'} — tools/logs`);
+  say(pt.code === 0 ? `тесты приложения и админки: ок (${appTests.length} файлов)` : `тесты приложения и админки: УПАЛИ ${ptFail || '?'} — tools/logs`);
   if (pt.code) bad++;
   const modules = step('загрузка рисунка модуля', process.execPath, ['--test', PASSPORT_DRAWING_TEST]);
   say(modules.code ? 'рисунок модуля: FAIL (tools/logs)' : /(?:# skip|skipped)\s+0\b/.test(modules.out) ? 'рисунок модуля: PASS' : 'рисунок модуля: SKIP (tools/logs)');
@@ -416,8 +429,8 @@ async function cmdCheck() {
   const sz = step('карточки', process.execPath, ['tools/starozhil/cards.mjs', '--check']);
   say('карточки Старожила: ' + cut(sz.out.trim().split('\n')[0].replace(/^карточки:\s*/, ''), 110) + (sz.code ? ' — ОШИБКИ (node tools/starozhil/cards.mjs --check)' : ''));
   if (sz.code) bad++;
-  const pult = step('пульт', process.execPath, ['--test', ...CHECK_PULT_TESTS]);
-  say(pult.code === 0 ? 'пульт: каталог совпадает с проектом' : 'пульт: ОТСТАЛ — ' + cut((pult.out.split('\n').find((l) => /Скрипт без кнопки|Команда dc без кнопки|gen-docs|✖ /.test(l)) || '').trim(), 110));
+  const pult = step('пульт и план', process.execPath, ['--test', ...CHECK_PULT_TESTS]);
+  say(pult.code === 0 ? 'пульт: каталог, справка и план сверены' : 'пульт: ОТСТАЛ — ' + cut((pult.out.split('\n').find((l) => /Скрипт без кнопки|Команда dc без кнопки|gen-docs|✖ /.test(l)) || '').trim(), 110));
   if (pult.code) bad++;
   if (tsc.err || jest.err) { say('Сбой запуска локальных зависимостей: ' + (tsc.err || jest.err).message); return 2; }
   say(bad ? `Итог: проверки не прошли (${bad})` : 'Итог: tsc, юнит, импорты и пульт зелёные (как шаги 4–5 ворот preflight)');

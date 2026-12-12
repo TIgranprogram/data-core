@@ -2,13 +2,14 @@ const status = {
   passed: ['ok', 'Проверено'],
   findings: ['warn', 'Есть находки'],
   stale: ['warn', 'Проверка устарела'],
+  'report-unavailable': ['warn', 'Отчёт недоступен'],
   empty: ['', 'Проверок ещё нет'],
 };
 const sourceNames = { 'dc-check': 'Проверка кода (dc check)', 'dc-audit': 'Обход сайта (dc audit)' };
 const dateFormat = new Intl.DateTimeFormat('ru', { dateStyle: 'medium', timeStyle: 'short' });
 
 export function createAreaStatusView({ api, el }) {
-  let panel;
+  let panel, statusLine, content;
 
   function card(area, opened) {
     const { id, title, state, check } = area;
@@ -43,16 +44,47 @@ export function createAreaStatusView({ api, el }) {
     return node;
   }
 
+  function preservePosition(view, update) {
+    const scroller = view.closest('main');
+    const scrollTop = scroller.scrollTop;
+    const top = scroller.getBoundingClientRect().top;
+    const screenRows = () => [...view.querySelectorAll('[data-area-id]')];
+    const anchor = scrollTop > 0 && screenRows().find(tile => tile.getBoundingClientRect().bottom > top);
+    const anchorTop = anchor && anchor.getBoundingClientRect().top;
+    const focused = view.contains(document.activeElement) && document.activeElement.closest('summary')?.parentElement;
+    update();
+    const find = id => screenRows().find(tile => tile.dataset.areaId === id);
+    if (focused && !focused.isConnected) find(focused.dataset.areaId)?.querySelector('summary')?.focus({ preventScroll: true });
+    const nextAnchor = anchor && find(anchor.dataset.areaId);
+    if (nextAnchor) scroller.scrollTop += nextAnchor.getBoundingClientRect().top - anchorTop;
+    else scroller.scrollTop = scrollTop;
+  }
+
   async function refresh() {
     const view = panel;
     if (!view?.isConnected || view.getAttribute('aria-busy') === 'true') return;
     view.setAttribute('aria-busy', 'true');
     try {
       const { items } = await api('/api/area-status');
+      if (view !== panel || !view.isConnected) return;
       const opened = new Set([...view.querySelectorAll('details[open]')].map(tile => tile.dataset.areaId));
-      view.replaceChildren(...(items.length ? items.map(area => card(area, opened)) : [notice('В карте пока нет участков.')]));
+      preservePosition(view, () => {
+        statusLine.textContent = '';
+        content.replaceChildren(...(items.length ? items.map(area => card(area, opened)) : [notice('В карте пока нет участков.')]));
+      });
     } catch {
-      view.replaceChildren(notice('Не удалось прочитать проверки. Нажмите «Обновить».'));
+      if (view !== panel || !view.isConnected) return;
+      preservePosition(view, () => {
+        const hasSnapshot = content.querySelector('[data-area-id]');
+        statusLine.textContent = 'Не удалось прочитать проверки. Нажмите «Обновить».' +
+          (hasSnapshot ? ' Показаны результаты последнего чтения.' : '');
+        for (const tile of content.querySelectorAll('[data-state="passed"]')) {
+          tile.dataset.state = 'snapshot';
+          const badge = tile.querySelector('.pill');
+          badge.className = 'pill warn';
+          badge.textContent = 'Ранее проверено';
+        }
+      });
     } finally {
       view.removeAttribute('aria-busy');
     }
@@ -60,8 +92,11 @@ export function createAreaStatusView({ api, el }) {
 
   function mount(box) {
     if (panel?.parentElement === box) return;
-    panel = el('div', 'cards area-status');
-    panel.append(notice('Загружаю проверки…'));
+    panel = el('div', 'area-status');
+    statusLine = el('p', 'area-load-status', 'Загружаю проверки…');
+    statusLine.setAttribute('role', 'status');
+    content = el('div', 'cards');
+    panel.append(statusLine, content);
     box.replaceChildren(panel);
     return refresh();
   }

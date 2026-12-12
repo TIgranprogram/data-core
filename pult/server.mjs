@@ -73,9 +73,10 @@ async function areaStatus(root) {
   return readAreaGate(root, NODES).map(({ id, checks }) => {
     const results = Object.entries(checks).sort(([, a], [, b]) => Date.parse(b.date) - Date.parse(a.date));
     const selected = results.find(([, item]) => item.current && item.result === 'findings')
+      ?? results.find(([, item]) => item.codeCurrent && item.result === 'findings')
       ?? results.find(([, item]) => item.current) ?? results[0];
     const [source, record] = selected ?? [];
-    const state = record ? (record.current ? record.result : 'stale') : 'empty';
+    const state = record ? (record.current ? record.result : record.codeCurrent && record.reportAvailable === false ? 'report-unavailable' : 'stale') : 'empty';
     const check = record ? { source, date: record.date, commit: record.commit } : null;
     return { id, title: names.get(id) || AREA_NAMES[id] || id, state, check };
   }).sort((a, b) => a.title.localeCompare(b.title, 'ru'));
@@ -83,6 +84,36 @@ async function areaStatus(root) {
 const MAX_JOB_LINES = 20000;
 const KEEP_LOGS = 200;
 const NEEDS_CONFIRM = new Set(['prod-write', 'danger']);
+const MAX_PLAN_DOCUMENT = 512 * 1024;
+
+function planDocumentPath(href) {
+  if (href === '../pult/todo.json') return href.slice(3);
+  if (!href.startsWith('../docs/') || !href.endsWith('.md')) return null;
+  const file = href.slice(3);
+  return file.split('/').every(part => part && !part.startsWith('.') && !/[\\:?#%\u0000-\u001f]/u.test(part)) ? file : null;
+}
+
+function projectPlanLinks(detail) {
+  return [...detail.matchAll(/\[([^\]]+)\]\(([^)]+)\)/gu)].flatMap(([, label, href]) =>
+    planDocumentPath(href) ? [{ label, href }] : []);
+}
+
+function readPlanDocument(root, task, href) {
+  const row = plan.readPlan(root).find(item => item.id === task);
+  if (!row || !projectPlanLinks(row.detail).some(link => link.href === href)) return null;
+  const file = planDocumentPath(href);
+  try {
+    const repository = fs.realpathSync(root);
+    const target = path.join(repository, file);
+    const resolved = fs.realpathSync(target);
+    if (path.relative(target, resolved) !== '') return null;
+    const stat = fs.statSync(resolved);
+    if (!stat.isFile() || stat.size > MAX_PLAN_DOCUMENT) return null;
+    return { file, text: fs.readFileSync(resolved, 'utf8') };
+  } catch {
+    return null;
+  }
+}
 
 const sh = (file, args, timeout = 8000) => new Promise((res) => {
   execFile(file, args, { cwd: ROOT, timeout, windowsHide: true, encoding: 'utf8' }, (err, stdout) => res({ ok: !err, out: stdout || '' }));
@@ -147,13 +178,15 @@ export async function readStatus(machine, runs = {}, { shFn = sh, dockerEnv = pr
     shFn('net', ['session']),
     localDocker.then((isLocal) => isLocal && manual ? shFn('docker', ['ps', '--filter', `label=dc.night.run=${manual.id}`, '--filter', `label=com.docker.compose.project=${manual.project}`, '--format', '{{.ID}}'], 6000) : empty),
   ]);
-  const [ahead, behind] = counts.out.trim().split(/\s+/).map(Number);
+  const counters = counts.ok && /^(\d+)\s+(\d+)$/u.exec(counts.out.trim());
+  const parsed = counters ? counters.slice(1).map(Number) : [];
+  const [ahead, behind] = parsed.length && parsed.every(Number.isSafeInteger) ? parsed : [null, null];
   const lines = (s) => s.split(/\r?\n/).filter(Boolean);
   const undeployed = 0; // Без live-проверки версия production неизвестна.
   return {
     branch: branch.out.trim() || '?',
-    ahead: ahead || 0,
-    behind: behind || 0,
+    ahead,
+    behind,
     gateFiles: lines(gate.out).map((l) => l.slice(3)),
     dirty: lines(all.out).length,
     docker: !!docker.ok,
@@ -177,10 +210,11 @@ export function testerRunning(root = ROOT) {
   try { const r = JSON.parse(fs.readFileSync(path.join(root, 'tools', 'logs', 'ai-tester', 'run.json'), 'utf8')); return Date.now() - Number(r.beat) < 4 * 60000 && !(r.until && Date.now() > Number(r.until) + 20 * 60000); } catch { return false; }
 }
 
-export function createPult({ catalog = defaultCatalog, machine = detectMachine(), root = ROOT, logDir = path.join(root, 'pult', 'logs'), stateDir = path.join(root, 'pult', '.state'), onIdle = null, idleDelayMs = 15_000, statusFn = readStatus, terminateFn = terminateProcess, now = () => new Date(), documentIntake = {} } = {}) {
+export function createPult({ catalog = defaultCatalog, machine = detectMachine(), root = ROOT, logDir = path.join(root, 'pult', 'logs'), stateDir = path.join(root, 'pult', '.state'), onIdle = null, idleDelayMs = 15_000, onRestart = null, stampFn = codeStamp, statusFn = readStatus, terminateFn = terminateProcess, now = () => new Date(), documentIntake = {} } = {}) {
   const token = crypto.randomBytes(24).toString('hex');
   const jobs = new Map();
   let restartAt = 0; // время, когда пульт ушёл на перезапуск после обновления кода
+  let restartTimer;
   let pulledAt = 0; // автообновление из GitHub (не чаще раза в 10 минут)
   const autoPull = statusFn === readStatus; // только с настоящим состоянием (не в тестах)
   const clients = new Set();
@@ -352,6 +386,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
 
   /** Одна кнопка: проверки → запуск. Ошибка — { status, error }. */
   function runCommand({ id, params, confirmed, word, secret, auto = false }) {
+    if (restartAt) return { status: 409, error: 'Дождитесь обновления пульта.' };
     const cmd = catalog.COMMANDS.find((c) => c.id === id);
     if (!cmd) return { status: 404, error: 'Такой команды нет в каталоге' };
     const blocked = missingNeeds(cmd, machine);
@@ -413,7 +448,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
 
   /** Раз в минуту: одна просроченная команда за раз и только когда ничего не идёт — ручной запуск не толкается с автоматическим. */
   function tickAuto() {
-    if (activeCount()) return null;
+    if (activeCount() || restartAt) return null;
     const runs = readRuns(), t = now();
     for (const r of readRules()) {
       const slot = lastSlot(r, t).getTime();
@@ -450,10 +485,11 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     // запущен новый пульт, а этот — со старым кодом: уступить порт, если ничего не идёт (отпечаток — доказательство, что просит тот же проект)
     if (req.method === 'POST' && url.pathname === '/api/upgrade') {
       const { stamp } = await readBody(req);
-      if (stamp === STAMP || stamp !== codeStamp()) return json(res, 409, { error: 'Не нужно' });
-      if (activeCount()) return json(res, 409, { error: 'Идёт команда — пульт обновится после неё' });
+      if (!onRestart || stamp === STAMP || stamp !== stampFn()) return json(res, 409, { error: 'Не нужно' });
+      if (activeCount() || restartAt) return json(res, 409, { error: 'Идёт команда или обновление пульта' });
+      restartAt = Date.now();
       json(res, 200, { ok: true });
-      setTimeout(() => process.exit(0), 200);
+      restartTimer = setTimeout(() => onRestart(port, false), 200);
       return undefined;
     }
     if (url.pathname === '/') {
@@ -497,7 +533,15 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
       return undefined;
     }
     if (req.method === 'GET' && url.pathname === '/api/catalog') return json(res, 200, publicCatalog());
-    if (req.method === 'GET' && url.pathname === '/api/project-plan') return json(res, 200, { items: plan.readPlan(root) });
+    if (req.method === 'GET' && url.pathname === '/api/project-plan') {
+      return json(res, 200, { items: plan.readPlan(root).map(row => ({ ...row, links: projectPlanLinks(row.detail) })) });
+    }
+    if (req.method === 'GET' && url.pathname === '/api/project-plan/document') {
+      if (req.headers['x-pult-token'] !== token) return json(res, 401, { error: 'Нет ключа сессии' });
+      const document = readPlanDocument(root, url.searchParams.get('task'), url.searchParams.get('href'));
+      return document ? json(res, 200, document)
+        : json(res, 404, { error: 'Документ недоступен в этом плане. Возможно, он перенесён в архив или отсутствует локально.' });
+    }
     if (req.method === 'GET' && url.pathname === '/api/area-status') return json(res, 200, { items: await areaStatus(root) });
     if (req.method === 'GET' && url.pathname === '/api/status') {
       const runs = readRuns();
@@ -505,27 +549,29 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
       const brief = Object.fromEntries(Object.entries(runs).map(([k, v]) => [k, { at: v.at, code: v.code }]));
       // код пульта изменился (правка Claude): ничего не идёт — перезапуск сам, окно перезагрузится; идёт — после команды
       // окно ведёт цепочку «Выполнить все по очереди» (заголовок X-Pult-Chain) — не перезапускаться между шагами
-      const disk = codeStamp();
+      const disk = stampFn();
       const catalogLag = auditProblems(auditCatalog(catalog));
-      const restarting = disk !== STAMP && activeCount() === 0 && !restartAt && !req.headers['x-pult-chain'];
-      if (restarting) { restartAt = Date.now(); setTimeout(() => { respawn(port); process.exit(0); }, 300); }
+      const hold = req.headers['x-pult-chain'] || req.headers['x-pult-hold'];
+      const restarting = onRestart && disk !== STAMP && activeCount() === 0 && !restartAt && !hold;
+      if (restarting) { restartAt = Date.now(); restartTimer = setTimeout(() => onRestart(port, true), 300); }
       // Версия пульта: отпечаток файлов pult/ при старте (stamp) vs сейчас на диске (disk); каталог кнопок — отдельно.
       const pult = {
         stamp: STAMP,
         disk,
         current: disk === STAMP && catalogLag.length === 0,
         catalogOk: catalogLag.length === 0,
+        deferred: !!hold,
         reason: disk !== STAMP
-          ? 'Файлы пульта изменились — окно скоро перезагрузится'
-          : (catalogLag.length ? `Каталог кнопок отстал: ${catalogLag[0]}` : ''),
+          ? 'Файлы пульта изменились'
+          : (catalogLag.length ? 'Список действий расходится с текущими файлами проекта.' : ''),
       };
       // «Забрать обновления» сам: GitHub впереди, в папке нет правок и своих коммитов, ничего не идёт — git pull --ff-only.
       // Правки Claude в папке (dirty) или неотправленные коммиты — не трогаем; новый код пульта → он перезапустится сам.
-      if (autoPull && canAutoPull(status, activeCount(), Date.now() - pulledAt)) {
+      if (autoPull && !hold && !restartAt && canAutoPull(status, activeCount(), Date.now() - pulledAt)) {
         pulledAt = Date.now();
         execFile('git', ['pull', '--ff-only', '--quiet'], { cwd: root, windowsHide: true }, () => {});
       }
-      return json(res, 200, { ...status, documentIntakeBusy: intake.busy(), tester: testerState(root, runs, [...jobs.values()]), runs: brief, advice: advise(status, runs, catalog.COMMANDS, Date.now(), readTodo()), restarting: restarting || !!restartAt, pult });
+      return json(res, 200, { ...status, activeJobs: running().length, documentIntakeBusy: intake.busy(), tester: testerState(root, runs, [...jobs.values()]), runs: brief, advice: advise(status, runs, catalog.COMMANDS, Date.now(), readTodo()), restarting: !!restartAt, pult });
     }
     if (req.method === 'GET' && url.pathname === '/api/jobs') return json(res, 200, { items: [...jobs.values()].map((j) => ({ ...summary(j), lines: j.lines })) });
     if (req.method === 'GET' && url.pathname === '/api/schedule') return json(res, 200, scheduleView());
@@ -591,6 +637,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     close: async () => {
       closing = true;
       clearTimeout(idleTimer);
+      clearTimeout(restartTimer);
       const closed = new Promise((resolve) => {
         for (const c of clients) c.end();
         server.close(resolve);
@@ -622,7 +669,10 @@ async function main() {
   const port = Number(process.env.PULT_PORT) || 47811;
   const url = `http://127.0.0.1:${port}/`;
   // --respawned: перезапуск после обновления — окно уже открыто, и закрытие окна, как обычно, гасит пульт
-  const pult = createPult({ onIdle: noOpen && !process.argv.includes('--respawned') ? null : () => process.exit(0) });
+  const pult = createPult({
+    onIdle: noOpen && !process.argv.includes('--respawned') ? null : () => process.exit(0),
+    onRestart: (port, relaunch) => { if (relaunch) respawn(port); process.exit(0); },
+  });
   try {
     await pult.listen(port);
   } catch (e) {
