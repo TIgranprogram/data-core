@@ -8,6 +8,7 @@ import { renderBasketLines } from './request-basket-lines.js';
 import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
 import { lookupRequestCatalog } from './request-cart-catalog.js';
+import { reviewBasketWrite } from './request-basket-outcome.js';
 
 export async function discardPendingFromBrowser(key, uid) {
   if (!(await confirmDlg('Убрать отправку из списка?',
@@ -134,6 +135,10 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
         }
       },
       toBody: values => values,
+      writeOutcomeReview(base, body) {
+        const review = reviewBasketWrite(base, body);
+        if (review) return { ...review, read: () => api(basketPath(base.id), { fresh: true }) };
+      },
       update: (id, body, base) => base?.orderedEditor
         ? saveOrderedBasket(base, body)
         : api(basketPath(id), { method: 'PATCH', body, noWait: true }),
