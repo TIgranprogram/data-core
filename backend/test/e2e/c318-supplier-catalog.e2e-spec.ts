@@ -2,6 +2,7 @@ import request from 'supertest';
 import { Workbook } from 'exceljs';
 import { Types } from 'mongoose';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
+import { assertC318TestDb } from '../setup/c318-db';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
 describe('C318 — каталог поставщиков: подбор по всей доступной выборке', () => {
@@ -20,12 +21,7 @@ describe('C318 — каталог поставщиков: подбор по вс
   const opt = { catalogFacets: '1' };
 
   beforeAll(async () => {
-    const database = process.env.MONGO_DB_TEST ?? '';
-    const uri = process.env.MONGO_URI ?? '';
-    if (!/^datacore-test-c318-[a-z0-9-]+$/.test(database) ||
-      !new RegExp(`^mongodb://127\\.0\\.0\\.1:[1-9]\\d{3,4}/${database}\\?`).test(uri)) {
-      throw new Error('C318: нужна отдельная одноразовая БД datacore-test-c318 на IPv4 loopback');
-    }
+    assertC318TestDb(process.env.MONGO_DB_TEST, process.env.MONGO_URI);
     ctx = await createTestApp({ strictValidation: true });
     admin = (await loginAsAdmin(ctx.app)).access;
     const db = ctx.connection.db!;

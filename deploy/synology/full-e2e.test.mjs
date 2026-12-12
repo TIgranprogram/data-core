@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
+import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { fromJest, verifyFullE2e } from './lib/full-e2e.mjs';
 import { fullGroups, groupEnvironment, runFullE2e } from '../../tools/night/full-e2e.mjs';
+import { chooseTestLoopbackPort, parseNetshDynamicRange } from '../../tools/night/loopback-port.mjs';
 
 const reportFile = 'docs/crew/C123-fixture/evidence/full-e2e.json';
 const journal = '| сегодня | полный E2E | [Итог](crew/C123-fixture/evidence/full-e2e.json) |';
@@ -206,12 +209,15 @@ test('формирование отчёта сверяет имена набор
 test('обычные и специальные наборы получают только разрешённые БД одного выделенного процесса', () => {
   const owned = { id: 'a'.repeat(24), port: 45555, uri: 'mongodb://127.0.0.1:45555/?directConnection=true&replicaSet=rs0' };
   const names = ['alpha', 'passport-import', 'c198-order-acts', 'c240-stock-views', 'c242-stock-catalog-http',
-    'stock-catalog-atomicity', 'c244-order-product-photo', 'c274-stock-coordinate', 'c188-external-writers'];
+    'stock-catalog-atomicity', 'c244-order-product-photo', 'c274-stock-coordinate', 'c188-external-writers',
+    'c318-stock-catalog', 'c318-supplier-catalog'];
   const files = names.map(name => 'backend/test/e2e/' + name + '.e2e-spec.ts');
   const groups = fullGroups(files, owned.id, 2);
   assert.deepEqual(groups.flatMap(g => g.files).sort(), files.sort());
   assert.equal(groups.find(g => g.database === 'datacore-test-c240-c242').files.length, 2);
   assert.ok(groups.find(g => g.database === 'datacore-test-c198-acts'));
+  const catalog = groups.find(g => g.database === 'datacore-test-c318-' + owned.id);
+  assert.deepEqual(catalog?.files, files.filter(f => f.includes('/c318-')));
   for (const g of groups) {
     const env = groupEnvironment({ MONGO_URI: 'wrong', MONGO_DB_TEST: 'wrong', C188_EXTERNAL_MONGO: 'wrong', STOCK_CATALOG_TEST_URI: 'wrong' }, owned, g, 'uploads');
     assert.equal(env.DC_NIGHT_E2E, '1');
@@ -219,7 +225,34 @@ test('обычные и специальные наборы получают т�
     for (const uri of [env.MONGO_URI, env.C188_EXTERNAL_MONGO, env.STOCK_CATALOG_TEST_URI]) assert.equal(new URL(uri).host, '127.0.0.1:45555');
   }
   assert.throws(() => groupEnvironment({}, owned, { database: 'datacore' }, 'uploads'), /имя тестовой БД/);
+  assert.throws(() => groupEnvironment({}, owned, { ...catalog, database: 'datacore-test-c318-' + 'b'.repeat(24) }, 'uploads'), /имя тестовой БД/);
+  assert.throws(() => groupEnvironment({}, owned, { ...catalog, files: [files[0]] }, 'uploads'), /имя тестовой БД/);
   assert.throws(() => groupEnvironment({}, { ...owned, port: 27017 }, groups[0], 'uploads'), /выделенную/);
+});
+
+test('диапазон Windows IPv4 TCP читается без зависимости от языка подписей', () => {
+  assert.deepEqual(parseNetshDynamicRange('Start Port : 49152\r\nNumber of Ports : 16384\r\n'), { first: 49152, last: 65535 });
+  assert.deepEqual(parseNetshDynamicRange('Начальный порт: 48000\nЧисло портов: 1000\n'), { first: 48000, last: 48999 });
+  assert.throws(() => parseNetshDynamicRange('Start Port : 49152'), /Не удалось прочитать/);
+  assert.throws(() => parseNetshDynamicRange('Start Port : 65000\nNumber of Ports : 1000'), /Некорректный диапазон|Некорректный динамический диапазон/);
+});
+
+test('тестовый loopback-порт исключает динамический, уже выбранный и занятый порт и закрывает пробу', async () => {
+  const occupied = net.createServer();
+  occupied.listen({ host: '127.0.0.1', port: 0, exclusive: true });
+  await once(occupied, 'listening');
+  const { port } = occupied.address();
+  const desired = { first: port, last: port };
+  const otherwise = { first: 1, last: 1 };
+  try {
+    await assert.rejects(chooseTestLoopbackPort(desired, desired), /нет свободного тестового/i);
+    await assert.rejects(chooseTestLoopbackPort(otherwise, desired), /нет свободного тестового/i);
+  } finally {
+    await new Promise((resolve, reject) => occupied.close(error => error ? reject(error) : resolve()));
+  }
+  await assert.rejects(chooseTestLoopbackPort(otherwise, { ...desired, excluded: [port] }), /нет свободного тестового/i);
+  assert.equal(await chooseTestLoopbackPort(otherwise, desired), port);
+  assert.equal(await chooseTestLoopbackPort(otherwise, desired), port);
 });
 
 test('локальный E2E ограничивает параллелизм и сохраняет имена всех исходных наборов', () => {

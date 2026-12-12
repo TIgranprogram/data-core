@@ -2,6 +2,7 @@ import request from 'supertest';
 import { Types } from 'mongoose';
 import { StockCoreService } from '../../src/modules/stock/stock-core.service';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
+import { assertC318TestDb } from '../setup/c318-db';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
 describe('C318 — поиск и каскад Остатков по HTTP', () => {
@@ -11,12 +12,7 @@ describe('C318 — поиск и каскад Остатков по HTTP', () =>
   const get = (query: Record<string, unknown>, access = manager) => http().get('/api/stock/items').set(authHeader(access)).query(query);
 
   beforeAll(async () => {
-    const database = process.env.MONGO_DB_TEST ?? '';
-    const uri = process.env.MONGO_URI ?? '';
-    if (!/^datacore-test-c318-[a-z0-9-]+$/.test(database) ||
-      !new RegExp(`^mongodb://127\\.0\\.0\\.1:[1-9]\\d{3,4}/${database}\\?`).test(uri)) {
-      throw new Error('C318: нужна отдельная одноразовая БД datacore-test-c318 на IPv4 loopback');
-    }
+    assertC318TestDb(process.env.MONGO_DB_TEST, process.env.MONGO_URI);
     ctx = await createTestApp({ strictValidation: true });
     admin = (await loginAsAdmin(ctx.app)).access;
     const db = ctx.connection.db!;
@@ -64,6 +60,19 @@ describe('C318 — поиск и каскад Остатков по HTTP', () =>
     })));
   });
   afterAll(async () => { await ctx?.cleanup(); });
+
+  it('проверяет точный контур C318, в том числе URI с учётными данными', () => {
+    const database = 'datacore-test-c318-fixture';
+    const uri = `mongodb://fixture:synthetic@127.0.0.1:21567/${database}?authSource=admin&directConnection=true&replicaSet=rs0`;
+    expect(() => assertC318TestDb(database, uri)).not.toThrow();
+    expect(() => assertC318TestDb(database, uri.replace('127.0.0.1', 'localhost'))).toThrow(/IPv4 loopback/);
+    expect(() => assertC318TestDb(database, uri.replace(database, 'datacore'))).toThrow(/одноразовая БД/);
+    expect(() => assertC318TestDb(database, uri.replace('21567', '27118'))).toThrow(/IPv4 loopback/);
+    expect(() => assertC318TestDb(database, uri.replace('directConnection=true', 'directConnection=false'))).toThrow(/IPv4 loopback/);
+    expect(() => assertC318TestDb(database, uri + '&directConnection=true')).toThrow(/IPv4 loopback/);
+    expect(() => assertC318TestDb(database, uri + '&replicaSet=rs0')).toThrow(/IPv4 loopback/);
+    expect(() => assertC318TestDb(database, uri.replace('replicaSet=rs0', 'replicaSet=rs1'))).toThrow(/IPv4 loopback/);
+  });
 
   it('показывает группы по полному отбору, сохраняет варианты и права на следующей странице', async () => {
     const q = { search: 'М10', categoryId: ownCategory, catalogFacets: '1', status: 'ok', availability: 'in', limit: 30, zoneId: ownZone };

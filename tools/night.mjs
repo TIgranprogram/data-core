@@ -8,13 +8,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import net from 'node:net';
 import { createNightStand } from './night-stand.mjs';
 import { DEVELOPMENT_PORTS, newStandRun } from './night-owner.mjs';
 import { persistHandoff, runHandoff } from './codex-handoff.mjs';
 import { terminateProcess } from '../pult/process.mjs';
 import { checkInputs } from '../deploy/synology/lib/full-e2e.mjs';
 import { runFullE2e } from './night/full-e2e.mjs';
+import { chooseTestLoopbackPort, readDynamicIpv4Range } from './night/loopback-port.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const NIGHT_DIR = path.join(ROOT, 'tools', '.night');
@@ -281,14 +281,6 @@ export const prepareDevelopment = (ctx, ready) => withManualStandLock(async () =
   return ready(stand.developmentOwned({ requireMetadata: true }));
 });
 
-/** Полный прогон не занимает порты ручного/legacy стенда. */
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer(); server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => { const port = server.address().port; server.close(() => resolve(port)); });
-  });
-}
-
 export async function cmdStand(sub, ctx) {
   try {
     if (!sub || sub === 'status') return await standStatus(ctx);
@@ -414,7 +406,10 @@ async function runNight(quick, ctx, t0, signal) {
       const tools = await doStep('tools-unit', process.execPath, ['--test', 'tools/dc.test.mjs', 'tools/night.test.mjs', ...fs.readdirSync(path.join(WORKTREE, 'pult', 'test')).filter((f) => f.endsWith('.test.mjs')).map((f) => 'pult/test/' + f)], { cwd: WORKTREE, timeoutMs: 5 * MIN });
       if (!tools.ok) throw new Error('Safety unit не прошли; новый стенд не создаётся');
       assertStandSafe();
-      run = newStandRun({ apiPort: await freePort(), mongoPort: await freePort() });
+      const dynamic = readDynamicIpv4Range();
+      const apiPort = await chooseTestLoopbackPort(dynamic);
+      const mongoPort = await chooseTestLoopbackPort(dynamic, { excluded: [apiPort] });
+      run = newStandRun({ apiPort, mongoPort });
       fs.writeFileSync(path.join(runDir, 'stand-run.json'), JSON.stringify(run, null, 2) + '\n');
       const up = await standUp(sctx, WORKTREE, run);
       const e = stand.credentials(run);

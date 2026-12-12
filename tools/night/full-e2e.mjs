@@ -17,6 +17,7 @@ const databases = new Map(Object.entries({
   'c244-order-product-photo': 'datacore-test-c244-photo',
   'c274-stock-coordinate': 'datacore-test-c274-stock',
 }));
+const c318 = new Set(['c318-stock-catalog', 'c318-supplier-catalog']);
 
 export function fullGroups(files, runId, workers = 1) {
   if (!/^[a-f0-9]{24}$/.test(runId) || ![1, 2, 3, 4].includes(workers) || !files.length || new Set(files).size !== files.length) {
@@ -27,7 +28,7 @@ export function fullGroups(files, runId, workers = 1) {
   for (const file of [...files].sort()) {
     if (!/^backend\/test\/(?:[\w-]+\/)*[\w.-]+\.e2e-spec\.ts$/u.test(file)) throw new Error('Неизвестный путь E2E: ' + file);
     const name = path.basename(file, '.e2e-spec.ts');
-    const database = databases.get(name) ?? (name === 'stock-catalog-atomicity'
+    const database = c318.has(name) ? 'datacore-test-c318-' + runId : databases.get(name) ?? (name === 'stock-catalog-atomicity'
       ? 'datacore-test-t26-' + runId : 'datacore-test-' + runId + '-' + (++i % workers + 1) + '-night');
     if (!grouped.has(database)) grouped.set(database, []);
     grouped.get(database).push(file);
@@ -38,8 +39,11 @@ export function fullGroups(files, runId, workers = 1) {
 export function groupEnvironment(env, owned, group, uploads) {
   // URI и порт только из проверенного паспорта запуска. Ни один адрес с машины
   // разработчика не используется, в том числе для T26 и отдельного клиента C188.
+  const c318Db = group.database === 'datacore-test-c318-' + owned.id && group.files?.length &&
+    group.files.every(file => c318.has(path.basename(file, '.e2e-spec.ts')));
   if (!/^[a-f0-9]{24}$/.test(owned.id) ||
       !([...databases.values()].includes(group.database) || group.database === 'datacore-test-t26-' + owned.id ||
+        c318Db ||
         [1, 2, 3, 4].some(n => group.database === `datacore-test-${owned.id}-${n}-night`))) {
     throw new Error('Неподтверждённое имя тестовой БД');
   }

@@ -1,16 +1,15 @@
 // Тот же полный E2E, что в dc full. Самостоятельная локальная реплика Mongo 4.4
-// для машины без Docker. Один PID, случайный порт, пустая БД, архив точного SHA.
+// для машины без Docker. Один PID, выделенный loopback-порт, пустая БД, архив точного SHA.
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { once } from 'node:events';
 import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chooseTestLoopbackPort, readDynamicIpv4Range } from '../../../../tools/night/loopback-port.mjs';
 
 const root = fileURLToPath(new URL('../../../../', import.meta.url));
 const [binary, sha, workersArg = '4', ...extra] = process.argv.slice(2);
@@ -42,11 +41,7 @@ try {
   const { runFullE2e } = await import(pathToFileURL(path.join(checkout, 'tools/night/full-e2e.mjs')).href);
   const { runAsync, checkNightEnvFiles } = await import(pathToFileURL(path.join(checkout, 'tools/night.mjs')).href);
   checkNightEnvFiles(checkout);
-  const socket = net.createServer();
-  socket.listen(0, '127.0.0.1');
-  await once(socket, 'listening');
-  const port = socket.address().port;
-  await new Promise(resolve => socket.close(resolve));
+  const port = await chooseTestLoopbackPort(readDynamicIpv4Range());
   const owned = { id: randomBytes(12).toString('hex'), port, uri: `mongodb://127.0.0.1:${port}/?directConnection=true&replicaSet=rs0` };
   mongo = spawn(binary, ['--bind_ip', '127.0.0.1', '--port', String(port), '--dbpath', dbpath,
     '--replSet', 'rs0', '--wiredTigerCacheSizeGB', '1', '--logpath', path.join(temporary, 'mongod.log')], { windowsHide: true, stdio: 'ignore' });
@@ -67,17 +62,25 @@ try {
   }
   const version = await verifyOwner();
   await admin.command({ replSetInitiate: { _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:' + port }] } });
-  for (let i = 0; !(await admin.command({ isMaster: 1 })).ismaster; i++) {
+  const isReady = async () => {
+    const hello = await admin.command({ isMaster: 1 });
+    return hello.setName === 'rs0' && hello.ismaster === true;
+  };
+  for (let i = 0; !(await isReady()); i++) {
     if (i === 120) throw new Error('Не дождались primary выделенной реплики');
     await sleep(250);
   }
   const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(MONGO|DC_|NIGHT_|CONTROL_|STOCK_CATALOG_|C188_EXTERNAL|JWT_|ADMIN_|UPLOAD)/i.test(key)));
   Object.assign(env, { JWT_SECRET: 'synthetic-c283-full-access-only', JWT_REFRESH_SECRET: 'synthetic-c283-full-refresh-only',
     ADMIN_USERNAME: 'admin', ADMIN_PASSWORD: 'SyntheticFixture283', LOG_LEVEL: 'error', DISABLE_THROTTLE: '1' });
-  const result = await runFullE2e({ root: checkout, commit: sha, runDir: logs, uploadsRoot: path.join(temporary, 'uploads'), owned, verifyOwner, workers,
+  const verifyReady = async () => {
+    await verifyOwner();
+    assert.ok(await isReady(), 'Собственный mongod больше не PRIMARY rs0');
+  };
+  const result = await runFullE2e({ root: checkout, commit: sha, runDir: logs, uploadsRoot: path.join(temporary, 'uploads'), owned, verifyOwner: verifyReady, workers,
     env, execute: runAsync, signal: controller.signal, say: line => console.log(line) });
   if (result.code) throw new Error(result.out);
-  await verifyOwner();
+  await verifyReady();
   const report = { ...result.report, mongoVersion: version, mongoPid: mongo.pid };
   await fs.writeFile(path.join(logs, 'full-e2e.json'), JSON.stringify(report, null, 2) + '\n', { flag: 'wx' });
   console.log(sha + ' · ' + result.out + ' · ' + path.join(logs, 'full-e2e.json'));

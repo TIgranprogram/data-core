@@ -338,7 +338,7 @@ test('T23: lifecycle не содержит удаления томов/колл�
 test('ранний отказ ночной подготовки оставляет локальную сводку, исходный код выхода и свободный замок', t => {
   const { root, exec } = createGitFixture(t, 'dc-night-handoff-');
   const files = [
-    'tools/night.mjs', 'tools/night/full-e2e.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs',
+    'tools/night.mjs', 'tools/night/full-e2e.mjs', 'tools/night/loopback-port.mjs', 'tools/night-stand.mjs', 'tools/night-owner.mjs',
     'tools/codex-handoff.mjs', 'tools/check-backend-deps.mjs', 'pult/process.mjs', 'deploy/synology/lib/full-e2e.mjs',
   ];
   for (const file of files) {
