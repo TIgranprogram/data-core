@@ -24,6 +24,7 @@ import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
 import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
+import { SupplyDraftBasketReplayGuard } from './supply-draft-basket-replay.guard';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
 
@@ -108,6 +109,7 @@ export class SupplyController {
   }
 
   @Patch('invoices/:id/draft-basket')
+  @UseGuards(SupplyDraftBasketReplayGuard)
   @Roles('admin', 'manager')
   @AuditAction({ action: 'supply.invoice.updated', entityType: 'SupplyInvoice', idParam: 'id' })
   @ApiOperation({ summary: 'Сохранить состав корзины в черновике её счёта одной транзакцией' })

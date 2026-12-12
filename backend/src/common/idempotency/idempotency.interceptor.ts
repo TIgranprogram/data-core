@@ -17,7 +17,13 @@ import { scopeMatch, stockScopeFor } from '../stock-scope';
 import { IdempotencyStorageService } from './idempotency-storage.service';
 import { OWNER_IDEMPOTENCY } from './owner-idempotency.decorator';
 
-type AuthenticatedRequest = Request & { user?: AuthenticatedUser };
+/** Маршрут может проверить актуальный доступ к конкретному сохранённому ответу. */
+export const AUTHORIZE_IDEMPOTENCY_REPLAY = Symbol('authorizeIdempotencyReplay');
+
+type AuthenticatedRequest = Request & {
+  user?: AuthenticatedUser;
+  [AUTHORIZE_IDEMPOTENCY_REPLAY]?: (cached: Record<string, unknown>) => Promise<void>;
+};
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 const EXCLUDED_PATHS = [
@@ -117,6 +123,7 @@ export class IdempotencyInterceptor implements NestInterceptor {
           message: 'Idempotency-Key reused with a different payload',
         });
       }
+      await req[AUTHORIZE_IDEMPOTENCY_REPLAY]?.(existing.cachedResponse);
       res.status(existing.httpStatus);
       return of(existing.cachedResponse);
     }

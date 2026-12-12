@@ -388,6 +388,31 @@ export class SupplyInvoiceService {
     return { ...inv, ...financial, ...extras, ...(readOrigin ? { basketContext: origin ?? { kind: 'invoice' as const } } : {}), version: inv.version ?? 0, partial, ...(partial ? { amount: (financial.deliveryAmountRub || 0) + (items as Lean[]).reduce((s, x) => s + (Number(x.priceHint) || 0), 0) } : {}), id: String(inv._id), payerName: inv.payerCompanyId ? names.get(String(inv.payerCompanyId)) ?? null : null, contractNo: contract?.contractNo ?? null, contractDate: contract?.contractDate ?? null, requests: financial.requests ?? requests, files, orders: [...chain.values()] };
   }
 
+  async assertDraftBasketReplayVisible(id: string, scope: StockScope | null, fieldScope: string | undefined,
+    organizationId: string | null | undefined, cached: Lean): Promise<void> {
+    const forbidden = () => new ForbiddenException('Сохранённый состав счёта больше недоступен');
+    if (cached.id !== id.toLowerCase() || !Array.isArray(cached.requests) || !cached.requests.length) throw forbidden();
+    const current = await this.get(id, scope, fieldScope, { organizationId });
+    if (current.partial) throw forbidden();
+
+    const lines = new Map((current.requests as Lean[]).map(row => [String(row.id ?? row._id), row]));
+    for (const row of cached.requests as Lean[]) {
+      if (!row || typeof row !== 'object') throw forbidden();
+      const live = lines.get(String(row.id ?? row._id));
+      const materialId = String(row.materialId ?? '');
+      // Откреплённая или перепривязанная строка не подтверждает доступ к прежней позиции.
+      if (!live || materialId !== String(live.materialId ?? '')
+        || (!materialId && String(row.categoryId ?? '') !== String(live.categoryId ?? ''))) throw forbidden();
+    }
+
+    const origin = cached.basketContext as Lean | undefined;
+    if (origin?.kind === 'order') {
+      const currentOrigin = current.basketContext;
+      if (currentOrigin?.kind !== 'order' || origin.basketId !== currentOrigin.basketId
+        || origin.operationId !== currentOrigin.operationId) throw forbidden();
+    }
+  }
+
   /** Обычный приход или прямая поставка выбранных строк с явным назначением. */
   async receive(id: string, requestIds: string[] | undefined, userId?: string, target: ReceiveInvoiceDto = {}, scope: StockScope | null = null) {
     const { directOrderId, directCostCenter, directCostObject } = target;
