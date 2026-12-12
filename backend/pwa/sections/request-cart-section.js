@@ -3,7 +3,7 @@ import { h } from '../core/dom.js';
 import { current, patch } from '../core/router.js';
 import { button, confirmDlg, hint, openPopMenu, stack, toast, toastError } from '../ui/kit/index.js';
 import { basketActions, basketLines, basketPath, basketSubtitle, basketTitle, canEditBasket, canOrderBasket, hasPendingBasketOrder, loadSharedBasket, toFormation } from './request-baskets.js';
-import { orderedBasketRef, readOrderedBasket, saveOrderedBasket } from './request-ordered-basket.js';
+import { orderedBasketRef, readOrderedBasket, reviewOrderedWrite, saveOrderedBasket } from './request-ordered-basket.js';
 import { renderBasketLines } from './request-basket-lines.js';
 import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
@@ -136,6 +136,7 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
       },
       toBody: values => values,
       writeOutcomeReview(base, body) {
+        if (base?.orderedEditor) return reviewOrderedWrite(base);
         const review = reviewBasketWrite(base, body);
         if (review) return { ...review, read: () => api(basketPath(base.id), { fresh: true }) };
       },
