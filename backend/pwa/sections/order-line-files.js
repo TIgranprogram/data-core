@@ -3,7 +3,7 @@
  * Файлы — GET /incomes/:id/attachments (изделие + сама позиция); сервера нет — папки изделия GET /products/:id/attachments.
  * Скачать — одноразовый тикет (как product-attachments), перетащить на рабочий стол — DownloadURL; загрузить — файл на папку (admin, manager).
  */
-import { api, session, PREFIX } from '../core/api.js';
+import { api, captureRequestSession, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { card, empty, failBlock, busyBlock, stack, fileButton, actions } from '../ui/kit/index.js';
 import { canWorkPassport } from './passports/common.js';
@@ -20,9 +20,11 @@ async function ticketUrl(productId, f) {
   return PREFIX + (t.url || `/api/products/${productId}/attachments/${f.id}/file?t=${t.ticket}`);
 }
 
-async function upload(incomeId, typeId, file) {
+async function upload(incomeId, typeId, file, context) {
   const fd = new FormData(); fd.append('file', file, file.name);
-  const r = await fetch(`${PREFIX}/api/incomes/${incomeId}/attachments?typeId=${encodeURIComponent(typeId)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + session.access }, body: fd });
+  const access = session.access;
+  context.check();
+  const r = await fetch(`${PREFIX}/api/incomes/${incomeId}/attachments?typeId=${encodeURIComponent(typeId)}`, { method: 'POST', headers: { Authorization: 'Bearer ' + access }, body: fd, signal: context.signal });
   if (!r.ok) throw new Error(uploadFailText(r.status, await r.text().catch(() => '')));
 }
 
@@ -48,15 +50,24 @@ export function lineFilesCard(l) {
   };
   const fetchFiles = async () => {
     try { const r = await api(`/incomes/${l.id}/attachments`); return (r.items || []).map((f) => ({ ...f, scope: f.scope || 'product' })); } catch (e) {
+      if (e?.sessionCancelled) throw e;
       if (e.status && e.status !== 404) throw e;
       return ((await api(`/products/${l.productId}/attachments`)).items || []).map((f) => ({ ...f, name: f.originalName, scope: 'product' }));
     }
   };
   async function send(typeId, list) {
+    const context = captureRequestSession('POST');
     for (const f of list) {
-      try { await upload(l.id, typeId, f); toast(`Файл «${f.name}» загружен`); } catch (e) { toastError(e); }
+      try {
+        await upload(l.id, typeId, f, context);
+        context.check();
+        toast(`Файл «${f.name}» загружен`);
+      } catch (e) {
+        try { context.check(); } catch { return; }
+        toastError(e);
+      }
     }
-    try { files = await fetchFiles(); fill(); } catch { /* обновится при следующем открытии */ }
+    try { context.check(); const fresh = await fetchFiles(); context.check(); files = fresh; fill(); } catch { /* обновится при следующем открытии */ }
   }
   async function load() {
     body.replaceChildren(busyBlock('вложения позиции', { retry: load }));

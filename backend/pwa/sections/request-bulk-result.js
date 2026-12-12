@@ -7,6 +7,7 @@ export async function applyRequestRows(rows, write) {
       await write(row);
       succeededIds.push(row.id);
     } catch (error) {
+      if (error?.sessionCancelled) throw error;
       const label = row.num ? '№' + row.num : row.title || row.id;
       failures.push(label + ' — ' + error.message);
     }

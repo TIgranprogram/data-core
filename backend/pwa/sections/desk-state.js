@@ -1,5 +1,5 @@
 // Личный порядок, сроки и задачи хранятся отдельно от состояния исходной записи.
-import { api, PREFIX, session } from '../core/api.js';
+import { api, captureRequestSession, PREFIX, session } from '../core/api.js';
 import { viewAsActive } from '../core/view-as.js';
 
 export const LANES = [
@@ -105,23 +105,31 @@ export function applyDeskLayout({ items, lanes }, action) {
 const path = '/auth/me/desk';
 const userId = () => String(session.realUser?.id || session.realUser?._id || '');
 
-const stores = new Map();
+const stores = new WeakMap();
 export function deskStorage() {
   const owner = userId();
-  if (!stores.has(owner)) stores.set(owner, makeStorage(owner));
-  return stores.get(owner);
+  const context = captureRequestSession();
+  if (!stores.has(context.signal)) stores.set(context.signal, makeStorage(owner, context));
+  return stores.get(context.signal);
 }
 
-function makeStorage(owner) {
+function makeStorage(owner, context) {
   const listeners = new Set();
-  const key = 'dc-desk-pending:' + PREFIX + ':' + owner;
-  const mayWrite = () => !!owner && owner === userId() && !viewAsActive(session.realUser);
+  const key = 'dc-desk-pending:' + PREFIX + ':' + owner + ':' + context.marker;
+  const current = () => {
+    try { context.check(); } catch { return false; }
+    return owner === userId();
+  };
+  const mayWrite = () => !!owner && current() && !viewAsActive(session.realUser);
+  context.signal.addEventListener('abort', () => {
+    try { sessionStorage.removeItem(key); } catch { /* приватный режим */ }
+  }, { once: true });
   let pending = [];
   if (mayWrite()) try {
     const saved = JSON.parse(sessionStorage.getItem(key) || '[]');
     if (Array.isArray(saved)) pending = saved;
   } catch { /* Если вкладка очистила журнал, открываем сохранённый стол. */ }
-  const persist = () => { try {
+  const persist = () => { if (!current()) return; try {
     if (pending.length) sessionStorage.setItem(key, JSON.stringify(pending));
     else sessionStorage.removeItem(key);
   } catch { /* В приватной вкладке операции остаются в памяти. */ } };
@@ -165,7 +173,7 @@ function makeStorage(owner) {
     return read;
   }
   async function loadLatest() {
-    if (saving || loading || owner !== userId()) return;
+    if (saving || loading || !current()) return;
     loading = true; error = null; notify();
     try { base = await api(path, { quiet: true }); }
     catch (e) { error = e; }

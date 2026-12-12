@@ -142,6 +142,7 @@ const sectionNow = () => diagnosticRoute(location.hash).split(' ')[0];
 const scrub = scrubDiagnostic;
 
 export function reportError(err, { kind = 'action', action, status, url } = {}) {
+  if (err?.sessionCancelled) return;
   if (!session.access || (!isFailure(err) && !reportableHttpError(err, url))) return;
   if (err && typeof err === 'object') { if (err.reported) return; try { err.reported = true; } catch { /* замороженный объект */ } }
   const st = Number(status ?? err?.status);

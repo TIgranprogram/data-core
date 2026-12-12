@@ -9,9 +9,14 @@ export const PREFIX = location.pathname.replace(/\/app(\/.*)?$/, ''); // '' ло
 const API = PREFIX + '/api';
 
 // «Запомнить меня»: вход в localStorage (90 дней скользящий); без галочки — в sessionStorage (до закрытия браузера)
-const sessionOnly = () => { try { return !!sessionStorage.getItem('dca_refresh') && !localStorage.getItem('dca_refresh'); } catch { return false; } };
+const sessionOnly = () => {
+  try { return !!(sessionStorage.getItem('dca_refresh') || sessionStorage.getItem('dca_private_session')); }
+  catch { return false; }
+};
+const authStore = () => sessionOnly() ? sessionStorage : localStorage;
+const SESSION_MARK = 'dca_session_epoch';
 const store = {
-  get(k) { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ''; } catch { return ''; } },
+  get(k) { try { return authStore().getItem(k) || ''; } catch { return ''; } },
   set(k, v) {
     try {
       const st = sessionOnly() ? sessionStorage : localStorage;
@@ -28,7 +33,7 @@ export const session = {
   /** С наложением «Смотреть как», если оно включено у настоящего админа. */
   get user() { return applyView(this.realUser); },
   set user(v) { store.set('dca_user', v ? JSON.stringify(v) : ''); },
-  clear() { this.access = ''; this.refresh = ''; this.user = null; clearViewAsStore(); errorContext.clear(); try { Object.keys(localStorage).filter((k) => k.startsWith('dca_dict:')).forEach((k) => localStorage.removeItem(k)); } catch { /* приватный режим */ } }, // кэш справочников (ui/dict-options.js)
+  clear() { replaceSession(); },
   /** Пункт «Смотреть как» — только настоящий admin/owner, до наложения. */
   get canViewAs() { return canViewAsUser(this.realUser); },
   /** SK-8c: роль для прав — у своей роли («Кладовщик») это её «права как у» (baseRole), у встроенной — она сама. */
@@ -62,17 +67,103 @@ export class ApiError extends Error {
 }
 export class AuthError extends ApiError {}
 
+class SessionChanged extends Error {
+  constructor() {
+    super('Сеанс изменился');
+    this.name = 'AbortError';
+    this.sessionCancelled = true;
+  }
+}
+
+function sessionStamp() {
+  let marker = '';
+  try { marker = authStore().getItem(SESSION_MARK) || ''; } catch { /* приватный режим */ }
+  return { marker, local: !sessionOnly(), owner: clientErrorOwner() };
+}
+const makeScope = () => ({
+  ...sessionStamp(), controller: new AbortController(), inflight: new Map(), refreshing: null,
+  waiters: 0, restored: false,
+});
+let requestScope = makeScope();
+
+function stopScope(scope) {
+  if (scope.controller.signal.aborted) return;
+  scope.controller.abort(new SessionChanged());
+  if (scope.waiters) events.onWait(false, false);
+}
+
+export function resetRequestScope() {
+  stopScope(requestScope);
+  requestScope = makeScope();
+  confirmToken = null;
+  lastVersion.clear();
+}
+
+function replaceSession(next, remember = true) {
+  const previous = sessionOnly() ? sessionStorage : localStorage;
+  const target = next && remember ? localStorage : next ? sessionStorage : previous;
+  for (const storage of new Set([previous, target])) {
+    try { storage.setItem(SESSION_MARK, 'pending'); } catch { /* приватный режим */ }
+  }
+  try {
+    for (const key of ['dca_access', 'dca_refresh', 'dca_user']) previous.removeItem(key);
+    if (next) {
+      if (remember) sessionStorage.removeItem('dca_private_session');
+      else sessionStorage.setItem('dca_private_session', '1');
+      target.setItem('dca_refresh', next.refresh);
+      target.setItem('dca_access', next.access);
+      target.setItem('dca_user', JSON.stringify(next.user));
+    } else if (previous === sessionStorage) sessionStorage.setItem('dca_private_session', '1');
+    Object.keys(localStorage).filter(k => k.startsWith('dca_dict:')).forEach(k => localStorage.removeItem(k));
+  } catch { /* приватный режим */ }
+  finally {
+    for (const storage of new Set([previous, target])) {
+      try { storage.setItem(SESSION_MARK, newKey()); } catch { /* приватный режим */ }
+    }
+  }
+  clearViewAsStore();
+  errorContext.clear();
+  resetRequestScope();
+}
+
+function assertScope(scope) {
+  scope.controller.signal.throwIfAborted();
+  const stamp = sessionStamp();
+  if (stamp.marker === 'pending' || stamp.marker !== scope.marker || stamp.local !== scope.local ||
+      (scope.owner && stamp.owner !== scope.owner)) {
+    stopScope(scope);
+    throw scope.controller.signal.reason;
+  }
+}
+
+/** Для потребителей, у которых собственная очередь или прогресс загрузки. */
+export function captureRequestSession(method) {
+  const scope = requestScope;
+  return {
+    marker: scope.marker,
+    signal: scope.controller.signal,
+    check: () => {
+      assertScope(scope);
+      if (method) guardViewAsWrite(method);
+    },
+  };
+}
+
 /** Слушатели: потеря сессии (показать вход), связь (полоса «нет связи»), сбой запроса (ОШ2: core/errors.js → /client-errors). */
-export const events = { onAuthLost: () => {}, onNet: (_ok) => {}, onFail: (_err, _ctx) => {}, onWait: (_on, _restored) => {} };
+export const events = { onAuthLost: () => {}, onSessionChanged: () => {}, onNet: (_ok) => {}, onFail: (_err, _ctx) => {}, onWait: (_on, _restored) => {} };
+globalThis.window?.addEventListener?.('storage', (event) => {
+  if (event.key !== SESSION_MARK && event.key !== null) return;
+  const stamp = sessionStamp();
+  if (!requestScope.local || stamp.marker === requestScope.marker) return;
+  stopScope(requestScope);
+  if (stamp.marker !== 'pending') events.onSessionChanged();
+});
+globalThis.document?.addEventListener?.('dc:view-as', () => resetRequestScope());
 /** SW-6: сколько записей сейчас ждут сервер (полоса «Нет соединения… запрос сохранён» — пока больше нуля). */
-let waiters = 0, restoredAny = false;
-const waitHook = {
-  onStart() { if (++waiters === 1) events.onWait(true, false); },
-  onEnd(ok) { if (ok) restoredAny = true; if (--waiters <= 0) { waiters = 0; events.onWait(false, restoredAny); restoredAny = false; } },
-};
 /** Неудачный запрос, включая 4xx, — в журнал; ошибку бросить дальше без изменения сообщения/поведения формы.
  *  Обрыв связи на фоновом опросе (версии, колокольчик, чат — раз в 20 с) не сбой сайта: интернет моргнул у человека (14.11: 14 записей за минуту). */
 function failed(e, url, method) {
+  if (e?.sessionCancelled) throw e;
   const netBlip = e instanceof ApiError && e.status === 0 && method === 'GET' && isQuietPath(url);
   if (!netBlip && (!(e instanceof ApiError) || e.status === 0 || e.status >= 500 || reportableHttpError(e, url))) { try { events.onFail(e, { url, method }); } catch { /* сборщик не мешает */ } }
   throw e;
@@ -95,22 +186,31 @@ const HUMAN = {
 
 /** Токен подтверждения паролем (ui/confirm-password.js): уходит заголовком X-Confirm-Token в удаление/восстановление, пока действует withConfirm. */
 let confirmToken = null;
-export function setConfirmToken(t) { confirmToken = t || null; }
+export function setConfirmToken(token) {
+  const scope = requestScope;
+  assertScope(scope);
+  const grant = token ? { token } : null;
+  confirmToken = grant;
+  return () => { if (scope === requestScope && confirmToken === grant) confirmToken = null; };
+}
 
-async function raw(path, opts = {}, token) {
+async function raw(path, opts = {}, token, scope = requestScope) {
+  if (scope) assertScope(scope);
   const headers = { ...(opts.headers || {}) };
   if (token) headers.Authorization = 'Bearer ' + token;
-  if (confirmToken && (opts.method === 'DELETE' || /\/restore$/.test(path))) headers['X-Confirm-Token'] = confirmToken;
   const isForm = opts.body instanceof FormData;
   if (opts.body !== undefined && !isForm) headers['Content-Type'] = 'application/json';
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), opts.timeout || (isForm ? 120000 : 20000));
   try {
     const { timeout: _t, readResponse, ...rest } = opts;
-    const res = await fetch(API + path, { ...rest, headers, body: isForm || opts.body === undefined ? opts.body : JSON.stringify(opts.body), signal: ctrl.signal });
+    const signal = scope ? AbortSignal.any([ctrl.signal, scope.controller.signal]) : ctrl.signal;
+    const res = await fetch(API + path, { ...rest, headers, body: isForm || opts.body === undefined ? opts.body : JSON.stringify(opts.body), signal });
+    if (scope) assertScope(scope);
     events.onNet(true);
-    return readResponse ? await readResponse(res) : res;
+    return readResponse ? await (scope ? scopedResult(scope, readResponse(res)) : readResponse(res)) : res;
   } catch {
+    if (scope) assertScope(scope);
     const timedOut = ctrl.signal.aborted;
     if (!timedOut) events.onNet(false);
     const e = new ApiError(timedOut ? 'Сервер не ответил вовремя.' : HUMAN[0], 0);
@@ -121,19 +221,33 @@ async function raw(path, opts = {}, token) {
   }
 }
 
-let refreshing = null;
-async function refreshAccess() {
+async function scopedResult(scope, promise) {
+  try { return await promise; }
+  finally { assertScope(scope); }
+}
+
+async function refreshAccess(scope) {
+  assertScope(scope);
   if (!session.refresh) throw new AuthError('Войдите снова', 401);
-  refreshing ??= (async () => {
-    const res = await raw('/auth/refresh', { method: 'POST' }, session.refresh);
+  scope.refreshing ??= (async () => {
+    const res = await raw('/auth/refresh', { method: 'POST' }, session.refresh, scope);
     // выход — только если сервер отверг токен (401/403); сбой сети, 5xx, перезапуск — не повод выкидывать из системы
     if (res.status === 401 || res.status === 403) throw new AuthError('Сессия завершена — войдите снова', 401);
-    if (!res.ok) throw await errorOf(res);
-    const j = await res.json();
+    if (!res.ok) throw await scopedResult(scope, errorOf(res));
+    const j = await scopedResult(scope, res.json());
     session.access = j.access;
     if (j.refresh) session.refresh = j.refresh; // скользящий срок: новый refresh на полный срок
-  })().finally(() => { refreshing = null; });
-  return refreshing;
+  })().finally(() => { scope.refreshing = null; });
+  return scope.refreshing;
+}
+
+async function recoverSession(scope) {
+  try { await refreshAccess(scope); }
+  catch (e) {
+    assertScope(scope);
+    if (e instanceof AuthError) events.onAuthLost();
+    throw e;
+  }
 }
 
 async function errorOf(res) {
@@ -186,51 +300,56 @@ function guardViewAsWrite(method = 'GET') {
 
 /** Скачать файл (PDF, ZIP) с сервера и сохранить: имя — из Content-Disposition (filename*). */
 export async function apiFile(path, opts = {}) {
-  return fileGet(path, opts).catch((e) => failed(e, path, opts.method || 'GET'));
+  return fileGet(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET'));
 }
-async function fileGet(path, opts = {}) {
-  const { blob, name, failed } = await fileFetch(path, opts);
+async function fileGet(path, opts, scope) {
+  const { blob, name, failed } = await fileFetch(path, opts, scope);
+  assertScope(scope);
   if (failed.length) opts.onFailed?.(failed); // Р5: часть паспортов не собралась — PDF скачан без них
+  assertScope(scope);
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
   return name;
 }
 /** Получить файл (PDF) в память без скачивания — для предпросмотра. POST с телом разрешён (предпросмотр КП: в базу не пишет). */
 export async function apiBlob(path, opts = {}) {
-  return fileFetch(path, opts).catch((e) => failed(e, path, opts.method || 'GET'));
+  return fileFetch(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET'));
 }
-async function fileFetch(path, { query, fallback = 'file', timeout = 180000, method, body } = {}) {
+async function fileFetch(path, { query, fallback = 'file', timeout = 180000, method, body }, scope) {
+  assertScope(scope);
   guardViewAsWrite(method || 'GET');
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString() : '';
   const init = { timeout, ...(method ? { method, body } : {}), ...(method && method !== 'GET' ? { headers: { 'Idempotency-Key': newKey() } } : {}) };
-  let res = await raw(path + qs, init, session.access);
+  let res = await raw(path + qs, init, session.access, scope);
   if (res.status === 401 && session.refresh) {
-    try { await refreshAccess(); } catch (e) { if (e instanceof AuthError) events.onAuthLost(); throw e; }
-    res = await raw(path + qs, init, session.access);
+    await recoverSession(scope);
+    res = await raw(path + qs, init, session.access, scope);
   }
-  if (!res.ok) throw await errorOf(res);
+  if (!res.ok) throw await scopedResult(scope, errorOf(res));
   const cd = res.headers.get('content-disposition') || '';
   const m = /filename\*=UTF-8''([^;]+)/i.exec(cd);
   const name = m ? decodeURIComponent(m[1]) : fallback;
   let failed = []; // Р5: заголовок X-Failed-Passports = encodeURIComponent(JSON [{passportNumber,name,reason}])
   try { const hv = res.headers.get('x-failed-passports'); if (hv) failed = JSON.parse(decodeURIComponent(hv)); } catch { /* заголовок не разобран — PDF всё равно отдаём */ }
-  return { blob: await res.blob(), name, failed, headers: res.headers };
+  return { blob: await scopedResult(scope, res.blob()), name, failed, headers: res.headers };
 }
 
 /** Проверка пароля текущего пользователя → токен подтверждения. Неверный пароль (401/403) не выбрасывает из системы. */
 export async function confirmPassword(password) {
+  const scope = requestScope;
   guardViewAsWrite('POST');
-  const res = await raw('/auth/confirm', { method: 'POST', body: { password } }, session.access);
+  const res = await raw('/auth/confirm', { method: 'POST', body: { password } }, session.access, scope);
+  assertScope(scope);
   if (res.status === 401 || res.status === 403 || res.status === 400) throw new Error('Пароль неверный');
-  if (!res.ok) throw await errorOf(res);
-  return (parse(await res.text()) || {}).token;
+  if (!res.ok) throw await scopedResult(scope, errorOf(res));
+  return (parse(await scopedResult(scope, res.text())) || {}).token;
 }
 
 /** Запрос к API. path — без /api. body — объект (JSON) или FormData.
  *  «Смотреть как роль»: любой не-GET не уходит на сервер. */
 export async function api(path, opts = {}) {
   guardViewAsWrite(opts.method || 'GET');
-  const p = call(path, opts).catch((e) => failed(e, path, opts.method || 'GET'));
+  const p = call(path, opts, requestScope).catch((e) => failed(e, path, opts.method || 'GET'));
   // фон (проверка версий, счётчики, настройки) полоску не показывает — она только для действий человека
   return opts.quiet || isQuietPath(path) || Date.now() < quietUntil ? p : trackLoad(p);
 }
@@ -285,25 +404,59 @@ export function trackLoad(p) {
   Promise.resolve(p).then(end, end);
   return p;
 }
-async function call(path, { method = 'GET', body, query, noWait, fresh } = {}) {
+async function call(path, { method = 'GET', body, query, noWait, fresh }, scope) {
+  assertScope(scope);
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString() : '';
   // одинаковые GET, пока первый ещё в пути (меню и «Сегодня» просят одни и те же счётчики), — один запрос к серверу;
   // разбор — у каждого свой, чтобы правка ответа одним местом не задела другое
-  if (method !== 'GET') { const out = parse(await writeSend(path + qs, method, body, noWait)); for (const f of writeHooks) f(path, method); announceChange(path, method, out); return out; }
+  if (method !== 'GET') {
+    const out = parse(await writeSend(path + qs, method, body, noWait, scope));
+    assertScope(scope);
+    for (const f of writeHooks) f(path, method);
+    assertScope(scope);
+    announceChange(path, method, out);
+    return out;
+  }
   const key = path + qs;
   // Чтение после записи не должно ждать ответ GET, начатого до неё.
-  if (fresh) return parse(await sendRetry(key));
-  let p = inflight.get(key);
-  if (!p) { p = sendRetry(key).finally(() => inflight.delete(key)); inflight.set(key, p); }
-  return parse(await p);
+  if (fresh) return parse(await scopedResult(scope, sendRetry(key, scope)));
+  let p = scope.inflight.get(key);
+  if (!p) {
+    p = sendRetry(key, scope).finally(() => scope.inflight.delete(key));
+    scope.inflight.set(key, p);
+  }
+  return parse(await scopedResult(scope, p));
 }
-const inflight = new Map();
+function waitInScope(ms, scope) {
+  assertScope(scope);
+  const signal = scope.controller.signal;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', abort);
+      resolve();
+    }, ms);
+    function abort() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal.addEventListener('abort', abort, { once: true });
+  });
+}
 /** SW-6: запись шлёт Idempotency-Key (один на все повторы) и, если сервер на паузе или нет связи, ждёт до 3 минут (core/write-retry.js). Фон — noWait или служебный путь. */
-function writeSend(url, method, body, noWait) {
+function writeSend(url, method, body, noWait, scope) {
   const key = newKey();
-  const once = () => send(url, method, body, key);
+  const confirmation = method === 'DELETE' || /\/restore(?:\?|$)/.test(url) ? confirmToken?.token : null;
+  const once = () => send(url, method, body, key, scope, confirmation);
   if (noWait || isBackgroundPath(url)) return once();
-  return withWriteRetry(once, waitHook);
+  return withWriteRetry(once, {
+    sleep: ms => waitInScope(ms, scope),
+    onStart() { if (++scope.waiters === 1) events.onWait(true, false); },
+    onEnd(ok) {
+      if (scope.controller.signal.aborted) return;
+      scope.restored ||= ok;
+      if (--scope.waiters === 0) { events.onWait(false, scope.restored); scope.restored = false; }
+    },
+  });
 }
 /** Единое «данные изменились»: после успешной записи (не GET) — dc:changed {path, method}. Слушают main.js (список, счётчики, «Сегодня», кэши) и ui/list.js. */
 function announceChange(path, method, result) {
@@ -313,11 +466,11 @@ function announceChange(path, method, result) {
 /** А5: GET повторяем до 2 раз (через 0,7 и 2 с) при сбое связи, 502/503/504 — туннель моргнул; запись (POST/PATCH) не повторяем. */
 export const RETRY_WAIT = [700, 2000];
 export const retryable = (e) => (e?.status === 0 && !e.timeout) || e?.status === 502 || e?.status === 503 || e?.status === 504;
-async function sendRetry(url) {
+async function sendRetry(url, scope) {
   for (let i = 0; ; i++) {
-    try { return await send(url, 'GET'); } catch (e) {
+    try { return await send(url, 'GET', undefined, undefined, scope); } catch (e) {
       if (i >= RETRY_WAIT.length || !retryable(e)) throw e;
-      await new Promise((r) => setTimeout(r, RETRY_WAIT[i]));
+      await waitInScope(RETRY_WAIT[i], scope);
     }
   }
 }
@@ -342,20 +495,23 @@ export function clientErrorOwner(token = session.access) {
 }
 
 /** Запрос с продлением входа по 401; тело ответа — текстом (пустое — null). */
-async function send(url, method, body, key) {
+async function send(url, method, body, key, scope, confirmation) {
+  assertScope(scope);
   const headers = key ? { 'Idempotency-Key': key } : undefined;
+  if (confirmation) headers['X-Confirm-Token'] = confirmation;
   // срок входа истёк или вот-вот — продлить до запроса, а не после пачки отказов 401 (при открытии их ~20)
-  if (session.refresh && expiresSoon(session.access)) await refreshAccess().catch(() => {});
-  let res = await raw(url, { method, body, headers }, session.access);
+  if (session.refresh && expiresSoon(session.access)) await refreshAccess(scope).catch(() => {});
+  let res = await raw(url, { method, body, headers }, session.access, scope);
   if (res.status === 401 && session.refresh) {
-    try { await refreshAccess(); } catch (e) { if (e instanceof AuthError) events.onAuthLost(); throw e; }
-    res = await raw(url, { method, body, headers }, session.access);
+    await recoverSession(scope);
+    res = await raw(url, { method, body, headers }, session.access, scope);
   }
+  assertScope(scope);
   if (res.status === 401) { events.onAuthLost(); throw new AuthError('Сессия завершена — войдите снова', 401); }
-  if (!res.ok) throw await errorOf(res);
+  if (!res.ok) throw await scopedResult(scope, errorOf(res));
   // пустой ответ (204 или 200 без тела — например, удаление паспорта) — null, а не ошибка разбора JSON
   if (res.status === 204) return null;
-  return res.text();
+  return scopedResult(scope, res.text());
 }
 
 /** Тихая запись без продления входа, хуков и сборщика (ОШ2: отправка ошибки не должна сама порождать ошибки). → HTTP-код. */
@@ -378,20 +534,19 @@ export async function sendClientError(body, owner) {
       const recorded = !body.exception || res.headers.get('X-DataCore-Exception') === 'recorded';
       return { status: 200, eventId: recorded && receipt && Object.keys(receipt).length === 1 ? receipt.eventId : undefined };
     },
-  }, access);
+  }, access, null);
 }
 
 export async function login(username, password, remember = true) {
-  const res = await raw('/auth/login', { method: 'POST', body: { username, password, remember } });
+  const scope = requestScope;
+  const res = await raw('/auth/login', { method: 'POST', body: { username, password, remember } }, undefined, scope);
   if (!res.ok) {
     if (res.status === 401) throw new ApiError('Неверный логин или пароль', 401);
     if (res.status === 429) throw new ApiError('Слишком много попыток входа. Подождите минуту.', 429);
-    throw await errorOf(res);
+    throw await scopedResult(scope, errorOf(res));
   }
-  const j = await res.json();
-  session.clear();
-  try { sessionStorage.removeItem('dca_refresh'); if (!remember) sessionStorage.setItem('dca_refresh', j.refresh); } catch { /* приватный режим */ }
-  session.access = j.access; session.refresh = j.refresh; session.user = j.user;
+  const j = await scopedResult(scope, res.json());
+  replaceSession(j, remember);
   try { localStorage.setItem('dca_last_user', username); } catch { /* приватный режим */ }
   return j.user;
 }

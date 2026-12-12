@@ -6,7 +6,7 @@ import { resetHeldStock } from './core/stock-list.js';
 import { isDragging } from './ui/kit/drag.js';
 /* «Рабочее место» — вход, шапка, разделы (docs/PRODUCT.md, docs/CANON.md).
  * Раздел = описание в sections/*.js; список, карточка и форма — общие компоненты из ui/. */
-import { api, canEditSection, events, login, PREFIX, quietLoadFor, session, trackLoad } from './core/api.js';
+import { api, canEditSection, events, login, PREFIX, quietLoadFor, resetRequestScope, session, trackLoad } from './core/api.js';
 import { getViewAs, setViewAs, syncViewAsRoles, viewAsActive } from './core/view-as.js';
 import { $, h } from './core/dom.js';
 import { mark } from './ui/kit/mark.js';
@@ -191,6 +191,7 @@ function showLogin(message) {
   (last && message ? pass : user).focus(); // сессия завершилась: логин подставлен, фокус на пароле
 }
 events.onAuthLost = () => { session.clear(); showLogin('Сессия завершена — войдите снова'); };
+events.onSessionChanged = () => location.reload();
 
 // ---------- «Обновить приложение» (2026-10-22): у установленного приложения нет кнопки браузера «обновить» ----------
 // 2026-10-24: пункта «Обновить приложение» нет — новая версия приходит в колокольчик; внизу меню — тихий номер «v1.245»
@@ -303,6 +304,7 @@ function viewAsBar() {
 /** Меню заново — как после смены разделов роли. Карточка откроется снова, если адрес её держит. */
 function rebuildShell() {
   if (!ui) return;
+  startPrefs(session.realUser, { resumePending: false });
   stockTheme(); // «Смотреть как Труборез» / смена роли — котики и таблица труб, не обычные «Остатки»
   closeCard();
   unmountList();
@@ -689,7 +691,7 @@ function refreshMe() {
     if (getViewAs() && !session.canViewAs) rebuilt = setViewAs(null) !== false && !getViewAs();
     else if (getViewAs() && session.canViewAs) {
       try { rebuilt = await syncViewAsRoles(api); } catch { /* снимок прежний, меню по нему */ }
-    } else if (access() !== was) { rebuildShell(); rebuilt = true; }
+    } else if (access() !== was) { resetRequestScope(); rebuildShell(); rebuilt = true; }
     if (!rebuilt && face(session.realUser) !== wasFace) window.dispatchEvent(new CustomEvent('dc:profile'));
   }).catch(() => {});
 }

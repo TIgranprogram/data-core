@@ -1,4 +1,4 @@
-import { api, session, PREFIX } from '../core/api.js';
+import { api, captureRequestSession, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { button, fileButton, section, stack, table, empty, actions, toast, toastError, confirmDlg, busyBlock, failBlock } from '../ui/kit/index.js';
 
@@ -26,17 +26,22 @@ export function uploadFailText(status, body) {
 }
 
 /** Один файл: POST multipart с прогрессом. handle.abort() — отмена. Возвращает { promise, abort }. */
-function sendFile(productId, typeId, file, onProgress) {
+function sendFile(productId, typeId, file, context, onProgress) {
   const xhr = new XMLHttpRequest();
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, context.signal]);
+  const stop = () => xhr.abort();
   const promise = new Promise((resolve, reject) => {
     const fail = (status, body, extra) => reject(Object.assign(new Error(uploadFailText(status, body)), { status, ...extra }));
     const go = (retry) => {
+      try { context.check(); signal.throwIfAborted(); } catch { fail(0, '', { aborted: true }); return; }
       xhr.open('POST', `${PREFIX}/api/products/${productId}/attachments?typeId=${encodeURIComponent(typeId)}`);
       xhr.setRequestHeader('Authorization', 'Bearer ' + session.access);
       xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded, e.total); };
       xhr.onerror = () => fail(0, '');
       xhr.onabort = () => fail(0, '', { aborted: true });
       xhr.onload = async () => {
+        try { context.check(); signal.throwIfAborted(); } catch { fail(0, '', { aborted: true }); return; }
         if (xhr.status === 401 && retry) { // access мог истечь: фоновый запрос его обновит, и один повтор
           await api('/auth/me', { quiet: true }).catch(() => {});
           go(false); return;
@@ -46,9 +51,10 @@ function sendFile(productId, typeId, file, onProgress) {
       const fd = new FormData(); fd.append('file', file, file.name);
       xhr.send(fd);
     };
+    signal.addEventListener('abort', stop, { once: true });
     go(true);
-  });
-  return { promise, abort: () => xhr.abort() };
+  }).finally(() => signal.removeEventListener('abort', stop));
+  return { promise, abort: () => abort.abort(), context };
 }
 
 async function download(productId, a) {
@@ -104,23 +110,26 @@ export function productAttachmentsBlock(r, { open = false } = {}) {
 
   /** Один файл: загрузка; при отказе строка остаётся с причиной и «Повторить». */
   async function run(typeId, u) {
+    try { u.context.check(); } catch { dismiss(typeId, u); return; }
     u.error = ''; u.pct = 0; paintType(typeId);
-    const s = sendFile(r.id, typeId, u.file, (a, b) => { const p = Math.min(100, Math.round(a * 100 / b)); if (p !== u.pct) { u.pct = p; paintType(typeId); } });
+    const s = sendFile(r.id, typeId, u.file, u.context, (a, b) => { const p = Math.min(100, Math.round(a * 100 / b)); if (p !== u.pct) { u.pct = p; paintType(typeId); } });
     u.abort = s.abort;
     try {
       await s.promise;
+      s.context.check();
       toast(`Файл «${u.name}» загружен`);
       dismiss(typeId, u);
     } catch (e) {
-      if (e.aborted) dismiss(typeId, u); else { u.error = e.message; paintType(typeId); return; }
+      if (e.aborted || e.sessionCancelled) dismiss(typeId, u); else { u.error = e.message; paintType(typeId); return; }
     }
-    try { files = (await api(`/products/${r.id}/attachments`)).items || []; } catch { /* список обновится при следующем открытии */ }
+    try { u.context.check(); files = (await api(`/products/${r.id}/attachments`)).items || []; } catch { /* список обновится при следующем открытии */ }
     paintType(typeId);
   }
 
   async function sendAll(typeId, list) {
+    const context = captureRequestSession('POST');
     const q = up.get(typeId) || []; up.set(typeId, q);
-    const items = list.map((file) => ({ file, name: file.name, size: sizeText(file.size), pct: 0, error: '', abort: () => {} }));
+    const items = list.map((file) => ({ file, context, name: file.name, size: sizeText(file.size), pct: 0, error: '', abort: () => {} }));
     q.push(...items); paintType(typeId);
     for (const u of items) if (q.includes(u)) await run(typeId, u);
   }

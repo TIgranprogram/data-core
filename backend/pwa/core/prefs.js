@@ -2,7 +2,7 @@
  *  Хранятся в двух местах: этот браузер (localStorage 'dc-ui-<userId>' — сразу и без сети) и сервер
  *  (users.uiPrefs — переходит между ПК). После /auth/me серверные значения перекрывают локальные.
  *  Сохранённое не затирается, когда окно сузили: на экран идёт значение, ограниченное по окну. */
-import { api } from './api.js';
+import { api, captureRequestSession } from './api.js';
 
 /** На экране от 1400 px правая панель пристыкована справа (ui/card.js), уже — поверх списка. */
 export const DOCK_MIN = 1400;
@@ -26,6 +26,7 @@ let saved = {}; // сохранённые значения пользовате�
 let shown = {}; // то, что на экране (во время перетаскивания — живое значение)
 const dirty = new Set(); // изменены здесь, на сервер ещё не ушли: ответ /auth/me их не перекрывает
 let timer = null;
+let prefsSession = null;
 
 const FREE = (k) => typeof k === 'string' && k.startsWith('bgrp:'); // свободные: раскрытые группы досок (ui/kit/board.js)
 const storeKey = () => 'dc-ui-' + uid;
@@ -40,11 +41,11 @@ const clean = (o) => {
 function readLocal() {
   try {
     const o = JSON.parse(localStorage.getItem(storeKey()) || '{}');
-    return { vals: clean(o), pend: Array.isArray(o?._p) ? o._p.filter((k) => k in PREFS || STR.includes(k) || FREE(k)) : [] };
+    return { vals: clean(o), pend: o?._session === prefsSession.marker && Array.isArray(o?._p) ? o._p.filter((k) => k in PREFS || STR.includes(k) || FREE(k)) : [] };
   } catch { return { vals: {}, pend: [] }; }
 }
 function writeLocal() {
-  try { localStorage.setItem(storeKey(), JSON.stringify(dirty.size ? { ...saved, _p: [...dirty] } : saved)); } catch { /* приватный режим — только до перезагрузки */ }
+  try { localStorage.setItem(storeKey(), JSON.stringify(dirty.size ? { ...saved, _p: [...dirty], _session: prefsSession?.marker } : saved)); } catch { /* приватный режим — только до перезагрузки */ }
 }
 
 const clamp = (v, a, b) => Math.min(Math.max(v, a), b);
@@ -92,13 +93,15 @@ function paint(src) {
 let listening = false;
 let rq = 0;
 /** Вход пользователя: его локальные ширины — сразу, до первой отрисовки. */
-export function startPrefs(user) {
+export function startPrefs(user, { resumePending = true } = {}) {
+  prefsSession = captureRequestSession();
   uid = String(user?.id || user?._id || user?.username || '');
   const loc = uid ? readLocal() : { vals: {}, pend: [] };
   saved = loc.vals;
   shown = { ...saved };
   dirty.clear(); clearTimeout(timer); timer = null;
-  for (const k of loc.pend) dirty.add(k);
+  if (resumePending) for (const k of loc.pend) dirty.add(k);
+  else if (uid && loc.pend.length) writeLocal();
   if (dirty.size) timer = setTimeout(sendPrefs, 1000); // не ушло в прошлый раз — отправить
   paint(shown);
   if (!listening) {
@@ -160,6 +163,9 @@ export function commitPref(key, px) {
 function sendPrefs() {
   timer = null;
   if (!dirty.size) return;
+  const context = prefsSession;
+  if (!context) return;
+  try { context.check(); } catch { return; }
   const body = {};
   for (const k of dirty) body[k] = saved[k] ?? null; // null — вернуть стандарт
   dirty.clear();
@@ -168,6 +174,8 @@ function sendPrefs() {
   // (уйдут со следующим изменением или при следующем открытии, а /auth/me их пока не перекроет); 404 старого сервера, 400, 403 — не повторяем
   const keys = Object.keys(body);
   api('/auth/me/prefs', { method: 'PATCH', body }).catch((e) => {
+    if (context !== prefsSession) return;
+    try { context.check(); } catch { return; }
     if (!(e?.status === 0 || e?.status >= 429)) return;
     for (const k of keys) dirty.add(k);
     writeLocal();

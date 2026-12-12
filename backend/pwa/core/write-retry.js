@@ -40,7 +40,8 @@ export async function withWriteRetry(attempt, { sleep = (ms) => new Promise((r) 
       const left = limit - (now() - t0);
       if (!waitable(e) || left <= 0) { if (waited) onEnd(false); throw e; }
       if (!waited) { waited = true; onStart(); }
-      await sleep(Math.min(writeDelay(i), left));
+      try { await sleep(Math.min(writeDelay(i), left)); }
+      catch (waitError) { onEnd(false); throw waitError; }
     }
   }
 }

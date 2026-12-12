@@ -11,6 +11,16 @@ const { PRIORITY, supplyKey } = badges.namespace;
 const requested = [{ id: '1', num: 100, status: 'requested' }, { id: '2', num: 101, status: 'requested' }];
 const paid = { id: '3', status: 'ordered', paid: true, invoiceId: 'invoice' };
 
+test('смена сеанса останавливает пакет до следующей заявки', async () => {
+  const processed = [];
+  const cancelled = Object.assign(new Error('Сеанс изменился'), { sessionCancelled: true });
+  await assert.rejects(applyRequestRows(requested, async row => {
+    processed.push(row.id);
+    throw cancelled;
+  }), error => error === cancelled);
+  assert.deepEqual(processed, ['1']);
+});
+
 async function selection({ admin = false, edit = true, requestsAllowed = true, confirm = true, failId } = {}) {
   const writes = [], notifications = [], dialogs = [];
   const api = async (path, options) => {
