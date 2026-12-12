@@ -4,6 +4,7 @@
  */
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { HydratedDocument, Types } from 'mongoose';
+import type { SupplyReceiveReplay } from './supply-receive-replay';
 
 export type SupplyRequestStatus =
   | 'in_progress'
@@ -214,6 +215,10 @@ export class SupplyRequest {
   /** Ключ повтора приёмки DataCore. Заполняется только для операций с clientUid. */
   @Prop({ type: String, default: undefined, select: false })
   receiveUid?: string;
+
+  /** Квитанция полной складской приёмки. Имя также скрывает её значения в сырых таблицах. */
+  @Prop({ type: Object, default: undefined, select: false })
+  privateReceiveReplay?: SupplyReceiveReplay;
 
   /** Счёт поставщика (supplyinvoices) — поле только data-core; CRM его не знает. */
   @Prop({ type: Types.ObjectId, index: true, sparse: true })

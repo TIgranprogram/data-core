@@ -14,6 +14,7 @@ import { MaterialModule } from '../material/material.module';
 import { StockModule } from '../stock/stock.module';
 import { PhotosModule } from '../photos/photos.module';
 import { SupplyController } from './supply.controller';
+import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
 import { SupplyBasketController } from './supply-basket.controller';
 import { SupplyBasket, SupplyBasketSchema } from './supply-basket.schema';
 import { SupplyBasketService } from './supply-basket.service';
@@ -68,7 +69,7 @@ import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
     ]),
   ],
   controllers: [SupplyBasketController, SupplyBasketTemplateController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
-  providers: [SupplyBasketService, SupplyBasketLinksService, SupplyBasketTemplateService, SupplyBasketOrderWriter, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
+  providers: [SupplyBasketService, SupplyBasketLinksService, SupplyBasketTemplateService, SupplyBasketOrderWriter, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplyReceiveAccessGuard, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
   exports: [SupplyService],
 })
 export class SupplyModule {}
