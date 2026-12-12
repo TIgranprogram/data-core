@@ -18,26 +18,29 @@ export class AddInvoiceRequestsDto {
 
 class DraftBasketQuantityDto {
   @ApiProperty() @IsMongoId() requestId!: string;
-  @ApiProperty({ exclusiveMinimum: true, minimum: 0 }) @IsPositive() @IsNumber() expectedQty!: number;
+  @ApiProperty({ exclusiveMinimum: true, minimum: 0, description: 'Количество строки из открытой карточки. Если оно изменилось, сервер возвращает 409.' })
+  @IsPositive() @IsNumber() expectedQty!: number;
   @ApiProperty({ exclusiveMinimum: true, minimum: 0 }) @IsPositive() @IsNumber() qty!: number;
 }
 
 class DraftBasketNewLineDto {
   @ApiProperty() @IsMongoId() materialId!: string;
   @ApiProperty({ exclusiveMinimum: true, minimum: 0 }) @IsPositive() @IsNumber() qty!: number;
-  @ApiPropertyOptional({ maxLength: 2000 }) @IsOptional() @IsString() @Length(0, 2000) notes?: string;
+  @ApiPropertyOptional({ maxLength: 2000, nullable: true }) @IsOptional() @IsString() @Length(0, 2000) notes?: string;
 }
 
 export class PatchInvoiceDraftBasketDto {
-  @ApiProperty() @IsMongoId() basketId!: string;
-  @ApiProperty({ format: 'uuid' }) @IsUUID() operationId!: string;
-  @ApiProperty({ minimum: 0 }) @IsInt() @Min(0) version!: number;
-  @ApiPropertyOptional({ type: [DraftBasketQuantityDto], maxItems: 200 })
+  @ApiProperty({ description: 'ID исходной корзины' }) @IsMongoId() basketId!: string;
+  @ApiProperty({ format: 'uuid', description: 'ID операции заказа из basketContext карточки счёта' }) @IsUUID() operationId!: string;
+  @ApiProperty({ type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1, description: 'Текущая версия карточки счёта, 0 для счёта без сохранённой версии' })
+  @IsInt() @Min(0) version!: number;
+  @ApiPropertyOptional({ type: [DraftBasketQuantityDto], maxItems: 200, nullable: true })
   @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => DraftBasketQuantityDto)
   edits?: DraftBasketQuantityDto[];
-  @ApiPropertyOptional({ type: [String], maxItems: 200 }) @IsOptional() @IsArray() @ArrayMaxSize(200) @IsMongoId({ each: true })
+  @ApiPropertyOptional({ type: [String], maxItems: 200, nullable: true, description: 'ID заявок, которые нужно отвязать от счёта' })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @IsMongoId({ each: true })
   removeIds?: string[];
-  @ApiPropertyOptional({ type: [DraftBasketNewLineDto], maxItems: 200 })
+  @ApiPropertyOptional({ type: [DraftBasketNewLineDto], maxItems: 200, nullable: true, description: 'Новые заявки из каталога, поставщик берётся из счёта' })
   @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => DraftBasketNewLineDto)
   items?: DraftBasketNewLineDto[];
 }

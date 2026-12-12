@@ -10,7 +10,10 @@ import { BadRequestException, Body, Controller, ForbiddenException, Delete, Get,
 import type { Response } from 'express';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiBadRequestResponse, ApiConflictResponse, ApiConsumes, ApiForbiddenResponse, ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiConsumes, ApiForbiddenResponse, ApiHeader,
+  ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { ConfirmTokenGuard } from '../../common/guards/confirm-token.guard';
 import { OwnerIdempotency } from '../../common/idempotency/owner-idempotency.decorator';
@@ -23,6 +26,7 @@ import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
 import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
+import { SupplyInvoiceDraftBasketResult } from './dto-invoice-draft-basket-result';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
 
@@ -109,11 +113,26 @@ export class SupplyController {
   @Patch('invoices/:id/draft-basket')
   @Roles('admin', 'manager')
   @AuditAction({ action: 'supply.invoice.updated', entityType: 'SupplyInvoice', idParam: 'id' })
-  @ApiOperation({ summary: 'Сохранить состав корзины в черновике её счёта одной транзакцией' })
-  @ApiOkResponse({ description: 'Обновлённая карточка счёта (как GET)' })
-  @ApiBadRequestResponse({ description: 'Неверный или пустой состав' })
-  @ApiForbiddenResponse({ description: 'Нет прав на состав или денежные операции' })
-  @ApiConflictResponse({ description: 'Состав, версия или состояние операции изменились' })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Сохранить состав корзины в черновике её счёта одной транзакцией',
+    description: 'Для admin и manager с доступом к разделу «Заявки», деньгам и всем строкам счёта. '
+      + 'Для добавления строк нужно право создавать заявки из каталога. Изменять можно черновик без номера с доступной исходной операцией корзины, без отдельного расчёта валюты или НДС и без оплаты или приёмки. '
+      + 'Передайте текущую версию счёта и прежнее количество для каждой изменяемой строки. При 409 перечитайте карточку. '
+      + 'Повтор с прежней версией без сохранённого ответа даёт 409. Ключ повтора передаётся заголовком отдельно от operationId.',
+  })
+  @ApiHeader({
+    name: 'Idempotency-Key', required: false, schema: { type: 'string' },
+    description: 'Повтор с тем же ключом, пользователем, учётными данными, доступом, адресом и нагрузкой возвращает сохранённый успешный ответ, если он доступен в кеше. '
+      + 'Если для ключа уже сохранён ответ, изменение нагрузки или параметров запроса даёт 409 IDEMPOTENCY_KEY_REUSED. '
+      + 'На одновременные первые запросы сохранённый ответ ещё может отсутствовать.',
+  })
+  @ApiOkResponse({ type: SupplyInvoiceDraftBasketResult, description: 'Обновлённая карточка счёта с новой версией и строками. Схема описывает поля для сохранения состава. Карточка может содержать дополнительные доступные поля.' })
+  @ApiBadRequestResponse({ description: 'Некорректный ID, версия или состав. Нужна хотя бы одна правка; в счёте должна остаться хотя бы одна заявка.' })
+  @ApiUnauthorizedResponse({ description: 'Требуется авторизация' })
+  @ApiForbiddenResponse({ description: 'Нет права на операцию, доступа к разделу, деньгам, строкам счёта или добавлению заявок из каталога' })
+  @ApiNotFoundResponse({ description: 'Счёт или исходная корзина не найдены' })
+  @ApiConflictResponse({ description: 'Не совпадают версия или прежнее количество; состав, состояние или привязка изменились; операция запрещена для текущего счёта или ключ запроса уже использован с другой нагрузкой' })
   async patchInvoiceDraftBasket(@Param('id') id: string, @Body() dto: PatchInvoiceDraftBasketDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     const draft = this.draftLineEdit(String(dto.version), scope, user)!;
     if (dto.items?.length && !canCreateRequestCart(user)) {

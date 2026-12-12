@@ -5306,11 +5306,21 @@
       "patch": {
         "operationId": "SupplyController_patchInvoiceDraftBasket",
         "summary": "Сохранить состав корзины в черновике её счёта одной транзакцией",
+        "description": "Для admin и manager с доступом к разделу «Заявки», деньгам и всем строкам счёта. Для добавления строк нужно право создавать заявки из каталога. Изменять можно черновик без номера с доступной исходной операцией корзины, без отдельного расчёта валюты или НДС и без оплаты или приёмки. Передайте текущую версию счёта и прежнее количество для каждой изменяемой строки. При 409 перечитайте карточку. Повтор с прежней версией без сохранённого ответа даёт 409. Ключ повтора передаётся заголовком отдельно от operationId.",
         "parameters": [
           {
             "name": "id",
             "required": true,
             "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "description": "Повтор с тем же ключом, пользователем, учётными данными, доступом, адресом и нагрузкой возвращает сохранённый успешный ответ, если он доступен в кеше. Если для ключа уже сохранён ответ, изменение нагрузки или параметров запроса даёт 409 IDEMPOTENCY_KEY_REUSED. На одновременные первые запросы сохранённый ответ ещё может отсутствовать.",
+            "required": false,
             "schema": {
               "type": "string"
             }
@@ -5328,20 +5338,38 @@
         },
         "responses": {
           "200": {
-            "description": "Обновлённая карточка счёта (как GET)"
+            "description": "Обновлённая карточка счёта с новой версией и строками. Схема описывает поля для сохранения состава. Карточка может содержать дополнительные доступные поля.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyInvoiceDraftBasketResult"
+                }
+              }
+            }
           },
           "400": {
-            "description": "Неверный или пустой состав"
+            "description": "Некорректный ID, версия или состав. Нужна хотя бы одна правка; в счёте должна остаться хотя бы одна заявка."
+          },
+          "401": {
+            "description": "Требуется авторизация"
           },
           "403": {
-            "description": "Нет прав на состав или денежные операции"
+            "description": "Нет права на операцию, доступа к разделу, деньгам, строкам счёта или добавлению заявок из каталога"
+          },
+          "404": {
+            "description": "Счёт или исходная корзина не найдены"
           },
           "409": {
-            "description": "Состав, версия или состояние операции изменились"
+            "description": "Не совпадают версия или прежнее количество; состав, состояние или привязка изменились; операция запрещена для текущего счёта или ключ запроса уже использован с другой нагрузкой"
           }
         },
         "tags": [
           "Снабжение"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
         ]
       }
     },
@@ -24988,7 +25016,8 @@
           "expectedQty": {
             "type": "number",
             "exclusiveMinimum": true,
-            "minimum": 0
+            "minimum": 0,
+            "description": "Количество строки из открытой карточки. Если оно изменилось, сервер возвращает 409."
           },
           "qty": {
             "type": "number",
@@ -25015,7 +25044,8 @@
           },
           "notes": {
             "type": "string",
-            "maxLength": 2000
+            "maxLength": 2000,
+            "nullable": true
           }
         },
         "required": [
@@ -25027,18 +25057,23 @@
         "type": "object",
         "properties": {
           "basketId": {
-            "type": "string"
+            "type": "string",
+            "description": "ID исходной корзины"
           },
           "operationId": {
             "type": "string",
-            "format": "uuid"
+            "format": "uuid",
+            "description": "ID операции заказа из basketContext карточки счёта"
           },
           "version": {
-            "type": "number",
-            "minimum": 0
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990,
+            "description": "Текущая версия карточки счёта, 0 для счёта без сохранённой версии"
           },
           "edits": {
             "maxItems": 200,
+            "nullable": true,
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DraftBasketQuantityDto"
@@ -25046,6 +25081,8 @@
           },
           "removeIds": {
             "maxItems": 200,
+            "nullable": true,
+            "description": "ID заявок, которые нужно отвязать от счёта",
             "type": "array",
             "items": {
               "type": "string"
@@ -25053,6 +25090,8 @@
           },
           "items": {
             "maxItems": 200,
+            "nullable": true,
+            "description": "Новые заявки из каталога, поставщик берётся из счёта",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/DraftBasketNewLineDto"
@@ -25063,6 +25102,158 @@
           "basketId",
           "operationId",
           "version"
+        ]
+      },
+      "SupplyInvoiceDraftBasketRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "num": {
+            "oneOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "materialId": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "qty": {
+            "type": "number"
+          },
+          "orderedQty": {
+            "type": "number",
+            "nullable": true
+          },
+          "unitPrice": {
+            "type": "number",
+            "nullable": true
+          },
+          "lineAmount": {
+            "type": "number"
+          },
+          "priceHint": {
+            "type": "number",
+            "nullable": true
+          },
+          "notes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "qty",
+          "orderedQty",
+          "unitPrice",
+          "lineAmount"
+        ]
+      },
+      "SupplyInvoiceDraftBasketResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "issued",
+              "paid",
+              "cancelled"
+            ]
+          },
+          "partial": {
+            "type": "boolean"
+          },
+          "supplierId": {
+            "type": "string",
+            "nullable": true
+          },
+          "supplierName": {
+            "type": "string"
+          },
+          "no": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "requests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SupplyInvoiceDraftBasketRequest"
+            }
+          },
+          "basketContext": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "basketId",
+                  "operationId"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "order"
+                    ]
+                  },
+                  "basketId": {
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "invoice"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "status",
+          "partial",
+          "requests",
+          "basketContext"
         ]
       },
       "AddInvoiceRequestsDto": {
