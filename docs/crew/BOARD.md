@@ -5,6 +5,8 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C319 | Excel корзины со встроенными фотографиями точных позиций | [ТЗ](C319-basket-photo-xlsx/TZ.md) · [План](../../starozhil/PLAN.md#task-C319) |
+| C318 | Поиск и фильтры каталога, рабочий путь «Метизы → М10 → Гайки» | [ТЗ](C318-catalog-filters/TZ.md) · [Охват](C318-catalog-filters/TZ-COVERAGE.md) · [План](../../starozhil/PLAN.md#task-C318) |
 | C317 | Роли, навыки и покрытие проекта | [ТЗ](C317-project-coverage/TZ.md) · [Отчёт](C317-project-coverage/REPORT.md) · [План](../../starozhil/PLAN.md#task-C317) |
 | C317-ПУЛЬТ | План, отчёты и обновление Пульта | [Доказательства](C317-project-coverage/PULT.md) · [Дизайн](C317-project-coverage/UI-REVIEW.md) · [План](../../starozhil/PLAN.md#task-C317-ПУЛЬТ) |
 | C316 | Общие представления позиций и библиотека «Эталоны» | [ТЗ](C316-shared-components/TZ.md) · [Витрина](C316-shared-components/TZ-KIT.md) · [Отчёт](C316-shared-components/REPORT.md) · [План](../../starozhil/PLAN.md#task-C316) · [План «Эталонов»](../../starozhil/PLAN.md#task-C316-ЭТАЛОНЫ) · [Фото на копии](../../starozhil/PLAN.md#task-C316-ФОТО) |
