@@ -54,3 +54,5 @@
 - C302: два исправления полностью оплаченного и полученного счёта, имя нового платежа и исторический снимок — `backend/test/e2e/supply-invoice-payments.e2e-spec.ts:45`, `:104`, `:112`; частичный приход — `backend/test/e2e/supply-invoices.e2e-spec.ts:273`. HTTP 59/59 на выделенной MongoDB 4.4.30. [Отчёт](../../crew/C302-received-invoice-supplier/REPORT.md). Карта обновлена, коммит: база d3b50481 плюс дельта C302.
 
 - C309: независимый Chromium-повтор C307 9/9 и самостоятельного черновика 4/4. Тесты: `backend/pwa/sections/c280-request-cart-browser.test.mjs:2185`, `:3393`. Внешняя группа пока по корзине и операции — `backend/pwa/sections/request-basket-order-card.js:138`. Для иерархии по счёту требуется отдельное доказательство на двух поставщиках после перезагрузки. Коммит: база f28c3078 + рабочая дельта C309.
+
+- C331: матрица меню PWA и админки `backend/pwa/core/c331-crm-navigation-browser.test.mjs:102`, прямые действия меню `:147`, админка и возврат `:161`. Строгий путь карты `backend/pwa/sections/atlas-model.test.mjs:27`. Итог 27/27, снимки в [TEST-LOG](../../crew/C331-remove-crm-links/TEST-LOG.md). Коммит: база `35e9936c` плюс дельта C331.

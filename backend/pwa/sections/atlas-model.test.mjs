@@ -24,7 +24,7 @@ test('граф сохраняет разделы, части, действия �
   assert.equal(byId.get('home.action.1').title, SECTIONS.home.steps[0].t);
   assert.equal(byId.get('stockmobile').href, '#stock-mobile');
   assert.equal(byId.get('gantt').href, '#workschedule');
-  assert.equal(byId.get('servers').where, 'Администрирование → Серверы');
+  assert.equal(byId.get('servers').where, 'Настройки → Администрирование → Серверы');
   assert.equal(byId.get('servers').href, null);
   assert.equal(byId.get('servers.schedule-code').kind, 'part');
   assert.equal(byId.get('shipping.otgruzheno').plan, 'идея');

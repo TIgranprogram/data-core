@@ -329,11 +329,11 @@ function settingsButton() {
       shellEl.classList.remove('nav-open');
       const seesHistory = allowed('history');
       const nav = (id) => ({ label: id === 'dicts' ? 'Справочники' : id === 'trash' ? 'Корзина' : 'История', icon: id, href: '#' + id });
-      const sys = [session.role === 'admin' ? { label: 'Администрирование', icon: 'admin', href: PREFIX + '/admin/' } : null,
-        PREFIX && !isStockRole() ? { label: 'CRM', icon: 'crm', href: '/' } : null].filter(Boolean);
       openPopMenu({ anchor: btn, side: 'up', cls: 'pm-settings', groups: [
         isStockRole() ? null : { title: 'Данные', items: [nav('dicts'), nav('trash'), seesHistory ? nav('history') : null].filter(Boolean) },
-        sys.length ? { title: 'Система', items: sys } : null,
+        session.role === 'admin' ? {
+          title: 'Система', items: [{ label: 'Администрирование', icon: 'admin', href: PREFIX + '/admin/' }],
+        } : null,
         { title: 'Приложение', items: [installItem()] },
         { sep: true, items: [{ label: 'Выйти', icon: 'logout', danger: true, onSelect: logout }] },
       ] });
