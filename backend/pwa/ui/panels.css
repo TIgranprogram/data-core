@@ -389,7 +389,7 @@ body[data-sec] .page-head { border-bottom: 1px solid var(--sec); padding-bottom:
 body[data-sec] .page-head .ico { color: var(--sec); }
 
 /* ---------- Всплывающее меню (DESIGN §4): «Настройки» и аватар ---------- */
-.pm { position: fixed; z-index: 45; width: 264px; max-height: min(70vh, 520px); overflow-y: auto; padding: var(--s2); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
+.pm { position: fixed; z-index: 81; width: 264px; max-height: min(70vh, 520px); overflow-y: auto; padding: var(--s2); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow-lg); }
 .pm-narrow { width: 240px; }
 .pm-group + .pm-group { margin-top: var(--s1); }
 .pm-group.sep { margin-top: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--border); }
