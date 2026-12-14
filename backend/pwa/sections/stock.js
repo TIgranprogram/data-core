@@ -152,8 +152,9 @@ export const stock = {
     path: '/stock/items',
     // левая панель (NAV F2): поиск → категории → состояние → признаки «тип / резьба / длина / стандарт»; выбранное уходит словами поиска
     sidebar: true,
+    catalogueInPanel: true,
     chipsTop: true, // СКФ.2: «Состояние» — строкой над таблицей
-    toolbarExtra: () => facetFilter({ categoryKey: 'categoryId', inline: true, catalogue: true,
+    toolbarExtra: () => facetFilter({ categoryKey: 'categoryId', inline: true, catalogue: true, guideNext: true,
       loadItems: (zoneId, P) => (P.held === '1' ? heldStockList : catalogueStockList)(zoneId) }),
     extraKeys: ['ft', 'all', 'held'],
     // первая страница — плитки категорий с рисунками (как «Продукция» и «Каталог номенклатуры»); галерея — карточки позиций с фото
