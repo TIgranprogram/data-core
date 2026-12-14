@@ -4,6 +4,7 @@ import { NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { CreateWorkTypeDto } from './dto/create-work-type.dto';
 import { WorkTypeService } from './work-type.service';
 import { WorkType } from './work-type.schema';
@@ -79,13 +80,16 @@ class FakeWorkTypeModel {
 describe('WorkTypeService (TZ-PRODUCTION-302)', () => {
   let service: WorkTypeService;
   let model: FakeWorkTypeModel;
+  let gate: HaBackgroundGate;
 
   beforeEach(async () => {
     model = new FakeWorkTypeModel();
+    gate = { ...localBackgroundGate };
     const moduleRef = await Test.createTestingModule({
       providers: [
         WorkTypeService,
         { provide: getModelToken(WorkType.name), useValue: model },
+        { provide: HA_BACKGROUND_GATE, useValue: gate },
       ],
     }).compile();
     service = moduleRef.get(WorkTypeService);
@@ -162,6 +166,16 @@ describe('WorkTypeService (TZ-PRODUCTION-302)', () => {
   });
 
   describe('TZ-COST-301 hourlyRate backfill', () => {
+    it('не обновляет ставку, пока шлюз не разрешает стартовые записи', async () => {
+      const runStartup = jest.spyOn(gate, 'runStartup').mockResolvedValue(undefined);
+      const updateMany = jest.spyOn(model, 'updateMany');
+
+      await service.onModuleInit();
+
+      expect(runStartup).toHaveBeenCalledWith('WorkTypeService', expect.any(Function));
+      expect(updateMany).not.toHaveBeenCalled();
+    });
+
     it('onModuleInit sets hourlyRate=0 when missing', async () => {
       model.makeDoc({ _id: new Types.ObjectId(), name: 'Legacy' });
       model.updateMany = jest.fn(() => ({
