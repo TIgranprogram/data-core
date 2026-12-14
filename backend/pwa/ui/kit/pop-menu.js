@@ -51,18 +51,25 @@ export function openPopMenu({ anchor, groups, head, side = 'up', align = 'end', 
   anchor.setAttribute('aria-expanded', 'true');
   if (!phone) {
     const r = anchor.getBoundingClientRect();
-    const narrow = r.width < 60 && side === 'up'; // узкое меню — выезжает вправо от иконок
-    if (side === 'up') {
-      pop.style.bottom = Math.max(8, window.innerHeight - r.bottom + (narrow ? 0 : r.height + 8)) + 'px';
-      pop.style.left = (narrow ? r.right + 8 : Math.max(8, r.left)) + 'px';
-      if (narrow) pop.classList.add('pm-narrow');
-    } else {
-      // внизу экрана не помещается — открыть вверх, иначе нижние пункты уходят за край
-      if (r.bottom + 6 + pop.offsetHeight > window.innerHeight - 8 && r.top > pop.offsetHeight + 14) pop.style.bottom = window.innerHeight - r.top + 6 + 'px';
-      else pop.style.top = r.bottom + 6 + 'px';
-      if (align === 'start') pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pop.offsetWidth - 8)) + 'px';
-      else pop.style.right = Math.max(8, window.innerWidth - r.right) + 'px';
-    }
+    const edge = 8;
+    const narrow = r.width < 60 && side === 'up';
+    if (narrow) pop.classList.add('pm-narrow');
+    const above = Math.max(0, Math.min(window.innerHeight - edge, narrow ? r.bottom : r.top - 6) - edge);
+    const below = Math.max(0, window.innerHeight - edge - Math.max(edge, r.bottom + 6));
+    const height = pop.offsetHeight;
+    const preferUp = side === 'up';
+    const up = preferUp ? above >= height || above >= below : below < height && above > below;
+    const cssMax = Number.parseFloat(getComputedStyle(pop).maxBlockSize);
+    const available = up ? above : below;
+    pop.style.maxBlockSize = Math.min(available, Number.isFinite(cssMax) ? cssMax : available) + 'px';
+    pop.style.overflowY = 'auto';
+    pop.style.overscrollBehaviorY = 'contain';
+    if (up) pop.style.bottom = Math.max(edge, window.innerHeight - (narrow ? r.bottom : r.top - 6)) + 'px';
+    else pop.style.top = Math.max(edge, r.bottom + 6) + 'px';
+
+    const width = pop.offsetWidth;
+    const left = narrow ? r.right + edge : preferUp || align === 'start' ? r.left : r.right - width;
+    pop.style.left = Math.max(edge, Math.min(left, window.innerWidth - width - edge)) + 'px';
   }
   const onKey = (e) => {
     if (!isTopBodyLayer(pop)) return;
@@ -85,14 +92,10 @@ export function openPopMenu({ anchor, groups, head, side = 'up', align = 'end', 
     pop.remove(); back?.remove();
     anchor.setAttribute('aria-expanded', 'false');
     current = null;
-    if (refocus) anchor.focus();
+    if (refocus) anchor.focus({ preventScroll: true });
   }
   current = { pop, anchor, close };
   items[0]?.focus();
-  // Широкий вариант после фокуса и перерасчёта scrollbar не выходит за левую границу.
-  if (!phone && side === 'down' && align === 'end' && pop.getBoundingClientRect().left < 8) {
-    pop.style.right = Math.max(8, parseFloat(pop.style.right) + pop.getBoundingClientRect().left - 8) + 'px';
-  }
   return close;
 }
 

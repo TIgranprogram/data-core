@@ -397,6 +397,7 @@ async function refreshCounts(only) {
 let ui = null;            // { main, gs }
 let mounted = null;       // { key, section, list }
 let card = null;          // { key, handle }
+let closedCardFocus = null;
 
 function closeCard() { if (card) { card.handle.close(); card = null; } }
 function unmountList() { mounted?.list?.destroy?.(); mounted = null; }
@@ -404,6 +405,8 @@ function unmountList() { mounted?.list?.destroy?.(); mounted = null; }
 const screenKey = (section, params) => (section === 'passports' ? 'docs' : section) + (section === 'search' ? '?' + (params.q || '') : '') + (section === 'stock' && params.view ? ':' + params.view : '');
 
 /** Параметры адреса, которые принадлежат правой панели (остальное — экрану слева). */
+const keepsWorkOrderFilter = (section, params) => !params.new && (section === 'work' && !params.of
+  || section === 'design' && (!params.of || ['designorder', 'designsettings'].includes(params.of)));
 const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'draftLines', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
 /**
  * Работа в правой панели не меняет экран слева (решение владельца 2026-11-15): панель открыта, ссылка из неё ведёт
@@ -427,6 +430,11 @@ function render(c) {
   if (card?.handle?.isDirty?.() && routeKey(c) !== routeKey(acceptedRoute)) return;
   const { section, params } = c;
   if (!section) { go(defaultSection(), {}, { replace: true }); return; }
+  if (section === 'design' && (params.designOrder || params.status === 'all')) {
+    go(section, { ...params, orderId: params.orderId || params.designOrder, designOrder: undefined,
+      status: params.status === 'all' ? undefined : params.status }, { replace: true });
+    return;
+  }
   // QR-наклейка: ссылка …/db/app/#q=<код>. Мобильный склад — сразу «Принять / Выдать»; остальные — карточка позиции или изделия
   if (section.startsWith('q=')) {
     const code = decodeURIComponent(section.slice(2));
@@ -546,7 +554,9 @@ function render(c) {
 /** Открыть запись: в адрес (для «Назад» и ссылки) шагом «карточка»; соседняя запись в открытой карточке — без нового шага. */
 function openRecord(section, id) {
   // параметры прежней панели (of=orders и т. п.) не переносим: иначе № заказа уходит в панель позиции — «Некорректный id дохода» (15.11)
-  const screen = Object.fromEntries(Object.entries(current().params).filter(([k]) => !CARD_PARAMS.includes(k)));
+  const { params } = current();
+  const screen = Object.fromEntries(Object.entries(params).filter(([k]) => !CARD_PARAMS.includes(k)
+    || (k === 'orderId' && keepsWorkOrderFilter(section, params))));
   go(section, { ...screen, open: id }, { replace: !!current().params.open, kind: 'card' });
 }
 
@@ -584,6 +594,20 @@ async function guardRoute(next) {
 }
 setGuard(async (next) => { const ok = await guardRoute(next); if (ok) approvedRoute = routeKey(next); return ok; });
 
+/** Возвращаем фокус после перерисовки адреса на прежнем экране. */
+function restoreCardFocus({ screen, opener }) {
+  const route = location.hash, generation = routeSeq;
+  requestAnimationFrame(() => {
+    if (card || mounted !== screen || routeSeq !== generation || location.hash !== route || document.activeElement !== document.body
+        || document.querySelector('.modal-back, aside.drawer[role="dialog"]:not([hidden])')) return;
+    if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true });
+    if (document.activeElement === document.body) {
+      ui.main.tabIndex = -1;
+      ui.main.focus({ preventScroll: true });
+    }
+  });
+}
+
 /** Карточка: open=<id> или new=1; of=<раздел записи>, если запись другого раздела (на «Сегодня», заявка из склада). */
 const cardKey = (ofName, want, params) => ofName + want + (ofName === 'stock' && params.new?.startsWith('copy:') ? '@' + params.new : '') + (params.fill ? '~' + params.fill : '') + (['stockop', 'resedit', 'specimport', 'compsug'].includes(ofName) ? '@' + (params.op || '') + (params.materialId || '') + (params.rid || '') + (params.orderId || '') + (params.lid || '') : '')
   + (ofName === 'stockop' && params.workerZone ? '@' + params.workerZone + ':' + (params.workerKind || '') : '')
@@ -593,7 +617,14 @@ function syncCard(section, params) {
   const sec = SECTIONS[ofName];
   const invTab = section === 'requests' && params.tab === 'invoices' && !params.of; // open= там — id счёта, не карточка заявки
   const want = sec && !invTab && (params.new ? 'new' : params.open ? 'open:' + params.open : null);
-  if (!want) { closeCard(); trail = []; return; }
+  const previousFocus = card?.returnFocus ?? closedCardFocus;
+  closedCardFocus = null;
+  if (!want) {
+    closeCard();
+    trail = [];
+    if (previousFocus?.screen === mounted) restoreCardFocus(previousFocus);
+    return;
+  }
   const key = cardKey(ofName, want, params);
   if (card?.key === key) { card.hash = location.hash; return; }
   // Та же панель, другая запись (стрелки, клик по соседней строке) — меняем содержимое, без закрытия
@@ -602,11 +633,19 @@ function syncCard(section, params) {
     card.handle.load(params.open);
     return;
   }
+  const opener = document.activeElement;
+  const returnFocus = previousFocus?.screen === mounted ? previousFocus
+    : { screen: mounted, opener: mounted?.list.el.contains(opener) ? opener : null };
   trailStep(key);
   closeCard();
   const clear = Object.fromEntries(CARD_PARAMS.map((k) => [k, undefined]));
+  if (keepsWorkOrderFilter(section, params)) delete clear.orderId;
   const ctx = {
-    close: () => { card = null; closeStep(clear); }, // открыта шагом — «назад», иначе убрать open= без нового шага (НВ.2)
+    close: ({ removed = false } = {}) => {
+      closedCardFocus = removed ? { ...returnFocus, opener: null } : returnFocus;
+      card = null;
+      closeStep(clear); // открыта шагом — «назад», иначе убрать open= без нового шага (НВ.2)
+    },
     viewed: recentRecorder(ofName),
     changed: () => onDataChanged(), // тот же debounce, что у dc:changed: запись + это событие = одно обновление
     opened: (id) => { card.key = ofName + 'open:' + id; patch({ ...clear, of: ofName !== section ? ofName : undefined, open: id }); },
@@ -620,11 +659,11 @@ function syncCard(section, params) {
       if (section === 'stock' && ofName === 'stock' && params.fromCatalog) delete x.article;
       return x;
     });
-    card = { key, of: ofName, handle: FN.openCard(sec, { mode: 'create', initial }, ctx) };
+    card = { key, of: ofName, returnFocus, handle: FN.openCard(sec, { mode: 'create', initial }, ctx) };
   } else {
     // выбрано «в отдельном окне» для раздела — карточка уходит туда, основное окно не перекрывается (2026-11-10)
     if (sec.popout !== false && sec.id && !params.fill && popoutWanted(sec.id) && popout(sec.id, { remember: false })) { ctx.close(); return; }
-    card = { key, of: ofName, handle: FN.openCard(sec, { id: params.open, fill: params.fill }, ctx) };
+    card = { key, of: ofName, returnFocus, handle: FN.openCard(sec, { id: params.open, fill: params.fill }, ctx) };
   }
   card.hash = location.hash;
   card.el = [...document.querySelectorAll('aside.drawer')].at(-1); // своя панель карточки, не вложенная

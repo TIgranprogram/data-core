@@ -72,7 +72,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     body, foot), 'drawer');
   if (!host && resizable) makeResizable(drawer, { prefKey: 'detailW', edge: 'left', label: 'Ширина правой панели' }); // ШП
   const back = h('div', { class: 'drawer-back', onclick: () => tryClose() });
-  const onKey = (e) => { if (!host && !drawer.inert && e.key === 'Escape' && !solo && !document.querySelector('.modal-back')) tryClose(); };
+  const onKey = (e) => { if (!e.defaultPrevented && !host && !drawer.inert && e.key === 'Escape' && !solo && !document.querySelector('.modal-back')) tryClose(); };
   if (solo) { drawer.classList.add('solo'); back.hidden = true; soloGeometry(); }
   const applyDock = () => { if (host || drawer.inert) return; const d = docked(); drawer.classList.toggle('docked', d); back.hidden = d; drawer.setAttribute('aria-modal', d ? 'false' : 'true'); document.body.classList.toggle('detail-open', d); };
   document.addEventListener('keydown', onKey);
@@ -85,7 +85,8 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     return formErrors.confirmClosingForm(form);
   }
   async function tryClose() {
-    if (!(await canLeave())) return;
+    const closingId = id;
+    if (!(await canLeave()) || disposed || id !== closingId) return;
     destroy(); ctx.close();
     if (solo && !parent) window.close();
   }
@@ -242,19 +243,18 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     try { await a.run(row, actx()); } catch (e) { toastError(e, typeof a.label === 'string' ? a.label : ''); } finally { done(); }
   }
   async function doRemove() {
-    const why = section.remove.blocked ? section.remove.blocked(row) : null;
+    const removed = row, removingId = id, why = section.remove.blocked?.(row);
     if (why) { toast(why, { error: true }); return; }
-    if (!(await confirmDlg('Удалить?', section.remove.text(row) + (section.remove.noTrash ? ' Вернуть можно сразу: кнопка «Отменить» после удаления.' : ' Можно восстановить из корзины.'), { okText: 'Удалить', danger: true }))) return;
+    if (!(await confirmDlg('Удалить?', section.remove.text(removed) + (section.remove.noTrash ? ' Вернуть можно сразу: кнопка «Отменить» после удаления.' : ' Можно восстановить из корзины.'), { okText: 'Удалить', danger: true }))) return;
     try {
       // ТИ-4: не-админ вводит свой пароль (раздел помечен remove.password)
-      if (section.remove.password) { if ((await withConfirm(async () => { await section.remove.run(row); return true; }, { text: 'Удаление требует вашего пароля.' })) === null) return; }
-      else await section.remove.run(row);
-      const removed = row;
-      destroy(); ctx.close(); ctx.changed();
+      if (section.remove.password) { if ((await withConfirm(async () => { await section.remove.run(removed); return true; }, { text: 'Удаление требует вашего пароля.' })) === null) return; }
+      else await section.remove.run(removed);
+      if (!disposed && id === removingId) { destroy(); ctx.close({ removed: true }); }
+      ctx.changed();
       toast('Удалено', { undo: async () => { try { await (section.remove.password ? withConfirm(() => section.remove.restore(removed), { text: 'Восстановление требует вашего пароля.' }) : section.remove.restore(removed)); toast('Восстановлено'); ctx.changed(); } catch (e) { toastError(e); } } });
     } catch (e) { toastError(e); }
   }
-
   async function showForm(m, init, revert) {
     const isNew = m === 'create';
     if (saving || building || disposed || (!isNew && section.form.editable?.(row) === false)) return;
