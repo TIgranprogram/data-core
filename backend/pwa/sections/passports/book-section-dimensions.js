@@ -38,7 +38,7 @@ export function sectionDimensionCaption(ctx, kind, picture) {
   const { pair, photoId } = selection;
   const { kind: targetKind, installationTypeId } = r.sectionDimensionsTarget;
   const target = { photoId, kind: targetKind, installationTypeId };
-  const fromProduct = !template && statusOf(r) === 'draft' && r.fromProduct === true;
+  const fromProduct = !template && statusOf(r) === 'draft' && picture.fromProduct === true;
   const editable = !!installationTypeId && ctx.can && !ctx.S.measurementBlock && (template || fromProduct ? session.sees('products') : !!r.productId && !!r.updatedAt);
   if (!pair && !editable) return null;
   const label = pair ? `Д — ${format(pair.length)} мм, Ш — ${format(pair.width)} мм` : 'Указать размеры сечения';
