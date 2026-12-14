@@ -164,10 +164,11 @@ describe('ночная чистка убранных вложений', () => {
     const updated: string[] = [];
     let query: { deletedAt: { $lt: Date } } | undefined;
     const model = {
-      find: (q: typeof query) => { query = q; return { limit: () => ({ exec: async () => [old, evil] }) }; },
+      find: (q: typeof query) => { query = q; return { sort: () => ({ limit: () => ({ exec: async () => [old, evil] }) }) }; },
       updateOne: async (f: { _id: string }, u: { $set?: { fileRemovedAt?: Date } }) => { if (u.$set?.fileRemovedAt) updated.push(f._id); return { modifiedCount: 1 }; },
     };
-    const svc = new ProductAttachmentsService(model as never, {} as never, {} as never);
+    const coll = { distinct: async () => [], aggregate: () => ({ toArray: async () => [] }) };
+    const svc = new ProductAttachmentsService(model as never, {} as never, { db: { collection: () => coll } } as never, { isReadOnly: () => false } as never);
     try {
       expect(await svc.purgeDeleted(now)).toBe(1);
       expect(updated).toEqual(['a']);
@@ -178,7 +179,7 @@ describe('ночная чистка убранных вложений', () => {
   it('стёртое вложение вернуть нельзя', async () => {
     const doc = { _id: 'a', fileRemovedAt: new Date(), storedPath: 'x' };
     const model = { findOne: () => ({ exec: async () => doc }), updateOne: jest.fn() };
-    const svc = new ProductAttachmentsService(model as never, {} as never, {} as never);
+    const svc = new ProductAttachmentsService(model as never, {} as never, {} as never, { isReadOnly: () => false } as never);
     await expect(svc.restore(oid(1), oid(2))).rejects.toThrow('уже стёрт');
     expect(model.updateOne).not.toHaveBeenCalled();
   });

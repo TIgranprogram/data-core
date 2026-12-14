@@ -56,7 +56,7 @@ function makeService(extra: Record<string, ReturnType<typeof fakeCollection>> = 
     [COL_RUNS]: fakeCollection(), [COL_DAILY]: fakeCollection(), [COL_MONTHLY]: fakeCollection(), disk_usage_history: fakeCollection(), ...extra,
   };
   const connection = { db: { collection: (n: string) => cols[n] ?? (cols[n] = fakeCollection()) } };
-  const svc = new ControlService(connection as never);
+  const svc = new ControlService(connection as never, { isReadOnly: () => false } as never);
   return { svc, cols };
 }
 

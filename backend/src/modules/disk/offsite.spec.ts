@@ -39,7 +39,7 @@ describe('БКП: сетевая папка (SMB)', () => {
       updateOne: async (q: any, u: any) => { const d = docs.find((x) => String(x._id) === String(q._id)); if (d) Object.assign(d, u.$set); return { matchedCount: d ? 1 : 0 }; },
       deleteOne: async (q: any) => { const i = docs.findIndex((x) => String(x._id) === String(q._id)); if (i >= 0) docs.splice(i, 1); },
     };
-    return { svc: new OffsiteService({ db: { collection: () => coll } } as any), docs };
+    return { svc: new OffsiteService({ db: { collection: () => coll } } as any, { isReadOnly: () => false } as never), docs };
   };
   const body = { kind: 'smb', name: 'NAS', url: '//192.168.88.2/ERPBak', username: 'bak', password: 'сек-ретный-пароль' };
   afterEach(() => { delete process.env.OFFSITE_SMB; delete process.env.OFFSITE_SMB_AUTH_DIR; });

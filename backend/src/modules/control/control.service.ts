@@ -12,6 +12,7 @@ import {
 import { runId, runKeepUntil, runMetrics, type RunDoc } from './control.runs';
 import type { ControlRangeQuery, CreateRunDto } from './dto/control.dto';
 import { QuestionsService } from './questions/questions.service';
+import { SwitchService } from './switch/switch.service';
 
 export const COL_RUNS = 'app_control_runs';
 export const COL_DAILY = 'app_control_daily';
@@ -36,9 +37,12 @@ export class ControlService implements OnModuleInit, OnModuleDestroy {
   /** За какое число снимок уже сделан этим процессом (чтобы не ходить в базу каждую минуту). */
   private doneDay = '';
   private lastTry = 0;
+  private preparation?: Promise<void>;
+  private readonly pendingDiskMonths = new Set<string>();
 
   constructor(
     @InjectConnection() private readonly connection: Connection,
+    private readonly switchService: SwitchService,
     @Optional() private readonly fill?: FillAuditService,
     @Optional() private readonly integrity?: IntegrityService,
     @Optional() private readonly questions?: QuestionsService,
@@ -50,13 +54,23 @@ export class ControlService implements OnModuleInit, OnModuleDestroy {
   private monthly() { return this.db.collection<{ _id: string; m: Record<string, unknown>; days: number; schemaV: number }>(COL_MONTHLY); }
 
   async onModuleInit() {
-    try {
-      await this.ensureIndexes();
-      await this.mergeDiskHistory();
-    } catch (e) { this.log.warn(`подготовка коллекций показателей: ${(e as Error).message}`); }
+    if (!this.switchService.isReadOnly()) await this.prepareCollections();
     if (process.env.NODE_ENV !== 'test') this.timer = setInterval(() => void this.tick(), 60_000);
   }
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+
+  private prepareCollections(): Promise<void> {
+    return this.preparation ??= this.ensureIndexes().then(async () => {
+      if (this.switchService.isReadOnly()) {
+        this.preparation = undefined;
+        return;
+      }
+      if (!await this.mergeDiskHistory()) this.preparation = undefined;
+    }).catch((e: Error) => {
+      this.preparation = undefined;
+      this.log.warn(`подготовка коллекций показателей: ${e.message}`);
+    });
+  }
 
   /** TTL: запись стирается, когда наступает `keepUntil` (90 дней; у прогонов с провалом — год). */
   async ensureIndexes() {
@@ -90,10 +104,13 @@ export class ControlService implements OnModuleInit, OnModuleDestroy {
 
   /** Раз в минуту: после 23:30 один раз за сутки делаем снимок. Ошибка не роняет сервер. */
   async tick(now = new Date()) {
+    if (this.switchService.isReadOnly()) return;
+    await this.prepareCollections();
+    if (this.switchService.isReadOnly()) return;
     await this.questions?.housekeeping(now).catch((e: Error) => this.log.warn(`«Разбор», ежеминутные дела: ${e.message}`));
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const today = ymd(now);
-    if (hm < SNAPSHOT_AT || this.doneDay === today || this.busy || now.getTime() - this.lastTry < RETRY_MS) return;
+    if (hm < SNAPSHOT_AT || this.doneDay === today || this.busy || now.getTime() - this.lastTry < RETRY_MS || this.switchService.isReadOnly()) return;
     this.busy = true;
     this.lastTry = now.getTime();
     const lock = `day:${today}`;
@@ -101,9 +118,11 @@ export class ControlService implements OnModuleInit, OnModuleDestroy {
     try {
       locked = await this.tryLock(lock, RETRY_MS, now);
       if (!locked) { this.doneDay = today; return; } // другой процесс делает или уже сделал
+      if (this.switchService.isReadOnly()) return;
 
       // сначала «Разбор» (сбор, проверка), потом снимок: показатели вопросов в нём уже свежие
       await this.questions?.daily(now).catch((e: Error) => this.log.warn(`«Разбор», суточный сбор: ${e.message}`));
+      if (this.switchService.isReadOnly()) return;
       await this.snapshotDay(now);
       this.doneDay = today;
       await this.setLock(lock, new Date(now.getTime() + DAY_MS));
@@ -170,8 +189,8 @@ export class ControlService implements OnModuleInit, OnModuleDestroy {
   async mergeDiskHistory() {
     const hist = await this.db.collection('disk_usage_history').find({}, { projection: { _id: 1, usedBytes: 1, totalBytes: 1 } }).toArray();
     let merged = 0;
-    const months = new Set<string>();
     for (const h of hist) {
+      if (this.switchService.isReadOnly()) return null;
       const date = String(h._id);
       if (!isDay(date)) continue;
       const disk = diskHistoryToMetrics(h as { usedBytes?: unknown; totalBytes?: unknown });
@@ -180,11 +199,16 @@ export class ControlService implements OnModuleInit, OnModuleDestroy {
       if (had && had.m['storage.disk_used_pct'] != null && had.m['storage.disk_used_bytes'] != null) continue;
       const m: Metrics = { ...emptyMetrics(), ...(had?.m ?? {}) };
       for (const [k, v] of Object.entries(disk)) if (m[k] == null) m[k] = v ?? null;
+      if (this.switchService.isReadOnly()) return null;
+      this.pendingDiskMonths.add(monthOf(date));
       await this.daily().updateOne({ _id: date }, { $set: { m }, $setOnInsert: { schemaV: DAILY_SCHEMA_V, meta: { source: 'disk_usage_history' } } }, { upsert: true });
-      months.add(monthOf(date));
       merged++;
     }
-    for (const mo of months) await this.rollMonth(mo);
+    for (const mo of this.pendingDiskMonths) {
+      if (this.switchService.isReadOnly()) return null;
+      await this.rollMonth(mo);
+      this.pendingDiskMonths.delete(mo);
+    }
     return { merged };
   }
 

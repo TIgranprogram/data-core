@@ -1,5 +1,7 @@
 import { Schema, Types } from 'mongoose';
 import type { mongo } from 'mongoose';
+import { ARCHIVES } from '../../common/order-archive/collections';
+export { ARCHIVES } from '../../common/order-archive/collections';
 type MongoDocument = mongo.Document;
 
 export interface ArchiveFile {
@@ -26,7 +28,6 @@ export interface ArchiveBundle {
   files: ArchiveFile[];
 }
 
-export const ARCHIVES = 'salesorderarchives';
 export const REOPENS = 'salesorderarchivereopens';
 export const CHUNKS = 'salesorderarchivechunks';
 

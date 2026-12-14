@@ -2,7 +2,6 @@ import request from 'supertest';
 import { Types, mongo } from 'mongoose';
 import { PassportIssue, type IssueHost } from '../../src/modules/product-passport/passport-issue';
 import { ProductPassport, type ProductPassportDocument } from '../../src/modules/product-passport/product-passport.schema';
-import { PURGE_LEASE_MS } from '../../src/modules/productattachments/productattachments.service';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { createTestApp, type TestContext } from '../setup/test-db';
@@ -131,10 +130,88 @@ describe('C170 выбор вложенного паспорта', () => {
     try {await expect(session.withTransaction(()=>claimPassportLine(db(),session,baseline,epochOf(baseline),'site'))).rejects.toMatchObject({status:409,response:{code:'STALE_CONTEXT'}});}finally{await session.endSession();}
     expect(await db().collection('productpassports').countDocuments({incomeId:income})).toBe(0);
   });
-  it('purgeCAS захватывает удалённый файл и restore больше не проходит',async()=>{
+  it('ночная очистка сохраняет выбранный файл до явной смены источника',async()=>{
     await select();const files=ctx.module.get(ProductAttachmentsService);await files.remove(String(product),String(file),actor);
-    await db().collection('productattachments').updateOne({_id:file},{$set:{deletedAt:new Date('2000-01-01')}});expect(await files.purgeDeleted()).toBeGreaterThanOrEqual(1);
+    const coll=db().collection('productattachments');
+    await coll.updateOne({_id:file},{$set:{deletedAt:new Date('2000-01-01')}});
+    const before=await coll.findOne({_id:file});
+    expect(await files.purgeDeleted()).toBe(0);
+    expect(await coll.findOne({_id:file})).toEqual(before);
+    expect((await fs.stat(path.resolve(UPLOAD_DIR,rel))).isFile()).toBe(true);
+    const v=await view();
+    await sources().select(String(order),String(income),{mode:'site',expectedRevision:v.selection.revision,contextToken:v.contextToken},actor);
+    expect(await files.purgeDeleted()).toBeGreaterThanOrEqual(1);
     await expect(files.restore(String(product),String(file))).rejects.toMatchObject({status:400});const f=await db().collection('productattachments').findOne({_id:file});expect(f!.purgeState).toBe('removed');expect(f!.fileRemovedAt).toBeTruthy();
+  });
+  it('C330: проходит за 500 защищённых, учитывает архив и legacy пути выданных редакций',async()=>{
+    const dbx=db(), attachments=dbx.collection('productattachments'), archives=dbx.collection('salesorderarchives');
+    const ids=Array.from({length:507},(_,i)=>new Types.ObjectId('00000000000a'+i.toString(16).padStart(12,'0')));
+    const names=ids.map(id=>`attachments/${product}/${type}/c330-${id}.pdf`);
+    const special=ids.slice(500), stored=names.slice(500), archiveId=new Types.ObjectId(), printId=new Types.ObjectId();
+    const rows=ids.map((_id,i)=>({_id,productId:product,typeId:type,storedPath:names[i],deletedAt:new Date('2000-01-01')}));
+    const links=ids.slice(0,500).map((_id,i)=>({orderId:order,passportSelection:{
+      attachmentId:i%2 ? String(_id).replace('a','A') : _id,
+    }}));
+    const blob=(i:number)=>path.resolve(UPLOAD_DIR,stored[i]);
+    await fs.writeFile(blob(0),'C330 protected');
+    await fs.writeFile(blob(6),'C330 candidate');
+    try {
+      await attachments.insertMany(rows);
+      await dbx.collection('incomes').insertMany(links);
+      await archives.insertOne({_id:archiveId,orderId:order,version:1,
+        lines:[{passportSelection:{attachmentId:special[2]}}],
+        attachments:[{_id:String(special[1])}],
+        files:[{kind:'attachment',sourceId:special[0]},{kind:'photo',sourceId:special[6]}],
+        passports:[{revisions:[{data:{printFile:{path:'/uploads/'+stored[5].replace('attachments/','attachments//./')}}}]}],
+      });
+      await dbx.collection('productpassports').insertOne({_id:printId,
+        printFile:{path:`/uploads/${stored[3]}`},
+        revisions:[{data:{printFile:{path:'/uploads/'+stored[4].replace('attachments/','attachments/./')}}},
+          {data:{printFile:{path:`/uploads/./${stored[6]}`}}}],
+      });
+      const keep=ids.slice(0,-1);
+      const before=await attachments.find({_id:{$in:keep}}).sort({_id:1}).toArray();
+      const purged=await ctx.module.get(ProductAttachmentsService).purgeDeleted();
+      const removed=await attachments.find({_id:{$in:ids},fileRemovedAt:{$ne:null}}).toArray();
+      expect(removed.map(row=>ids.findIndex(id=>id.equals(row._id)))).toEqual([506]);
+      expect(purged).toBe(1);
+      expect(await attachments.find({_id:{$in:keep}}).sort({_id:1}).toArray()).toEqual(before);
+      expect((await fs.stat(blob(0))).isFile()).toBe(true);
+      await expect(fs.stat(blob(6))).rejects.toMatchObject({code:'ENOENT'});
+      expect(await attachments.findOne({_id:special[6]})).toMatchObject({purgeState:'removed',fileRemovedAt:expect.any(Date)});
+    } finally {
+      await Promise.all([fs.rm(blob(0),{force:true}),fs.rm(blob(6),{force:true}),
+        attachments.deleteMany({_id:{$in:ids}}),archives.deleteOne({_id:archiveId}),
+        dbx.collection('productpassports').deleteOne({_id:printId}),
+        dbx.collection('incomes').deleteMany({orderId:order,'passportSelection.attachmentId':{$exists:true}})]);
+    }
+  });
+  it('C330: guard отклоняет выдачу права очистки, если после чтения зарегистрирована ссылка',async()=>{
+    const dbx=db(), attachments=dbx.collection('productattachments');
+    await attachments.updateOne({_id:file},{$set:{deletedAt:new Date('2000-01-01')}});
+    const coll=ctx.connection.model('ProductAttachment').collection, original=coll.updateOne.bind(coll);
+    const spy=jest.spyOn(coll,'updateOne').mockImplementationOnce((async (filter:unknown,update:unknown,options:unknown)=>{
+      const session=await ctx.connection.startSession();
+      try {
+        await session.withTransaction(async()=>{
+          await attachments.updateOne({_id:file},{$inc:{selectionGuard:1}},{session});
+          await dbx.collection('incomes').updateOne({_id:income},{$set:{passportSelection:{mode:'attachment',attachmentId:file}}},{session});
+        });
+      } finally {await session.endSession();}
+      return original(filter as never,update as never,options as never);
+    }) as never);
+    try {
+      expect(await ctx.module.get(ProductAttachmentsService).purgeDeleted()).toBe(0);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const after=await attachments.findOne({_id:file});
+      expect(after).toMatchObject({selectionGuard:1});
+      expect(after).not.toHaveProperty('purgeState');
+      expect(after).not.toHaveProperty('fileRemovedAt');
+      expect((await fs.stat(path.resolve(UPLOAD_DIR,rel))).isFile()).toBe(true);
+    } finally {
+      spy.mockRestore();
+      await attachments.updateOne({_id:file},{$set:{deletedAt:null}});
+    }
   });
   const abortFirstCommit = () => {
     const start = ctx.connection.startSession.bind(ctx.connection);
@@ -234,7 +311,8 @@ describe('C170 выбор вложенного паспорта', () => {
     }
     try{expect(await files.purgeDeleted(now)).toBe(0);}finally{restore();}
     const pending=await db().collection('productattachments').findOne({_id:file});expect(pending).toMatchObject({purgeState:'purging'});expect(pending!.purgeLeaseUntil).toBeTruthy();
-    await expect(files.restore(String(product),String(file))).rejects.toMatchObject({status:404});expect(await files.purgeDeleted(new Date(now.getTime()+PURGE_LEASE_MS+1))).toBeGreaterThanOrEqual(1);
+    await expect(files.restore(String(product),String(file))).rejects.toMatchObject({status:404});
+    expect(await files.purgeDeleted(new Date(pending!.purgeLeaseUntil.getTime()+1))).toBeGreaterThanOrEqual(1);
     const done=await db().collection('productattachments').findOne({_id:file});expect(done).toMatchObject({purgeState:'removed'});expect(done!.purgeToken).toBeUndefined();expect(done!.fileRemovedAt).toBeTruthy();await expect(fs.stat(path.resolve(UPLOAD_DIR,rel))).rejects.toMatchObject({code:'ENOENT'});
   });
 

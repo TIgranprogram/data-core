@@ -173,6 +173,7 @@ describe('вложения: права и сервис', () => {
       {} as never,
       { exists: async () => (existsProduct ? { _id: 1 } : null) } as never,
       { db: { collection: () => ({ findOne: async () => type }) } } as never,
+      { isReadOnly: () => false } as never,
     );
     return svc;
   };

@@ -8,14 +8,14 @@ import { PartnersModule } from '../partners/partners.module';
 import { ControlController } from './control.controller';
 import { ControlService } from './control.service';
 import { SwitchController } from './switch/switch.controller';
-import { SwitchService } from './switch/switch.service';
+import { SwitchModule } from './switch/switch.module';
 import { QuestionsController } from './questions/questions.controller';
 import { QuestionsService } from './questions/questions.service';
 
 @Module({
-  imports: [FillAuditModule, DiskModule, AuditModule, ClientErrorsModule, DictsModule, PartnersModule],
+  imports: [FillAuditModule, DiskModule, AuditModule, ClientErrorsModule, DictsModule, PartnersModule, SwitchModule],
   controllers: [ControlController, QuestionsController, SwitchController],
-  providers: [ControlService, QuestionsService, SwitchService],
-  exports: [SwitchService],
+  providers: [ControlService, QuestionsService],
+  exports: [SwitchModule],
 })
 export class ControlModule {}

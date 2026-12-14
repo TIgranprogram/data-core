@@ -1,18 +1,20 @@
 import { archiveOrderConflict, withLineWrite } from '../../common/order-archive/write';
 import { randomUUID } from 'crypto';
-import { BadRequestException, ConflictException, HttpException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, HttpException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { promises as fs } from 'fs';
 import { type ClientSession, Connection, Model, Types } from 'mongoose';
 import * as path from 'path';
 import { Product, ProductDocument } from '../../common/catalog/product.schema';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { UPLOAD_DIR } from '../photos/image-upload.options';
 import { capacityError } from './attachment-capacity';
 import { HEAD_BYTES, MSG_SIGNATURE, extOf, signatureOk } from './attachment-formats';
 import { ATTACHMENTS_DIR, isObjectIdStr, resolveInside } from './attachment-paths';
 import { DownloadTickets } from './download-tickets';
 import { ProductAttachment, ProductAttachmentDocument } from './productattachment.schema';
+import { attachmentsInUse } from './purge-references';
 
 export const TYPES_DICT = 'attachmentTypes';
 /** Виды по умолчанию: заводятся один раз, если справочник пуст; дальше правит пользователь. */
@@ -20,6 +22,7 @@ export const TYPES_DICT = 'attachmentTypes';
 export const PURGE_DAYS = 14;
 const PURGE_HOUR = 3;
 export const PURGE_LEASE_MS = 5 * 60_000;
+const PURGE_LIMIT = 500;
 export const DEFAULT_TYPES = ['Чертежи', 'Паспорта', '3D-модели']; // без «Договоры / КП» — это заказ и заказчик (владелец 15.11)
 
 export interface UploadedAttachmentFile { path: string; originalname: string; size: number; mimetype?: string }
@@ -34,6 +37,7 @@ export class ProductAttachmentsService implements OnModuleInit, OnModuleDestroy 
     @InjectModel(ProductAttachment.name) private readonly model: Model<ProductAttachmentDocument>,
     @InjectModel(Product.name) private readonly products: Model<ProductDocument>,
     @InjectConnection() private readonly connection: Connection,
+    @Inject(HA_BACKGROUND_GATE) private readonly switchService: HaBackgroundGate,
   ) {}
 
   private get types() { return this.connection.db!.collection('dict_values'); }
@@ -87,25 +91,46 @@ export class ProductAttachmentsService implements OnModuleInit, OnModuleDestroy 
    */
   async purgeDeleted(now: Date = new Date()): Promise<number> {
     const before = new Date(now.getTime() - PURGE_DAYS * 86400_000);
-    // Ограниченный reconcile: истёкший владелец не возвращает файл в live, новый token только завершает удаление.
-    const docs = await this.model.find({ archiveProtected: { $ne: true }, deletedAt: { $ne: null, $lt: before }, fileRemovedAt: null, $or: [{ purgeState: { $ne: 'purging' } }, { purgeLeaseUntil: { $lte: now } }, { purgeLeaseUntil: { $exists: false } }] }).limit(500).exec();
+    const filter = { archiveProtected: { $ne: true }, deletedAt: { $ne: null, $lt: before }, fileRemovedAt: null,
+      $or: [{ purgeState: { $ne: 'purging' } }, { purgeLeaseUntil: { $lte: now } }, { purgeLeaseUntil: { $exists: false } }] };
     let n = 0;
-    for (const d of docs) {
+    let after: Types.ObjectId | undefined;
+    while (n < PURGE_LIMIT && !this.switchService.isReadOnly()) {
+      const docs = await this.model.find({ ...filter, ...(after ? { _id: { $gt: after } } : {}) }).sort({ _id: 1 }).limit(PURGE_LIMIT).exec();
+      if (!docs.length) break;
+      const protectedIds = await attachmentsInUse(this.connection.db!, docs);
+      for (const doc of docs) {
+        if (n >= PURGE_LIMIT || this.switchService.isReadOnly()) break;
+        if (!protectedIds.has(String(doc._id).toLowerCase()) && await this.purgeOne(doc, now)) n++;
+      }
+      if (docs.length < PURGE_LIMIT) break;
+      after = docs[docs.length - 1]._id;
+    }
+    if (n) this.log.log(`Стёрто файлов убранных вложений: ${n}`);
+    return n;
+  }
+
+  private async purgeOne(d: ProductAttachmentDocument, now: Date): Promise<boolean> {
       const token = randomUUID();
       try {
         const abs = resolveInside(UPLOAD_DIR, d.storedPath);
         const generation = d.selectionGeneration ? { selectionGeneration: d.selectionGeneration } : { $or: [{ selectionGeneration: 0 }, { selectionGeneration: { $exists: false } }] };
-        const claim = await this.model.updateOne({ _id: d._id, archiveProtected: { $ne: true }, deletedAt: d.deletedAt, fileRemovedAt: null, purgeState: d.purgeState ?? null, purgeToken: d.purgeToken ?? null, purgeLeaseUntil: d.purgeLeaseUntil ?? null, ...generation }, { $set: { purgeState: 'purging', purgeToken: token, purgeLeaseUntil: new Date(now.getTime() + PURGE_LEASE_MS) } });
-        if (!claim.modifiedCount) continue;
+        // Выбор и архивация меняют selectionGuard в одной транзакции со ссылкой.
+        // Если снимок ссылок устарел, CAS не отдаст право удалить файл.
+        const claim = await this.model.updateOne({ _id: d._id, archiveProtected: { $ne: true }, deletedAt: d.deletedAt, fileRemovedAt: null, selectionGuard: d.selectionGuard ?? null,
+          purgeState: d.purgeState ?? null, purgeToken: d.purgeToken ?? null, purgeLeaseUntil: d.purgeLeaseUntil ?? null, ...generation },
+        { $set: { purgeState: 'purging', purgeToken: token, purgeLeaseUntil: new Date(Date.now() + PURGE_LEASE_MS) } });
+        if (!claim.modifiedCount || this.switchService.isReadOnly()) return false;
         const stat = await fs.stat(abs).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
         if (stat && !stat.isFile()) throw new Error('Путь вложения не является файлом');
+        if (this.switchService.isReadOnly()) return false;
         if (stat) await fs.rm(abs, { force: true });
         const saved = await this.model.updateOne({ _id: d._id, deletedAt: d.deletedAt, purgeToken: token, purgeState: 'purging', ...generation }, { $set: { fileRemovedAt: now, purgeState: 'removed' }, $unset: { purgeToken: '', purgeLeaseUntil: '' } });
-        if (saved.modifiedCount) n++;
-      } catch (e) { this.log.warn(`Не стёрт файл вложения ${String(d._id)}: ${(e as Error).message}`); }
-    }
-    if (n) this.log.log(`Стёрто файлов убранных вложений: ${n}`);
-    return n;
+        return !!saved.modifiedCount;
+      } catch (e) {
+        this.log.warn(`Не стёрт файл вложения ${String(d._id)}: ${(e as Error).message}`);
+        return false;
+      }
   }
 
   /** Файл уже на диске (multer): проверить содержимое и записать. Не прошёл — файл стирается, 400. `incomeId` — файл позиции заказа (папка на диске — по позиции). */

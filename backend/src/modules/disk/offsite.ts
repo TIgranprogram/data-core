@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import archiver from 'archiver';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'crypto';
@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import { join as pjoin } from 'path';
 import { Readable, Transform } from 'stream';
 import { Types, type Connection } from 'mongoose';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { backupDirs, backupsRoot, latestBackupDate, skipAttachments, STAMP_RE } from './backups';
 
 /**
@@ -56,10 +57,15 @@ async function dav(t: Target, method: string, path: string, body?: BodyInit | Re
   return res;
 }
 const davError = (res: Response, what: string) => new Error(res.status === 401 ? 'Неверный логин или пароль' : res.status === 404 ? 'Адрес или папка не найдены' : res.status === 507 ? 'На диске нет места' : `${what}: ответ ${res.status}`);
-async function ensureFolder(t: Target) {
+async function ensureFolder(t: Target, allowed = () => true) {
   if (!t.folder) return;
   let path = '';
-  for (const part of t.folder.split('/').filter(Boolean)) { path = path ? `${path}/${part}` : part; const r = await dav(t, 'MKCOL', path + '/'); if (![201, 405, 301].includes(r.status) && r.status >= 400) throw davError(r, 'Папка'); }
+  for (const part of t.folder.split('/').filter(Boolean)) {
+    if (!allowed()) return;
+    path = path ? `${path}/${part}` : part;
+    const r = await dav(t, 'MKCOL', path + '/');
+    if (![201, 405, 301].includes(r.status) && r.status >= 400) throw davError(r, 'Папка');
+  }
 }
 /** Имена наших файлов в папке цели (PROPFIND, глубина 1). */
 async function listRemote(t: Target): Promise<string[]> {
@@ -74,7 +80,10 @@ export class OffsiteService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger('Offsite');
   private timer: NodeJS.Timeout | null = null;
   private running = false;
-  constructor(@InjectConnection() private readonly connection: Connection) {}
+  constructor(
+    @InjectConnection() private readonly connection: Connection,
+    @Inject(HA_BACKGROUND_GATE) private readonly switchService: HaBackgroundGate,
+  ) {}
   private get coll() { return this.connection.db!.collection<Record<string, unknown>>('backuptargets'); }
 
   onModuleInit() { if (process.env.NODE_ENV !== 'test') this.timer = setInterval(() => void this.tick(), 60_000); }
@@ -191,7 +200,9 @@ export class OffsiteService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Отправить последнюю копию во все включённые цели (или в одну). */
-  async runAll(onlyId?: string) {
+  async runAll(onlyId?: string, scheduled = false) {
+    const allowed = () => !scheduled || !this.switchService.isReadOnly();
+    if (!allowed()) return { stamp: '', results: [] };
     if (this.running) throw new BadRequestException('Отправка уже идёт');
     if (onlyId) {
       const one = await this.target(onlyId);
@@ -209,32 +220,42 @@ export class OffsiteService implements OnModuleInit, OnModuleDestroy {
     const out: Array<{ name: string; ok: boolean; message: string }> = [];
     try {
       for (const t of targets) {
-        const r = await this.sendOne(t, stamp, openSecret(s.password), s.keep);
+        if (!allowed()) break;
+        const r = await this.sendOne(t, stamp, openSecret(s.password), s.keep, allowed);
+        if (!r) break;
         out.push({ name: t.name, ...r });
       }
     } finally { this.running = false; }
     return { stamp, results: out };
   }
 
-  private async sendOne(t: Target, stamp: string, password: string, keep: number) {
+  private async sendOne(t: Target, stamp: string, password: string, keep: number, allowed: () => boolean) {
     const file = `datacore-${stamp}.dcb`;
     let bytes = 0;
     try {
-      await ensureFolder(t);
+      await ensureFolder(t, allowed);
+      if (!allowed()) return;
       const dirs = await backupDirs(backupsRoot(), stamp, 'all');
+      if (!allowed()) return;
       const zip = archiver('zip', { zlib: { level: 1 } });
       for (const [dir, inside] of dirs) zip.directory(dir, inside, skipAttachments(inside)); // вложения изделий — не в облако (ВЛ-В4)
       void zip.finalize();
       const body = zip.pipe(encryptStream(password)).pipe(new Transform({ transform(c, _e, cb) { bytes += c.length; cb(null, c); } }));
       const res = await dav(t, 'PUT', join(t.folder ?? '', file), body as unknown as Readable);
       if (res.status >= 400) throw davError(res, 'Отправка');
+      if (!allowed()) return;
       // ротация: оставить keep последних
       const names = (await listRemote(t)).sort();
-      for (const old of names.slice(0, Math.max(0, names.length - keep))) await dav(t, 'DELETE', join(t.folder ?? '', old));
+      for (const old of names.slice(0, Math.max(0, names.length - keep))) {
+        if (!allowed()) return;
+        await dav(t, 'DELETE', join(t.folder ?? '', old));
+      }
+      if (!allowed()) return;
       const last = { at: new Date(), ok: true, message: `Отправлено: ${file}`, bytes };
       await this.coll.updateOne({ _id: t._id as never }, { $set: { last } });
       return { ok: true, message: last.message };
     } catch (e) {
+      if (!allowed()) return;
       const last = { at: new Date(), ok: false, message: (e as Error).message, bytes };
       await this.coll.updateOne({ _id: t._id as never }, { $set: { last } });
       this.log.warn(`копия в «${t.name}» не ушла: ${last.message}`);
@@ -244,12 +265,13 @@ export class OffsiteService implements OnModuleInit, OnModuleDestroy {
 
   /** Раз в минуту: наступило время и сегодня ещё не отправляли — отправить. */
   private async tick() {
+    if (this.switchService.isReadOnly()) return;
     try {
       const s = await this.settings();
       const now = new Date(); const hm = now.toTimeString().slice(0, 5); const today = now.toISOString().slice(0, 10);
-      if (hm !== s.time || s.lastAuto === today || !s.password) return;
-      await this.coll.updateOne({ _id: 'settings' as never }, { $set: { lastAuto: today } }, { upsert: true });
-      await this.runAll();
+      if (hm !== s.time || s.lastAuto === today || !s.password || this.switchService.isReadOnly()) return;
+      const claim = await this.coll.updateOne({ _id: 'settings' as never, lastAuto: { $ne: today } }, { $set: { lastAuto: today } });
+      if (claim.modifiedCount && !this.switchService.isReadOnly()) await this.runAll(undefined, true);
     } catch (e) { this.log.warn(`расписание копий: ${(e as Error).message}`); }
   }
 
