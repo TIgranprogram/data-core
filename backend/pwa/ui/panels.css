@@ -488,6 +488,43 @@ body[data-sec] .page-head .ico { color: var(--sec); }
 .menu .menu-sub { padding: 6px 12px 2px; font-size: var(--fs-label); color: var(--muted); }
 .menu .menu-sep { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 .menu button[aria-checked="true"] { font-weight: 600; }
+
+/* Заказы: документные действия длинного заказа остаются внутри его карточки. */
+.drawer:has(> .drawer-body [data-order-card]) > .drawer-head > .rel > .menu {
+  max-block-size: 65dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.drawer:has(> .drawer-body [data-order-card]) > .drawer-head > .rel > .menu button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-order-positions] table.list.k-pos-table td.k-col-wrap {
+  min-width: 0;
+  max-width: none;
+  width: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-order-positions] .k-pos-group .k-row-name > .clip {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 721px) {
+  [data-order-many-contracts] > .k-foot-groups {
+    max-block-size: min(22dvh, calc(3 * var(--control-height)));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+[data-board-table-links] {
+  flex: none;
+  align-items: center;
+  margin-inline-end: var(--s3);
+  padding-block: var(--s1);
+  padding-inline-end: var(--s3);
+  border-inline-end: 1px solid var(--border);
+}
 /* Пункты меню «⋯» на телефоне — палец (44 px) */
 @media (max-width: 720px) { .menu button { min-height: 44px; } }
 /* Полоса этапов заявки: пройденное приглушено, текущее — главный акцент */

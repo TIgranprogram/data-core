@@ -5,6 +5,7 @@ import { qty } from '../core/format.js';
 import { current, go, onChange, patch } from '../core/router.js';
 import { enhanceSelect, table, tabs as kitTabs, button, section, clamp, field, searchBox, busyBlock, failBlock } from '../ui/kit/index.js';
 import { filterPanel } from '../ui/kit/filter-panel.js';
+import { busyBtn } from '../ui/kit/busy.js';
 import { toastError } from '../ui/kit/toast.js';
 import { STAGE } from './order-stage.js';
 import { openMatching } from './salesorders-matching.js';
@@ -74,12 +75,33 @@ export function unmatchedTop({ open = false } = {}) {
     const c = await unmatchedCount();
     if (sec) { sec.hidden = !c.total && !sec.open; sec.querySelector('.k-sec-n').textContent = qty(c.total || 0); }
   };
-  const run = async (fn) => { try { await fn(); changed(); } catch (e) { toastError(e, 'сохранить сопоставление'); } };
   const best = (it) => (it.suggestions || [])[0];
   const sure = () => items.filter((x) => x.confident && best(x));
+  const pending = new Set();
+  const isPending = (id) => pending.has(String(id));
+  const syncPending = () => {
+    bulkBtn.disabled = sure().some((x) => isPending(x.lineId));
+    for (const choice of body.querySelectorAll('[data-matching-choice]')) choice.disabled = isPending(choice.dataset.matchingChoice);
+  };
+  const run = async (trigger, ids, fn) => {
+    if (!ids.length || ids.some(isPending)) return;
+    ids.forEach((id) => pending.add(String(id)));
+    const focused = document.activeElement === trigger;
+    const done = busyBtn(trigger, null);
+    syncPending();
+    try { await fn(); changed(); }
+    catch (e) { toastError(e, 'сохранить сопоставление'); }
+    finally {
+      ids.forEach((id) => pending.delete(String(id)));
+      done();
+      syncPending();
+      if (focused && trigger.isConnected && !trigger.disabled && document.activeElement === document.body) trigger.focus({ preventScroll: true });
+    }
+  };
 
   let stopReturn;
   const choose = (trigger, it) => {
+    if (isPending(it.lineId)) return;
     stopReturn?.();
     const { section: source } = current();
     stopReturn = onChange(({ section, params }) => {
@@ -94,10 +116,12 @@ export function unmatchedTop({ open = false } = {}) {
   const picture = (photo) => (open || photo?.url || photo?.thumb) ? posPic(photo, 'sm') : null;
   const rowEl = (it) => {
     const s = best(it);
+    const choice = write ? button({ label: 'Выбрать…', size: 'S', onClick: (e) => choose(e.currentTarget, it) }) : null;
+    if (choice) choice.dataset.matchingChoice = it.lineId;
     const acts = write ? h('div', { class: 'mq-acts' },
-      s ? button({ label: 'Подтвердить', kind: 'primary', size: 'S', onClick: (e) => { e.currentTarget.classList.add('is-busy'); run(() => api('/matching/confirm', { method: 'POST', body: { lineId: it.lineId, productId: s.productId } })); } }) : null,
-      button({ label: 'Выбрать…', size: 'S', onClick: (e) => choose(e.currentTarget, it) }),
-      button({ label: 'Не изделие', kind: 'ghost', size: 'S', onClick: (e) => { e.currentTarget.classList.add('is-busy'); run(() => api('/matching/none', { method: 'POST', body: { lineId: it.lineId } })); } })) : null;
+      s ? button({ label: 'Подтвердить', kind: 'primary', size: 'S', onClick: (e) => run(e.currentTarget, [it.lineId], () => api('/matching/confirm', { method: 'POST', body: { lineId: it.lineId, productId: s.productId } })) }) : null,
+      choice,
+      button({ label: 'Не изделие', kind: 'ghost', size: 'S', onClick: (e) => run(e.currentTarget, [it.lineId], () => api('/matching/none', { method: 'POST', body: { lineId: it.lineId } })) })) : null;
     return h('tr', null,
       h('td', { class: 'nowrap' }, it.productionNo ? h('b', null, it.productionNo) : h('span', { class: 'muted' }, 'нет №'), h('div', { class: 't-sub' }, STAGE[it.stage]?.label || '')),
       h('td', null, h('b', null, it.orderNo || '—'), h('div', { class: 't-sub' }, clamp(it.customer || '', { lines: 2 }))),
@@ -126,6 +150,7 @@ export function unmatchedTop({ open = false } = {}) {
     } else {
       body.replaceChildren(h('p', { class: 'muted' }, q || filter.productionNo || filter.orderNo || filter.stage || onlyProd ? 'По этим условиям позиций нет. Сбросьте фильтр или поиск.' : 'Всё сопоставлено — несопоставленных позиций нет.'));
     }
+    syncPending();
     body.hidden = false;
     more.hidden = items.length >= total;
   };
@@ -187,7 +212,10 @@ export function unmatchedTop({ open = false } = {}) {
   });
   prod.addEventListener('change', () => { onlyProd = prod.checked; load(false); });
   more.addEventListener('click', () => load(true));
-  bulkBtn.addEventListener('click', (e) => { e.currentTarget.classList.add('is-busy'); const list = sure(); run(() => api('/matching/bulk', { method: 'POST', body: { items: list.map((x) => ({ lineId: x.lineId, productId: best(x).productId })) } })); });
+  bulkBtn.addEventListener('click', (e) => {
+    const rows = sure().map((x) => ({ lineId: x.lineId, productId: best(x).productId }));
+    run(e.currentTarget, rows.map((x) => x.lineId), () => api('/matching/bulk', { method: 'POST', body: { items: rows } }));
+  });
   const hint = write
     ? (open ? 'Здесь строки договоров, которые ещё не связаны с изделием из «Продукции». Сравните картинки слева и справа. Совпало — подтвердите. Нет — выберите другое изделие.' : '')
     : 'Только просмотр: сопоставлять могут администратор и менеджер.';

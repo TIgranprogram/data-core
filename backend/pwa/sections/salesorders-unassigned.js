@@ -22,6 +22,8 @@ export function unassignedPicker({ onChange, inline } = {}) {
   let total = 0;
   let elsewhere = []; // договоры, которые нашлись по поиску, но уже стоят в заказах (сервер отдаёт, когда свободных нет)
   let q = '';
+  let loadId = 0;
+  let loading = false;
   let who = ''; // фильтр по заказчику — среди уже загруженных строк
   const search = searchBox({ placeholder: 'Поиск: № договора, заказчик…', label: 'Поиск договоров', onSearch: (value) => { q = value; load(false); } });
   const whoIn = h('input', { placeholder: 'Заказчик: все', autocomplete: 'off', 'aria-label': 'Заказчик' });
@@ -54,18 +56,31 @@ export function unassignedPicker({ onChange, inline } = {}) {
     sync();
   };
   const load = async (append) => {
+    if (append && loading) return;
+    const own = ++loadId;
+    loading = more.disabled = true;
     try {
       const d = await api('/production-orders/unassigned', { query: { q: q || undefined, page: append ? Math.floor(rows.length / LIMIT) + 1 : 1, limit: LIMIT } });
+      if (own !== loadId) return;
       rows = append ? rows.concat(d.items || []) : (d.items || []);
       total = d.total ?? rows.length;
       elsewhere = d.elsewhere || [];
       if (!append) for (const id of [...picked]) if (!rows.some((r) => r.id === id)) picked.delete(id);
       paint();
-    } catch (e) { body.replaceChildren(h('p', { class: 'neg' }, errText(e))); }
+    } catch (e) {
+      if (own === loadId) body.replaceChildren(h('p', { class: 'neg' }, errText(e)));
+    } finally {
+      if (own === loadId) loading = more.disabled = false;
+    }
   };
   allCb.addEventListener('change', () => { for (const r of shown()) { if (allCb.checked) picked.add(r.id); else picked.delete(r.id); } paint(); });
   attachCombo(whoIn, { options: () => [...new Set(rows.map((r) => r.customer).filter(Boolean))].sort().map((c) => ({ value: c, label: c })), free: false, empty: 'Заказчиков нет в загруженных' });
-  const setWho = () => { const v = whoIn.value.trim(); who = rows.some((r) => r.customer === v) ? v : ''; paint(); };
+  const setWho = () => {
+    const value = whoIn.value.trim();
+    if (value !== who) who = rows.some((r) => r.customer === value) ? value : '';
+    whoIn.value = who;
+    paint();
+  };
   whoIn.addEventListener('change', setWho);
   whoIn.addEventListener('input', () => { if (!whoIn.value.trim() && who) setWho(); });
   whoAll.addEventListener('click', () => { for (const r of shown()) picked.add(r.id); paint(); });

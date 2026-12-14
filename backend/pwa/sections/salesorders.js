@@ -208,13 +208,14 @@ const hasActiveLines = (o) => (o.lines || []).some((l) => !l.cancelledAt);
 const addLineBtn = (o, label = '+ Позиция', kind = 'primary') => button({ label, kind, size: 'S', title: `Новая позиция в договоре ${o.orderNo || ''}: все поля — в правой панели`, onClick: () => addLine(o) });
 
 /** Действия по договору — в «⋯» шапки заказа (владелец 15.11: правка заказа — только там, в таблице только смотреть). */
-function contractMenu(o, reload, prefix = '') {
+function contractMenu(o, reload, prefix = '', position = '') {
   const seeStock = session.sees('stock');
   const can = editableOrder(o);
   const remove = async () => {
-    if (!(await confirmDlg('Удалить?', salesorders.remove.text(o) + ' Можно восстановить из корзины.', { okText: 'Удалить', danger: true }))) return;
+    const context = position ? `Договор ${position}. ` : '';
+    if (!(await confirmDlg('Удалить?', context + salesorder.remove.text(o) + ' Можно восстановить из корзины.', { okText: 'Удалить', danger: true }))) return;
     try {
-      if ((await withConfirm(async () => { await salesorders.remove.run(o); return true; }, { text: 'Удаление требует вашего пароля.' })) === null) return;
+      if ((await withConfirm(async () => { await salesorder.remove.run(o); return true; }, { text: 'Удаление требует вашего пароля.' })) === null) return;
       toast('Договор с заказчиком удалён'); window.dispatchEvent(new CustomEvent('data-changed')); reload?.();
     } catch (e) { toastError(e); }
   };
@@ -251,10 +252,11 @@ const openLine = (l) => () => patch({ of: 'orders', open: l.id }, { replace: fal
 /** Вкладка «Позиции»: одна таблица по всем договорам заказа (договор — группа строк), «К производству» — свёрнутый режим «одинаковые вместе». */
 function positionsPane(d, ctx, pick = null) {
   const box = stack(); const reload = reloadKeep(box, ctx);
+  box.dataset.orderPositions = '';
   const orders = d.orders || [];
   const allLines = orders.flatMap((o) => o.lines || []).filter((l) => !l.cancelledAt);
   const showShip = allLines.some((l) => l.shipped), showColor = false; // цвет/описание — под названием; пустые колонки скрыты
-  const columns = [{ label: '№' }, { label: '', phoneHide: true }, { label: 'Название' }, { label: '' }, { label: 'Кол-во', num: true }, ...(showShip ? [{ label: 'Отгружено', num: true }] : []), ...(showColor ? [{ label: 'Цвет' }] : [])];
+  const columns = [{ label: '№' }, { label: '', phoneHide: true }, { label: 'Название', wrap: true }, { label: '' }, { label: 'Кол-во', num: true }, ...(showShip ? [{ label: 'Отгружено', num: true }] : []), ...(showColor ? [{ label: 'Цвет' }] : [])];
   const span = 3 + (showShip ? 1 : 0) + (showColor ? 1 : 0), hasPic = (l) => !!(l.photo && (l.photo.url || l.photo.thumb)), many = orders.length > 1;
   const { passports, markOf, whenReady } = attachLinePassports(orders); // C138: номер справа перед «Кол-во»
   const groups = orders.map((o) => {
@@ -425,17 +427,26 @@ const orderCard = screenCard({
   facts: () => [], // всё нужное — в шапке; «Подробнее» убрано: дублировало вкладку «Позиции» (владелец 15.11)
   // «⋯» — всё, что меняет заказ (владелец 15.11): сам заказ, договоры, позиции; карточка — только смотреть
   menu: (r, ctx) => {
-    const many = (r.orders || []).length > 1;
+    const orders = r.orders || [];
+    const numbers = orders.map((o) => String(o.orderNo ?? '').trim());
     const reload = () => salesorders.get(r.key || r.id).then((s) => s && ctx.setRow(s));
     return [
-      editableOrder(r) && !(r.orders || []).some(archivedOrder) && { label: 'Изменить заказ', title: '№ заказа, срок и приоритет — сразу у всех договоров заказа', run: (row) => openSide('orderedit', row.key || row.id) },
+      editableOrder(r) && !orders.some(archivedOrder) && { label: 'Изменить заказ', title: '№ заказа, срок и приоритет — сразу у всех договоров заказа', run: (row) => openSide('orderedit', row.key || row.id) },
       ...addContractItems(r),
-      ...(r.orders || []).flatMap((o) => contractMenu(o, reload, many ? `Договор ${o.orderNo || '—'}: ` : '').map((m) => ({ label: m.label, danger: m.danger, run: () => m.onSelect() }))),
+      ...orders.flatMap((o, index) => {
+        const number = numbers[index];
+        const repeated = !number || numbers.indexOf(number) !== numbers.lastIndexOf(number);
+        const position = orders.length > 1 && repeated ? `№ ${index + 1} в списке договоров` : '';
+        const name = `Договор ${number || 'без номера'}${position ? ` (${position})` : ''}`;
+        return contractMenu(o, reload, orders.length > 1 ? name + ': ' : '', position)
+          .map((m) => ({ label: m.label, danger: m.danger, run: () => m.onSelect() }));
+      }),
     ];
   },
   // без вкладок (владелец 15.11): сразу таблица позиций; подробности позиции — под её строкой; общее по заказу — свёрнутыми блоками
   body: (r, ctx, notes = []) => {
     const box = stack(h('p', { class: 'muted' }, 'Загружаю позиции…'));
+    box.dataset.orderCard = '';
     const parts = {};
     // старые переходы «на вкладку» (доска «Отгрузка», договор, «Проверить готовность») раскрывают нужный блок
     liveCtx = { ...ctx, openTab: function go(key, n = 0) { const s = parts[key === 'pos' || key === 'money' ? 'pos' : key]; if (!s) { if (n < 20) setTimeout(() => go(key, n + 1), 150); return; } if (s.tagName === 'DETAILS') s.open = true; s.scrollIntoView({ block: 'start', behavior: 'smooth' }); } };
@@ -451,6 +462,7 @@ const orderCard = screenCard({
         onClear: () => { sel.clear(); parts.pos.querySelectorAll('.k-pick input:checked').forEach((cb) => { cb.checked = false; cb.closest('tr')?.classList.remove('is-picked'); }); foot.update(); },
       });
       parts.docs = foot.el;
+      if ((d.orders || []).length > 2) parts.docs.dataset.orderManyContracts = '';
       box.replaceChildren(...[parts.pos, ...notes, parts.run, parts.docs].filter(Boolean));
       if (current().params.tab === 'distribute' && box.isConnected) { patch({ tab: undefined }, { replace: true }); focusDistribution(box); }
     }).catch((e) => box.replaceChildren(h('p', { class: 'muted' }, 'Позиции не загрузились: ' + (e.message || e))));
@@ -486,13 +498,15 @@ export const salesorders = {
       button({ label: 'Шаблон', kind: 'ghost', title: 'Скачать пустой шаблон Excel для заказа', onClick: () => downloadOrderTemplate() }),
     ] : [],
     searchPlaceholder: 'Поиск: № заказа, № договора, заказчик, предмет…',
-    extraKeys: ['productId'], query: (P) => ({ productId: P.productId || undefined }),
+    extraKeys: ['productId', 'stage'],
+    query: (P) => ({ productId: P.productId || undefined, ...(P.view === 'table' && P.stage ? { stage: P.stage } : {}) }),
+    banner: (P) => P.view === 'table' && STAGE[P.stage] ? { text: `Этап: ${STAGE[P.stage].label}`, keys: ['stage'] } : null,
     emptyText: 'Заказов пока нет.',
     emptyHint: '«+ Заказ» вручную или «Импорт Excel» из файла. Договоры с одним № заказа объединяются.',
     rowClass: (r) => r.stage === 'new' ? 'so-design-row' : '',
     filters: [
       // вкладки: Новые → В работе (по умолчанию) → Отгруженные → Завершённые → Все в конце (ORDERS-1; старый адрес filter=done ведёт на «Завершённые»)
-      { key: 'filter', label: 'Статус', type: 'chips', defaultValue: 'active', noAll: true, options: () => [{ value: 'new', label: 'Новые' }, { value: 'active', label: 'В работе' }, { value: 'shipped', label: 'Отгруженные' }, { value: 'closed', label: 'Завершённые' }, { value: 'all', label: 'Все' }], count: (resp, v) => (v === 'new' ? resp.counts?.fresh : resp.counts?.[v]) },
+      { key: 'filter', label: 'Статус', type: 'chips', defaultValue: 'active', noAll: true, boardTableLink: true, clearKeys: ['stage'], options: () => [{ value: 'new', label: 'Новые' }, { value: 'active', label: 'В работе' }, { value: 'shipped', label: 'Отгруженные' }, { value: 'closed', label: 'Завершённые' }, { value: 'all', label: 'Все' }], count: (resp, v) => (v === 'new' ? resp.counts?.fresh : resp.counts?.[v]), countWhen: (P) => !P.overdue && !P.stage },
       { key: 'overdue', label: 'Срок', type: 'chips', allLabel: 'Любой срок', options: () => [{ value: '1', label: 'Просрочено' }] },
     ],
     top: (reload) => {
@@ -521,6 +535,8 @@ export const salesorders = {
     },
     board: {
       default: true,
+      tableMore: (c) => ({ filter: 'all', stage: c.key }),
+      tableMoreKeys: ['stage'],
       map: (r) => ({ ...r, id: r.key }),
       columns: ['new', 'production', 'ready', 'partly', 'shipped'].map((k) => ({ key: k, label: STAGE[k].label, hint: COL_HINT[k], tone: STAGE[k].tone, query: { stage: k, sort: k === 'shipped' ? '-deadline' : 'deadline', linePreviews: 1 } })),
       card: (r) => boardBody(r),

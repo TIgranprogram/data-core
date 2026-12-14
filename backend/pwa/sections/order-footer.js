@@ -29,14 +29,24 @@ function shipLines(ctx) {
 /** Группы подвала. Порядок групп и действий — порядок на экране. */
 const ACTIONS = [
   { group: 'Документы', items: (ctx) => {
-    const orders = (ctx.d.orders || []).filter((o) => (o.lines || []).length);
+    const contracts = ctx.d.orders || [];
+    const orders = contracts.filter((o) => (o.lines || []).length);
     const many = orders.length > 1;
     if (!session.seesDocs()) return [];
     const only = () => (ctx.picked ? new Set(ctx.lines.map((l) => String(l.id))) : null);
-    return orders.flatMap((o) => {
+    const numbers = orders.map((o) => String(o.orderNo ?? '').trim());
+    return orders.flatMap((o, index) => {
       const pass = orderPassportsButton(o.id);
-      if (many) pass.textContent = `Паспорта · договор ${o.orderNo || '—'}`;
-      return [pass, printOrderButton(o.id, { issued: 1, only, kind: 'ghost', size: 'S' })];
+      const print = printOrderButton(o.id, { issued: 1, only, kind: 'ghost', size: 'S' });
+      if (many) {
+        const number = numbers[index];
+        const contract = number ? `договор ${number}` : 'договор без номера';
+        const unique = number && numbers.indexOf(number) === numbers.lastIndexOf(number);
+        const label = unique ? contract : `${contract} (поз. ${contracts.indexOf(o) + 1} в списке договоров)`;
+        pass.textContent = `Паспорта · ${label}`;
+        print.textContent = `Печать паспортов · ${label}…`;
+      }
+      return [pass, print];
     });
   } },
   // C136: этап «Отгружен» — без кнопки (защита сервера; иначе 400 у заказов до учёта отгрузок)
