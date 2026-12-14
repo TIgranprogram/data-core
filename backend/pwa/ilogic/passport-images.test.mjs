@@ -46,6 +46,31 @@ test('из контекста формируется один комплект P
   assert.doesNotMatch(rule, /Sub VerifyReadSlots|Function AttachPassportImage|Function DimensionsMatch/);
 });
 
+test('C325: буквы на осях разреза А–А, легенда без размеров и числа в данных изделия', () => {
+  const cut = rule.match(/stage = "Габариты по разрезу"([\s\S]*?)stage = "Экспорт схемы установки в PNG"/)?.[1];
+  assert.ok(cut);
+  assert.match(cut, /AddArrowLine\(cutDims, tg, secLeft, dimY, secRight, dimY\)/);
+  assert.match(cut, /AddArrowLine\(cutDims, tg, dimX, secBottom, dimX, secTop\)/);
+  const notes = [...cut.matchAll(/^\s*(?:Dim legend As Inventor\.GeneralNote = )?SchemeNote\(cutNotes, tg, (.*), "([^"]+)", [\d.]+\)$/gm)];
+  assert.deepEqual(notes.map(([, position, label]) => [position, label]), [
+    ['secCenterX - 0.1, dimY + 0.55', 'Д'],
+    ['dimX + 0.3, (secTop + secBottom) / 2 + 0.25', 'Ш'],
+    ['secCenterX, labelY - 0.65', 'Д — длина сечения; Ш — ширина сечения'],
+  ]);
+  assert.doesNotMatch(cut, /MmLabel|section\.(?:Width|Height)\s*\/\s*section\.Scale/);
+  assert.match(cut, /schemeLeft[^\r\n]*legendBounds\.MinPoint\.X/);
+  assert.match(cut, /schemeRight[^\r\n]*legendBounds\.MaxPoint\.X/);
+  assert.match(cut, /schemeBottom[^\r\n]*legendBounds\.MinPoint\.Y/);
+  assert.match(rule, /section\.Label\.FormattedText = .*ScaleText\(section\.Scale\)/);
+  assert.match(rule, /If depthMm > 0 Then SchemeNote\([^\r\n]*"Г"/);
+
+  const dims = rule.match(/Function AddDimensions[\s\S]*?End Function/)?.[0];
+  assert.ok(dims);
+  assert.deepEqual([...dims.matchAll(/AddLabel\([^\r\n]*"([ДШВ])"\)/g)].map(([, label]) => label), ['Д', 'В', 'Ш']);
+  assert.match(dims, /Return New Double\(\) \{RoundMm\(lengthMm\), RoundMm\(widthMm\), RoundMm\(heightMm\)\}/);
+  assert.match(upload, /If writeSize Then confirmed.Add\("dimensions", New With \{\s+\.length = dimensions\(0\), \.width = dimensions\(1\), \.height = dimensions\(2\), \.unit = "мм"\}\)/);
+});
+
 test('только подтверждённые конечные числа, отказ ничего не очищает', () => {
   assert.match(upload, /Dim sizeKnown As Boolean = .*mm > 0 .*Not Double.IsInfinity\(mm\).*Not Double.IsNaN\(mm\)/);
   assert.match(upload, /Dim massKnown As Boolean = massKg > 0 .*Not Double.IsNaN\(massKg\)/);

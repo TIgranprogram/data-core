@@ -362,17 +362,24 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     Finally
         cutDims.ExitEdit()
     End Try
-    SchemeNote(cutNotes, tg, (secLeft + secRight) / 2 - 0.5, dimY + 0.65, FormatMm(section.Width / section.Scale * 10), 0.35)
-    SchemeNote(cutNotes, tg, dimX + 0.3, (secTop + secBottom) / 2 + 0.25, FormatMm(section.Height / section.Scale * 10), 0.35)
+    Dim secCenterX As Double = (secLeft + secRight) / 2
+    SchemeNote(cutNotes, tg, secCenterX - 0.1, dimY + 0.55, "Д", 0.35)
+    SchemeNote(cutNotes, tg, dimX + 0.3, (secTop + secBottom) / 2 + 0.25, "Ш", 0.35)
     Dim labelY As Double = dimY - 1.0
     Try
-        section.Label.Position = tg.CreatePoint2d((secLeft + secRight) / 2, labelY)
+        section.Label.Position = tg.CreatePoint2d(secCenterX, labelY)
     Catch
     End Try
+    Dim legend As Inventor.GeneralNote = SchemeNote(cutNotes, tg, secCenterX, labelY - 0.65, "Д — длина сечения; Ш — ширина сечения", 0.3)
+    Dim legendBounds As Inventor.Box2d = legend.RangeBox
+    Dim legendPosition As Inventor.Point2d = legend.Position
+    legend.Position = tg.CreatePoint2d(legendPosition.X + secCenterX - (legendBounds.MinPoint.X + legendBounds.MaxPoint.X) / 2, legendPosition.Y)
     drawing.Update()
-    ' рамка рисунка: вся схема — земля, «Г», вид спереди, разрез, габариты и подпись
-    Dim schemeLeft As Double = Math.Min(gl, gDimX - 1.3) - 0.4, schemeRight As Double = Math.Max(gr, dimX + 1.6) + 0.4
-    Dim schemeTop As Double = fTop + 0.5, schemeBottom As Double = labelY - 0.8
+    legendBounds = legend.RangeBox
+    ' рамка рисунка включает обозначения под разрезом
+    Dim schemeLeft As Double = Math.Min(Math.Min(gl, gDimX - 1.3), legendBounds.MinPoint.X) - 0.4
+    Dim schemeRight As Double = Math.Max(Math.Max(gr, dimX + 1.6), legendBounds.MaxPoint.X) + 0.4
+    Dim schemeTop As Double = fTop + 0.5, schemeBottom As Double = Math.Max(0, Math.Min(labelY - 0.8, legendBounds.MinPoint.Y - 0.3))
 
     stage = "Экспорт схемы установки в PNG"
     installationSheet.Activate()
@@ -1165,13 +1172,14 @@ Function AddDimensions(sheet As Inventor.Sheet, front As Inventor.DrawingView,
 End Function
 
 ' Надпись схемы установки: обычный текст, затем размер шрифта в см (StyleOverride); не принял — остаётся обычной
-Sub SchemeNote(notes As Inventor.GeneralNotes, tg As Inventor.TransientGeometry, x As Double, y As Double, text As String, sizeCm As Double)
+Function SchemeNote(notes As Inventor.GeneralNotes, tg As Inventor.TransientGeometry, x As Double, y As Double, text As String, sizeCm As Double) As Inventor.GeneralNote
     Dim n As Inventor.GeneralNote = notes.AddFitted(tg.CreatePoint2d(x, y), text)
     Try
         n.FormattedText = "<StyleOverride FontSize='" & sizeCm.ToString(System.Globalization.CultureInfo.InvariantCulture) & "'>" & text & "</StyleOverride>"
     Catch
     End Try
-End Sub
+    Return n
+End Function
 
     Class Settings
         Public Axis As String
