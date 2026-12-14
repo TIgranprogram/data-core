@@ -4,8 +4,9 @@ import { mark } from './mark.js';
 import { searchBox } from './searchbox.js';
 
 const VALUE_PREVIEW = 7;
+const nextAction = { family: 'Выберите группу', thread: 'Выберите резьбу', length: 'Выберите длину, мм', type: 'Выберите тип', std: 'Выберите стандарт', pitch: 'Выберите шаг резьбы, мм' };
 
-export default function catalogueFilter(legacy, onChange, chipsFilter) {
+export default function catalogueFilter(legacy, onChange, chipsFilter, { guideNext = false } = {}) {
   const applied = h('div', { class: 'ff-crumbs k-catalogue-applied', role: 'group', 'aria-label': 'Выбранные признаки', hidden: true });
   const steps = h('div', { class: 'k-catalogue-steps', hidden: true });
   const quick = h('div', { class: 'k-catalogue-quick', hidden: true }, applied, steps);
@@ -21,28 +22,36 @@ export default function catalogueFilter(legacy, onChange, chipsFilter) {
     const next = k === 'family' ? chooseCatalogFamily(sel, v, keep) : { ...sel, [k]: sel[k] === v ? undefined : v };
     onChange({ ft: formatFt(next), page: undefined });
   };
-  function valueGroup(k, label, all, current) {
+  function valueGroup(k, label, all, current, next = false) {
+    const action = next && nextAction[k];
+    const textRows = guideNext && (k === 'family' || k === 'type');
+    const previewLimit = guideNext && k === 'family' && all.length === 8 ? all.length : VALUE_PREVIEW;
     const open = expanded.has(k);
     const term = typed.get(k) || '';
     const matched = term ? all.filter(v => normSearch(v.label || v.id).includes(normSearch(term))) : all;
-    const preview = open ? matched : matched.slice(0, VALUE_PREVIEW);
+    const preview = open ? matched : matched.slice(0, previewLimit);
     const chosen = k === 'family' && current ? all.find(option => option.id === current) : null;
-    const shown = chosen && !preview.includes(chosen) ? [...preview.slice(0, open ? preview.length : VALUE_PREVIEW - 1), chosen] : preview;
-    const chips = chipsFilter({ label, pressed: true, value: current || '', cls: 'k-variant-values k-catalogue-values',
-      items: shown.map(v => ({ key: v.id, label: v.label || facetLabel(k, v.id), count: v.count })),
+    const shown = chosen && !preview.includes(chosen) ? [...preview.slice(0, open ? preview.length : previewLimit - 1), chosen] : preview;
+    const chips = chipsFilter({ label, pressed: true, value: current || '',
+      cls: 'k-variant-values k-catalogue-values' + (guideNext ? ' k-catalogue-guided' : '') + (textRows ? ' k-catalogue-text-list' : ''),
+      items: shown.map(v => {
+        const name = v.label || facetLabel(k, v.id);
+        return { key: v.id, label: textRows ? h('span', { class: 'k-catalogue-option-label' }, name) : name, count: v.count };
+      }),
       onChange: (id) => select(k, id, all.find(v => v.id === id)?.keep) });
+    if (action) chips.el.setAttribute('aria-description', action);
     for (const [i, chip] of [...chips.el.children].entries()) {
       chip.dataset.fk = `v:${k}:${chip.dataset.key}`;
       const option = shown[i];
       if (k === 'family') {
-        chip.querySelector('.k-chip-check').textContent = '×';
+        if (!guideNext) chip.querySelector('.k-chip-check').textContent = '×';
         if (option.id === current) chip.title = 'Снять группу: ' + (option.label || facetLabel(k, option.id));
       }
       if (option?.count !== undefined) {
         chip.setAttribute('aria-label', `${option.label || facetLabel(k, option.id)}, позиций: ${option.count}`);
       }
     }
-    const long = all.length > VALUE_PREVIEW;
+    const long = all.length > previewLimit;
     const search = long && open ? searchBox({ value: term, label: `Найти: ${label}`, placeholder: 'Найти значение…',
       className: 'k-catalogue-value-search', delay: 0, onSearch: q => { typed.set(k, q); render(); } }) : null;
     if (search) search.input.dataset.fk = 'q:' + k;
@@ -51,14 +60,15 @@ export default function catalogueFilter(legacy, onChange, chipsFilter) {
         if (open) { expanded.delete(k); typed.delete(k); render('more:' + k); }
         else { expanded.add(k); render('q:' + k); }
       } }, open ? 'Свернуть' : `Ещё ${all.length - shown.length}`) : null;
-    return h('div', { class: 'k-catalogue-step' },
-      h('span', { class: 'k-catalogue-label', 'aria-hidden': 'true' }, k === 'family' ? 'Группа' : label),
+    return h('div', { class: 'k-catalogue-step' + (action ? ' is-next' : '') },
+      h('span', { class: 'k-catalogue-label', 'aria-hidden': 'true' }, action || (k === 'family' ? 'Группа' : label)),
       h('div', { class: 'k-catalogue-options' },
         search?.el, chips.el, !matched.length ? h('span', { class: 'muted small', role: 'status' }, 'Значений не найдено') : null, more));
   }
   function render(focusKey) {
     const active = document.activeElement;
-    const key = focusKey || active?.dataset?.fk;
+    const ownFocus = steps.contains(active) || applied.contains(active) || body.contains(active);
+    const key = focusKey || (guideNext && !ownFocus ? undefined : active?.dataset?.fk);
     const caret = active?.dataset?.fk === key && key?.startsWith('q:') ? [active.selectionStart, active.selectionEnd] : null;
     const selected = parseFt(P.ft);
     const families = values('family');
@@ -80,8 +90,8 @@ export default function catalogueFilter(legacy, onChange, chipsFilter) {
     steps.hidden = !familyVisible && !nextAxis;
     quick.hidden = steps.hidden && (applied.parentElement !== quick || applied.hidden);
     steps.replaceChildren(...[
-      familyVisible ? valueGroup('family', 'Группа товаров', familyOptions, selected.family) : null,
-      nextAxis ? valueGroup(nextAxis, nextLabel, values(nextAxis), selected[nextAxis]) : null,
+      familyVisible ? valueGroup('family', 'Группа товаров', familyOptions, selected.family, guideNext && !resolved) : null,
+      nextAxis ? valueGroup(nextAxis, nextLabel, values(nextAxis), selected[nextAxis], guideNext) : null,
     ].filter(Boolean));
     const detail = CATALOG_FACETS.filter(([k]) => resolved && k !== 'family' && k !== nextAxis && !selected[k] && values(k).length > 1)
       .map(([k, label]) => h('div', { class: 'ls-group' }, valueGroup(k, label, values(k), selected[k])));

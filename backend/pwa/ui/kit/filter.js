@@ -84,10 +84,10 @@ function numChips(key, vals, set, label) {
     }, h('span', { class: 'ff-nv' }, ...tileLabel(key, v)), h('span', { class: 'ff-nn' }, String(n)))));
 }
 
-export function facetFilter({ categoryKey = 'categoryId', inline = false, catalogue = false, loadItems = heldStockList, loadZones: prepareZones = loadZones, onChange = patch, resizable = true } = {}) {
+export function facetFilter({ categoryKey = 'categoryId', inline = false, catalogue = false, guideNext = false, loadItems = heldStockList, loadZones: prepareZones = loadZones, onChange = patch, resizable = true } = {}) {
   let items = null; let src = null; let P = {};
   const folded = new Map(); // key → открыто/свёрнуто, если пользователь сам нажал (иначе — по числу значений)
-  if (catalogue) return catalogueFilter(inline ? inlineFilter(categoryKey, loadItems, prepareZones, { supplementary: true }) : null, onChange, chipsFilter);
+  if (catalogue) return catalogueFilter(inline ? inlineFilter(categoryKey, loadItems, prepareZones, { supplementary: true }) : null, onChange, chipsFilter, { guideNext });
   if (inline) return inlineFilter(categoryKey, loadItems, prepareZones);
   const btn = button({ label: '⌕ Поиск и фильтры' });
   btn.setAttribute('aria-expanded', 'false');
