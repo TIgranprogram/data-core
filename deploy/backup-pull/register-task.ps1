@@ -11,5 +11,5 @@ $Trigger = New-ScheduledTaskTrigger -Daily -At 10:00
 $Settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Minutes 30)
 Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Settings $Settings `
-    -Description "Copy latest data-core backup from VM to D:\datacore-backups (keep 30 days)" -Force | Out-Null
+    -Description "Copy latest data-core backup from VM to D:\datacore-backups (keep the latest validated archive)" -Force | Out-Null
 Get-ScheduledTask -TaskName $TaskName | Select-Object TaskName, State
