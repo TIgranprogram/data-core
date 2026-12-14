@@ -21221,7 +21221,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description."
+            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>."
           }
         },
         "tags": [
@@ -21265,7 +21265,13 @@
         },
         "responses": {
           "200": {
-            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description."
+            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>."
+          },
+          "400": {
+            "description": "Недопустимое поле или значение шаблона, включая неверную строку модуля."
+          },
+          "409": {
+            "description": "Шаблон изменился после чтения исходного значения."
           }
         },
         "tags": [
@@ -21758,7 +21764,18 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "PDF выбранных выпущенных паспортов заказа.",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "В том числе недоступный или нечитаемый рисунок модуля у выбранного short ПС-1.1. PDF группы в этом случае не возвращается."
           }
         },
         "tags": [
@@ -33545,9 +33562,40 @@
                   }
                 },
                 "description": "Необязательный блок упражнения: три непустые plain-text части, суммарно ≤4000 после CRLF→LF и trim; null удаляет только блок."
+              },
+              "modules": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "qty"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "qty": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10000
+                    },
+                    "dims": {
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "photoId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{24}$"
+                    }
+                  }
+                }
               }
             },
-            "description": "Собственные поля для записи. simpleDescription: {mode:\"parts\",partIds:[...]} для сборки из частей, {text,partIds} или {mode:\"manual\",text,partIds} для своего текста, null для сброса.",
+            "description": "Собственные поля для записи. simpleDescription: {mode:\"parts\",partIds:[...]} для сборки из частей, {text,partIds} или {mode:\"manual\",text,partIds} для своего текста, null для сброса. modules заменяет список в переданном порядке; [] очищает список.",
             "example": {
               "simpleDescription": {
                 "mode": "parts",
@@ -33582,9 +33630,41 @@
                   }
                 },
                 "description": "Необязательный блок упражнения: три непустые plain-text части, суммарно ≤4000 после CRLF→LF и trim; null удаляет только блок."
+              },
+              "modules": {
+                "type": "array",
+                "maxItems": 20,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "qty"
+                  ],
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    "qty": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 10000
+                    },
+                    "dims": {
+                      "type": "string",
+                      "maxLength": 60
+                    },
+                    "photoId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{24}$"
+                    }
+                  }
+                },
+                "nullable": true
               }
             },
-            "description": "Прежние собственные значения с теми же ключами. exerciseInstructions передаётся целиком без изменения строк baseline или null при отсутствии; CAS сравнивает весь блок, stale409. simpleDescription передаётся целиком из defaults или как null, если поле отсутствует.",
+            "description": "Прежние собственные значения с теми же ключами. exerciseInstructions, simpleDescription и modules передаются целиком из defaults или как null при отсутствии. При конфликте чтения и сохранения возвращается 409.",
             "example": {
               "simpleDescription": null
             }
