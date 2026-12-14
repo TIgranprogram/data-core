@@ -44,13 +44,13 @@ describe('Dicts', () => {
     const a = (await http().post('/api/dicts/units').set(auth()).send({ symbol: 'пог.м', label: 'Метр погонный' }).expect(201)).body;
     expect(a).toMatchObject({ name: 'пог.м', label: 'Метр погонный' });
     expect(a).not.toHaveProperty('used');
-    expect((await http().get(`/api/dicts/units/${a.id}/usage`).set(auth()).expect(200)).body).toEqual({ busy: false, sections: [], tracked: true, locked: null });
+    expect((await http().get(`/api/dicts/units/${a.id}/usage`).set(auth()).expect(200)).body).toEqual({ busy: false, sections: [], tracked: true, locked: null, mergeBlocked: null });
     await http().post('/api/dicts/units').set(auth()).send({ symbol: 'ПОГ.М' }).expect(409);
     const b = (await http().post('/api/dicts/units').set(auth()).send({ symbol: 'мп' }).expect(201)).body;
     const request = (await http().post('/api/supply/requests').set(auth()).send({ title: 'Труба 40×20', qty: 6, unit: 'мп', clientUid: 'd-1' }).expect(201)).body;
     const list = (await http().get('/api/dicts/units').set(auth()).expect(200)).body;
     expect(list.items.find((x: { id: string }) => x.id === b.id)).not.toHaveProperty('used');
-    expect((await http().get(`/api/dicts/units/${b.id}/usage`).set(auth()).expect(200)).body).toEqual({ busy: true, sections: ['Остатки', 'Заявки'], tracked: true, locked: null });
+    expect((await http().get(`/api/dicts/units/${b.id}/usage`).set(auth()).expect(200)).body).toEqual({ busy: true, sections: ['Остатки', 'Заявки'], tracked: true, locked: null, mergeBlocked: null });
     expect((await http().delete(`/api/dicts/units/${b.id}`).set(auth()).expect(409)).body.message).toContain('замените');
     const m = (await http().post(`/api/dicts/units/${b.id}/merge`).set(auth()).send({ intoId: a.id }).expect(200)).body;
     expect(m).toMatchObject({ id: a.id, moved: 2 });

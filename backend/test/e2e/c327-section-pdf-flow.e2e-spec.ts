@@ -7,6 +7,7 @@ import PdfKit from 'pdfkit';
 import request from 'supertest';
 import { uploadsRoot } from '../../src/common/uploads/safe-path';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
+import { assertC327Isolation } from '../setup/c327-isolation';
 import { makeC327PassportArt } from '../setup/c327-passport-art';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
@@ -18,19 +19,6 @@ const revisedCaption = 'Д — 412,5 мм, Ш — 269 мм';
 const short = { presentationVersion: 1, variant: 'short' } as const;
 const full = { ...short, variant: 'full' } as const;
 const id = (record: { id?: string; _id?: string }) => String(record.id ?? record._id);
-
-function assertIsolated() {
-  const { MONGO_DB_TEST: db, MONGO_URI: uri, MONGO_PORT: port, UPLOAD_DIR: uploads } = process.env;
-  const mongo = uri ? new URL(uri) : null;
-  const owned = db === 'datacore-test-c327' || /^datacore-test-[a-f0-9]{24}-[1-4]-night$/.test(db ?? '');
-  if (process.env.DC_NIGHT_E2E !== '1' || !owned || mongo?.protocol !== 'mongodb:' ||
-      mongo.hostname !== '127.0.0.1' || mongo.port !== port || !port || Number(port) < 1024 ||
-      [3000, 3001, 3002, 27017, 27018, 27118].includes(Number(port)) ||
-      ![`/${db}`, '/x'].includes(mongo.pathname) || mongo.searchParams.get('replicaSet') !== 'rs0' ||
-      mongo.searchParams.get('directConnection') !== 'true' || !uploads || !isAbsolute(uploads)) {
-    throw new Error('C327 требует отдельную MongoDB rs0 на loopback и свой каталог загрузок');
-  }
-}
 
 describe('C327. Размеры разреза из Inventor в реальной печати', () => {
   let ctx: TestContext | undefined;
@@ -44,7 +32,7 @@ describe('C327. Размеры разреза из Inventor в реальной 
   const products = () => db().collection('products');
 
   beforeAll(async () => {
-    assertIsolated();
+    assertC327Isolation();
     await mkdir(uploadsRoot(), { recursive: true });
     ctx = await createTestApp({ strictValidation: true });
     expect(ctx.connection.name).toBe(process.env.MONGO_DB_TEST);

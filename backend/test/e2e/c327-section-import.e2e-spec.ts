@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import request from 'supertest';
 import { uploadsRoot } from '../../src/common/uploads/safe-path';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
+import { assertC327Isolation } from '../setup/c327-isolation';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
 describe('C327: размеры только своей схемы А–А', () => {
@@ -20,9 +21,7 @@ describe('C327: размеры только своей схемы А–А', () =
   const kinds = ['overview', 'dimensions', 'foundation'];
 
   beforeAll(async () => {
-    if (process.env.MONGO_DB_TEST !== 'datacore-test-c327' || !['localhost', '127.0.0.1'].includes(new URL(process.env.MONGO_URI!).hostname)) {
-      throw new Error('Только одноразовая локальная БД C327');
-    }
+    assertC327Isolation();
     ctx = await createTestApp({ strictValidation: true });
     expect(ctx.connection.name).toBe(process.env.MONGO_DB_TEST);
     app = ctx.app;
