@@ -41,7 +41,7 @@ const outStep = (s) => ({ id: s.id, workTypeId: s.workTypeId, partRowId: s.partR
  * → { el, get value() (JSON { parts, steps }), get dirty(), setData({ parts, steps, fact?, leadDays? }) }; при правке шлёт `change`.
  * check не задан — «Проверено» ставится на месте и уходит вместе с сохранением.
  */
-export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], partsDict = [], canEdit = true, canEditHours = canEdit, check, suggested = [], partWork = [], onMark, fact: fact0 = null, leadDays: lead0 = null } = {}) {
+export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], partsDict = [], canEdit = true, canEditHours = canEdit, showUnits = false, check, suggested = [], partWork = [], onMark, fact: fact0 = null, leadDays: lead0 = null } = {}) {
   let parts = p0.map(partOf), steps = s0.map(stepOf), curPart = '', dirty = false, adding = false, fact = fact0, leadDays = lead0;
   const root = stack();
   const typeName = (id) => types.find((t) => t.value === id)?.label || 'вид работ удалён';
@@ -63,8 +63,14 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
       title: locked ? 'Сначала сохраните правки — потом отметьте' : row.checked ? (row.by ? 'Проверил: ' + row.by + '. Нажмите — снять' : 'Нажмите — снять отметку') : 'Отметить как проверенное', onClick: () => toggle(kind, row) });
   };
 
-  const hoursIn = (s) => !canEditHours ? String(s.hours ?? '—') : qtyInput({ value: s.hours === null ? '' : String(s.hours), label: 'Часов на 1 шт.', plusLabel: '+1 час', onInput: (_n, text) => { s.hours = text; s.checked = false; touch(); totalEl.textContent = totalText(); } });
-  const qtyIn = (p) => !canEdit ? String(p.qty ?? 1) : qtyInput({ value: String(p.qty ?? 1), label: 'Количество', plusLabel: '+1', onInput: (_n, text) => { p.qty = text; p.checked = false; touch(); totalEl.textContent = totalText(); } });
+  const hoursIn = (s) => {
+    if (showUnits) {
+      const hours = num(s.hours);
+      return hours === null ? '—' : `${qty(hours)} ч/шт.`;
+    }
+    return !canEditHours ? String(s.hours ?? '—') : qtyInput({ value: s.hours === null ? '' : String(s.hours), label: 'Часов на 1 шт.', plusLabel: '+1 час', onInput: (_n, text) => { s.hours = text; s.checked = false; touch(); totalEl.textContent = totalText(); } });
+  };
+  const qtyIn = (p) => !canEdit ? (showUnits ? `${qty(p.qty ?? 1)} шт.` : String(p.qty ?? 1)) : qtyInput({ value: String(p.qty ?? 1), label: 'Количество', plusLabel: '+1', onInput: (_n, text) => { p.qty = text; p.checked = false; touch(); totalEl.textContent = totalText(); } });
 
   const totalText = () => {
     const t = steps.reduce((a, s) => a + (num(s.hours) || 0) * (s.partRowId ? (num(parts.find((p) => p.id === s.partRowId)?.qty) ?? 1) : 1), 0);
@@ -289,7 +295,7 @@ export const workPlan = sideForm({
 });
 
 workPlan.card.extra = ({ plan, types }) => compositionEditor({
-  parts: plan.parts, steps: plan.steps, types, canEdit: false, fact: plan.fact, leadDays: plan.leadDays,
+  parts: plan.parts, steps: plan.steps, types, canEdit: false, showUnits: true, fact: plan.fact, leadDays: plan.leadDays,
 }).el;
 
 /* ---------------------------------------------------------------- карточка изделия (продукция) */

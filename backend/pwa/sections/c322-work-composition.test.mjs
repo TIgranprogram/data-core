@@ -9,7 +9,7 @@ const source = readFileSync(new URL('./work-composition.js', import.meta.url), '
 function fixture() {
   const calls = [];
   const failWriteControl = () => assert.fail('В просмотре состава появился элемент записи');
-  const plan = vm.runInNewContext(source + '\nworkPlan;', {
+  const { plan, editor } = vm.runInNewContext(source + '\n({ plan: workPlan, editor: compositionEditor });', {
     sideForm: config => ({ ...config, card: {} }),
     api: async (path, options) => { calls.push({ path, ...options }); return { diff: { changed: false } }; },
     h: (tag, props, ...children) => ({ tag, props, children }),
@@ -24,8 +24,9 @@ function fixture() {
     qtyInput: failWriteControl,
     costBlock: failWriteControl,
     toast() {},
+    qty: value => String(value).replace('.', ','),
   });
-  return { plan, calls };
+  return { plan, editor, calls };
 }
 
 const composition = {
@@ -55,11 +56,22 @@ test('режим чтения показывает количество, нор�
   const { plan, calls } = fixture();
   const view = plan.card.extra({ ...row, plan: { ...row.plan, ...composition } });
   const [, parts, work] = view.children;
-  assert.equal(JSON.stringify(parts.body[0].rows[0].cells), JSON.stringify(['Учебная рама', '4', 'Проверено', '']));
+  assert.equal(JSON.stringify(parts.body[0].rows[0].cells), JSON.stringify(['Учебная рама', '4 шт.', 'Проверено', '']));
   const [partName, workName, hours, checked] = work.body[2].rows[0].cells;
   assert.equal(partName, 'Учебная рама');
   assert.equal(workName, 'Учебная резка');
-  assert.equal(hours.children[0], '2');
+  assert.equal(hours.children[0], '2 ч/шт.');
   assert.equal(checked, 'Не проверено');
   assert.equal(calls.length, 0);
+});
+
+test('в режиме чтения пропуск нормы не превращается в ноль, заданный ноль сохраняется', () => {
+  const { plan, editor } = fixture();
+  const steps = [{ ...composition.steps[0], hours: null }, { ...composition.steps[0], id: 'zero', hours: 0 },
+    { ...composition.steps[0], id: 'decimal', hours: 1.5 }];
+  const options = { ...composition, steps, types: row.types };
+  const rendered = plan.card.extra({ ...row, plan: { ...row.plan, ...options } });
+  const labels = view => Array.from(view.children[2].body[2].rows, line => line.cells[2].children[0]);
+  assert.deepEqual(labels(rendered), ['—', '0 ч/шт.', '1,5 ч/шт.']);
+  assert.deepEqual(labels(editor({ ...options, canEdit: false }).el), ['', '0', '1.5']);
 });
