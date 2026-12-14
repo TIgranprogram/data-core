@@ -12,16 +12,17 @@ const hhmm = () => new Date().toTimeString().slice(0, 5);
 export function mountBookFieldEditor({ S, edits: readEdits, actionBusy, position, slot, sideEmpty, lock, setStat, refreshRow, refreshFocus, render, warnOpenEdit }) {
   return function openEditorNow(idx, initial, nameEdit) {
     if (S.cur) { if (S.cur.busy()) return; if (S.cur.dirty()) { warnOpenEdit(); return; } S.cur.cancel(); }
-    const edits = readEdits();
-    if (actionBusy() || !edits[idx]) return;
-    const { view, spec } = edits[idx];
+    const entry = readEdits()[idx];
+    // Команда исправления имени открывает поле после загрузки экземпляра, пока сама ещё выполняется.
+    if (!entry || (actionBusy() && entry.spec.fieldKey !== 'name')) return;
+    const { view, spec } = entry;
     // Перерисовка сохраняет ту версию паспорта, которую открыл менеджер.
     if (spec.fieldKey === 'name') { nameEdit ??= {}; nameEdit.save ??= spec.save; }
     const measurement = !!spec.measurement;
     if (measurement) { nameEdit ??= {}; nameEdit.save ??= spec.save; }
     const finish = (next) => {
       S.cur = null;
-      if (next && edits[idx + next]) { render(idx + next); return; }
+      if (next && readEdits()[idx + next]) { render(idx + next); return; }
       render();
       if (measurement) readEdits().find(({ spec: entry }) => entry.measurement === spec.measurement)?.view.focus({ preventScroll: true });
     };

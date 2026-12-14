@@ -60,7 +60,9 @@ function scenario({ alternatives = [phrase, other], auto = false, defaults = {},
         dirty: () => JSON.stringify(values) !== JSON.stringify(initial) };
     },
   };
-  const context = vm.createContext(globals);
+  const measurements = read('./book-measurements.js').replace(/^import .+;\s*$/gm, '').replace(/export /g, '');
+  const routesToBookMeasurement = vm.runInNewContext(measurements + '\nroutesToBookMeasurement;');
+  const context = vm.createContext({ ...globals, routesToBookMeasurement });
   for (const file of ['./book-template.js', './book-choices.js', './book-template-edit.js', './book-focus.js']) {
     vm.runInContext(read(file).replace(/^import .+;\s*$/gm, '').replace(/export /g, ''), context);
   }

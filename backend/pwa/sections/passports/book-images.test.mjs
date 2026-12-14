@@ -39,6 +39,8 @@ function fixture({ inherited = false, status = 'draft', can = true, failPatch = 
     },
   });
   const source = readFileSync(new URL('./book-images.js', import.meta.url), 'utf8').replace(/^import .+;\s*$/gm, '').replace(/export /g, '');
+  const captions = readFileSync(new URL('./book-section-dimensions.js', import.meta.url), 'utf8').replace(/^import .+;\s*$/gm, '').replace(/export /g, '');
+  vm.runInContext(captions, context);
   vm.runInContext(source + '\nglobalThis.show = imageStrip;', context);
   const ctx = { S: { r: clone(row) }, can, exclusive: (fn) => fn(), rerender() {} };
   const tree = context.show(ctx, kind, 'Общий вид', false);
