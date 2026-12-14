@@ -48,13 +48,7 @@ API="${HA_API:-http://127.0.0.1:3001}"
 PEER_DC="${HA_PEER_DC_DIR:-/opt/data-core}"
 PEER_DATA="${HA_PEER_DATA:-/var/lib/datacore}"
 PEER_API="${HA_PEER_API:-http://127.0.0.1:3001}"
-default_counts="users salesorders incomes materials stockmovements"
-read -r -a count_collections <<< "${HA_COUNT_COLLS:-$default_counts}"
-replicated_counts=()
-for collection in "${count_collections[@]}"; do
-  [[ "$collection" == backuptargets ]] || replicated_counts+=("$collection")
-done
-COLLS="${replicated_counts[*]:-$default_counts}"
+COLLS="$(replicated_count_collections "${HA_COUNT_COLLS:-}")" || { echo 'Некорректный список контрольных коллекций HA.' >&2; exit 1; }
 # таймауты шагов, секунд; всё время в режиме «только чтение» ограничено RO_BUDGET (10 минут)
 T_SSH="${T_SSH:-30}"; T_DUMP="${T_DUMP:-300}"; T_RESTORE="${T_RESTORE:-300}"; T_PHOTOS="${T_PHOTOS:-3600}"; T_PHOTOS_RO="${T_PHOTOS_RO:-120}"
 T_VERIFY="${T_VERIFY:-120}"; T_VPS="${T_VPS:-60}"; T_REPORT="${T_REPORT:-15}"; T_CODE="${T_CODE:-600}"
@@ -197,9 +191,9 @@ LOCAL_CREDS() {
 DX='docker exec -e MONGO_ROOT_USER -e MONGO_ROOT_PASSWORD'
 MONGO_AUTH='-u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationDatabase admin'
 COUNTS_SH="$DX -e COLLS datacore-mongo sh -c 'mongo --quiet $MONGO_AUTH datacore --eval \"var cs=\\\"\$COLLS\\\".split(\\\" \\\"); print(cs.map(function(c){return c+\\\"=\\\"+db.getCollection(c).count()}).join(\\\",\\\"))\"'"
-counts_local() { COLLS="$COLLS" timeout "$(cap "$T_VERIFY")" bash -c "$COUNTS_SH"; }
-counts_peer() { peer "$(cap "$T_VERIFY")" "$(peer_vars)cd \"\$DC\" && set -a && . ./.env && set +a && export COLLS=$(printf '%q' "$COLLS"); $COUNTS_SH"; }
-dump_local() { timeout "$(cap "$T_DUMP")" $DX datacore-mongo sh -c "mongodump --quiet $MONGO_AUTH --db datacore --excludeCollection backuptargets --archive --gzip"; }
+counts_local() { COLLS="$COLLS" timeout "$(cap "$T_VERIFY")" bash -c "$COUNTS_SH" </dev/null; }
+counts_peer() { peer "$(cap "$T_VERIFY")" "$(peer_vars)cd \"\$DC\" && set -a && . ./.env && set +a && export COLLS=$(printf '%q' "$COLLS"); $COUNTS_SH" </dev/null; }
+dump_local() { timeout "$(cap "$T_DUMP")" $DX datacore-mongo sh -c "mongodump --quiet $MONGO_AUTH --db datacore --excludeCollection backuptargets --archive --gzip" </dev/null; }
 # Выключаем внешние копии прежнего главного. Новый главный сохраняет свои локальные цели.
 targets_off() { timeout "$T_VERIFY" bash -c "$DX datacore-mongo sh -c 'mongo --quiet $MONGO_AUTH datacore --eval \"var r=db.backuptargets.updateMany({_id:{\\\$ne:\\\"settings\\\"}},{\\\$set:{enabled:false}}); print(r.matchedCount)\"'" >>"$LOG" 2>&1; }
 
@@ -328,11 +322,21 @@ verify_pin() {
   marker="$(cat "$DC_DIR/.release-commit")" &&
     [[ "$marker" == "$COMMIT" && "$(cat "$DC_DIR/.ha-releases/$COMMIT/manifest")" == "$MANIFEST" ]]
 }
+# Login shell SSH может быть /bin/sh. Аргументы передаём в обычных одинарных кавычках.
+peer_shell_quote() { printf "'%s'" "${1//\'/\'\"\'\"\'}"; }
 peer_pipeline() {
   local action=$1 scope=$2 mode=$3 counts=$4 t=$5
-  local cmd
-  cmd="$(peer_vars)export DC PD PAPI EXPECT_HOST EXPECT_SELF; bash -s -- $(printf '%q ' "$action" "$ID" "$scope" "$COMMIT" "$DIGEST" "$PWA_HASH" "$mode" "$counts")"
-  cat "$HELPERS/release-artifact.sh" "$HELPERS/standby-release.sh" | peer "$t" "$cmd"
+  local cmd loader digest reply expected arg
+  digest="$(cat "$HELPERS/release-artifact.sh" "$HELPERS/standby-release.sh" | sha256sum)" || return 1
+  loader="$(declare -f receive_standby_payload)" || return 1
+  loader+=$'\nreceive_standby_payload "$@"'
+  cmd="$(peer_vars)export DC PD PAPI EXPECT_HOST EXPECT_SELF; bash -c"
+  for arg in "$loader" -- "${digest%% *}" "$action" "$ID" "$scope" "$COMMIT" "$DIGEST" "$PWA_HASH" "$mode" "$counts"; do
+    cmd+=" $(peer_shell_quote "$arg")"
+  done
+  expected="$(standby_receipt "$action" "$ID" "$scope" "$COMMIT" "$DIGEST" "$PWA_HASH" "$mode")"
+  reply="$(cat "$HELPERS/release-artifact.sh" "$HELPERS/standby-release.sh" | peer "$t" "$cmd" && printf .)" || return 1
+  [[ "$reply" == "$expected"$'\n.' ]] || { echo 'Запасной не вернул точную квитанцию завершения.' >&2; return 1; }
 }
 prepare_code() {
   COMMIT="$(cat "$DC_DIR/.release-commit")" && [[ "$COMMIT" =~ ^[a-f0-9]{40}$ ]] || return 1
@@ -361,6 +365,13 @@ apply_standby() {
     fi
     fail restore "Запасной не подтвердил обновление. Подробности и результат отката в журнале моста."
   fi
+}
+verify_restored_peer() {
+  local before=$1 after
+  after="$(counts_peer)" || fail verify "Не удалось посчитать записи на втором сервере."
+  L "записей после: $after"
+  [[ "$before" == "$after" ]] || fail verify "Число записей не совпало: здесь $before, там $after."
+  peer_health || fail verify "Второй сервер не отвечает на health."
 }
 # после подтверждённой смены домена: сосед главный, здесь цели копий выключаем, роль здесь standby+readonly
 finish_switched() {
@@ -416,6 +427,7 @@ do_switch() {
   READONLY_AT=$(date +%s)
   sleep 5
   local before; before="$(counts_local)" || fail readonly "Не удалось посчитать записи на этом сервере."
+  valid_replicated_counts "$COLLS" "$before" || fail readonly "Неполные контрольные счётчики главного."
   L "записей до: $before"
 
   run_step dump
@@ -430,10 +442,7 @@ do_switch() {
   sync_photos "$T_PHOTOS_RO" || fail photos "Не удалось досинхронизировать фото."
 
   run_step verify
-  local after; after="$(counts_peer)" || fail verify "Не удалось посчитать записи на втором сервере."
-  L "записей после: $after"
-  [[ -n "$before" && "$before" == "$after" ]] || fail verify "Число записей не совпало: здесь $before, там $after."
-  peer_health || fail verify "Второй сервер не отвечает на health."
+  verify_restored_peer "$before"
 
   run_step promote
   assert_source promote
@@ -491,6 +500,7 @@ do_refresh() {
   READONLY_AT=$(date +%s)
   sleep 5
   local before; before="$(counts_local)" || fail readonly "Не удалось посчитать записи на этом сервере."
+  valid_replicated_counts "$COLLS" "$before" || fail readonly "Неполные контрольные счётчики главного."
   L "записей до: $before"
 
   run_step dump
@@ -508,6 +518,7 @@ do_refresh() {
   run_step restore
   apply_standby "$scope" normal "$before" "$((T_RESTORE * 3 + T_VERIFY + 120))"
   run_step verify
+  verify_restored_peer "$before"
   peer "$T_SSH" "mkdir -p $(printf '%q' "$PEER_DATA")/switch && date -u +%Y-%m-%dT%H:%M:%SZ > $(printf '%q' "$PEER_DATA")/switch/last-refresh" \
     || fail verify "Не удалось записать время обновления на втором сервере."
   peer_info

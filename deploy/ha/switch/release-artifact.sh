@@ -2,6 +2,58 @@
 # Служебные функции штатного выпуска и моста. Архив может создать только release.sh.
 release_digest() { sha256sum "$1" | cut -d ' ' -f1; }
 
+# Команда SSH принимает только данные скрипта. Bash запускается после SHA и проверки синтаксиса.
+receive_standby_payload() (
+  set -euo pipefail
+  umask 077
+  local expected=$1 payload actual
+  shift
+  [[ "$expected" =~ ^[a-f0-9]{64}$ ]] || exit 73
+  payload="$(mktemp -d)" || exit 73
+  trap 'rm -f -- "$payload/script"; rmdir -- "$payload"' EXIT
+  trap 'exit 72' HUP INT TERM
+  cat > "$payload/script" || exit 73
+  actual="$(sha256sum "$payload/script")" || exit 73
+  [[ "${actual%% *}" == "$expected" ]] || { echo 'Сценарий запасного получен не полностью.' >&2; exit 73; }
+  bash -n "$payload/script" || exit 73
+  bash "$payload/script" "$@" </dev/null
+)
+
+# stdout операции резервируем для единственной квитанции, диагностика идёт в stderr.
+standby_receipt() {
+  printf 'HA-STANDBY-V1 %s %s %s %s %s %s %s\n' "$1" "$2" "$3" "$7" "${4:--}" "${5:--}" "${6:--}"
+}
+
+replicated_count_collections() {
+  local required=(users salesorders incomes materials stockmovements supplyrequests storageitems productpassports)
+  local -a configured result=()
+  local collection
+  local -A seen=()
+  read -r -a configured <<< "$1"
+  for collection in "${required[@]}" "${configured[@]}"; do
+    [[ "$collection" =~ ^[a-zA-Z0-9_]+$ ]] || return 1
+    case "$collection" in
+      backuptargets|app_control_*|auditlogs|security_events|clienterrors|devlog_*|idempotency_records) continue ;;
+    esac
+    [[ -z "${seen[$collection]:-}" ]] || continue
+    seen[$collection]=1
+    result+=("$collection")
+  done
+  printf '%s\n' "${result[*]}"
+}
+
+valid_replicated_counts() {
+  local counts=$2 i
+  local -a names pairs
+  [[ "$counts" =~ ^[a-zA-Z0-9_]+=[0-9]+(,[a-zA-Z0-9_]+=[0-9]+)*$ ]] || return 1
+  read -r -a names <<< "$1"
+  IFS=, read -r -a pairs <<< "$counts"
+  [[ "${#names[@]}" -eq "${#pairs[@]}" ]] || return 1
+  for i in "${!names[@]}"; do
+    [[ "${pairs[i]}" =~ ^"${names[i]}"=[0-9]+$ ]] || return 1
+  done
+}
+
 publish_artifact() (
   set -euo pipefail
   local dc="$1" archive="$2" commit="$3" hash="$4" version="$5"

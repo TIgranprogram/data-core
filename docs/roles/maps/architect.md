@@ -1,5 +1,7 @@
 # Карта роли architect
 
+коммит: e5bc75d2 (база проверки C330). `release-artifact.sh:6` — полный SSH-приём и контроль хэша до исполнения. `standby-release.sh:110` — квитанция после состояния собственного замка. `switch-watch.sh:369` — независимая сверка до завершения refresh и повышения. [Рецензия](../../crew/C330-office-primary/PIPELINE-ARCH.md).
+
 коммит: 02bccfcf (база серверной дельты C309). `supply-invoice.service.ts:840` — атомарная правка черновика и защита суммы. `supply-basket-links.service.ts:189` — подтверждённая операция и актуальный состав без смены исходной квитанции. 28 HTTP-тестов, 0 новых циклов. [Архитектурная приёмка](../../crew/C309-supply-journey/ARCH-ORDERED-EDITOR.md).
 
 коммит: 030620a8 (база проверки уточнения C309). `purchase-line-details.ts:15` и `supply.service.ts:288` — без подстановки фото и цвета другого артикула. HTTP 12/12. [Отчёт](../../crew/C309-basket-line-details/ARCH-REVIEW.md).

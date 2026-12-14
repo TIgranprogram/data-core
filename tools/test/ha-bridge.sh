@@ -13,7 +13,7 @@ export LAB="$lab" HOME="$lab/home" PATH="$lab/home/bin:$PATH"
 mkdir -p "$HOME/bin"
 export DC_DIR="$lab/source" DATA_DIR="$lab/data" HA_SWITCH_DIR_HOST="$lab/data/switch"
 export HA_PEER_DC_DIR="$lab/peer" HA_PEER_DATA="$lab/peer-data" HA_API=http://mock HA_PEER_API=http://peer
-export HA_PEER_SSH=mock-peer HA_PEER_HOST=peer-host HA_VPS_SSH=mock-vps HA_COUNT_COLLS="backuptargets users backuptargets"
+export HA_PEER_SSH=mock-peer HA_PEER_HOST=peer-host HA_VPS_SSH=mock-vps HA_COUNT_COLLS="backuptargets users catalogitems catalogitems app_control_state auditlogs"
 export PEER_INFO_EVERY=0 MSYS_NO_PATHCONV=1
 mkdir -p "$DC_DIR" "$HA_PEER_DC_DIR" "$HA_SWITCH_DIR_HOST" "$DATA_DIR/uploads" "$HA_PEER_DATA/switch"
 chmod 1777 "$HA_SWITCH_DIR_HOST"
@@ -31,6 +31,34 @@ STUB
     ;;
 esac
 printf mock > "$HA_PEER_DATA/switch/secret"
+: > "$HA_PEER_DC_DIR/.env"
+cat > "$lab/source-counts" <<'COUNTS'
+users=9
+salesorders=12
+incomes=4
+materials=8
+stockmovements=15
+supplyrequests=7
+storageitems=5
+productpassports=3
+catalogitems=2
+COUNTS
+sed 's/^supplyrequests=.*/supplyrequests=1/' "$lab/source-counts" > "$lab/stale-counts"
+cp "$lab/stale-counts" "$lab/peer-counts"
+cat > "$HOME/bin/fixture-counts" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+file="$LAB/source-counts"
+if [[ "${FIXTURE_PEER_QUERY:-}" == 1 ]]; then file="$LAB/peer-counts"; fi
+read -r -a collections <<< "$COLLS"
+expected="$(sed 's/=.*//' "$file" | LC_ALL=C sort)"
+[[ "$(printf '%s\n' "${collections[@]}" | LC_ALL=C sort)" == "$expected" ]]
+counts=()
+for collection in "${collections[@]}"; do
+  counts+=("$(grep -E "^$collection=[0-9]+$" "$file")")
+done
+(IFS=,; echo "${counts[*]}")
+STUB
 printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/sleep"
 case "$(uname -s)" in
   MSYS*|MINGW*) cp "$HOME/bin/sleep" "$HOME/bin/flock" ;;
@@ -51,9 +79,9 @@ set -eu
 case "$*" in
   'exec -i datacore-backend node '*) shift 3; exec "$@" ;;
   'ps --format {{.Names}}') echo datacore-backend ;;
-  *'mongodump '*) [[ "$*" == *' --excludeCollection backuptargets '* ]]; echo dump ;;
+  *'mongodump '*) [[ "$*" == *' --excludeCollection backuptargets '* ]]; cat "$LAB/source-counts" ;;
   *'backuptargets.updateMany'*) echo 2 ;;
-  *'cs.map('*) [[ "$COLLS" == users ]]; echo users=9 ;;
+  *'cs.map('*) exec fixture-counts ;;
   *) echo "НЕОЖИДАННЫЙ docker: $*" >&2; exit 90 ;;
 esac
 STUB
@@ -122,10 +150,48 @@ case "$cmd" in
     cat >/dev/null; [[ "$(cat "$LAB/peer-role")" == standby ]];;
   *'export DC; bash -s --'*) cat >/dev/null; rm -f "$LAB/hold" ;;
   *'test -f "$DC/.ha-operation/switch-ready"'*) [[ -f "$LAB/hold" ]] ;;
-  *'export DC PD PAPI EXPECT_HOST EXPECT_SELF; bash -s --'*)
-    cat >/dev/null; touch "$LAB/hold"
-    [[ "$(cat "$LAB/domain")" == "$HA_SELF" && "$(cat "$LAB/peer-role")" == standby ]]
-    echo restore >> "$LAB/actions" ;;
+  *receive_standby_payload*)
+    # Принимающая сторона моделируется отдельно от отправителя. Проверяем
+    # принятые байты и аргументы, прежде чем менять состояние запасного.
+    bash() {
+      [[ $# == 12 && "$1" == -c && "$2" == *receive_standby_payload* && "$3" == -- ]]
+      shift 3
+      local hash=$1 action=$2 id=$3 scope=$4 commit=$5 archive_hash=$6 version=$7 mode=$8 counts=$9
+      local received_hash fault receipt
+      received_hash="$(sha256sum)"
+      [[ "$hash" == "${received_hash%% *}" && "$id" == "$(cat "$LAB/id")" ]]
+      [[ "$(cat "$LAB/domain")" == "$HA_SELF" && "$(cat "$LAB/peer-role")" == standby ]]
+      if [[ "$scope" == both ]]; then
+        [[ "$commit" == "$(cat "$DC_DIR/.release-commit")" && "$version" == 2222 ]]
+        [[ "$archive_hash" == "$(sha256sum < "$LAB/copied-release" | cut -d' ' -f1)" ]]
+      else
+        [[ "$scope" == data && -z "$commit$archive_hash$version" ]]
+      fi
+      receipt="HA-STANDBY-V1 $action $id $scope $mode ${commit:--} ${archive_hash:--} ${version:--}"
+      fault="$(cat "$LAB/$action-fault" 2>/dev/null || true)"
+      case "$fault" in quiet) return 0 ;; esac
+      if [[ "$action" == stage ]]; then
+        [[ "$scope" == both && "$mode" == normal && -z "$counts" ]]
+        echo "$id" > "$LAB/prepared"
+        echo stage >> "$LAB/actions"
+      else
+        [[ "$action" == apply && ( "$mode" == normal || "$mode" == readonly ) ]]
+        [[ "$(tr ',' '\n' <<< "$counts" | LC_ALL=C sort)" == "$(LC_ALL=C sort "$LAB/source-counts")" ]]
+        cmp "$LAB/copied-dump" "$LAB/source-counts"
+        if [[ "$scope" == both ]]; then [[ "$(cat "$LAB/prepared")" == "$id" ]]; fi
+        if [[ "$fault" != stale ]]; then cp "$LAB/copied-dump" "$LAB/peer-counts"; fi
+        if [[ "$mode" == readonly ]]; then touch "$LAB/hold"; fi
+        echo restore >> "$LAB/actions"
+      fi
+      case "$fault" in
+        wrong) printf '%s\n' "${receipt/$id/fffffe}" ;;
+        duplicate) printf '%s\n' "$receipt" "$receipt" ;;
+        stderr) printf '%s\n' "$receipt" >&2 ;;
+        status) printf '%s\n' "$receipt"; return 7 ;;
+        *) printf '%s\n' "$receipt" ;;
+      esac
+    }
+    eval "$cmd" ;;
   *'mkdir .ha-stage-'*'/release.tgz'*)
     cat > "$LAB/copied-release"
     if [[ -f "$LAB/change-source" ]]; then echo 1111111111111111111111111111111111111111 > "$DC_DIR/.release-commit"; fi ;;
@@ -133,17 +199,22 @@ case "$cmd" in
     exec bash -c "$cmd" ;;
   *'test ! -d "$DC/.ha-operation"'*) [[ ! -f "$LAB/quarantine" ]] ;;
   *'EXPECT_HOST'*) # Допустимы только заранее известные операции.
-    if [[ "$cmd" == *'cs.map('* ]]; then echo users=9
+    if [[ "$cmd" == *'cs.map('* ]]; then FIXTURE_PEER_QUERY=1 bash -c "$cmd"
     elif [[ "$cmd" == *'Восстановление отменено.'* ]]; then [[ "$(cat "$LAB/peer-role")" == standby ]]
     else echo "НЕОЖИДАННАЯ КОМАНДА peer_vars" >&2; exit 91; fi ;;
   *'/app/version.json'*) echo '{"v":"12345678","n":10,"b":"abcd1234"}' ;;
   *'/api/health/ready'*) echo 200 ;;
-  *'/switch/last-refresh'*) date -u +%Y-%m-%dT%H:%M:%SZ ;;
+  *'/switch/last-refresh'*)
+    if [[ "$cmd" == *'>'* ]]; then
+      date -u +%Y-%m-%dT%H:%M:%SZ > "$LAB/published-last-refresh"
+    else
+      [[ ! -f "$LAB/published-last-refresh" ]] || cat "$LAB/published-last-refresh"
+    fi ;;
   *'docker inspect -f'*) echo true ;;
   'echo ok') echo ok ;;
   *'command -v rsync'*) : ;;
   *'df --output=avail'*) echo 9999999 ;;
-  *'incoming.archive.gz'*) cat >/dev/null; if [[ -f "$LAB/disappear" ]]; then echo unknown > "$LAB/domain"; fi ;;
+  *'incoming.archive.gz'*) cat > "$LAB/copied-dump"; if [[ -f "$LAB/disappear" ]]; then echo unknown > "$LAB/domain"; fi ;;
   *'mkdir '*|'test -w '*) : ;;
   *) echo "НЕОЖИДАННАЯ КОМАНДА ssh: $cmd" >&2; exit 91 ;;
 esac
@@ -188,6 +259,66 @@ echo changed > "$lab/other"
 if publish_artifact "$DC_DIR" "$lab/other" "$commit" "$(release_digest "$lab/other")" 2222; then exit 1; fi
 [[ "$(release_digest "$DC_DIR/.ha-releases/$commit/release.tgz")" == "$sha" ]]
 echo 'PASS — смена отметки источника при передаче и неизменяемость принятого архива'
+
+reset_receipt_case() {
+  echo home > "$lab/domain"; echo main > "$lab/role"; echo standby > "$lab/peer-role"
+  cp "$lab/stale-counts" "$lab/peer-counts"
+  echo prior-refresh > "$lab/published-last-refresh"
+  rm -f -- "$lab/prepared" "$lab/apply-fault" "$lab/stage-fault" "$lab/copied-dump"
+  : > "$lab/actions"; : > "$lab/reports"; : > "$lab/peer-reports"
+}
+assert_no_success() {
+  if grep -Fq '"state":"done"' "$lab/reports" ||
+     grep -Fq '"role":"main"' "$lab/peer-reports" ||
+     grep -q '^vps-' "$lab/actions"; then
+    cat "$lab/reports" "$lab/peer-reports" "$lab/actions"
+    exit 1
+  fi
+  [[ "$(cat "$lab/published-last-refresh")" == prior-refresh && "$(cat "$lab/domain")" == home ]]
+  [[ ! -e "$DC_DIR/.ha-operation" && ! -e "$HA_SWITCH_DIR_HOST/current" ]]
+}
+
+reset_receipt_case; echo quiet > "$lab/stage-fault"; queue abc100 refresh
+if run_bridge; then exit 1; fi
+assert_no_success
+assert_report '"step":"code","state":"failed"'
+[[ ! -e "$lab/copied-dump" && ! -e "$lab/prepared" ]]
+echo 'PASS — stage с нулевым кодом без квитанции останавливает refresh до дампа'
+
+fault_number=101
+for fault in quiet wrong duplicate stderr status stale; do
+  reset_receipt_case; echo "$fault" > "$lab/apply-fault"; queue "abc$fault_number" refresh 'code=0'
+  if run_bridge; then exit 1; fi
+  assert_no_success
+  if [[ "$fault" == stale ]]; then
+    assert_report '"step":"verify","state":"failed"'
+    assert_report 'Число записей не совпало'
+    grep -Fxq restore "$lab/actions"
+    cmp "$lab/stale-counts" "$lab/peer-counts"
+  else
+    assert_report '"step":"restore","state":"failed"'
+  fi
+  fault_number=$((fault_number + 1))
+  echo "PASS — refresh отклонён, last-refresh без изменений: $fault"
+done
+
+reset_receipt_case; echo stale > "$lab/apply-fault"; queue abc110 switch
+if run_bridge; then exit 1; fi
+assert_no_success
+assert_report '"step":"verify","state":"failed"'
+grep -Fxq restore "$lab/actions"
+echo 'PASS — несовпадение счётчиков блокирует повышение запасного и смену домена'
+
+for code_scope in both data; do
+  reset_receipt_case; refresh_args=; refresh_id=abc111
+  if [[ "$code_scope" == data ]]; then refresh_args=code=0; refresh_id=abc112; fi
+  queue "$refresh_id" refresh "$refresh_args"; run_bridge
+  assert_report '"state":"done"'
+  cmp "$lab/source-counts" "$lab/peer-counts"
+  [[ "$(cat "$lab/published-last-refresh")" != prior-refresh && "$(cat "$lab/domain")" == home ]]
+  [[ ! -e "$DC_DIR/.ha-operation" && ! -e "$HA_SWITCH_DIR_HOST/current" ]]
+  echo "PASS — refresh $code_scope: отчёт done и last-refresh только после сверки"
+done
 queue abc007 refresh 'code=0'; echo home > "$lab/domain"; : > "$lab/actions"; touch "$lab/disappear"
 if run_bridge; then exit 1; fi
 grep -Fxq 'phase=ownership' "$HA_SWITCH_DIR_HOST/current"
