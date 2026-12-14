@@ -12,9 +12,13 @@ describe('confirm-token', () => {
     expect(verifyConfirmToken(signConfirmToken('u1', 0), 'u1', CONFIRM_TTL_SEC * 1000 + 1)).toBe(false);
   });
   it('чужой пользователь, подделка, мусор, нет токена', () => {
-    const t = signConfirmToken('u1');
-    expect(verifyConfirmToken(t, 'u2')).toBe(false);
-    expect(verifyConfirmToken(t.slice(0, -2) + 'AA', 'u1')).toBe(false);
+    const now = 1837;
+    const t = signConfirmToken('u1', now);
+    const [body, signature] = t.split('.');
+    const changed = (signature[0] === 'A' ? 'B' : 'A') + signature.slice(1);
+    expect(changed).not.toBe(signature);
+    expect(verifyConfirmToken(t, 'u2', now)).toBe(false);
+    expect(verifyConfirmToken(`${body}.${changed}`, 'u1', now)).toBe(false);
     expect(verifyConfirmToken('a.b.c', 'u1')).toBe(false);
     expect(verifyConfirmToken(undefined, 'u1')).toBe(false);
   });
