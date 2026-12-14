@@ -41,6 +41,13 @@ describe('рисунки изделия в паспорте (effectiveImages / f
     const { svc } = make([{ kind: 'overview', photoId: p1 }]);
     expect(await svc.effectiveImages({ ...draft, status: 'issued' } as never)).toBe(draft.images);
   });
+  it('новый short отделяет ручной рисунок модуля от общих рисунков', async () => {
+    const { svc } = make([]);
+    const images = [...draft.images, { kind: 'module', photoId: p1, order: 2 }];
+    const issuedShort = { ...draft, images, status: 'issued', presentationVersion: 1, variant: 'short' };
+    expect(await svc.effectiveImages({ ...issuedShort, shortModules: true } as never)).toEqual(draft.images);
+    expect(await svc.effectiveImages(issuedShort as never)).toBe(images);
+  });
   it('предпросмотр без паспорта: рисунки изделия; изделие без рисунков — пусто', async () => {
     expect((await make([{ kind: 'dimensions', photoId: p1, sortOrder: 0 }]).svc.effectiveImages({ status: 'draft', productId } as never)).map((i) => i.kind)).toEqual(['dimensions']);
     expect(await make([]).svc.effectiveImages({ status: 'draft', productId } as never)).toEqual([]);

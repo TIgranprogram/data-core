@@ -1672,7 +1672,8 @@ export class ProductPassportService {
    */
   async effectiveImages(doc: Doc, session?: ClientSession, existing = true): Promise<Doc[]> {
     const shortModules = isBriefPresentation(doc) && doc.shortModules === true;
-    const own = ((doc.images as Doc[]) || []).filter((row) => !shortModules || row.kind !== 'module');
+    const stored = (doc.images as Doc[]) || [];
+    const own = shortModules ? stored.filter((row) => row.kind !== 'module') : stored;
     if (isIssued(doc) || doc.status === 'annulled' || !doc.productId) return own;
     if (existing && this.requiresInstallation(doc) && (!doc.installationTypeId || !installationProfile((await this.installs(session)).get(String(doc.installationTypeId))).known)) return own;
     if (doc.installationTypeId) {
