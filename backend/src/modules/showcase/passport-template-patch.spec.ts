@@ -24,6 +24,35 @@ describe('Частичная правка шаблона паспорта C155',
     });
   });
 
+  it('C324: сравнение списков в записи проверяет длину и каждую пару на своей позиции', async () => {
+    const productId = new Types.ObjectId();
+    const rows = [{ qty: 3, name: 'Рама' }, { name: 'Рама', qty: 2 }];
+    const updateOne = jest.fn(async () => ({ matchedCount: 1 }));
+    const db = { collection: () => ({ findOne: async () => ({ _id: productId, passportDefaults: { modules: rows } }), updateOne }) };
+    await patchPassportTemplate(db as never, productId, { modules: [] }, { modules: rows });
+    expect(updateOne).toHaveBeenCalledTimes(1);
+    const [filter] = updateOne.mock.calls[0] as unknown as [{ $expr: { $and: unknown[] } }];
+    expect(filter.$expr.$and).toEqual([{ $cond: [
+      { $isArray: '$passportDefaults.modules' },
+      { $and: [
+        { $eq: [{ $size: '$passportDefaults.modules' }, 2] },
+        { $allElementsTrue: [{ $map: {
+          input: { $zip: { inputs: ['$passportDefaults.modules', { $literal: [{ name: 'Рама', qty: 3 }, { name: 'Рама', qty: 2 }] }] } },
+          as: 'pair',
+          in: { $let: {
+            vars: { actual: { $arrayElemAt: ['$$pair', 0] }, expected: { $arrayElemAt: ['$$pair', 1] } },
+            in: { $cond: [
+              { $eq: [{ $type: '$$actual' }, 'object'] },
+              { $setEquals: [{ $objectToArray: '$$actual' }, { $objectToArray: '$$expected' }] },
+              false,
+            ] },
+          } },
+        } }] },
+      ] },
+      false,
+    ] }]);
+  });
+
   it.each([
     [{ $set: { passportCategory: 'BLG' } }, { $set: null }, '$set'],
     [{ simpleDescription: { text: ' ', partIds: [] } }, { simpleDescription: null }, 'simpleDescription.text'],

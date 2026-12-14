@@ -27,6 +27,7 @@ import { IMAGE_KIND_LABELS, imageRules } from './passport-rules';
 import { readPassportImage } from './passport-image-files';
 import { boostFaint } from './passport-print-tune';
 import { isBriefPresentation, type PassportPrintSources } from './passport-presentation';
+import { parseModules, ShortModuleImageError, type PassportModule } from '../../common/passport/modules';
 
 type Doc = Record<string, unknown>;
 type PdfOpts = { stamp?: boolean; seal?: boolean; sign?: boolean; mode?: 'pages' | 'print'; mono?: boolean; variant?: PassportVariant; readOnly?: boolean };
@@ -281,7 +282,7 @@ export class PassportPdfService {
         }
         included.push(r._id as Types.ObjectId);
       } catch (e) {
-        if (e instanceof PayloadTooLargeException) throw e;
+        if (e instanceof PayloadTooLargeException || e instanceof ShortModuleImageError) throw e;
         if (hide.length && (r.printFile as { path?: string } | undefined)?.path) {
           throw new BadRequestException(`Паспорт № ${r.passportNumber || 'без номера'}: ${failReason(e)}`);
         }
@@ -380,7 +381,9 @@ export class PassportPdfService {
       style: gamePrintStyle(frozen ? frozen.style : await this.styleOf(p), text.gameEquipment),
       logo: await this.asset(asset('logo')),
       defectImages: await this.defectImages(text, frozen ? frozen.photoUrls ?? {} : undefined),
-      moduleImages: brief ? {} : await this.photosById(((p.modules as Array<{ photoId?: string }> | undefined) || []).map((m) => String(m.photoId || '')), frozen ? frozen.photoUrls ?? {} : undefined),
+      moduleImages: brief
+        ? p.shortModules === true ? await this.shortModuleImages(p, frozen) : {}
+        : await this.photosById(((p.modules as PassportModule[] | undefined) ?? []).map((m) => String(m.photoId || '')), frozen ? frozen.photoUrls ?? {} : undefined),
       seal, signature, withStamp: stamp, mode, mono: !!opts.mono,
       look: frozen ? await this.looks.fromSnapshot(frozen.look) : await this.looks.forPdf(p.supplierOrgId),
     };
@@ -477,6 +480,21 @@ export class PassportPdfService {
       : await this.connection.collection('photos').find({ _id: { $in: ids.map((x) => new Types.ObjectId(x)) } }, { projection: { storageUrl: 1 } }).toArray();
     const out: Record<string, Buffer> = {};
     for (const ph of photos) { const buf = await this.file(ph.storageUrl as string | undefined); if (buf) out[String(ph._id)] = await boostFaint(buf); } // рисунки модулей — тоже контрастнее
+    return out;
+  }
+
+  /** Для short отсутствие заданного рисунка отменяет всю печать. Выпущенный экземпляр читает только снимок. */
+  private async shortModuleImages(p: Doc, frozen?: PassportPrintSources): Promise<Record<string, Buffer>> {
+    const urls = p.status === 'draft' ? p.moduleImageUrls as Record<string, string> | undefined : frozen?.photoUrls;
+    const out: Record<string, Buffer> = {};
+    for (const [index, module] of parseModules(p.modules, true).entries()) {
+      if (!module.photoId || out[module.photoId]) continue;
+      try {
+        const image = await readPassportImage(urls?.[module.photoId]);
+        if (image) { out[module.photoId] = await boostFaint(image); continue; }
+      } catch { /* Пользователь получает строку модуля без внутренних путей. */ }
+      throw new ShortModuleImageError(index, module.name);
+    }
     return out;
   }
 

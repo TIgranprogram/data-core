@@ -8,8 +8,24 @@ export interface PassportModule { name: string; dims?: string; qty: number; phot
 
 export const MODULES_MAX = 20;
 
+/** Указанный, но недоступный рисунок short — вся печать должна завершиться ошибкой. */
+export class ShortModuleImageError extends BadRequestException {
+  static issue(index: number, name: string) {
+    return {
+      key: `modules:${index + 1}`,
+      label: `Модуль ${index + 1} «${name}»: рисунок недоступен или не читается`,
+      hint: 'Выберите другой рисунок этого изделия или снимите рисунок с модуля',
+    };
+  }
+
+  constructor(index: number, name: string) {
+    const issue = ShortModuleImageError.issue(index, name);
+    super({ message: issue.label, missing: [issue] });
+  }
+}
+
 /** Проверка и очистка списка модулей. Ошибка — 400 с номером модуля по-русски. null/undefined → []. */
-export function parseModules(raw: unknown): PassportModule[] {
+export function parseModules(raw: unknown, short = false): PassportModule[] {
   if (raw === undefined || raw === null || raw === '') return [];
   if (!Array.isArray(raw)) throw new BadRequestException('Модули: ожидается список');
   if (raw.length > MODULES_MAX) throw new BadRequestException(`Не больше ${MODULES_MAX} модулей`);
@@ -24,7 +40,10 @@ export function parseModules(raw: unknown): PassportModule[] {
     const qty = Number(String(o.qty ?? '').replace(',', '.'));
     if (!Number.isInteger(qty) || qty < 1 || qty > 10000) throw new BadRequestException(`Модуль ${n}: количество — целое от 1 до 10000`);
     const photoId = String(o.photoId ?? '').trim();
-    if (photoId && !/^[0-9a-f]{24}$/i.test(photoId)) throw new BadRequestException(`Модуль ${n}: неверный рисунок`);
+    if (photoId && !/^[0-9a-f]{24}$/i.test(photoId)) {
+      if (short) throw new ShortModuleImageError(i, name);
+      throw new BadRequestException(`Модуль ${n}: неверный рисунок`);
+    }
     return { name, ...(dims ? { dims } : {}), qty, ...(photoId ? { photoId } : {}) };
   });
 }

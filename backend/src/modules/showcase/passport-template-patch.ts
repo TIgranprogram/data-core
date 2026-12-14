@@ -144,6 +144,27 @@ function replaceKeys(path: string, changes: Rec) {
 
 function compareOwnValue(path: string, key: string, value: unknown) {
   const current = `${path}.${key}`;
+  if (key === 'modules' && Array.isArray(value)) {
+    // У исторических строк BSON мог записать ключи в другом порядке. Сами строки,
+    // их поля и порядок остаются частью атомарного сравнения.
+    const equalRows = { $map: {
+      input: { $zip: { inputs: [current, { $literal: value }] } },
+      as: 'pair',
+      in: { $let: {
+        vars: { actual: { $arrayElemAt: ['$$pair', 0] }, expected: { $arrayElemAt: ['$$pair', 1] } },
+        in: { $cond: [
+          { $eq: [{ $type: '$$actual' }, 'object'] },
+          { $setEquals: [{ $objectToArray: '$$actual' }, { $objectToArray: '$$expected' }] },
+          false,
+        ] },
+      } },
+    } };
+    return { $cond: [
+      { $isArray: current },
+      { $and: [{ $eq: [{ $size: current }, value.length] }, { $allElementsTrue: [equalRows] }] },
+      false,
+    ] };
+  }
   if (!['simpleDescription', 'exerciseInstructions'].includes(key) || value === null) return { $eq: [{ $ifNull: [current, null] }, { $literal: value }] };
   // BSON учитывает порядок ключей объекта. Порядок ссылок внутри partIds остаётся частью сравнения.
   const fields = Object.entries(value as Rec).map(([k, v]) => ({ k, v }));

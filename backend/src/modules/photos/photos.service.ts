@@ -1,7 +1,7 @@
 import { RepairOriginalFilenameDto, isFilenameEncodingRepair } from './repair-filename.dto';
 import { randomUUID } from 'crypto';
 import { promises as fs } from 'fs';
-import { join, resolve } from 'path';
+import { join, posix, resolve } from 'path';
 import { safeUploadPath } from '../../common/uploads/safe-path';
 import sharp from 'sharp';
 import { shrinkInPlace } from './image-shrink';
@@ -20,6 +20,10 @@ const MAX_PIXELS = 100_000_000;
 function uploadDir(): string {
   return process.env.UPLOAD_DIR ?? './uploads';
 }
+
+/** Со старой ссылки с повторным «/» или «./» можно попасть в тот же защищённый файл. */
+const deletionStorageUrls = (urls: string[]) => [...new Set(urls.flatMap((url) =>
+  safeUploadPath(url) ? [url, posix.normalize(url)] : [url]))];
 
 export interface CreatePhotoDto {
   storageUrl: string;
@@ -323,7 +327,7 @@ export class PhotosService {
   /** Юридические оригиналы и файлы счетов не удаляются вместе с произвольным фото. Читаем и корзину. */
   private async assertNoDocumentReferences(doc: PhotoDocument, variants: PhotoDocument[]) {
     const db=this.model.db.db!;
-    const urls=[doc.storageUrl,...variants.map(v=>v.storageUrl)];
+    const urls=deletionStorageUrls([doc.storageUrl,...variants.map(v=>v.storageUrl)]);
     const aliases=await db.collection('photos').find({storageUrl:{$in:urls}},{projection:{_id:1,sourceProtected:1}}).toArray();
     if(aliases.some(p=>p.sourceProtected===true))throw new ConflictException('Файл защищён как источник — удаление запрещено');
     const values=[doc._id,doc.parentPhotoId,doc.linkedPhotoId,...variants.map(v=>v._id),...aliases.map(p=>p._id)].filter(Boolean);
@@ -336,7 +340,8 @@ export class PhotosService {
   }
 
   private async claimSourceDeletion(doc:PhotoDocument,variants:PhotoDocument[]){
-    const aliases=await this.model.db.db!.collection('photos').find({storageUrl:{$in:[doc.storageUrl,...variants.map(v=>v.storageUrl)]}},{projection:{_id:1}}).toArray();
+    const urls=deletionStorageUrls([doc.storageUrl,...variants.map(v=>v.storageUrl)]);
+    const aliases=await this.model.db.db!.collection('photos').find({storageUrl:{$in:urls}},{projection:{_id:1}}).toArray();
     const ids=[...new Set([doc._id,...variants.map(v=>v._id),...aliases.map(p=>p._id)].filter(Boolean).map(String))].filter(Types.ObjectId.isValid).map(id=>new Types.ObjectId(id));
     const token=randomUUID();
     const result=await this.model.updateMany({_id:{$in:ids},deletedAt:null,sourceProtected:{$ne:true},sourceDeleting:{$ne:true}},{$set:{sourceDeleting:true,sourceDeleteClaim:token}}).exec();

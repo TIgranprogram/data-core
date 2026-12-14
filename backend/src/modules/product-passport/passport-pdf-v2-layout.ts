@@ -1,4 +1,6 @@
+import { BadRequestException } from '@nestjs/common';
 import { EXERCISE_LABELS, EXERCISE_TITLE, exerciseParagraphs } from '../../common/passport/exercise-instructions';
+import { modulesTotal, ShortModuleImageError } from '../../common/passport/modules';
 import { warranty } from './passport-pdf';
 import { PdfV2Input } from './passport-pdf-v2-types';
 import { substituteRefs, PlannedFig, planFigures, maintenanceColumns } from './passport-pdf-v2-refs';
@@ -40,7 +42,9 @@ export function layoutV2(doc: PDFKit.PDFDocument, input: PdfV2Input, color: stri
   // Текстовое значение (паспорт партии: «по таблице …») печатается как есть
   // C095: модули сборного изделия — название, габариты, количество, рисунок; пустые строки не печатаются
   const sheet = brief ? [] : visibleSheet(p.compositionSheet);
-  const modules = (brief || compositionPresentation(p) === 'tree' ? [] : p.modules || []).filter((m) => m && String(m.name || '').trim() && Number(m.qty) > 0);
+  const manualShort = brief && p.shortModules === true;
+  const showModules = manualShort || (!brief && compositionPresentation(p) !== 'tree');
+  const modules = (showModules ? p.modules || [] : []).filter((m) => m && String(m.name || '').trim() && Number(m.qty) > 0);
   const specs = specRows(p, t.sizeLayout === 2).filter(([, v]) => has(v) || (typeof v === 'string' && v.trim() !== '')).map(([k, v]) => [String(k), has(v) ? num(v) : String(v)]);
 
   // Номера разделов (passport-numbering.ts): снимок с layout 2 — подряд 1…N, один «Монтаж»; прежние снимки — как печатались
@@ -231,30 +235,54 @@ export function layoutV2(doc: PDFKit.PDFDocument, input: PdfV2Input, color: stri
   if (short) { cur.draws.push({ y, draw: short.draws[0].draw }); y += short.h + 14; }
 
   /** C095: блок на модуль — название, габариты, «Количество: N шт.», рисунок при наличии (без пустой рамки); при 2+ — «Итого». */
-  const modulesBlock = () => {
+  const modulesBlock = (sectionTitle = '') => {
     const mimg = input.moduleImages || {};
+    const total = modules.length >= 2 ? `Итого модулей: ${num(modulesTotal(modules))} шт.` : '';
     modules.forEach((m, i) => {
       const pic = m.photoId ? mimg[m.photoId] : undefined;
+      const name = String(m.name).trim();
+      const badPicture = () => new ShortModuleImageError(i, name);
+      if (manualShort && m.photoId && !pic) throw badPicture();
+      const title = `${i + 1}. ${manualShort ? name.replace(/\s+/gu, ' ') : name}`;
+      const dims = manualShort ? String(m.dims ?? '').trim().replace(/\s+/gu, ' ') : m.dims;
+      const info = [dims ? `Габариты: ${String(dims).trim()}` : '', `Количество: ${num(Number(m.qty))} шт.`].filter(Boolean).join(' · ');
+      const th = textH('gost', 9.5, title) + 1;
+      const ihText = textH('gost-i', BODY, info) + 2;
+      const header = i === 0 ? sectionTitle : '';
+      const footer = manualShort && i === modules.length - 1 ? total : '';
+      const headerH = header ? textH('gost', 9.5, header) + 3 : 0;
+      const footerH = footer ? textH('gost', BODY, footer) + 1.6 : 0;
+      const available = Btm - T - headerH - footerH - th - ihText - (pic ? 12 : 8);
+      if (manualShort && available < (pic ? 1 : 0)) {
+        throw new BadRequestException(`Модуль ${i + 1} «${name}»: строка не помещается на странице паспорта`);
+      }
       let ih = 0;
       if (pic) {
         let ar = 0.62;
-        try { const im = (doc as unknown as { openImage(b: Buffer): { width: number; height: number } }).openImage(pic); if (im.width > 0 && im.height > 0) ar = im.height / im.width; } catch { /* битая — пропорция по умолчанию */ }
+        try {
+          const im = (doc as unknown as { openImage(b: Buffer): { width: number; height: number } }).openImage(pic);
+          if (im.width > 0 && im.height > 0) ar = im.height / im.width;
+          else if (manualShort) throw badPicture();
+        } catch { if (manualShort) throw badPicture(); }
         ih = Math.max(50, Math.min(Wd * 0.7 * ar, 150));
+        if (manualShort) ih = Math.min(ih, available);
       }
-      // пользователь 14.11: подпись — под рисунком, по центру, одной строкой в длину («1. Тропа 1» / «Габариты: 37 м · Количество: 1 шт.»)
-      const title = `${i + 1}. ${String(m.name).trim()}`;
-      const info = [m.dims ? `Габариты: ${String(m.dims).trim()}` : '', `Количество: ${num(Number(m.qty))} шт.`].filter(Boolean).join(' · ');
-      const th = textH('gost', 9.5, title) + 1;
-      const ihText = textH('gost-i', BODY, info) + 2;
       const picH = pic ? ih + 4 : 0;
       const h = picH + th + ihText + 8;
-      place(h, (d, yy) => {
-        if (pic) { try { d.image(pic, L, yy, { fit: [Wd, ih], align: 'center', valign: 'center' }); } catch { /* битый рисунок — без него */ } }
-        d.font('gost').fontSize(9.5).fillColor('#000').text(title, L, yy + picH, { width: Wd, align: 'center', lineGap: 0.6 });
-        d.font('gost-i').fontSize(BODY).fillColor('#000').text(info, L, yy + picH + th, { width: Wd, align: 'center', lineGap: 0.6 });
+      // Заголовок с первым модулем и итог с последним занимают один блок пагинации.
+      place(headerH + h + footerH, (d, yy) => {
+        if (header) d.font('gost').fontSize(9.5).fillColor('#000').text(header, L, yy, { width: Wd, lineGap: 0.6 });
+        const top = yy + headerH;
+        if (pic) {
+          try { d.image(pic, L, top, { fit: [Wd, ih], align: 'center', valign: 'center' }); }
+          catch { if (manualShort) throw badPicture(); }
+        }
+        d.font('gost').fontSize(9.5).fillColor('#000').text(title, L, top + picH, { width: Wd, align: 'center', lineGap: 0.6 });
+        d.font('gost-i').fontSize(BODY).fillColor('#000').text(info, L, top + picH + th, { width: Wd, align: 'center', lineGap: 0.6 });
+        if (footer) d.font('gost').fontSize(BODY).fillColor('#000').text(footer, L, top + h, { width: Wd, lineGap: 0.6 });
       });
     });
-    if (modules.length >= 2) para(`Итого модулей: ${num(modules.reduce((s, m) => s + Number(m.qty), 0))} шт.`, BODY, 'gost');
+    if (!manualShort && total) para(total, BODY, 'gost');
     y += 3;
   };
   /** C142: прямые дети изделия; у модуля — его детали. Нет имени — на листе уже обозначение. */
@@ -275,7 +303,11 @@ export function layoutV2(doc: PDFKit.PDFDocument, input: PdfV2Input, color: stri
     if (purpose.length) { sub(`${descrNo}.${++k} Назначение`); purpose.forEach((s) => paraR(s)); y += 3; }
     if (specs.length) { sub(`${descrNo}.${++k} Основные технические данные`); table(`Таблица ${tab.get('specs')} — Габаритные размеры и масса изделия`, ['Наименование', 'Значение'], [70, 30], specs, 9); }
     if (sheet.length) { sub(`${descrNo}.${++k} Состав изделия`); compositionBlock(sheet); }
-    if (modules.length) { sub(`${descrNo}.${++k} Состав изделия: модули`); modulesBlock(); }
+    if (modules.length) {
+      const title = `${descrNo}.${++k} Состав изделия: модули`;
+      if (manualShort) modulesBlock(title);
+      else { sub(title); modulesBlock(); }
+    }
     if (mergeRules && (rules.length || (!!exercise && !exerciseInUse))) { sub(`${descrNo}.${++k} Правила пользования`); rules.forEach((s) => item(s, null, true)); if (!exerciseInUse) exerciseBlock(); }
     y += 4;
   };

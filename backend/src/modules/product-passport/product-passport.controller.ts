@@ -5,7 +5,7 @@ import { PassportSourceDto, PassportSourceTicketDto, PassportCandidatesDto } fro
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiConsumes, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiConflictResponse, ApiConsumes, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { memoryStorage } from 'multer';
 import { PDF_UPLOAD_MAX_BYTES } from '../photos/image-upload.options';
@@ -28,7 +28,7 @@ import { PassportOrderQueryDto, PassportPresentationDto, PassportTemplateQueryDt
 import type { PassportTemplateContent } from './passport-template.default';
 
 const VIEW = ['admin', 'director', 'manager'] as const;
-const TEMPLATE_PROJECTION = 'Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:"parts",partIds,text,invalidPartIds?} и в textSnapshot.description.';
+const TEMPLATE_PROJECTION = 'Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:"parts",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>.';
 // Работа с отдельными паспортами и заказом; общие настройки остаются EDIT.
 const READ = ['admin', 'director', 'manager', 'user'] as const;
 const WORK = ['admin', 'director', 'manager'] as const;
@@ -216,6 +216,8 @@ export class ProductPassportController {
   @Patch('showcase/:id/passport-template')
   @Roles(...WORK)
   @ApiOkResponse({ description: TEMPLATE_PROJECTION })
+  @ApiBadRequestResponse({ description: 'Недопустимое поле или значение шаблона, включая неверную строку модуля.' })
+  @ApiConflictResponse({ description: 'Шаблон изменился после чтения исходного значения.' })
   @AuditAction({ action: 'showcase.passportDefaults', entityType: 'Product', idParam: 'id' })
   updatePassportTemplate(@Param('id') id: string, @Query() query: PassportTemplateQueryDto, @Body() dto: PatchPassportTemplateDto) {
     return this.service.savePassportTemplate(id, dto.changes, dto.expected, query.variant);
@@ -371,6 +373,8 @@ export class ProductPassportController {
   /** ПНЗ: один PDF со всеми выпущенными паспортами заказа (параметры как у GET /passports/:id/pdf). */
   @Get('passports/order/:orderId/pdf')
   @Roles(...WORK)
+  @ApiOkResponse({ description: 'PDF выбранных выпущенных паспортов заказа.', content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } } })
+  @ApiBadRequestResponse({ description: 'В том числе недоступный или нечитаемый рисунок модуля у выбранного short ПС-1.1. PDF группы в этом случае не возвращается.' })
   @ApiQuery({ name: 'variant', required: false, enum: ['short', 'full'] })
   @ApiQuery({ name: 'stamp', required: false, description: '1 — с печатью и подписью' })
   @ApiQuery({ name: 'mode', required: false, enum: ['pages', 'print'] })

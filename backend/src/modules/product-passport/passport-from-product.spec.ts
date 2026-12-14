@@ -18,6 +18,16 @@ const db = fakeDb({
 });
 
 describe('паспорт из изделия', () => {
+  it('C324: снятие списка заменяет ранее сохранённый состав черновика short на пустой', async () => {
+    const modules = [{ name: 'Модуль изделия', qty: 3 }];
+    const product = { passportDefaults: { modules, passportCategory: 'TRN' } };
+    expect(await productPatch(db, product, { presentation: true, brief: true })).toMatchObject({ modules });
+    const cleaned = { passportDefaults: { passportCategory: 'TRN' } };
+    const next = await productPatch(db, cleaned, { presentation: true, brief: true });
+    expect(diffPatch({ modules }, next)).toMatchObject({ modules: [] });
+    expect(await productPatch(db, cleaned, { presentation: true, brief: false })).not.toHaveProperty('modules');
+    expect(await productPatch(db, cleaned)).not.toHaveProperty('modules');
+  });
   it('C163: критерии дают только живые элементы, своё не меняется и в изделие ничего не записывается', async () => {
     const value = new Types.ObjectId(), parent = new Types.ObjectId(), element = new Types.ObjectId(), dead = new Types.ObjectId(), own = new Types.ObjectId();
     const find = jest.fn((q: { dict: string }) => ({ toArray: async () => q.dict === 'productFacetValues'

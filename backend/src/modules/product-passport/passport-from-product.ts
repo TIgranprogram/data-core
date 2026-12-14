@@ -45,6 +45,8 @@ export async function productPatch(db: mongo.Db, prod: Doc, opts: { presentation
   const pd = (prod.passportDefaults ?? {}) as Doc;
   if (opts.captureExercise && pd.exerciseInstructions != null) out.exerciseInstructions = exerciseInstructions(pd.exerciseInstructions);
   for (const k of DEFAULT_KEYS) put(k, pd[k]);
+  // C324: короткий черновик следует за списком шаблона, включая явную очистку.
+  if (opts.presentation && opts.brief) out.modules = pd.modules ?? [];
   if (opts.presentation) {
     put('seatsCount', pd.seatsCount);
     put('simpleDescription', pd.simpleDescription);

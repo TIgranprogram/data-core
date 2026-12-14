@@ -246,6 +246,8 @@ export class ProductPassport {
   @Prop() foundationSupportCount?: number;
   /** C095: модули сборного изделия { name, dims?, qty, photoId? } — печатаются разделом «Состав изделия: модули» с «Итого». */
   @Prop({ type: [Object], default: undefined }) modules?: Array<{ name: string; dims?: string; qty: number; photoId?: string }>;
+  /** C324: зафиксирован ручной состав short, также когда список при выпуске пуст. */
+  @Prop({ type: Boolean, default: undefined }) shortModules?: boolean;
   /** C142: прямые дети состава и детали модуля. Пишет синхронизация черновика; выпущенный снимок не пересобирается. */
   @Prop({ type: [Object], default: undefined }) compositionSheet?: Array<{ kind?: string; word: string; label: string; qty: number; unit?: string; children?: unknown[] }> | null;
   /** C152: внутреннее правило показа состава, фиксируется при выпуске без удаления modules[]. */

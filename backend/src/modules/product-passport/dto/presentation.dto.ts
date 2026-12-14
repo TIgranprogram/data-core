@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { Equals, IsIn, IsMongoId, IsObject, IsOptional, ValidateIf } from 'class-validator';
+import { MODULES_MAX } from '../../../common/passport/modules';
 import { PASSPORT_VARIANTS, type PassportVariant } from '../passport-variants';
 
 export class PassportTemplateQueryDto {
@@ -28,19 +29,31 @@ export class PassportOrderQueryDto extends PassportPresentationDto {
 }
 
 const EXERCISE_SCHEMA = { type: 'object' as const, nullable: true, additionalProperties: false, required: ['initialPosition', 'movement', 'muscles'], properties: { initialPosition: { type: 'string' as const }, movement: { type: 'string' as const }, muscles: { type: 'string' as const } }, description: 'Необязательный блок упражнения: три непустые plain-text части, суммарно ≤4000 после CRLF→LF и trim; null удаляет только блок.' };
+const MODULES_SCHEMA = {
+  type: 'array' as const, maxItems: MODULES_MAX,
+  items: {
+    type: 'object' as const, required: ['name', 'qty'],
+    properties: {
+      name: { type: 'string' as const, minLength: 1, maxLength: 120 },
+      qty: { type: 'integer' as const, minimum: 1, maximum: 10000 },
+      dims: { type: 'string' as const, maxLength: 60 },
+      photoId: { type: 'string' as const, pattern: '^[0-9a-fA-F]{24}$' },
+    },
+  },
+};
 
 export class PatchPassportTemplateDto {
   @ApiProperty({
-    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA },
-    description: 'Собственные поля для записи. simpleDescription: {mode:"parts",partIds:[...]} для сборки из частей, {text,partIds} или {mode:"manual",text,partIds} для своего текста, null для сброса.',
+    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA, modules: MODULES_SCHEMA },
+    description: 'Собственные поля для записи. simpleDescription: {mode:"parts",partIds:[...]} для сборки из частей, {text,partIds} или {mode:"manual",text,partIds} для своего текста, null для сброса. modules заменяет список в переданном порядке; [] очищает список.',
     example: { simpleDescription: { mode: 'parts', partIds: ['6537c21dd0f2c297559c4394'] } },
   })
   @IsObject()
   changes!: Record<string, unknown>;
 
   @ApiProperty({
-    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA },
-    description: 'Прежние собственные значения с теми же ключами. exerciseInstructions передаётся целиком без изменения строк baseline или null при отсутствии; CAS сравнивает весь блок, stale409. simpleDescription передаётся целиком из defaults или как null, если поле отсутствует.',
+    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA, modules: { ...MODULES_SCHEMA, nullable: true } },
+    description: 'Прежние собственные значения с теми же ключами. exerciseInstructions, simpleDescription и modules передаются целиком из defaults или как null при отсутствии. При конфликте чтения и сохранения возвращается 409.',
     example: { simpleDescription: null },
   })
   @IsObject()

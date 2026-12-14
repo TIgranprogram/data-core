@@ -28,4 +28,19 @@ describe('C172 ручная связь рисунка сериализуется
     await svc.upsert({ productId: String(productId), photoId: String(photoId) });
     expect(create).toHaveBeenCalledTimes(1); expect(startSession).not.toHaveBeenCalled(); expect(touch).not.toHaveBeenCalled();
   });
+
+  it('C324: удаление не снимает связь, уже назначенную модулем после чтения', async () => {
+    const id = String(new Types.ObjectId());
+    const saved = jest.fn(async () => ({ matchedCount: 0 }));
+    const model = {
+      findOne: () => ({ exec: async () => ({ productId, photoId, purpose: 'passport', kind: 'view_front' }) }),
+      updateOne: jest.fn(() => ({ exec: saved })),
+      exists: () => ({ session: () => ({ exec: async () => ({ _id: id }) }) }),
+    };
+    await expect(new ProductPhotoService(model as never).remove(id)).rejects.toThrow('Связь рисунка изменилась');
+    expect(model.updateOne).toHaveBeenCalledWith(
+      { _id: id, deletedAt: null, purpose: 'passport', kind: 'view_front' }, { $set: { deletedAt: expect.any(Date) } }, { session: undefined },
+    );
+    expect(saved).toHaveBeenCalledTimes(1);
+  });
 });

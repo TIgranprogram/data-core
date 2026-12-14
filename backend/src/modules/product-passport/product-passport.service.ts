@@ -1,7 +1,7 @@
 import { withStoredPassportWrite } from '../../common/order-archive/write';
 import { passportProductVersion, withPassportProductWrite } from './passport-product-write';
 import { assertSitePassport, copyPassportValue, lineBaseline, passportLine, stalePassport, withPassportSite, type PassportLine } from '../../common/passport/line-source';
-import { parseModules } from '../../common/passport/modules';
+import { parseModules, ShortModuleImageError, type PassportModule } from '../../common/passport/modules';
 import { foundationPlan, reconcileInstallationRules, installationProfile, imageKindAllowed, installKindOf, variantOf, PASSPORT_VARIANTS, type PassportVariant } from './passport-variants';
 import { blankItems } from './passport-blanks';
 import { assertRevisionRemovable, revisionRows } from './passport-revisions';
@@ -40,6 +40,7 @@ import { buildFillQueue, loadFillContext } from './product-fill-queue';
 import { productTechGaps } from './techsheet-gaps';
 import { productTechAnalogs } from './techsheet-analogs';
 import { unreadableRequiredImages } from './passport-image-files';
+import { isModuleBlocker, protectShortModuleSources, publicShortModuleUrls, shortModuleSources, type ShortModuleSource } from './passport-short-modules';
 import { facetPhrases, groupChain } from './passport-facet-phrases';
 import { diffPatch, followsProduct, INSTANCE_TEXT_FIELDS, instanceManualText, productCategories, productPatch } from './passport-from-product';
 import { loadQueue, ourSupplierId } from './passport-queue';
@@ -229,7 +230,8 @@ export class ProductPassportService {
     if (!prod) return presentation ? { passportCategory: null, simpleDescription: null } : {};
     if (this.installationDiffers(cur, prod as Doc)) {
       if (binding) binding.installationMismatch = true;
-      return {}; // Материализованный способ экземпляра не является разрешением сменить его при чтении.
+      // Свой способ установки остаётся прежним. Независимый ручной состав всё равно берётся из шаблона.
+      return isBriefPresentation(cur) ? diffPatch(cur, { modules: defaults?.modules ?? [] }) : {};
     }
     const patch = await productPatch(this.connection.db!, prod as Doc, { presentation, brief: isBriefPresentation(cur), captureExercise: binding?.captureExercise === true });
     if (unknown && (present(patch.installationTypeId) || await this.computedInstallation({ ...cur, ...patch }, session))) return blocked();
@@ -670,6 +672,10 @@ export class ProductPassportService {
     if (cur.exerciseInstructions && 'productId' in set && String(set.productId ?? '') !== String(cur.productId ?? '')) throw new ConflictException('Инструкция привязана к прежнему изделию; создайте новый паспорт выбранного изделия');
     const issued = isIssued(cur);
     const presentation = cur.presentationVersion === 1;
+    if (isBriefPresentation(cur) && issued && cur.shortModules === true && 'modules' in set) {
+      if (JSON.stringify(set.modules) !== JSON.stringify(cur.modules ?? [])) throw new ConflictException('Модули выпущенного паспорта сохранены. Список для новых паспортов меняется в шаблоне изделия');
+      delete set.modules;
+    }
     if (dto.nameSource && !presentation) set.manualText = [...new Set([...(dto.manualText ?? instanceManualText(cur)), 'name'])];
     if (!presentation && (dto.presentationVersion !== undefined || dto.variant !== undefined)) throw new ConflictException('Сохранённый паспорт прежней формы остаётся в своей версии');
     if (issued && (dto.presentationVersion !== undefined || dto.variant !== undefined)) throw new ConflictException('Вариант выданного паспорта изменить нельзя');
@@ -683,6 +689,7 @@ export class ProductPassportService {
       Object.assign(set, await bindPresentation(this.connection.db!, { ...cur, ...set }));
       set.presentationVersion = 1;
       set.variant = variantOf(dto.variant ?? cur.variant);
+      if (set.variant === 'short') delete set.modules; // Состав короткого паспорта берётся только из шаблона.
       if (set.incomeId) {
         await assertOneLive(this.model, set.incomeId, doc._id);
         set.creationScopeKey = lineScopeKey(set.incomeId);
@@ -1098,6 +1105,8 @@ export class ProductPassportService {
     };
     if (presentationVersion === 1) {
       const template = await this.passportTemplate(productId, variant, true);
+      const modules = template.readiness.missing.filter(isModuleBlocker);
+      if (modules.length) throw new BadRequestException({ message: modules[0].label, missing: modules });
       if (!template.textSnapshot) throw new BadRequestException(template.readiness.missing[0]?.label || 'У изделия не выбран тип паспорта');
       return withShippingCheck(template.document);
     }
@@ -1180,6 +1189,21 @@ export class ProductPassportService {
     const missing: ReturnType<typeof makeIssue>[] = [];
     const recommendations: ReturnType<typeof makeIssue>[] = [];
     const defaulted: PassportReadiness['defaulted'] = [];
+    let moduleSources = new Map<string, ShortModuleSource>();
+    if (brief && document.status === 'draft') {
+      document.shortModules = true;
+      try {
+        document.modules = parseModules(document.modules, true);
+        const checked = await shortModuleSources(db, document.productId, document.modules as PassportModule[], session);
+        missing.push(...checked.issues);
+        moduleSources = checked.sources;
+      } catch (e) {
+        if (!(e instanceof BadRequestException)) throw e;
+        if (e instanceof ShortModuleImageError) missing.push(...(e.getResponse() as { missing: PassportReadiness['missing'] }).missing);
+        else missing.push(makeIssue('modules', e.message, 'Исправьте список модулей в шаблоне изделия'));
+      }
+      document.moduleImageUrls = Object.fromEntries([...moduleSources].map(([id, source]) => [id, source.url]));
+    }
     let built: Awaited<ReturnType<ProductPassportService['buildText']>> = null;
     let simpleWithoutCategory: Awaited<ReturnType<ProductPassportService['resolveSimpleText']>> | null = null;
     if (previous?.reuseText && !installationPlan.known) missing.push(makeIssue('installationTypeId', 'Выберите способ установки'));
@@ -1303,7 +1327,7 @@ export class ProductPassportService {
       requiredImages, imageSlots: rules.slots,
     });
     return {
-      document, readiness, images, urls, installationPlan, install: options().install, categoryName: cat?.name,
+      document, readiness, images, urls, moduleSources, installationPlan, install: options().install, categoryName: cat?.name,
       suggestions: simple?.suggestions ?? [],
     };
   }
@@ -1380,6 +1404,8 @@ export class ProductPassportService {
     const savedUrls = new Map(savedPhotos.map(photo => [String(photo._id), String(photo.storageUrl ?? '')]));
     return {
       ...document, ...presentPrint(raw), installationPlan, fromProduct: draft && !!raw.productId && !binding.installationMismatch,
+      ...(!draft && isBriefPresentation(document) && document.shortModules === true
+        ? { moduleImageUrls: publicShortModuleUrls(document.modules as PassportModule[] ?? [], (printSnapshot as PassportPrintSources | undefined)?.photoUrls ?? {}) } : {}),
       ...(!draft && frozenSource?.kind === 'parts' ? { simpleDescriptionSource: frozenSource } : {}),
       ...(revisionList.length ? { revisionList } : {}),
       ...(readiness ? { readiness, missing: readiness.missing.map((m) => m.label), requiredImages: readiness.requiredImages, imageSlots: readiness.imageSlots } : {}),
@@ -1406,24 +1432,33 @@ export class ProductPassportService {
     if (binding.installationUnknown) throw new BadRequestException({ message: 'Выберите собственный способ установки паспорта перед выпуском', missing: [{ key: 'installationTypeId', label: 'Способ установки не задан или неизвестен', hint: 'Выберите способ установки явно' }] });
     const next = { ...current, ...bound, ...fromProduct };
     const evaluated = await this.evaluatePresentation(next, 'instance', session);
-    if (!evaluated.readiness.ready) throw new BadRequestException({ message: 'Заполните недостающее перед выпуском', missing: evaluated.readiness.missing });
+    if (!evaluated.readiness.ready) throw new BadRequestException({
+      message: evaluated.readiness.missing.find(isModuleBlocker)?.label ?? 'Заполните недостающее перед выпуском',
+      missing: evaluated.readiness.missing,
+    });
     const { document, images } = evaluated;
     const fields: Doc = { ...bound, ...fromProduct };
     for (const key of ['purpose', 'installationMethod', 'installationTypeId', 'serviceLifeYears', 'warrantyMonths', 'ageFrom', 'ageTo', 'heightMin', 'heightMax', 'weightMax', 'maxUsers', 'fallHeight', 'siteLength', 'siteWidth', 'foundationDepth', 'seatsCount']) {
       if (document[key] !== undefined) fields[key] = document[key];
     }
     if (current.incomeId) fields.creationScopeKey = lineScopeKey(current.incomeId);
+    if (isBriefPresentation(document)) {
+      const modules = document.modules as PassportModule[];
+      await protectShortModuleSources(this.connection.db!, modules, evaluated.moduleSources, session);
+      Object.assign(fields, { modules, shortModules: true });
+    }
     return { ...fields, textSnapshot: document.textSnapshot, images, printSnapshot: await this.printSources(evaluated, session) };
   }
 
   private async printSources(evaluated: Awaited<ReturnType<ProductPassportService['evaluatePresentation']>>, session?: ClientSession, previous?: PassportPrintSources, reuseStyle = false): Promise<PassportPrintSources> {
-    const { document, urls, readiness, install, installationPlan, categoryName } = evaluated;
+    const { document, urls, readiness, install, installationPlan, categoryName, moduleSources } = evaluated;
     const db = this.connection.db!;
     const snapshot = document.textSnapshot as { traits?: string[]; unknownTraits?: string[]; maintenance?: Array<{ rows: Array<{ photoId?: string }> }> } | null;
     const otherPhotoIds = [...(snapshot?.maintenance ?? []).flatMap((m) => m.rows.map((r) => r.photoId)), ...(!isBriefPresentation(document) ? ((document.modules as Array<{ photoId?: string }>) ?? []).map((m) => m.photoId) : [])];
     const extra = [...new Set(otherPhotoIds.filter((id): id is string => !!id && Types.ObjectId.isValid(id) && !urls.has(id)))];
     const rows = extra.length ? await db.collection('photos').find({ _id: { $in: extra.map((id) => new Types.ObjectId(id)) }, deletedAt: null }, { session, projection: { storageUrl: 1 } }).toArray() : [];
     for (const row of rows) urls.set(String(row._id), String(row.storageUrl ?? ''));
+    for (const [id, source] of moduleSources) urls.set(id, source.url);
     const images = { effectiveImages: document.effectiveImages as Doc[], standardImages: document.standardImages as Doc[], photoUrls: Object.fromEntries(urls) };
     if (previous && reuseStyle) return { ...previous, ...images, readiness, install, installationPlan };
     const companyId = document.supplierOrgId ? this.oid(document.supplierOrgId) : null;
@@ -1627,8 +1662,8 @@ export class ProductPassportService {
   }
 
   /** Рисунки изделия «для паспорта» (productphotos purpose:'passport'), по порядку; удалённые не берутся. */
-  async productImageRows(productId: string, session?: ClientSession): Promise<ProductImageRow[]> {
-    return this.connection.collection('productphotos').find({ productId: new Types.ObjectId(productId), purpose: 'passport', deletedAt: null }, { ...(session ? { session } : {}), projection: { kind: 1, photoId: 1, sortOrder: 1, caption: 1 } }).sort({ sortOrder: 1, createdAt: 1 }).toArray() as Promise<ProductImageRow[]>;
+  async productImageRows(productId: string, session?: ClientSession, shortModules = false): Promise<ProductImageRow[]> {
+    return this.connection.collection('productphotos').find({ productId: new Types.ObjectId(productId), purpose: 'passport', deletedAt: null, ...(shortModules ? { kind: { $ne: 'module' } } : {}) }, { ...(session ? { session } : {}), projection: { kind: 1, photoId: 1, sortOrder: 1, caption: 1 } }).sort({ sortOrder: 1, createdAt: 1 }).toArray() as Promise<ProductImageRow[]>;
   }
 
   /**
@@ -1636,14 +1671,15 @@ export class ProductPassportService {
    * у выпущенного и аннулированного — только его images[] (замороженные при выпуске).
    */
   async effectiveImages(doc: Doc, session?: ClientSession, existing = true): Promise<Doc[]> {
-    const own = ((doc.images as Doc[]) || []);
+    const shortModules = isBriefPresentation(doc) && doc.shortModules === true;
+    const own = ((doc.images as Doc[]) || []).filter((row) => !shortModules || row.kind !== 'module');
     if (isIssued(doc) || doc.status === 'annulled' || !doc.productId) return own;
     if (existing && this.requiresInstallation(doc) && (!doc.installationTypeId || !installationProfile((await this.installs(session)).get(String(doc.installationTypeId))).known)) return own;
     if (doc.installationTypeId) {
       const product = await this.connection.collection('products').findOne({ _id: this.oid(doc.productId) }, session ? { session } : undefined);
       if (product && this.installationDiffers(doc, product as Doc)) return own;
     }
-    return mergeProductImages(await this.productImageRows(String(doc.productId), session), own as PassportImageLike[]) as Doc[];
+    return mergeProductImages(await this.productImageRows(String(doc.productId), session, shortModules), own as PassportImageLike[]) as Doc[];
   }
 
   /** Схемы/поля изделия не относятся к экземпляру с другим материализованным способом установки. */

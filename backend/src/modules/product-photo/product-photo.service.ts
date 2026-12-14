@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types, type ClientSession } from 'mongoose';
 import { ProductPhoto, ProductPhotoDocument } from './product-photo.schema';
@@ -17,7 +17,7 @@ export interface UpsertProductPhotoDto {
 }
 
 const isShowcase = (d: { purpose?: string | null }) => !d.purpose || d.purpose === 'showcase';
-const importedKind = (purpose: unknown, kind: unknown) => purpose === 'passport' && ['overview', 'dimensions', 'foundation', 'mounting'].includes(String(kind));
+const guardedKind = (purpose: unknown, kind: unknown) => purpose === 'passport' && ['overview', 'dimensions', 'foundation', 'mounting', 'module'].includes(String(kind));
 
 @Injectable()
 export class ProductPhotoService {
@@ -25,7 +25,7 @@ export class ProductPhotoService {
     @InjectModel(ProductPhoto.name) private readonly model: Model<ProductPhotoDocument>,
   ) {}
 
-  /** C172: общий product-write сериализует ручную связь с атомарным импортом. */
+  /** Общий product-write сериализует ручную связь с импортом и выпуском паспорта. */
   private async passportWrite<T>(productId: Types.ObjectId, write: (session: ClientSession) => Promise<T>): Promise<T> {
     const session = await this.model.db.startSession();
     let result!: T;
@@ -56,7 +56,30 @@ export class ProductPhotoService {
       ...(purpose ? { purpose } : {}),
       ...(dto.kind ? { kind: dto.kind } : {}),
     };
-    if (importedKind(purpose, dto.kind)) return this.passportWrite(productId, async session => (await this.model.create([data], { session }))[0]);
+    if (purpose === 'passport' && dto.kind === 'module') {
+      if (!data.photoId || data.url) throw new BadRequestException('Выберите оригинал рисунка для модуля');
+      const photoId = data.photoId;
+      return this.passportWrite(productId, async session => {
+        const key = { productId, photoId, purpose: 'passport', kind: 'module', deletedAt: null };
+        const existing = await this.model.findOne(key).sort({ _id: 1 }).session(session).exec();
+        const photos = this.model.db.db!.collection('photos');
+        const original = { _id: photoId, deletedAt: null, sourceDeleting: { $ne: true }, parentPhotoId: null, variant: { $in: [null, 'original'] } };
+        if (existing) {
+          if (!await photos.findOne(original, { session, projection: { _id: 1 } })) throw new BadRequestException('Оригинал рисунка недоступен');
+          return existing;
+        }
+        // Разные изделия захватывают разные product-row. Блокируем и сам оригинал, чтобы
+        // первая привязка непривязанной загрузки не разошлась между двумя изделиями.
+        const reserved = await photos.updateOne(original, { $inc: { __v: 1 } }, { session });
+        if (!reserved.matchedCount) throw new BadRequestException('Оригинал рисунка недоступен');
+        const own = await this.model.exists({ productId, photoId }).setOptions({ includeSoftDeleted: true }).session(session).exec();
+        if (!own && await this.model.exists({ productId: { $ne: productId }, photoId }).setOptions({ includeSoftDeleted: true }).session(session).exec()) {
+          throw new BadRequestException('Рисунок принадлежит другому изделию');
+        }
+        return (await this.model.create([data], { session }))[0];
+      });
+    }
+    if (guardedKind(purpose, dto.kind)) return this.passportWrite(productId, async session => (await this.model.create([data], { session }))[0]);
     return this.model.create(data);
   }
 
@@ -82,13 +105,25 @@ export class ProductPhotoService {
       if (body.isMain && isShowcase(cur)) await this.model.updateMany({ productId: cur.productId, ...purposeFilter() }, { $set: { isMain: false } }).exec();
       set.isMain = isShowcase(cur) ? body.isMain : false;
     }
-    if (importedKind(cur.purpose, cur.kind) || importedKind(cur.purpose, body.kind)) {
+    if (guardedKind(cur.purpose, cur.kind) || guardedKind(cur.purpose, body.kind)) {
       await this.passportWrite(cur.productId, async session => {
         const fresh = await this.model.findOne({ _id: id, deletedAt: null }).session(session).exec();
         if (!fresh || String(fresh.productId) !== String(cur.productId) || fresh.kind !== cur.kind || fresh.purpose !== cur.purpose) throw new NotFoundException('Связь рисунка изменилась — перечитайте изделие');
+        if (body.kind === 'module' && fresh.kind !== 'module') {
+          if (!fresh.photoId || fresh.url) throw new BadRequestException('Выберите оригинал рисунка для модуля');
+          if (await this.model.exists({
+            _id: { $ne: fresh._id }, productId: fresh.productId, photoId: fresh.photoId, purpose: 'passport', kind: 'module', deletedAt: null,
+          }).session(session).exec()) throw new ConflictException('Этот рисунок уже доступен для модулей изделия');
+        }
         await this.model.updateOne({ _id: id }, { $set: set }, { session }).exec();
       });
-    } else await this.model.updateOne({ _id: id }, { $set: set }).exec();
+    } else {
+      // Связь могла стать модулем после чтения. Устаревший запрос не пишет в обход захвата изделия.
+      const saved = await this.model.updateOne({
+        _id: id, deletedAt: null, purpose: cur.purpose ?? null, kind: cur.kind ?? null,
+      }, { $set: set }).exec();
+      if (!saved.matchedCount) throw new NotFoundException('Связь рисунка изменилась — перечитайте изделие');
+    }
     return (await this.model.findById(id).exec())!;
   }
 
@@ -96,12 +131,18 @@ export class ProductPhotoService {
   async remove(id: string): Promise<void> {
     if (!Types.ObjectId.isValid(id)) throw new NotFoundException(`ProductPhoto ${id} not found`);
     const current = await this.model.findOne({ _id: id, deletedAt: null }).exec();
-    if (current && importedKind(current.purpose, current.kind)) {
-      await this.passportWrite(current.productId, async session => {
-        await this.model.updateOne({ _id: id, deletedAt: null }, { $set: { deletedAt: new Date() } }, { session }).exec();
-      });
+    if (!current) return;
+    const filter = { _id: id, deletedAt: null, purpose: current.purpose ?? null, kind: current.kind ?? null };
+    const unlink = async (session?: ClientSession) => {
+      const saved = await this.model.updateOne(filter, { $set: { deletedAt: new Date() } }, { session }).exec();
+      if (!saved.matchedCount && await this.model.exists({ _id: id, deletedAt: null }).session(session ?? null).exec()) {
+        throw new NotFoundException('Связь рисунка изменилась — перечитайте изделие');
+      }
+    };
+    if (guardedKind(current.purpose, current.kind)) {
+      await this.passportWrite(current.productId, unlink);
       return;
     }
-    await this.model.updateOne({ _id: id, deletedAt: null }, { $set: { deletedAt: new Date() } }).exec();
+    await unlink();
   }
 }

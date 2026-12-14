@@ -6,6 +6,8 @@ export interface PdfImageV2 extends PdfImage { refCode?: string }
 export interface PdfPassportV2 extends PdfPassport {
   presentationVersion?: number;
   variant?: string;
+  /** ПС-1.1: снимок short учитывает ручные модули, в том числе пустой список. */
+  shortModules?: true;
   compositionPresentation?: 'tree' | 'both';
   status?: string;
   seatWidth?: number; seatHeight?: number; supports?: number; shipVolume?: number;
