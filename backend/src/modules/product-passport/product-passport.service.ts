@@ -3,7 +3,7 @@ import { claimPassportProduct, passportProductVersion, withPassportProductWrite 
 import { assertSitePassport, copyPassportValue, lineBaseline, passportLine, stalePassport, withPassportSite, type PassportLine } from '../../common/passport/line-source';
 import { parseModules, ShortModuleImageError, type PassportModule } from '../../common/passport/modules';
 import { foundationPlan, reconcileInstallationRules, installationProfile, imageKindAllowed, installKindOf, variantOf, PASSPORT_VARIANTS, type InstallationPlan, type PassportVariant } from './passport-variants';
-import { assertSectionDimensionsTarget, liveSectionImages, parseSectionDimensions, parseSectionDimensionsTarget, projectSectionDimensions, protectSectionPhoto, sectionImageKindForPlan, sectionUsesProduct, type SectionDimensions, type SectionDimensionsTarget, type SectionImage } from '../../common/passport/section-dimensions';
+import { assertSectionDimensionsTarget, liveSectionImages, parseSectionDimensions, parseSectionDimensionsTarget, projectSectionDimensions, protectSectionPhoto, readSectionDimensions, sectionImageKindForPlan, sectionUsesProduct, type SectionDimensions, type SectionDimensionsTarget, type SectionImage } from '../../common/passport/section-dimensions';
 import { blankItems } from './passport-blanks';
 import { assertRevisionRemovable, revisionRows } from './passport-revisions';
 import { compositionPresentation } from './passport-composition-presentation';
@@ -1202,14 +1202,17 @@ export class ProductPassportService {
     const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null });
     if (!prod) throw new NotFoundException(`Изделие ${productId} не найдено`);
     const p: Doc = { _id: new Types.ObjectId(), productId: prod._id, status: 'draft', passportNumber: '', ...(await productPatch(this.connection.db!, prod as Doc, { captureExercise: true })) };
-    Object.assign(p, await this.templateSectionInstallation(prod, p.installationTypeId));
+    const hasSection = !!readSectionDimensions(prod.passportDefaults?.sectionDimensions);
+    if (hasSection) Object.assign(p, await this.templateSectionInstallation(prod, p.installationTypeId));
     const built = await this.buildText(p, undefined, undefined, true);
     if (!built) throw new BadRequestException('У изделия не выбран тип паспорта — PDF собирается по нему. Задайте тип паспорта в группе или виде изделия');
-    const plan = installationProfile((await this.installs()).get(String(p.installationTypeId ?? '')));
-    const section = await this.sectionProjection(p, plan, await this.effectiveImages(p, undefined, false), undefined, prod.passportDefaults);
+    if (hasSection) {
+      const plan = installationProfile((await this.installs()).get(String(p.installationTypeId ?? '')));
+      const section = await this.sectionProjection(p, plan, await this.effectiveImages(p, undefined, false), undefined, prod.passportDefaults);
+      Object.assign(p, section, { sectionDimensionsInstallationId: section.sectionDimensions ? section.sectionDimensionsTarget?.installationTypeId : null });
+    }
     return withShippingCheck({
-      ...p, ...section, sectionDimensionsInstallationId: section.sectionDimensions ? section.sectionDimensionsTarget?.installationTypeId : null,
-      textSnapshot: { ...built.text, sizeLayout: 2, at: new Date() },
+      ...p, textSnapshot: { ...built.text, sizeLayout: 2, at: new Date() },
     });
   }
 
