@@ -156,6 +156,7 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       SWAGGER_ENABLED: "${SWAGGER_ENABLED:-false}"
       TRUST_PROXY: "${TRUST_PROXY:-1}"
+      SECURITY_TRUSTED_PROXY_IPS: "${SECURITY_TRUSTED_PROXY_IPS:-}"
       # 1 — только стенд без HTTPS (SRV-ERP): без upgrade-insecure-requests и HSTS; на проде пусто
       HTTP_STAND: "${HTTP_STAND:-}"
       # home|office — включает кнопку «Переключить сейчас» (HA-TWO-SERVERS); пусто — механизма нет, 404 и без проверок

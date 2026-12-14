@@ -12160,16 +12160,264 @@
         "parameters": [
           {
             "name": "days",
-            "required": true,
+            "required": false,
             "in": "query",
             "schema": {
-              "type": "string"
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30,
+              "default": 1
             }
           }
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Объём и отказы API по UTC, с указанием охвата",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "days": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 30
+                    },
+                    "from": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Начало отчёта включительно, по UTC"
+                    },
+                    "to": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Конец календарного периода исключительно, по UTC"
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "collectionStartedAt": {
+                      "type": "string",
+                      "format": "date-time",
+                      "nullable": true
+                    },
+                    "recentStartedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "totals": {
+                      "type": "object",
+                      "properties": {
+                        "requests": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true,
+                          "description": "Объём, наблюдаемый приложением. Для адреса — за дни наблюдаемых отказов."
+                        },
+                        "c401": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c403": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c404": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c429": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "loginFail": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "loginLimited": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c401Refresh": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c401Health": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c401Other": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true
+                        },
+                        "c401Authorized": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "nullable": true,
+                          "description": "401 при наличии заголовка Authorization. Пересекается со счётчиками маршрутов."
+                        }
+                      }
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "partial": {
+                          "type": "boolean"
+                        },
+                        "reasons": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "sourcesTruncated": {
+                          "type": "boolean"
+                        }
+                      }
+                    },
+                    "threshold": {
+                      "type": "object",
+                      "properties": {
+                        "windowMinutes": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "description": "Календарные минуты UTC, включая текущую"
+                        },
+                        "attempts": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "alerts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "ip": {
+                            "type": "string",
+                            "description": "Проверенный адрес IPv4 или IPv6"
+                          },
+                          "loginFail": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "lastFailureAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "requests": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true,
+                            "description": "Объём, наблюдаемый приложением. Для адреса — за дни наблюдаемых отказов."
+                          },
+                          "c401": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": false
+                          },
+                          "c403": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": false
+                          },
+                          "c404": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": false
+                          },
+                          "c429": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true
+                          },
+                          "loginFail": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": false
+                          },
+                          "loginLimited": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true
+                          },
+                          "c401Refresh": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true
+                          },
+                          "c401Health": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true
+                          },
+                          "c401Other": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true
+                          },
+                          "c401Authorized": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true,
+                            "description": "401 при наличии заголовка Authorization. Пересекается со счётчиками маршрутов."
+                          },
+                          "ip": {
+                            "type": "string",
+                            "description": "Проверенный адрес IPv4 или IPv6"
+                          },
+                          "total": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Сумма 401, 403 и 404 для старых клиентов"
+                          },
+                          "lastFailureAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "recentLoginFail": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "credentialRefusals": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "nullable": true,
+                            "description": "Точные отказы входа в новом сборщике"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход"
+          },
+          "403": {
+            "description": "Только администратор"
           }
         },
         "tags": [

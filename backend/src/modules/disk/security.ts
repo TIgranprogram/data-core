@@ -1,89 +1,170 @@
 import { Injectable, NestMiddleware, OnModuleDestroy } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
-import type { Connection } from 'mongoose';
+import type { Request, Response } from 'express';
+import type { Connection, PipelineStage } from 'mongoose';
+import {
+  dayMs, midnight, normalizedAddress, SECURITY_ALERT, SECURITY_TTL_DAYS, SecurityTracker, securityAddress, securityCounters, securityRoute, utcDay,
+} from './security-tracker';
 
-/**
- * БЗ-19: подозрительные запросы. Ответы 401/403/404 и неудачные входы считаются по адресу в памяти,
- * раз в 5 минут агрегат уходит в `security_events` (по строке на адрес и день, TTL 30 дней).
- * На каждый запрос записи в базу нет.
- */
-export const SECURITY_TTL_DAYS = 30;
-const MAX_IPS = 2000;
-export interface SecCounters { c401: number; c403: number; c404: number; loginFail: number }
-const zero = (): SecCounters => ({ c401: 0, c403: 0, c404: 0, loginFail: 0 });
+export { SECURITY_TTL_DAYS } from './security-tracker';
 
-export class SecurityTracker {
-  private map = new Map<string, SecCounters>();
+const tracker = new SecurityTracker();
+const SOURCE_LIMIT = 200;
+const READ_TIMEOUT_MS = 4_000;
+const fields = Object.keys(securityCounters()) as Array<keyof ReturnType<typeof securityCounters>>;
+const historicFields = ['c401', 'c403', 'c404', 'loginFail'];
+const sums = (prefix: string) => Object.fromEntries(fields.map(key => [key, { $sum: prefix + key }]));
 
-  record(ip: string, status: number, url: string) {
-    const isLogin = /\/auth\/login(\?|$)/.test(url);
-    const bad = status === 401 || status === 403 || status === 404;
-    if (!bad && !(isLogin && status === 429)) return;
-    let c = this.map.get(ip);
-    if (!c) {
-      if (this.map.size >= MAX_IPS) return;
-      c = zero(); this.map.set(ip, c);
-    }
-    if (status === 401) c.c401++; else if (status === 403) c.c403++; else if (status === 404) c.c404++;
-    if (isLogin && (status === 401 || status === 429)) c.loginFail++;
-  }
-
-  /** Забрать накопленное и обнулить. */
-  drain(): [string, SecCounters][] {
-    const out = [...this.map.entries()];
-    this.map = new Map();
-    return out;
-  }
+interface ReportCounts extends Partial<Record<(typeof fields)[number], number>> {
+  modern?: number;
+  requestsUnknown?: number;
 }
 
-export const tracker = new SecurityTracker();
+function reportCounts(row: ReportCounts = {}, hasLegacy = false) {
+  return Object.fromEntries(fields.map(key => [key,
+    historicFields.includes(key) ? row[key] ?? 0
+      : row.modern && !(hasLegacy || key === 'requests' && row.requestsUnknown) ? row[key] ?? 0 : null,
+  ]));
+}
 
-/** Топ адресов по строкам security_events: сумма за период, самые «шумные» сверху. */
-export function topIps(rows: Array<{ ip: string } & SecCounters>, limit = 20) {
-  const by = new Map<string, { ip: string; total: number } & SecCounters>();
-  for (const r of rows) {
-    const x = by.get(r.ip) ?? { ip: r.ip, total: 0, ...zero() };
-    x.c401 += r.c401 || 0; x.c403 += r.c403 || 0; x.c404 += r.c404 || 0; x.loginFail += r.loginFail || 0;
-    x.total = x.c401 + x.c403 + x.c404;
-    by.set(r.ip, x);
-  }
-  return [...by.values()].sort((a, b) => b.total - a.total || b.loginFail - a.loginFail).slice(0, limit);
+function reportPipeline(from: string, to: string, recentIps: string[]): PipelineStage[] {
+  return [
+    { $match: { day: { $gte: from, $lt: to } } },
+    { $facet: {
+      totals: [{ $group: {
+        _id: null, ...Object.fromEntries(fields.map(key => [key, { $sum: {
+          $cond: ['$batch', '$totals.counters.' + key, historicFields.includes(key) && key !== 'loginFail' ? '$' + key : 0],
+        } }])),
+        modern: { $sum: { $cond: ['$batch', 1, 0] } },
+        legacy: { $max: { $cond: ['$batch', 0, 1] } },
+        partial: { $max: '$totals.partial' }, unverifiedProxy: { $max: '$totals.unverifiedProxy' }, collectionStartedAt: { $min: '$totals.collectedAt' },
+      } }],
+      sources: [
+        { $project: { rows: { $cond: ['$batch', '$sources', [{ ip: '$ip', counters: {
+          c401: '$c401', c403: '$c403', c404: '$c404', loginFail: '$loginFail',
+        }, requestsKnown: false }]] } } },
+        { $unwind: '$rows' },
+        { $match: { 'rows.ip': { $type: 'string' } } },
+        { $set: { 'rows.ip': { $cond: [
+          { $regexMatch: { input: '$rows.ip', regex: '^::ffff:[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$', options: 'i' } },
+          { $substrBytes: ['$rows.ip', 7, { $subtract: [{ $strLenBytes: '$rows.ip' }, 7] }] },
+          '$rows.ip',
+        ] } } },
+        { $group: {
+          _id: '$rows.ip', ...sums('$rows.counters.'),
+          credentialRefusals: { $sum: { $cond: [{ $isNumber: '$rows.counters.requests' }, '$rows.counters.loginFail', 0] } },
+          modern: { $sum: { $cond: [{ $isNumber: '$rows.counters.requests' }, 1, 0] } },
+          requestsUnknown: { $max: { $cond: ['$rows.requestsKnown', 0, 1] } },
+          legacy: { $max: { $cond: [{ $isNumber: '$rows.counters.requests' }, 0, 1] } },
+          lastFailureAt: { $max: '$rows.lastFailureAt' },
+        } },
+        { $addFields: {
+          total: { $add: ['$c401', '$c403', '$c404'] },
+          recent: { $in: ['$_id', recentIps] },
+        } },
+        { $sort: { recent: -1, credentialRefusals: -1, loginLimited: -1, loginFail: -1, c429: -1, c403: -1, c401: -1, total: -1, _id: 1 } },
+        { $limit: SOURCE_LIMIT + 1 },
+      ],
+    } },
+  ];
 }
 
 @Injectable()
 export class SecurityService implements OnModuleDestroy {
   private timer: NodeJS.Timeout;
+  private activeFlush?: Promise<void>;
+  private pending: ReturnType<SecurityTracker['drain']> = null;
+  private writeUnavailable = false;
+  private indexed = false;
+
   constructor(@InjectConnection() private readonly connection: Connection) {
     this.timer = setInterval(() => { void this.flush(); }, 5 * 60_000);
     this.timer.unref();
   }
 
-  onModuleDestroy() { clearInterval(this.timer); void this.flush(); }
+  async onModuleDestroy() { clearInterval(this.timer); await this.flush(); }
 
-  private col() { return this.connection.db!.collection('security_events'); }
+  private col() { return this.connection.db!.collection<{ _id: string } & Record<string, unknown>>('security_events'); }
 
-  async flush() {
-    const rows = tracker.drain();
-    if (!rows.length || !this.connection.db) return;
-    const day = new Date().toISOString().slice(0, 10);
-    const expireAt = new Date(Date.now() + SECURITY_TTL_DAYS * 86400_000);
-    const col = this.col();
-    await col.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 }).catch(() => undefined);
-    await col.bulkWrite(rows.map(([ip, c]) => ({
-      updateOne: {
-        filter: { ip, day },
-        update: { $inc: { c401: c.c401, c403: c.c403, c404: c.c404, loginFail: c.loginFail }, $set: { expireAt } },
-        upsert: true,
-      },
-    })), { ordered: false }).catch(() => undefined);
+  flush() {
+    this.activeFlush ??= this.persist().finally(() => { this.activeFlush = undefined; });
+    return this.activeFlush;
   }
 
-  /** GET /health/security?days=1 — топ адресов за период. */
+  private async persist() {
+    if (!this.connection.db) { this.writeUnavailable = true; return; }
+    const retry = this.pending !== null;
+    this.pending ??= tracker.drain();
+    if (!this.pending) return;
+    try {
+      const col = this.col();
+      if (!this.indexed) {
+        await col.createIndex({ expireAt: 1 }, { expireAfterSeconds: 0 });
+        await col.createIndex({ day: 1 });
+        this.indexed = true;
+      }
+      const { id, rows } = this.pending;
+      const days = rows.filter(row => !row.ip);
+      // Повтор после таймаута заменяет тот же снимок, даже если Mongo уже его принял.
+      await col.bulkWrite(days.map(totals => {
+        const batch = id + ':' + totals.day;
+        const sources = rows.filter(row => row.day === totals.day && row.ip);
+        const expireAt = new Date(Date.parse(totals.day) + SECURITY_TTL_DAYS * dayMs);
+        return { updateOne: { filter: { _id: batch }, update: { $set: { batch, day: totals.day, totals, sources, expireAt } }, upsert: true } };
+      }), { ordered: true });
+      this.pending = null;
+      this.writeUnavailable = false;
+      if (retry) await this.persist();
+    } catch { this.writeUnavailable = true; }
+  }
+
   async report(days: number) {
     await this.flush();
-    const from = new Date(Date.now() - (days - 1) * 86400_000).toISOString().slice(0, 10);
-    const rows = await this.col().find({ day: { $gte: from } }).limit(5000).toArray();
-    return { days, items: topIps(rows as unknown as Array<{ ip: string } & SecCounters>) };
+    const at = Date.now();
+    const end = midnight(at) + dayMs;
+    const from = utcDay(end - days * dayMs);
+    const to = utcDay(end);
+    const recent = tracker.recentFailures(at);
+    const alerts = [...recent].filter(([, event]) => event.count >= SECURITY_ALERT.attempts)
+      .sort((a, b) => b[1].count - a[1].count || b[1].last - a[1].last || a[0].localeCompare(b[0]))
+      .slice(0, SOURCE_LIMIT + 1)
+      .map(([ip, event]) => ({ ip, loginFail: event.count, lastFailureAt: new Date(event.last) }));
+    const reasons: string[] = [];
+    if (this.writeUnavailable) reasons.push('write_unavailable');
+    if (tracker.lost(at)) reasons.push('lost_windows');
+    let totals: ReportCounts & { legacy?: number; collectionStartedAt?: Date; partial?: boolean; unverifiedProxy?: boolean } = {};
+    let sources: Array<ReportCounts & { _id: string; legacy?: number; total: number; credentialRefusals?: number; lastFailureAt?: Date }> = [];
+    try {
+      const [result] = await this.col().aggregate(reportPipeline(from, to, alerts.map(alert => alert.ip)), {
+        maxTimeMS: READ_TIMEOUT_MS, allowDiskUse: true,
+      }).toArray();
+      totals = result?.totals?.[0] ?? {};
+      sources = result?.sources ?? [];
+    } catch { reasons.push('read_unavailable'); }
+    if (totals.legacy) reasons.push('legacy');
+    if (totals.partial) reasons.push('bounded_addresses');
+    if (totals.unverifiedProxy) reasons.push('unverified_proxy');
+    const items = sources.slice(0, SOURCE_LIMIT).flatMap(source => {
+      const ip = normalizedAddress(source._id);
+      if (!ip) return [];
+      return [{
+        ...reportCounts(source, Boolean(source.legacy)), ip, total: source.total,
+        credentialRefusals: source.modern ? source.credentialRefusals ?? 0 : null,
+        lastFailureAt: source.lastFailureAt ?? null, recentLoginFail: recent.get(ip)?.count ?? 0,
+      }];
+    });
+    const sourcesTruncated = sources.length > SOURCE_LIMIT || alerts.length > SOURCE_LIMIT;
+    return {
+      days, items, from: new Date(from), to: new Date(to), updatedAt: new Date(at),
+      collectionStartedAt: totals.collectionStartedAt ?? null, recentStartedAt: tracker.startedAt,
+      totals: {
+        ...reportCounts(totals),
+        ...(reasons.includes('read_unavailable') ? Object.fromEntries(fields.map(key => [key, null])) : {}),
+        loginFail: totals.modern ? totals.loginFail ?? 0 : null,
+      },
+      coverage: { partial: reasons.length > 0 || sourcesTruncated, reasons, sourcesTruncated },
+      threshold: SECURITY_ALERT, alerts: alerts.slice(0, SOURCE_LIMIT),
+    };
   }
 
   /** GET /health/visits — последний вход по пользователям и число действий (записи в auditlogs) за период. */
@@ -107,11 +188,18 @@ export class SecurityService implements OnModuleDestroy {
   }
 }
 
-/** Считает ответы в самом начале цепочки — видит и отказы guard'ов, и 404 без маршрута. */
 @Injectable()
 export class SecurityMiddleware implements NestMiddleware {
-  use(req: { ip?: string; originalUrl?: string; url?: string }, res: { statusCode: number; on(ev: string, cb: () => void): void }, next: () => void) {
-    res.on('finish', () => tracker.record(req.ip || '?', res.statusCode, req.originalUrl || req.url || ''));
+  use(req: Request, res: Response, next: () => void) {
+    const route = securityRoute(req.method, req.originalUrl || req.url);
+    if (route.api) res.once('finish', () => {
+      // Штатный nginx подменяет X-Forwarded-For одним адресом. Express заполняет
+      // ips только при включённом trust proxy. Списки из нескольких узлов не используем.
+      const forwarded = req.ips?.length === 1 ? req.ip : undefined;
+      const usesForwarding = process.env.TRUST_PROXY === '1' && req.headers['x-forwarded-for'] !== undefined;
+      const { ip, unverifiedProxy } = securityAddress(req.socket.remoteAddress, forwarded, usesForwarding, process.env.SECURITY_TRUSTED_PROXY_IPS);
+      tracker.record(ip, res.statusCode, route.kind, Boolean(req.headers.authorization), Date.now(), unverifiedProxy);
+    });
     next();
   }
 }

@@ -1,7 +1,8 @@
 import { Controller, Get, Injectable, MiddlewareConsumer, Module, NestModule, Query } from '@nestjs/common';
 import { SecurityMiddleware, SecurityService } from './security';
 import { InjectConnection } from '@nestjs/mongoose';
-import { ApiTags } from '@nestjs/swagger';
+import { ApiForbiddenResponse, ApiOkResponse, ApiQuery, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { securityReportSchema } from './security-openapi';
 import { promises as fs } from 'fs';
 import type { Connection } from 'mongoose';
 import path from 'path';
@@ -96,8 +97,12 @@ export class DiskController {
   /** БЗ-19: GET /api/health/security?days=1 — адреса с множеством 401/403/404 и неудачных входов (days 1–30). */
   @Get('security')
   @Roles('admin')
+  @ApiQuery({ name: 'days', required: false, schema: { type: 'integer', minimum: 1, maximum: 30, default: 1 } })
+  @ApiOkResponse({ description: 'Объём и отказы API по UTC, с указанием охвата', schema: securityReportSchema })
+  @ApiUnauthorizedResponse({ description: 'Требуется вход' })
+  @ApiForbiddenResponse({ description: 'Только администратор' })
   securityTop(@Query('days') days?: string) {
-    return this.security.report(Math.min(30, Math.max(1, Number(days) || 1)));
+    return this.security.report(Math.min(30, Math.max(1, Math.trunc(Number(days)) || 1)));
   }
 
   /** БЗ-19: GET /api/health/visits?days=7 — входы и действия по пользователям. */
