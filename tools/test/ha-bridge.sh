@@ -71,6 +71,11 @@ if [[ -n "${REAL_RSYNC:-}" && -n "${C330_TEST_TRANSPORT:-}" ]]; then
   while [[ "${1:-}" != -e ]]; do shift; done
   "$REAL_RSYNC" --list-only --8-bit-output -e "$2" "mock-peer:$DATA_DIR/uploads/" | grep -q 'с пробелом'
 fi
+if [[ "${C330_TEST_RSYNC_WRITE:-0}" == 1 ]]; then
+  rc=0; "$REAL_RSYNC" "$@" || rc=$?
+  printf '%s\n' "$rc" >> "$LAB/photo-status"
+  (( rc == 0 )) || exit "$rc"
+fi
 echo photos >> "$LAB/actions"
 STUB
 cat > "$HOME/bin/docker" <<'STUB'
@@ -124,6 +129,12 @@ STUB
 cat > "$HOME/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ "${C330_TEST_RSYNC_WRITE:-0}" == 1 && "$*" == *'mock-peer $HOME/bin/rsync --server '* ]]; then
+  while [[ "${1:-}" != mock-peer ]]; do shift; done
+  shift; [[ "$1" == '$HOME/bin/rsync' && "$2" == --server && "${!#}" == "$HA_PEER_DATA/uploads/" ]]
+  shift
+  exec "$RSYNC_RUNUSER" -u nobody -- "$REAL_RSYNC" "$@"
+fi
 if [[ -n "${C330_TEST_TRANSPORT:-}" && "$*" == *'mock-peer rsync --server --sender '* ]]; then
   if [[ "$C330_TEST_TRANSPORT" == pinned ]]; then
     [[ "$*" == *'StrictHostKeyChecking=yes'* && "$*" != *accept-new* && "$*" == *'HostKeyAlias=peer.example'* &&
@@ -214,7 +225,13 @@ case "$cmd" in
   'echo ok') echo ok ;;
   *'command -v rsync'*) : ;;
   *'df --output=avail'*) echo 9999999 ;;
-  *'incoming.archive.gz'*) cat > "$LAB/copied-dump"; if [[ -f "$LAB/disappear" ]]; then echo unknown > "$LAB/domain"; fi ;;
+  *'incoming.archive.gz'*)
+    cat > "$LAB/copied-dump"
+    if [[ "${C330_TEST_RSYNC_WRITE:-0}" == 1 ]]; then
+      printf late > "$DATA_DIR/uploads/shared/late"
+      touch -t 200403040506 "$DATA_DIR/uploads/shared/late" "$DATA_DIR/uploads/shared"
+    fi
+    if [[ -f "$LAB/disappear" ]]; then echo unknown > "$LAB/domain"; fi ;;
   *'mkdir '*|'test -w '*) : ;;
   *) echo "НЕОЖИДАННАЯ КОМАНДА ssh: $cmd" >&2; exit 91 ;;
 esac
@@ -319,6 +336,60 @@ for code_scope in both data; do
   [[ ! -e "$DC_DIR/.ha-operation" && ! -e "$HA_SWITCH_DIR_HOST/current" ]]
   echo "PASS — refresh $code_scope: отчёт done и last-refresh только после сверки"
 done
+# Root только в одноразовом Linux-контейнере. Получатель rsync работает
+# от nobody: общий каталог доступен для создания файлов, но принадлежит root.
+if [[ -n "${REAL_RSYNC:-}" && "$EUID" == 0 && -f /.dockerenv ]]; then
+  chmod o+x "$lab"
+  export C330_TEST_RSYNC_WRITE=1 RSYNC_RUNUSER="$(command -v runuser)"
+  [[ -x "$RSYNC_RUNUSER" ]]
+  for kind in refresh switch; do
+    reset_receipt_case
+    from="$DATA_DIR/uploads/shared"; to="$HA_PEER_DATA/uploads/shared"
+    mkdir -p "$from" "$to"
+    chmod 0777 "$to" "$HA_PEER_DATA/uploads"
+    rm -f "$from/late" "$to/late" "$to/first"
+    printf origin > "$from/existing"; printf peer > "$to/existing"
+    printf first > "$from/first"
+    touch -t 200102030405 "$to/existing"
+    touch -t 200203040506 "$from/first" "$from"
+    touch -t 200305060708 "$to" "$HA_PEER_DATA/uploads"
+    from_time="$(stat -c %Y "$from")"; to_time="$(stat -c %Y "$to")"
+    saved_time="$(stat -c %Y "$to/existing")"
+    [[ "$from_time" != "$to_time" ]]
+    if runuser -u nobody -- touch -t 200203040506 "$to" 2>/dev/null; then exit 1; fi
+    : > "$lab/photo-status"
+    case "$kind" in refresh) job=abc114 ;; switch) job=abc115 ;; esac
+    queue "$job" "$kind"
+    if ! run_bridge; then
+      cat "$lab/photo-status"; tail -12 "$HA_SWITCH_DIR_HOST/switch.log"; exit 1
+    fi
+    [[ "$(cat "$lab/photo-status")" == $'0\n0' ]]
+    assert_report '"state":"done"'
+    [[ "$(cat "$to/existing")" == peer && "$(stat -c %Y "$to/existing")" == "$saved_time" ]]
+    for added in first late; do
+      cmp "$from/$added" "$to/$added"
+      [[ "$(stat -c %Y "$to/$added")" == "$(stat -c %Y "$from/$added")" ]]
+    done
+    # Создание файла меняет mtime каталога естественно. Запрашиваемый mtime
+    # источника не должен быть восстановлен поверх него.
+    [[ "$(stat -c %Y "$to")" != "$(stat -c %Y "$from")" ]]
+    echo "PASS — $kind: два реальных rsync, времена файлов и существующий файл сохранены"
+  done
+
+  reset_receipt_case
+  mkdir -p "$DATA_DIR/uploads/blocked" "$HA_PEER_DATA/uploads/blocked"
+  chmod 0755 "$HA_PEER_DATA/uploads/blocked"
+  printf rejected > "$DATA_DIR/uploads/blocked/new"
+  : > "$lab/photo-status"
+  queue abc116 refresh 'code=0'
+  if run_bridge; then exit 1; fi
+  [[ "$(cat "$lab/photo-status")" == 23 && ! -e "$HA_PEER_DATA/uploads/blocked/new" ]]
+  assert_report '"step":"photos_pre","state":"failed"'
+  [[ ! -e "$lab/copied-dump" ]]
+  assert_no_success
+  unset C330_TEST_RSYNC_WRITE
+  echo 'PASS — реальный отказ записи остаётся кодом 23 и останавливает refresh до дампа'
+fi
 queue abc007 refresh 'code=0'; echo home > "$lab/domain"; : > "$lab/actions"; touch "$lab/disappear"
 if run_bridge; then exit 1; fi
 grep -Fxq 'phase=ownership' "$HA_SWITCH_DIR_HOST/current"

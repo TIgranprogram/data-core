@@ -314,7 +314,7 @@ run_step() {   # run_step STEP [ПРЕДУПРЕЖДЕНИЕ] — сообщит
   report "$ID" "$1" running "${2:-}" || fail "$1" "$(report_why)"
 }
 # C058: rsync может жить в $HOME/bin (без apt/sudo); --rsync-path с одинарными кавычками — HOME на удалённой стороне.
-sync_photos() { timeout "$(cap "$1")" env PATH="$HOME/bin:/usr/bin:/bin" rsync --rsync-path='$HOME/bin/rsync' -rt --ignore-existing --partial -e "$RSH" "${DATA_DIR}/uploads/" "${HA_PEER_SSH}:${PEER_DATA}/uploads/" >>"$LOG" 2>&1; }
+sync_photos() { timeout "$(cap "$1")" env PATH="$HOME/bin:/usr/bin:/bin" rsync --rsync-path='$HOME/bin/rsync' -rt --omit-dir-times --ignore-existing --partial -e "$RSH" "${DATA_DIR}/uploads/" "${HA_PEER_SSH}:${PEER_DATA}/uploads/" >>"$LOG" 2>&1; }
 # Единственный источник кода — неизменяемый архив принятого выпуска под блокировкой хоста.
 COMMIT=""; DIGEST=""; PWA_HASH=""; MANIFEST=""
 verify_pin() {
