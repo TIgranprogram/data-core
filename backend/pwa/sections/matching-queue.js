@@ -2,8 +2,8 @@ import { unmatchedCount } from './matching-count.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { qty } from '../core/format.js';
-import { go, patch } from '../core/router.js';
-import { enhanceSelect, table, tabs as kitTabs, button, section, clamp, field, searchBox } from '../ui/kit/index.js';
+import { current, go, onChange, patch } from '../core/router.js';
+import { enhanceSelect, table, tabs as kitTabs, button, section, clamp, field, searchBox, busyBlock, failBlock } from '../ui/kit/index.js';
 import { filterPanel } from '../ui/kit/filter-panel.js';
 import { toastError } from '../ui/kit/toast.js';
 import { STAGE } from './order-stage.js';
@@ -45,13 +45,13 @@ export function unmatchedOrders(r) {
 
 /** Блок над списком: кнопка «Несопоставленные · N» (скрыта при 0) и раскрывающаяся таблица; open — сразу таблица, без кнопки (экран «Сопоставление»). */
 export function unmatchedTop({ open = false } = {}) {
-  const box = h('div', { class: 'ua-box' });
+  const box = h('div', { class: 'ua-box', 'data-matching-content': open ? null : '' });
   const sec = open ? null : section({ title: 'Несопоставленные', count: '', plain: true, tone: 'neutral', body: [box] }); // строка, не карточка: над таблицей не раздувает шапку (C266)
-  if (sec) sec.hidden = true;
+  if (sec) { sec.hidden = true; sec.dataset.inlineMatching = ''; }
   const el = h('div', { class: 'ua-top' }, sec || box);
-  let items = [], total = 0, q = '', onlyProd = false, loaded = false;
+  let items = [], total = 0, q = '', onlyProd = false, loaded = false, loadId = 0;
   const filter = { productionNo: '', orderNo: '', stage: '' };
-  const search = searchBox({ placeholder: 'Поиск: № заказа, № договора, заказчик, позиция…', label: 'Поиск несопоставленных позиций', onSearch: (value) => { q = value; load(false); } });
+  const search = searchBox({ placeholder: open ? 'Поиск: № заказа, № договора, заказчик, позиция…' : '№ заказа, договор, позиция…', label: 'Поиск несопоставленных позиций', onSearch: (value) => { q = value; load(false); } });
   const select = (key, label) => { const s = h('select', { class: 'mq-f', 'aria-label': label, onchange: () => { filter[key] = s.value; load(false); } }, h('option', { value: '' }, label + ': все')); return s; };
   const orderSel = select('productionNo', 'Заказ'), contractSel = select('orderNo', 'Договор'), stageSel = select('stage', 'Этап заказа');
   const fill = (s, key, label, list, name) => {
@@ -65,7 +65,8 @@ export function unmatchedTop({ open = false } = {}) {
   };
   const prod = h('input', { type: 'checkbox' });
   const bulkBtn = button({ label: '', kind: 'primary', cls: 'mq-bulk' }); bulkBtn.hidden = true;
-  const body = h('div', { class: 'mq-body' });
+  const body = h('div', { class: 'mq-body', hidden: true });
+  const loadState = h('div', { hidden: true, 'data-matching-load': '' });
   const more = button({ label: 'Показать ещё', kind: 'ghost', size: 'S' }); more.hidden = true;
   const write = canWrite();
 
@@ -77,43 +78,92 @@ export function unmatchedTop({ open = false } = {}) {
   const best = (it) => (it.suggestions || [])[0];
   const sure = () => items.filter((x) => x.confident && best(x));
 
+  let stopReturn;
+  const choose = (trigger, it) => {
+    stopReturn?.();
+    const { section: source } = current();
+    stopReturn = onChange(({ section, params }) => {
+      if (section === source && params.of === 'matching' && params.open) return;
+      stopReturn();
+      stopReturn = undefined;
+      if (section === source && !params.open && !params.new && trigger.isConnected) trigger.focus({ preventScroll: true });
+    });
+    openMatching(patch, it.orderId, it.lineId);
+  };
+
+  const picture = (photo) => (open || photo?.url || photo?.thumb) ? posPic(photo, 'sm') : null;
   const rowEl = (it) => {
     const s = best(it);
     const acts = write ? h('div', { class: 'mq-acts' },
       s ? button({ label: 'Подтвердить', kind: 'primary', size: 'S', onClick: (e) => { e.currentTarget.classList.add('is-busy'); run(() => api('/matching/confirm', { method: 'POST', body: { lineId: it.lineId, productId: s.productId } })); } }) : null,
-      button({ label: 'Выбрать…', size: 'S', onClick: () => openMatching(patch, it.orderId, it.lineId) }),
+      button({ label: 'Выбрать…', size: 'S', onClick: (e) => choose(e.currentTarget, it) }),
       button({ label: 'Не изделие', kind: 'ghost', size: 'S', onClick: (e) => { e.currentTarget.classList.add('is-busy'); run(() => api('/matching/none', { method: 'POST', body: { lineId: it.lineId } })); } })) : null;
     return h('tr', null,
       h('td', { class: 'nowrap' }, it.productionNo ? h('b', null, it.productionNo) : h('span', { class: 'muted' }, 'нет №'), h('div', { class: 't-sub' }, STAGE[it.stage]?.label || '')),
-      h('td', null, h('b', null, it.orderNo || '—'), h('div', { class: 't-sub' }, it.customer || '')),
-      h('td', null, h('div', { class: 'mq-item' }, posPic(it.photo, 'sm'), h('div', { class: 'mq-item-main' }, clamp(it.title, { lines: 3 })))),
+      h('td', null, h('b', null, it.orderNo || '—'), h('div', { class: 't-sub' }, clamp(it.customer || '', { lines: 2 }))),
+      h('td', null, h('div', { class: 'mq-item' }, picture(it.photo), h('div', { class: 'mq-item-main' }, clamp(it.title, { lines: 3 })))),
       h('td', { class: 'num nowrap' }, `${qty(it.qty)} ${it.unit || ''}`.trim()),
-      h('td', null, s ? h('div', { class: 'mq-item' }, posPic(s.photo, 'sm'), h('div', { class: 'mq-item-main' }, clamp(h('b', null, s.name, s.sku ? h('span', { class: 'muted' }, ' · ' + s.sku) : null), { lines: 2 }), h('div', { class: 't-sub' }, `совпадение ${qty(s.percent)}%${it.confident ? ' · уверенно' : ''}`))) : h('span', { class: 'muted' }, write ? 'Похожих изделий нет. Нажмите «Выбрать…»' : 'Похожих изделий нет')),
+      h('td', null, s ? h('div', { class: 'mq-item' }, picture(s.photo), h('div', { class: 'mq-item-main' }, clamp(h('b', null, s.name, s.sku ? h('span', { class: 'muted' }, ' · ' + s.sku) : null), { lines: 2 }), h('div', { class: 't-sub' }, `совпадение ${qty(s.percent)}%${it.confident ? ' · уверенно' : ''}`))) : h('span', { class: 'muted' }, !open ? 'Нет совпадений' : write ? 'Похожих изделий нет. Нажмите «Выбрать…»' : 'Похожих изделий нет')),
       h('td', { class: 'mq-act-cell' }, acts));
   };
-  const paint = () => {
+  const paint = (append) => {
     const n = sure().length;
     bulkBtn.hidden = !write || !n;
     bulkBtn.textContent = `Подтвердить все уверенные (${n})`;
-    body.replaceChildren(items.length
-      ? table({ columns: [{ label: 'Заказ' }, { label: 'Договор' }, { label: 'Что в договоре', wrap: true }, { label: 'Кол-во', num: true }, { label: 'Похожее изделие', wrap: true }, { label: '' }], rows: items.map(rowEl) })
-      : h('p', { class: 'muted' }, !loaded ? 'Загрузка…' : q || filter.productionNo || filter.orderNo || filter.stage || onlyProd ? 'По этим условиям позиций нет. Сбросьте фильтр или поиск.' : 'Всё сопоставлено — несопоставленных позиций нет.'));
+    const previous = append ? body.querySelector('tbody') : null;
+    if (previous) {
+      // Не заменяем прежние строки: кнопка, фокус и прокрутка остаются на месте.
+      previous.append(...items.slice(previous.rows.length).map(rowEl));
+    } else if (items.length) {
+      const grid = table({ columns: [{ label: 'Заказ' }, { label: 'Договор' }, { label: 'Что в договоре', wrap: true }, { label: 'Кол-во', num: true }, { label: 'Похожее изделие', wrap: true }, { label: '' }],
+        rows: items.map(rowEl), label: 'Несопоставленные позиции', maxHeight: open ? undefined : 'S' });
+      if (!open) {
+        grid.tabIndex = 0;
+        grid.setAttribute('role', 'region');
+        grid.setAttribute('aria-label', 'Прокрутка несопоставленных позиций');
+      }
+      body.replaceChildren(grid);
+    } else {
+      body.replaceChildren(h('p', { class: 'muted' }, q || filter.productionNo || filter.orderNo || filter.stage || onlyProd ? 'По этим условиям позиций нет. Сбросьте фильтр или поиск.' : 'Всё сопоставлено — несопоставленных позиций нет.'));
+    }
+    body.hidden = false;
     more.hidden = items.length >= total;
   };
+  const showLoad = (status) => {
+    loadState.replaceChildren(...(status ? [status] : []));
+    loadState.hidden = !status;
+  };
   const load = async (append) => {
+    if (append && more.disabled) return;
+    const own = ++loadId;
     const count = Object.values(filter).filter(Boolean).length + Number(onlyProd);
     filters.setCount(count);
     reset.hidden = !count && !q;
+    if (!append) {
+      loaded = false;
+      body.hidden = true;
+      body.replaceChildren();
+      bulkBtn.hidden = more.hidden = true;
+    }
+    more.disabled = true;
+    showLoad(busyBlock('несопоставленные позиции', open ? undefined : { cls: 'hint' }));
     try {
       const page = append ? Math.floor(items.length / LIMIT) + 1 : 1;
       const d = await api('/matching/unmatched', { query: { page, limit: LIMIT, q: q || undefined, inProduction: onlyProd ? 1 : undefined, productionNo: filter.productionNo || undefined, orderNo: filter.orderNo || undefined, stage: filter.stage || undefined } });
+      if (own !== loadId) return;
       items = append ? items.concat(d.items || []) : (d.items || []);
-      total = d.total ?? items.length; loaded = true;
+      total = d.total ?? items.length;
+      loaded = true;
       fill(orderSel, 'productionNo', 'Заказ', d.facets?.orders, (v) => (v === '-' ? 'Без № заказа' : v));
       fill(contractSel, 'orderNo', 'Договор', d.facets?.contracts, (v) => v);
       fill(stageSel, 'stage', 'Этап заказа', d.facets?.stages, (v) => STAGE[v]?.label || 'Другой этап');
-    } catch (e) { toastError(e, 'загрузить несопоставленные позиции'); }
-    paint();
+      showLoad(null);
+      paint(append);
+    } catch (e) {
+      if (own !== loadId) return;
+      more.hidden = true;
+      showLoad(failBlock(e, () => load(append), { text: 'Не загрузились несопоставленные позиции', cls: open ? 'state' : '' }));
+    } finally { if (own === loadId) more.disabled = false; }
   };
   const reset = button({ label: 'Сбросить фильтры', kind: 'ghost', cls: 'ls-reset', onClick: () => {
     for (const key of Object.keys(filter)) filter[key] = '';
@@ -132,15 +182,24 @@ export function unmatchedTop({ open = false } = {}) {
     search: search.el,
     fields: [field('Заказ', orderSel), field('Договор', contractSel), field('Этап заказа', stageSel),
       h('label', { class: 'check' }, prod, 'Только в производстве'), reset],
-    content: [bulkBtn, body, more],
+    quickApplied: open ? null : more,
+    content: [bulkBtn, body, loadState, open ? more : null],
   });
   prod.addEventListener('change', () => { onlyProd = prod.checked; load(false); });
   more.addEventListener('click', () => load(true));
   bulkBtn.addEventListener('click', (e) => { e.currentTarget.classList.add('is-busy'); const list = sure(); run(() => api('/matching/bulk', { method: 'POST', body: { items: list.map((x) => ({ lineId: x.lineId, productId: best(x).productId })) } })); });
-  box.append(h('p', { class: 'hint' }, write ? 'Здесь строки договоров, которые ещё не связаны с изделием из «Продукции». Сравните картинки слева и справа. Совпало — подтвердите. Нет — выберите другое изделие.' : 'Только просмотр: сопоставлять могут администратор и менеджер.'),
-    filters.el);
-  sec?.addEventListener('toggle', () => { if (sec.open) load(false); });
-  window.addEventListener('data-changed', () => { if (!el.isConnected) return; setCount(); if (open || sec.open) load(false); });
+  const hint = write
+    ? (open ? 'Здесь строки договоров, которые ещё не связаны с изделием из «Продукции». Сравните картинки слева и справа. Совпало — подтвердите. Нет — выберите другое изделие.' : '')
+    : 'Только просмотр: сопоставлять могут администратор и менеджер.';
+  if (hint) box.append(h('p', { class: 'hint' }, hint));
+  box.append(filters.el);
+  sec?.addEventListener('toggle', () => { if (sec.open && !loaded) load(false); });
+  window.addEventListener('data-changed', () => {
+    if (!el.isConnected) return;
+    setCount();
+    if (open || sec.open) load(false);
+    else loaded = false;
+  });
   setCount();
   if (open) load(false);
   return el;
