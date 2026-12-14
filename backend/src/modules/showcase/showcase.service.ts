@@ -37,6 +37,7 @@ import { groupNoOf, nextSku, skuOfGroup, skuPrefixError } from './showcase-sku';
 import { seriesInDict, seriesOptions, tallyValues, withDict } from '../../common/passport/form-values';
 import { identifyProduct, loadIdentificationContext, passportCode, type IdentificationContext } from './showcase-identification';
 import { bulkExpected, bulkFingerprint } from './showcase-bulk-cas';
+import { measurementChange, measurementUpdate, presentDimensions, presentWeight } from './showcase-measurements';
 
 /** Число ≥ 0 из поля формы («1 200,5»); пусто — null. */
 const num = (v: unknown, what: string) => {
@@ -53,12 +54,6 @@ const parseDimensions = (v: unknown) => {
   if (!Object.keys(out).length) return null;
   out.unit = clean(d.unit) || 'мм';
   return out;
-};
-const presentDimensions = (v: unknown) => {
-  const d = (v && typeof v === 'object' ? v : null) as Record<string, unknown> | null;
-  if (!d || !['length', 'width', 'height'].some((k) => Number(d[k]) > 0)) return null;
-  const n = (k: string) => (Number(d[k]) > 0 ? Number(d[k]) : null);
-  return { length: n('length'), width: n('width'), height: n('height'), unit: String(d.unit || 'мм') };
 };
 /** Признаки изделия из тела запроса: список id; каждый — живое значение справочника productFacetValues (иначе 400). */
 async function facetIds(db: import('mongoose').mongo.Db, v: unknown): Promise<Types.ObjectId[]> {
@@ -117,7 +112,7 @@ export class ShowcaseService {
         hasPassportDefaults: !!d.passportDefaults && Object.keys(d.passportDefaults as object).length > 0,
         type: c ? (c.parentId ? typ : String(c.name)) : null, colors: (d.colors as string[]) ?? [], sizes: (d.sizes as string[]) ?? [], photos: pics, photo, ...(photoSource ? { photoSource } : {}), deletedAt: (d.deletedAt as Date) ?? null,
         // характеристики и тексты для паспорта (ФИ2) — поля общей схемы CRM, читаем как есть
-        unit: String(d.unit ?? 'шт'), dimensions: presentDimensions(d.dimensions), weightKg: Number(d.weightKg) > 0 ? Number(d.weightKg) : null,
+        unit: String(d.unit ?? 'шт'), dimensions: presentDimensions(d.dimensions), weightKg: presentWeight(d.weightKg),
         ralCode: (d.ralCode as string) || null, purpose: (d.purpose as string) || null, installation: (d.installation as string) || null,
         kind: rk?.kind ? { id: rk.kind.id, name: rk.kind.name, source: rk.source, groupName: rk.groupName } : null,
         facetValueIds: ((d.facetValueIds as Types.ObjectId[]) ?? []).map(String), passportsCount: ppN.get(String(d._id)) ?? 0, designerId: d.designerId ? String(d.designerId) : null,
@@ -515,6 +510,14 @@ export class ShowcaseService {
 
   async update(id: string, dto: Record<string, unknown>) {
     const _id = oid(id, 'изделия');
+    if (Object.prototype.hasOwnProperty.call(dto, 'expectedMeasurements')) {
+      const change = measurementChange(dto);
+      const current = await this.db.collection('products').findOne({ _id, ...LIVE }, { projection: { [change.field]: 1 } });
+      if (!current) throw new NotFoundException('Изделие не найдено');
+      const { compare, fields } = measurementUpdate(change, current[change.field]);
+      await patchShowcaseProduct(this.db, _id, { $set: { ...fields, updatedAt: new Date() } }, compare);
+      return this.get(id);
+    }
     const set = await this.fields(dto, dto.series !== undefined ? (await this.db.collection('products').findOne({ _id }, { projection: { series: 1 } }))?.series : undefined); // серия, которая у изделия уже есть, не перепроверяется
     if (dto.foundationDepth !== undefined) {
       const depth = dto.foundationDepth;

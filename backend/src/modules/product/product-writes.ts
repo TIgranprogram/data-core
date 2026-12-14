@@ -77,9 +77,16 @@ export function insertProductCopy(db: Db, doc: Doc) {
 }
 
 /** Правка карточки витрины. Нет живого изделия — 404. */
-export async function patchShowcaseProduct(db: Db, id: Types.ObjectId, patch: Update) {
-  const result = await products(db).updateOne({ _id: id, deletedAt: null }, patch);
-  if (!result.matchedCount) throw new NotFoundException(MISSING);
+export async function patchShowcaseProduct(db: Db, id: Types.ObjectId, patch: Update, compare?: Doc) {
+  const coll = products(db);
+  const live = { _id: id, deletedAt: null };
+  const result = await coll.updateOne(compare ? { ...live, $expr: compare } : live, patch);
+  if (!result.matchedCount) {
+    if (compare && await coll.findOne(live, { projection: { _id: 1 } })) {
+      throw new ConflictException('Измерения изделия изменились. Откройте книжку заново и проверьте данные.');
+    }
+    throw new NotFoundException(MISSING);
+  }
   return result;
 }
 

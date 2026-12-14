@@ -3,7 +3,7 @@ import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/cur
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, Put, Query, Res, StreamableFile, UseInterceptors } from '@nestjs/common';
-import { ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiConflictResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -150,6 +150,32 @@ export class ShowcaseController {
   create(@Body() b: Record<string, unknown>) { return this.s.create(b ?? {}, { requireType: true }); }
 
   @Patch(':id')
+  @ApiBody({
+    schema: {
+      type: 'object', additionalProperties: true,
+      description: 'Обычная правка карточки или условная правка ровно одного размера либо массы.',
+      properties: {
+        expectedMeasurements: {
+          type: 'object', additionalProperties: false,
+          description: 'Условие из GET /showcase/:id. Одно поле: dimensions с длиной, шириной, высотой и единицей либо weightKg. Пустое значение — null.',
+          properties: {
+            dimensions: {
+              type: 'object', nullable: true, additionalProperties: false,
+              required: ['length', 'width', 'height', 'unit'],
+              properties: {
+                length: { type: 'number', nullable: true },
+                width: { type: 'number', nullable: true },
+                height: { type: 'number', nullable: true },
+                unit: { type: 'string' },
+              },
+            },
+            weightKg: { type: 'number', nullable: true },
+          },
+        },
+      },
+    },
+  })
+  @ApiConflictResponse({ description: 'Измерения изменились или указан занятый артикул.' })
   @Roles('admin', 'manager')
   @AuditAction({ action: 'showcase.updated', entityType: 'Product', idParam: 'id' })
   update(@Param('id') id: string, @Body() b: Record<string, unknown>) { return this.s.update(id, b ?? {}); }
