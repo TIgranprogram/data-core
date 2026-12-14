@@ -116,6 +116,64 @@ describe('SwitchService и режим «только чтение»', () => {
     }
   });
 
+  it.each(['home', 'office'])('C330: при первом отказе чтения %s закрывает бизнес-запись', async self => {
+    process.env.HA_SELF = self;
+    const { sw, db } = make();
+    const read = jest.spyOn(db.collection('app_control_state'), 'findOne').mockRejectedValueOnce(new Error('учебный отказ Mongo'));
+    try {
+      await sw.onModuleInit();
+      expect(call(sw, 'POST', '/api/salesorders').r).toMatchObject({
+        code: 503, body: { code: 'READ_ONLY', message: 'Роль сервера не подтверждена. Запись пока недоступна.' },
+      });
+      expect(call(sw, 'GET', '/api/salesorders').next).toHaveBeenCalled();
+      expect(call(sw, 'POST', '/api/control/switch/report').next).toHaveBeenCalled();
+    } finally { sw.onModuleDestroy(); read.mockRestore(); }
+    await sw.refresh();
+    if (self === 'home') expect(call(sw, 'POST', '/api/salesorders').next).toHaveBeenCalled();
+    else expect(call(sw, 'POST', '/api/salesorders').r.code).toBe(409);
+  });
+
+  it('C330: поздний ответ refresh не возвращает главную роль после подтверждённого отчёта моста', async () => {
+    const { sw, db, doc } = make();
+    await sw.refresh();
+    const row = { ...doc() };
+    let resolve!: (value: typeof row) => void;
+    const delayed = new Promise<typeof row>(done => { resolve = done; });
+    const read = jest.spyOn(db.collection('app_control_state'), 'findOne').mockReturnValueOnce(delayed);
+    try {
+      const first = sw.refresh();
+      await sw.report({ id: 'self', role: 'standby', mode: 'normal' }, 'S3CRET', false);
+      resolve(row);
+      await first;
+      const blocked = call(sw, 'POST', '/api/salesorders');
+      expect(blocked.r).toMatchObject({ code: 409, body: { code: 'STANDBY_READ_ONLY' }, headers: {} });
+      expect(blocked.next).not.toHaveBeenCalled();
+    } finally { read.mockRestore(); }
+  });
+
+  it('C330: позднее чтение прежнего peer-отчёта не отменяет подтверждённое понижение', async () => {
+    const { sw, db, doc } = make();
+    await sw.refresh();
+    const row = { ...doc() };
+    let resolve!: (value: typeof row) => void;
+    let entered!: () => void;
+    const delayed = new Promise<typeof row>(done => { resolve = done; });
+    const finalRead = new Promise<void>(done => { entered = done; });
+    const collection = db.collection('app_control_state');
+    const original = collection.findOne.bind(collection);
+    const read = jest.spyOn(collection, 'findOne')
+      .mockImplementationOnce(original)
+      .mockImplementationOnce(() => { entered(); return delayed; });
+    try {
+      const first = sw.report({ id: 'peer' }, 'S3CRET', false);
+      await finalRead;
+      await sw.report({ id: 'self', role: 'standby', mode: 'normal' }, 'S3CRET', false);
+      resolve(row);
+      await first;
+      expect(call(sw, 'POST', '/api/salesorders').r).toMatchObject({ code: 409, body: { code: 'STANDBY_READ_ONLY' } });
+    } finally { read.mockRestore(); }
+  });
+
   it('кэш: запрос не ходит в базу, режим меняется после refresh', async () => {
     const { sw, doc } = make();
     await sw.refresh();

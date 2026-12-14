@@ -4,7 +4,7 @@ import { READ_ONLY_MESSAGE, RETRY_AFTER_SEC, blockedWhenReadOnly, isOverviewPath
 import { SwitchService } from './switch.service';
 
 /**
- * Режим «только чтение» на время переключения: запись → 503 READ_ONLY, чтение и вход работают.
+ * Бизнес-запись разрешена на подтверждённом главном в обычном режиме. Чтение и вход работают.
  * Без HA_SELF — ничего не проверяет (кроме 404 на /control/switch/*: механизм выключен; обзор GET /control/switch и /ping отвечают).
  * Решает по памяти (кэш обновляет таймер сервиса), к базе не обращается.
  */
@@ -21,11 +21,18 @@ export class SwitchMiddleware implements NestMiddleware {
       }
       return next();
     }
-    if (this.sw.isReadOnly() && blockedWhenReadOnly(req.method, routePath(req.originalUrl || req.url))) {
-      res.setHeader('Retry-After', String(RETRY_AFTER_SEC));
-      res.status(503).json({ statusCode: 503, code: 'READ_ONLY', message: READ_ONLY_MESSAGE, retryAfter: RETRY_AFTER_SEC });
+    const block = this.sw.writeBlock();
+    if (!block || !blockedWhenReadOnly(req.method, routePath(req.originalUrl || req.url))) return next();
+    if (block === 'standby') {
+      res.status(409).json({
+        statusCode: 409,
+        code: 'STANDBY_READ_ONLY',
+        message: 'Это запасной сервер, запись здесь недоступна. Откройте приложение через https://kppdf-crm.ru/db/app/.',
+      });
       return;
     }
-    next();
+    const message = block === 'switching' ? READ_ONLY_MESSAGE : 'Роль сервера не подтверждена. Запись пока недоступна.';
+    res.setHeader('Retry-After', String(RETRY_AFTER_SEC));
+    res.status(503).json({ statusCode: 503, code: 'READ_ONLY', message, retryAfter: RETRY_AFTER_SEC });
   }
 }

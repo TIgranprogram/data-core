@@ -11,7 +11,7 @@ import { currentDomain, EMPTY_DOMAIN, idleReason, isFresh, recoveryWarning, refr
 import { claimSchedule, refreshAttempt, SCHEDULE_LANES, scheduleConfig, scheduleDecision, scheduleProgress, scheduleView, type RefreshScope, type ScheduleConfig } from './schedule.rules';
 import {
   AUTO_REFRESH_MIN, CACHE_MS, COL_STATE, STATE_ID, canRefreshNow, copyAgeMin, readinessBlockers, defaultRole, jobBusy, parseSelf, peerOf, secretMatches, staleReason, versionLabel,
-  type SwitchDoc, type SwitchJob, type SwitchMode, type SwitchRole, type SwitchSelf,
+  type SwitchDoc, type SwitchJob, type SwitchRole, type SwitchSelf,
 } from './switch.rules';
 
 /** Мост «живой», если трогал файл `alive` не позже, чем 3 минуты назад (cron раз в минуту). */
@@ -40,7 +40,8 @@ type PeerProbe = {
 @Injectable()
 export class SwitchService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(SwitchService.name);
-  private cache: { mode: SwitchMode; role: SwitchRole } = { mode: 'normal', role: 'main' };
+  private cache: Pick<SwitchDoc, 'mode' | 'role'> | null = null;
+  private cacheEpoch = 0;
   private timer?: NodeJS.Timeout;
   private autoTimer?: NodeJS.Timeout;
   private autoKick?: NodeJS.Timeout;
@@ -77,8 +78,16 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     return s;
   }
 
-  /** Для middleware: только память, O(1). */
-  isReadOnly(): boolean { return this.enabled && this.cache.mode === 'readonly'; }
+  /** Для middleware: только подтверждённая роль и режим из памяти, O(1). */
+  writeBlock(): 'initializing' | 'standby' | 'switching' | null {
+    if (!this.enabled) return null;
+    if (this.cache?.role === 'standby') return 'standby';
+    if (this.cache?.role !== 'main') return 'initializing';
+    if (this.cache.mode === 'normal') return null;
+    return this.cache.mode === 'readonly' ? 'switching' : 'initializing';
+  }
+
+  isReadOnly(): boolean { return this.writeBlock() !== null; }
 
   /** Документ; нет — создаётся с ролью по умолчанию (дом — главный, офис — запасной). */
   private async load(self: SwitchSelf): Promise<SwitchDoc> {
@@ -91,28 +100,38 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     return (await col.findOne(this.filter()))! as SwitchDoc;
   }
 
-  private remember(d: Pick<SwitchDoc, 'mode' | 'role'>) { this.cache = { mode: d.mode, role: d.role }; }
+  private remember(d: Pick<SwitchDoc, 'mode' | 'role'> | null) {
+    this.cacheEpoch++;
+    this.cache = d && { mode: d.mode, role: d.role };
+  }
 
   /** Раз в 2 с (и по требованию): подтянуть документ, снять брошенную работу. */
   async refresh(): Promise<SwitchDoc | null> {
     const self = this.self;
     if (!self) return null;
-    let doc = await this.load(self);
-    if (jobBusy(doc.job)) {
-      const now = Date.now();
-      const alive = await this.bridgeAlive();
-      const reason = staleReason(doc.job, now, alive);
-      const job = doc.job!;
-      if (reason) {
-        await this.failJob(doc, job, reason, now);
-        doc = (await this.col().findOne(this.filter()))!;
-      } else if (job.state === 'queued' && alive && doc.bridgeDelivery?.jobId === job.id && !doc.bridgeDelivery.delivered) {
-        await this.reconcileDelivery(doc);
-        doc = (await this.col().findOne(this.filter()))!;
+    const epoch = this.cacheEpoch;
+    try {
+      let doc = await this.load(self);
+      if (jobBusy(doc.job)) {
+        const now = Date.now();
+        const alive = await this.bridgeAlive();
+        const reason = staleReason(doc.job, now, alive);
+        const job = doc.job!;
+        if (reason) {
+          await this.failJob(doc, job, reason, now);
+          doc = (await this.col().findOne(this.filter()))!;
+        } else if (job.state === 'queued' && alive && doc.bridgeDelivery?.jobId === job.id && !doc.bridgeDelivery.delivered) {
+          await this.reconcileDelivery(doc);
+          doc = (await this.col().findOne(this.filter()))!;
+        }
       }
+      if (this.cacheEpoch === epoch) this.remember(doc);
+      return doc;
+    } catch (e) {
+      // Если параллельно мост уже подтвердил новую роль, старый отказ чтения её не отменяет.
+      if (this.cacheEpoch === epoch) this.remember(null);
+      throw e;
     }
-    this.remember(doc);
-    return doc;
   }
 
   private async bridgeAlive(): Promise<boolean> {
@@ -547,8 +566,15 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     }
     const result = await this.col().updateOne(this.filter(conditions), { $set: set } as never);
     if (result.matchedCount !== 1) throw new ConflictException('Работа изменилась во время отчёта');
-    const fresh = (await this.col().findOne(this.filter()))!;
-    this.remember(fresh);
+    // После изменения роли/режима запись закрыта, пока не перечитаем подтверждённое состояние.
+    if ('role' in set || 'mode' in set) this.remember(null);
+    const epoch = this.cacheEpoch;
+    const fresh = await this.col().findOne(this.filter()).catch(e => {
+      if (this.cacheEpoch === epoch) this.remember(null);
+      throw e;
+    });
+    if (this.cacheEpoch === epoch) this.remember(fresh);
+    if (!fresh) throw new ServiceUnavailableException('Не удалось подтвердить роль и режим сервера');
     return { ok: true, role: fresh.role, mode: fresh.mode, job: fresh.job ?? null };
   }
 }

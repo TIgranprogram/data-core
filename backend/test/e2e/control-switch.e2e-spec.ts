@@ -84,6 +84,57 @@ describe('Переключение сервера (SW-2…SW-5)', () => {
     await http().post(`${S}/start`).set(as(admin.access)).send({ confirm: true }).expect(404);
     await http().post(`${S}/report`).send({ id: 'peer' }).expect(404);
     await http().post('/api/client-errors').set(as(admin.access)).send({ message: 'проверка', kind: 'action' }).expect(204);
+    const { body: created } = await http().post('/api/dicts/services').set(as(admin.access)).send({ name: 'C330 без HA' }).expect(201);
+    await http().get('/api/dicts/services/' + created.id).set(as(admin.access)).expect(200).expect(({ body }) => {
+      expect(body.name).toBe('C330 без HA');
+    });
+  });
+
+  it('C330: неизвестная роль и standby+normal блокируют запись на обеих площадках, смена роли даёт запись только главному', async () => {
+    const write = (name: string) => http().post('/api/dicts/services').set(as(admin.access)).send({ name });
+    const assertAbsent = async (name: string) => {
+      const { body } = await http().get('/api/dicts/services').set(as(admin.access)).expect(200);
+      expect(body.items.some((item: { name: string }) => item.name === name)).toBe(false);
+    };
+    try {
+      process.env.HA_SELF = 'office';
+      const db = ctx!.connection.db!;
+      const failingRead = jest.spyOn(db, 'collection').mockImplementationOnce(() => { throw new Error('учебный отказ Mongo'); });
+      try { await sw.onModuleInit(); }
+      finally { failingRead.mockRestore(); sw.onModuleDestroy(); }
+      await write('C330 неизвестная роль').expect(503).expect(({ body }) => {
+        expect(body).toMatchObject({ code: 'READ_ONLY', message: 'Роль сервера не подтверждена. Запись пока недоступна.' });
+      });
+      await assertAbsent('C330 неизвестная роль');
+
+      for (const self of ['office', 'home'] as const) {
+        process.env.HA_SELF = self;
+        await state().updateOne({ _id: STATE_ID }, { $set: { role: 'standby', mode: 'normal', job: null } }, { upsert: true });
+        await sw.refresh();
+        const blocked = 'C330 запрет ' + self;
+        const denied = await write(blocked).expect(409);
+        expect(denied.body).toMatchObject({ code: 'STANDBY_READ_ONLY', message: expect.stringContaining('kppdf-crm.ru') });
+        expect(denied.headers['retry-after']).toBeUndefined();
+        await assertAbsent(blocked);
+        await http().get('/api/auth/me').set(as(admin.access)).expect(200);
+        const standbyLogin = await loginAsAdmin(app);
+        await http().post('/api/auth/refresh').set(as(standbyLogin.refresh)).send({}).expect(200);
+        await http().post('/api/client-errors').set(as(admin.access)).send({ message: 'C330 учебный отчёт', kind: 'action' }).expect(204);
+        await report({ id: 'self', role: 'main', mode: 'readonly' }).expect(200);
+        await write('C330 пауза ' + self).expect(503).expect('Retry-After', '30');
+        await report({ id: 'self', role: 'main', mode: 'normal' }).expect(200);
+        const { body: created } = await write('C330 главный ' + self).expect(201);
+        await http().get('/api/dicts/services/' + created.id).set(as(admin.access)).expect(200).expect(({ body }) => {
+          expect(body.name).toBe('C330 главный ' + self);
+        });
+        await report({ id: 'self', role: 'standby', mode: 'normal' }).expect(200);
+        await write('C330 после понижения ' + self).expect(409);
+        await assertAbsent('C330 после понижения ' + self);
+      }
+    } finally {
+      await state().deleteOne({ _id: STATE_ID });
+      process.env.HA_SELF = '';
+    }
   });
 
   describe('с HA_SELF=home', () => {
