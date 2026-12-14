@@ -40,7 +40,7 @@ mongo_cmd() {
 }
 js() { mongo_cmd mongo --quiet datacore --eval "$1" </dev/null; }
 local_targets_digest() {
-  js 'db.backuptargets.find().sort({_id:1}).forEach(function(d){print(tojson(d))})' | sha256sum
+  js 'db.backuptargets.find().sort({_id:1}).forEach(function(d){print(tojson(d))})' | sha256sum | cut -d ' ' -f1
 }
 identity() {
   [[ "$(docker exec datacore-backend printenv HA_SELF)" == "$EXPECT_SELF" ]] &&
@@ -209,7 +209,7 @@ collections="$(js 'print(JSON.stringify(db.getCollectionNames()))')"
 runtime="$(js 'var d=db.app_control_state.findOne({_id:"switch"}); if(!d||d.role!=="standby")quit(42); print(JSON.stringify(d.scheduleRuntime===undefined?null:d.scheduleRuntime))')"
 [[ -n "$runtime" ]]
 targets_before="$(local_targets_digest)"
-[[ "$targets_before" =~ ^[a-f0-9]{64}[[:space:]]+-$ ]]
+[[ "$targets_before" =~ ^[a-f0-9]{64}$ ]]
 vps_owner || exit 23
 dirty=1
 # Настройки внешних копий принадлежат принимающей площадке даже при архиве старого формата.
