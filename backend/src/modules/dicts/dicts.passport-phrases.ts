@@ -141,6 +141,8 @@ export function passportPhrasesDef(base: DictBase): DictBase {
     },
     // «Используется»: выборы воронки в паспортах (textChoices) и изделиях (passportDefaults.textChoices) + старое сравнение по тексту
     usage: async (db, docs) => {
+      if (!docs.length) return new Map<string, number>();
+
       const all = await loadNodes(db);
       const out = new Map<string, number>();
       const tally = new Map<string, Map<string, number>>(); // rootId → leafId → число
@@ -154,11 +156,21 @@ export function passportPhrasesDef(base: DictBase): DictBase {
         await countBy('productpassports', `textChoices.${root}`, root, {});
         await countBy('products', `passportDefaults.textChoices.${root}`, root, {});
       }
+      const allLeafIds = [...new Set(docs.flatMap(d => leafIdsOf(all, d)))].filter(isOid);
+      const values = allLeafIds.flatMap(key => [key, new Types.ObjectId(key)]);
+      const direct = new Map<string, number>();
+      for (const [dict, field] of [['passportKinds', 'purposeLeafId'], ['productFacetValues', 'purposePhraseId']]) {
+        const refs = await db.collection('dict_values').aggregate([
+          { $match: { dict, deletedAt: null, [field]: { $in: values } } },
+          { $group: { _id: '$' + field, n: { $sum: 1 } } },
+        ]).toArray();
+        for (const row of refs) direct.set(String(row._id), (direct.get(String(row._id)) ?? 0) + Number(row.n));
+      }
       for (const d of docs) {
         const id = String(d._id);
         const m = tally.get(rootOf(all, id) ?? '');
         let n = 0;
-        for (const l of leafIdsOf(all, d)) n += m?.get(l) ?? 0;
+        for (const l of leafIdsOf(all, d)) n += (m?.get(l) ?? 0) + (direct.get(l) ?? 0);
         const text = s(d.text);
         if (text && d.section !== 'simple-description') n += await db.collection('productpassports').countDocuments({ deletedAt: null, [legacyField(d)]: text });
         out.set(id, n);

@@ -5,14 +5,16 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { DataVersionService } from '../../common/data-version/data-version.service';
 import { effectiveRoles } from '../../common/roles-hierarchy';
 import { InjectConnection } from '@nestjs/mongoose';
-import type { Connection } from 'mongoose';
+import type { ClientSession, Connection } from 'mongoose';
 import { Types } from 'mongoose';
 import { DICT, DICTS, DICT_UI, type DictDef, type Doc, norm, translit, uiFields } from './dicts.defs';
 import { AuditService } from '../audit/audit.service';
+import { dictionaryDuplicateKey, dictionaryMergeBlocked, mergeScope, rowMergeBlocked } from './dicts-merge-policy';
 import { trackMoved, type MovedLog } from './dicts.moved';
 import { withOrderWrite } from '../../common/order-archive/write';
 import { matchesAll, searchTokens } from '../../common/text/search-norm';
 
+const mergeMetaFields = new Set(['mergeScope', 'duplicateKey', 'mergeBlocked', 'mergeTargetBlocked']);
 const s = (v: unknown) => String(v ?? '').trim();
 /** Поля `unsetEmpty`, пришедшие пустыми (null или ''): их нельзя писать — уникальный sparse-индекс считает null значением. */
 export const emptyKeys = (d: Pick<DictDef, 'unsetEmpty'>, doc: Record<string, unknown>) =>
@@ -56,20 +58,42 @@ export class DictsService {
   private async docs(d: DictDef, extra?: Record<string, unknown>) {
     return (await this.db.collection(d.coll).find(extra ? { ...d.match, ...extra } : d.match).toArray()) as Doc[];
   }
-  private async one(d: DictDef, id: string) {
+  private async one(d: DictDef, id: string, session?: ClientSession) {
     if (FINANCIAL_ARTICLE_KEYS.has(d.key) && this.articles) {
       this.oid(id);
       const doc = (await this.articles.docs({ includeDeleted: true })).find(x => String(x._id) === id), type = financialAliasType(d.key);
       if (!doc || (type && (doc.type || 'expense') !== type)) throw new NotFoundException('Статья не найдена');
       return doc as Doc;
     }
-    const doc = (await this.db.collection(d.coll).findOne({ ...d.match, _id: this.oid(id) })) as Doc | null;
+    const doc = (await this.db.collection(d.coll).findOne({ ...d.match, _id: this.oid(id) }, { session })) as Doc | null;
     if (!doc) throw new NotFoundException('Запись не найдена (возможно, удалена)');
     return doc;
   }
-  private item(d: DictDef, doc: Doc) {
+  private readonly historicMergeReason = 'Значение используется в сохранённом паспорте — объединить без потери истории нельзя';
+
+  private async historicMergeRefs(d: DictDef, rows: Doc[], session?: ClientSession) {
+    const field = d.key === 'passportElements' ? 'elements' : d.key === 'passportMaterials' ? 'materialIds' : null;
+    if (!field || !rows.length) return new Set<string>();
+    const ids = rows.flatMap(row => [row._id, String(row._id), String(row._id).toUpperCase()]);
+    const passports = this.db.collection('productpassports');
+    const out = new Set<string>();
+    for (const path of [field, `revisions.data.${field}`]) {
+      const known = new Set(ids.map(value => String(value).toLowerCase()));
+      const refs = await passports.distinct(path, { status: { $ne: 'draft' }, [path]: { $in: ids } }, { session });
+      for (const ref of refs) {
+        const key = String(ref).toLowerCase();
+        if (known.has(key)) out.add(key);
+      }
+    }
+    return out;
+  }
+
+  private item(d: DictDef, doc: Doc, historic = false) {
     const id = String(doc._id);
-    return { ...d.row(doc), id, _id: id, dict: d.key, updatedAt: doc.updatedAt ?? null };
+    const mergeTargetBlocked = rowMergeBlocked(d, doc);
+    return { ...d.row(doc), id, _id: id, dict: d.key, updatedAt: doc.updatedAt ?? null,
+      mergeScope: mergeScope(d.key, doc) || 'global', duplicateKey: dictionaryDuplicateKey(d, doc),
+      mergeTargetBlocked, mergeBlocked: mergeTargetBlocked ?? (historic ? this.historicMergeReason : null) };
   }
 
   /** Администратор (и владелец) — занятое значение удаляет только он. */
@@ -127,9 +151,12 @@ export class DictsService {
       : null;
     const tk = searchTokens(search); // слова в любом порядке, ё = е, M10 = М10
     const refs = await this.refsOf(d);
-    const items = docs.map((x) => (used ? { ...this.item(d, x), used: used.get(String(x._id)) ?? 0 } : this.item(d, x)) as Record<string, unknown>)
+    const historic = await this.historicMergeRefs(d, docs);
+    const items = docs.map((x) => ({ ...this.item(d, x, historic.has(String(x._id))), ...(used ? { used: used.get(String(x._id)) ?? 0 } : {}) }) as Record<string, unknown>)
       .map((x) => this.refNames(d, x, refs))
-      .filter((x) => matchesAll(tk, ...Object.values(x).filter((v) => typeof v === 'string' || typeof v === 'number')))
+      .filter((x) => matchesAll(tk, ...Object.entries(x)
+        .filter(([field, value]) => !mergeMetaFields.has(field) && (typeof value === 'string' || typeof value === 'number'))
+        .map(([, value]) => value)))
       .sort((a, b) => {
         // Группы изделий: по номеру (для артикула), без номера — в конце; иначе по названию
         if (key === 'productGroups') {
@@ -143,14 +170,15 @@ export class DictsService {
       });
     await this.attachPhotos(d, items);
     const locked = d.locked ? docs.flatMap((x) => { const reason = d.locked!(x); return reason ? [{ id: String(x._id), code: s(x.code), reason }] : []; }) : [];
-    return { items, total: items.length, page: 1, limit: items.length, dict: { key: d.key, title: d.title, newTitle: DICT_UI[d.key]?.newTitle, group: d.group, hint: d.hint, columns: d.columns, fields: uiFields(d), refs, sections: d.sections, refBy: d.refBy, locked } };
+    return { items, total: items.length, page: 1, limit: items.length, dict: { key: d.key, title: d.title, newTitle: DICT_UI[d.key]?.newTitle, group: d.group, hint: d.hint, columns: d.columns, fields: uiFields(d), refs, sections: d.sections, refBy: d.refBy, locked, mergeBlocked: dictionaryMergeBlocked(d) } };
   }
 
   async get(key: string, id: string) {
     const d = this.def(key);
     const doc = await this.one(d, id);
     const refs = await this.refsOf(d);
-    const row = this.item(d, doc) as Record<string, unknown>;
+    const historic = await this.historicMergeRefs(d, [doc]);
+    const row = this.item(d, doc, historic.has(String(doc._id))) as Record<string, unknown>;
     Object.assign(row, this.refNames(d, row, refs));
     await this.attachPhotos(d, [row]);
     if (key === 'passportPhrases') {
@@ -165,7 +193,9 @@ export class DictsService {
     const d = this.def(key);
     const doc = await this.one(d, id);
     const busy = await this.isBusy(d, doc);
-    return { busy, sections: busy ? d.sections : [], tracked: !d.untracked, locked: d.locked?.(doc) ?? null };
+    const historic = (await this.historicMergeRefs(d, [doc])).has(String(doc._id));
+    return { busy: busy || historic, sections: busy || historic ? d.sections : [], tracked: !d.untracked, locked: d.locked?.(doc) ?? null,
+      mergeBlocked: rowMergeBlocked(d, doc) ?? (historic ? this.historicMergeReason : null) };
   }
 
   /** Поля-картинки (photo/photos): к строке — `photos: { id: { url, thumb } }` для показа и формы. */
@@ -183,7 +213,7 @@ export class DictsService {
 
   private async checkDuplicate(d: DictDef, doc: Doc, exceptId?: string) {
     if (!norm(d.name(doc))) throw new BadRequestException('Укажите название');
-    const key = (x: Doc) => (d.dupKey ? d.dupKey(x) : norm(d.name(x)));
+    const key = (x: Doc) => dictionaryDuplicateKey(d, x);
     const n = key(doc);
     const dup = (await this.docs(d)).find((x) => key(x) === n && String(x._id) !== exceptId);
     if (dup) throw new ConflictException(`«${d.name(dup)}» уже есть в справочнике «${d.title}»`);
@@ -230,6 +260,9 @@ export class DictsService {
     const cur = await this.one(d, id);
     body = this.lockedCode(d, cur, body ?? {});
     const set = await d.toDoc(body, false, this.db, id);
+    if (set.updatedAt instanceof Date && cur.updatedAt instanceof Date && set.updatedAt <= cur.updatedAt) {
+      set.updatedAt = new Date(cur.updatedAt.getTime() + 1);
+    }
     const next = { ...cur, ...set } as Doc;
     await this.checkDuplicate(d, next, id);
     const rk = d.renameKey ?? d.name;
@@ -238,7 +271,8 @@ export class DictsService {
     for (const k of Object.keys(unset)) delete set[k];
     const update = Object.keys(unset).length ? { $set: set, $unset: unset } : { $set: set };
     if (!renamed) {
-      await this.db.collection(d.coll).updateOne({ _id: cur._id }, update);
+      const changed = await this.db.collection(d.coll).updateOne({ _id: cur._id, deletedAt: null, updatedAt: cur.updatedAt ?? null }, update);
+      if (!changed.matchedCount) throw new ConflictException('Значение изменилось — обновите список');
       return { ...(await this.get(key, id)), moved: 0 };
     }
     const { moved, archiveSkipped } = await withOrderWrite(this.connection, [], async session => {
@@ -262,11 +296,15 @@ export class DictsService {
     const lock = d.locked?.(doc);
     if (lock) throw new ConflictException(`«${d.name(doc)}» — ${lock.toLowerCase()}: удалить нельзя`);
     await d.beforeRemove?.(this.db, doc);
-    if (await this.isBusy(d, doc)) {
+    const historic = (await this.historicMergeRefs(d, [doc])).size > 0;
+    if (await this.isBusy(d, doc) || historic) {
       if (!this.isAdmin(user)) throw new ForbiddenException('Удаление занятого значения доступно администратору');
+      const blocked = dictionaryMergeBlocked(d) ?? (historic ? this.historicMergeReason : null);
+      if (blocked) throw new ConflictException(blocked);
       throw new ConflictException(`«${d.name(doc)}» используется в записях. Удалить нельзя — замените на другое значение («Объединить с…»), записи перейдут к нему.`);
     }
-    await this.db.collection(d.coll).updateOne({ _id: doc._id }, { $set: { deletedAt: new Date(), ...(d.softDelete ?? {}) } });
+    const removed = await this.db.collection(d.coll).updateOne({ _id: doc._id, deletedAt: null, updatedAt: doc.updatedAt ?? null }, { $set: { deletedAt: new Date(), ...(d.softDelete ?? {}) } });
+    if (!removed.matchedCount) throw new ConflictException('Значение изменилось — обновите список');
     return { id, deleted: true };
   }
 
@@ -281,20 +319,55 @@ export class DictsService {
   }
 
   /** Объединить дубль: всё связанное с `id` переходит к `intoId`, дубль — в корзину. Занятое значение — только администратор. */
-  async merge(key: string, id: string, intoId: string, user?: { role?: string; isOwner?: boolean } | null) {
-    if (FINANCIAL_ARTICLE_KEYS.has(key)) throw new ConflictException('Объединение финансовых статей недоступно — используйте перенос или архив');
+  async merge(key: string, id: string, intoId: string, user?: { role?: string; isOwner?: boolean } | null, expectedTargetUpdatedAt?: unknown) {
     const d = this.def(key);
-    const into = String(intoId || '').replace(`${key}:`, '');
-    if (!into || into === id) throw new BadRequestException('Выберите, с чем объединить');
-    const [from, to] = await Promise.all([this.one(d, id), this.one(d, into)]);
+    const blocked = dictionaryMergeBlocked(d);
+    if (blocked) throw new ConflictException(blocked);
+    const canonical = (value: string) => this.oid(value.startsWith(`${key}:`) ? value.slice(key.length + 1) : value).toHexString();
+    if (!intoId) throw new BadRequestException('Выберите, с чем объединить');
+    const source = canonical(id), into = canonical(intoId);
+    if (source === into) throw new BadRequestException('Выберите другое значение');
+    const [from, to] = await Promise.all([this.one(d, source), this.one(d, into)]);
+    for (const row of [from, to]) {
+      const reason = rowMergeBlocked(d, row);
+      if (reason) throw new ConflictException(reason);
+    }
     const lock = d.locked?.(from);
     if (lock) throw new ConflictException(`«${d.name(from)}» — ${lock.toLowerCase()}: объединить нельзя`);
+    const scope = mergeScope(d.key, from);
+    if (scope !== mergeScope(d.key, to)) throw new ConflictException('Значения относятся к разным областям — выберите подходящую запись');
+    const stamp = (value: unknown) => value instanceof Date ? value.toISOString() : value ?? null;
+    if (expectedTargetUpdatedAt !== undefined) {
+      if (expectedTargetUpdatedAt !== null && (typeof expectedTargetUpdatedAt !== 'string' || !Number.isFinite(Date.parse(expectedTargetUpdatedAt)))) {
+        throw new BadRequestException('Некорректная версия записи для объединения');
+      }
+      if (stamp(expectedTargetUpdatedAt) !== stamp(to.updatedAt)) throw new ConflictException('Цель объединения изменилась — обновите список');
+    }
     if (!this.isAdmin(user) && (await this.isBusy(d, from))) throw new ForbiddenException('Удаление занятого значения доступно администратору');
     const { moved, log } = await withOrderWrite(this.connection, [], async session => {
+      // Обе записи пишутся в одной транзакции. Конкурентный перенос, правка или удаление цели
+      // конфликтуют даже при повторе транзакции: версия берётся из исходного чтения.
+      const coll = this.db.collection(d.coll);
+      const currentFrom = await this.one(d, source, session), currentTo = await this.one(d, into, session);
+      if (rowMergeBlocked(d, currentFrom) || rowMergeBlocked(d, currentTo)
+        || stamp(from.updatedAt) !== stamp(currentFrom.updatedAt) || stamp(to.updatedAt) !== stamp(currentTo.updatedAt)
+        || [currentFrom, currentTo].some(row => mergeScope(d.key, row) !== scope)) {
+        throw new ConflictException('Значение изменилось — обновите список');
+      }
+      if (d.key === 'productGroups' && await this.db.collection('categories').countDocuments(
+        { type: 'product', deletedAt: null, parentId: { $in: [from._id, source] } }, { session, limit: 1 },
+      )) throw new ConflictException('У исходной группы есть вложенные группы — сначала разберите их вручную');
+      // Часть старых экземпляров печатается с чтением справочников. Не скрываем их исходник.
+      if ((await this.historicMergeRefs(d, [from], session)).has(source)) throw new ConflictException(this.historicMergeReason);
+      const now = new Date(Math.max(Date.now(), ...[from, to].map(row => row.updatedAt instanceof Date ? row.updatedAt.getTime() + 1 : 0)));
+      const claim = await coll.updateOne({ ...d.match, _id: to._id, deletedAt: null, mergedInto: null, updatedAt: to.updatedAt ?? null },
+        { $set: { updatedAt: now } }, { session });
+      if (!claim.matchedCount) throw new ConflictException('Цель объединения изменилась — обновите список');
+      const changed = await coll.updateOne({ ...d.match, _id: from._id, deletedAt: null, mergedInto: null, updatedAt: from.updatedAt ?? null },
+        { $set: { deletedAt: now, updatedAt: now, mergedInto: to._id, ...(d.softDelete ?? {}) } }, { session });
+      if (!changed.matchedCount) throw new ConflictException('Значение изменилось — обновите список');
       const log: MovedLog = { ids: [], truncated: false };
       const moved = await d.reassign(trackMoved(this.db, log, session), from, to);
-      const changed = await this.db.collection(d.coll).updateOne({ _id: from._id, deletedAt: null, updatedAt: from.updatedAt ?? null }, { $set: { deletedAt: new Date(), mergedInto: to._id, ...(d.softDelete ?? {}) } }, { session });
-      if (!changed.matchedCount) throw new ConflictException('Значение изменилось — обновите список');
       return { moved, log };
     });
     const archiveSkipped = log.archiveSkipped ? { archiveSkipped: log.archiveSkipped } : {};

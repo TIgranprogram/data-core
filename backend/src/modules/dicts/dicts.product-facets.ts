@@ -125,16 +125,23 @@ export function productFacetDefs(simple: Simple): DictBase[] {
     busy: async (db, d) => ((await valueUses(db, [d._id])).get(String(d._id)) ?? 0) > 0,
     related: async (db, d) => {
       const q = { deletedAt: null, facetValueIds: d._id };
-      const [rows, total] = await Promise.all([db.collection('products').find(q).sort({ name: 1 }).limit(15).project({ name: 1, sku: 1 }).toArray(), db.collection('products').countDocuments(q)]);
-      return { title: 'Изделия с этим значением', total, items: rows.map((r) => ({ label: s(r.name), sub: s(r.sku), href: '#products?open=' + String(r._id) })) };
+      const ph = { ...q, dict: 'passportPhrases' };
+      const [rows, total, phrases, phraseTotal] = await Promise.all([
+        db.collection('products').find(q).sort({ name: 1 }).limit(15).project({ name: 1, sku: 1 }).toArray(), db.collection('products').countDocuments(q),
+        db.collection('dict_values').find(ph).limit(15).project({ name: 1 }).toArray(), db.collection('dict_values').countDocuments(ph),
+      ]);
+      return { title: 'Изделия и тексты паспорта с этим значением', total: total + phraseTotal, items: [
+        ...rows.map((r) => ({ label: s(r.name), sub: s(r.sku), href: '#products?open=' + String(r._id) })),
+        ...phrases.map((r) => ({ label: s(r.name), href: '#dicts?d=passportPhrases&open=' + String(r._id) })),
+      ] };
     },
     // объединение: сначала добавить новое значение, потом убрать старое (иначе $pull после $addToSet не нужен, а порядок обратный стёр бы связь)
     reassign: async (db, from: Doc, to: Doc) => {
       if (String(from._id) === String(to._id)) return 0;
       const products = await reassignProductFacet(db, from._id, to._id);
-      const q = { dict: 'passportPhrases', facetValueIds: from._id };
-      const phrases = await db.collection('dict_values').updateMany(q, { $addToSet: { facetValueIds: to._id } });
-      await db.collection('dict_values').updateMany(q, { $pull: { facetValueIds: from._id } } as never);
+      const q = { dict: 'passportPhrases', deletedAt: null, facetValueIds: from._id };
+      await db.collection('dict_values').updateMany(q, { $addToSet: { facetValueIds: to._id } });
+      const phrases = await db.collection('dict_values').updateMany(q, { $pull: { facetValueIds: from._id } } as never);
       return products + phrases.modifiedCount;
     },
     candidates: undefined, fromName: undefined,

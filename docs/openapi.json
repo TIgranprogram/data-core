@@ -12084,9 +12084,69 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "intoId"
+                ],
+                "properties": {
+                  "intoId": {
+                    "type": "string",
+                    "description": "ObjectId цели, допускается префикс ключа справочника"
+                  },
+                  "expectedTargetUpdatedAt": {
+                    "type": "string",
+                    "format": "date-time",
+                    "nullable": true,
+                    "description": "Версия цели из последнего чтения"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
-            "description": ""
+            "description": "Актуальная запись цели и результаты переноса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "required": [
+                    "id",
+                    "moved"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "moved": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "archiveSkipped": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "Число пропущенных архивных ссылок (если встретились)"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Неверный ID, версия или объединение с собой"
+          },
+          "404": {
+            "description": "Справочник или живое значение не найдено"
+          },
+          "409": {
+            "description": "Несовместимая область, неполный перенос или устаревшая запись"
           }
         },
         "tags": [

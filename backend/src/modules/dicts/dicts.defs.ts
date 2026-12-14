@@ -396,13 +396,13 @@ function ppUsage(ref: PpRef): Pick<DictDef, 'usage' | 'related' | 'reassign'> {
       if (String(from._id) === String(to._id)) return 0;
       let n = 0;
       if (ref.pp === 'passportCategory') {
-        if (s(from.code) && s(to.code)) n += (await db.collection('productpassports').updateMany({ passportCategory: s(from.code) }, { $set: { passportCategory: s(to.code) } })).modifiedCount;
+        if (s(from.code) && s(to.code)) n += (await db.collection('productpassports').updateMany({ deletedAt: null, status: 'draft', passportCategory: s(from.code) }, { $set: { passportCategory: s(to.code) } })).modifiedCount;
       } else if (ref.pp === 'installationTypeId') {
-        n += (await db.collection('productpassports').updateMany({ installationTypeId: from._id }, { $set: { installationTypeId: to._id } })).modifiedCount;
+        n += (await db.collection('productpassports').updateMany({ deletedAt: null, status: 'draft', installationTypeId: from._id }, { $set: { installationTypeId: to._id } })).modifiedCount;
       } else if (ref.pp) {
         const f = ref.pp;
-        await db.collection('productpassports').updateMany({ $and: [{ [f]: from._id }, { [f]: { $ne: to._id } }] },{ $push: { [f]: to._id } } as Document);
-        n += (await db.collection('productpassports').updateMany({ [f]: from._id }, { $pull: { [f]: from._id } } as Document)).modifiedCount;
+        await db.collection('productpassports').updateMany({ deletedAt: null, status: 'draft', $and: [{ [f]: from._id }, { [f]: { $ne: to._id } }] },{ $push: { [f]: to._id } } as Document);
+        n += (await db.collection('productpassports').updateMany({ deletedAt: null, status: 'draft', [f]: from._id }, { $pull: { [f]: from._id } } as Document)).modifiedCount;
       }
       if (s(from.code) && s(to.code)) for (const x of await refRows(db, from)) {
         const v = [...new Set(codeList(x.row[x.field]).map((c) => (c === s(from.code) ? s(to.code) : c)))].join(', ');

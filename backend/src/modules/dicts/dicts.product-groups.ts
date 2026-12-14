@@ -1,8 +1,9 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import type { mongo } from 'mongoose';
+import { moveOrderedRef } from '../../common/catalog/ordered-refs';
 import { reassignProductCategory } from '../product';
-import type { DictBase } from './dicts.defs';
+import type { DictBase, Doc } from './dicts.defs';
 
 type Db = mongo.Db;
 const s = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim();
@@ -53,6 +54,20 @@ const countProducts = (db: Db, ids: unknown[]) => db.collection('products').aggr
  * (`showcase.ensureCategory`), но с номером группы `groupNo` — он даёт первые две цифры артикула. `groupNo` в схеме CRM нет —
  * пишется сырым `db.collection`. Номер уникален среди живых групп и после первой записи не меняется.
  */
+const sectionPhraseRefs = (groupIds: unknown) => ({ dict: 'passportPhrases', deletedAt: null, groupIds });
+
+async function qtyByPhraseGroup(db: Db, ids: unknown[]) {
+  return db.collection('dict_values').aggregate([
+    { $match: sectionPhraseRefs({ $in: ids }) }, { $unwind: '$groupIds' },
+    { $match: { groupIds: { $in: ids } } }, { $group: { _id: '$groupIds', n: { $sum: 1 } } },
+  ]).toArray();
+}
+
+async function replacePhraseGroup(db: Db, from: Doc, to: Doc) {
+  return (await db.collection('dict_values').updateMany(
+    sectionPhraseRefs(from._id), moveOrderedRef('groupIds', from._id, to._id))).modifiedCount;
+}
+
 export function productGroupDefs({ translit }: Ctx): DictBase[] {
   const groups: DictBase = {
     key: 'productGroups', group: 'Склад и позиции', title: 'Группы изделий',
@@ -72,12 +87,6 @@ export function productGroupDefs({ translit }: Ctx): DictBase[] {
       const name = s(b.name);
       if (!name) throw new BadRequestException('Укажите название группы');
       const cur = id ? await db.collection('categories').findOne({ _id: new Types.ObjectId(id) }) : null;
-      // Дубль по названию — подсказываем пользователю до проверки номера
-      const nameDup = await db.collection('categories').findOne(
-        { ...GROUPS, name, ...(id ? { _id: { $ne: new Types.ObjectId(id) } } : {}) },
-        { projection: { name: 1, groupNo: 1 } },
-      );
-      if (nameDup) throw new ConflictException(`Группа «${s(nameDup.name)}» уже существует${s(nameDup.groupNo) ? ` (№${s(nameDup.groupNo)})` : ''} — найдите её в списке.`);
       // раздел: не пришёл при правке — остаётся прежний
       let parentId: unknown = cur?.parentId ?? null;
       if (b.parentId !== undefined || isNew) {
@@ -86,6 +95,12 @@ export function productGroupDefs({ translit }: Ctx): DictBase[] {
         if (!sec) throw new BadRequestException('Раздел не найден — выберите из списка');
         parentId = sec._id;
       }
+      // Дубль по названию — подсказываем пользователю до проверки номера
+      const nameDup = await db.collection('categories').findOne(
+        { ...GROUPS, parentId, name, ...(id ? { _id: { $ne: new Types.ObjectId(id) } } : {}) },
+        { projection: { name: 1, groupNo: 1 } },
+      );
+      if (nameDup) throw new ConflictException(`Группа «${s(nameDup.name)}» уже существует${s(nameDup.groupNo) ? ` (№${s(nameDup.groupNo)})` : ''} — найдите её в списке.`);
       // номер: две цифры, уникален среди живых групп; у группы с номером не меняется
       const had = s(cur?.groupNo);
       const raw = b.groupNo === undefined ? had : s(b.groupNo);
@@ -101,15 +116,33 @@ export function productGroupDefs({ translit }: Ctx): DictBase[] {
     },
     beforeRemove: async (db, d) => {
       const n = await db.collection('products').countDocuments({ deletedAt: null, categoryId: d._id });
+      const phrases = await db.collection('dict_values').countDocuments(sectionPhraseRefs(d._id));
+      if (phrases && !n) throw new ConflictException('Группа указана в текстах паспорта. Перенесите ссылки через «Объединить с…».');
       if (n > 0) throw new ConflictException(`В группе «${s(d.name)}» есть изделия (${n}) — удалить нельзя. Перенесите их через «Объединить с…» в другую группу.`);
     },
-    usage: async (db, docs) => new Map((await countProducts(db, docs.map((d) => d._id))).map((r) => [String(r._id), r.n as number])),
+    usage: async (db, docs) => {
+      const counts = new Map((await countProducts(db, docs.map((d) => d._id))).map((r) => [String(r._id), r.n as number]));
+      const ids = docs.map(d => d._id);
+      const phrases = await qtyByPhraseGroup(db, ids);
+      for (const phrase of phrases) counts.set(String(phrase._id), (counts.get(String(phrase._id)) ?? 0) + Number(phrase.n));
+      return counts;
+    },
     related: async (db, d) => {
       const q = { deletedAt: null, categoryId: d._id };
-      const [rows, total] = await Promise.all([db.collection('products').find(q).sort({ name: 1 }).limit(15).project({ name: 1, sku: 1 }).toArray(), db.collection('products').countDocuments(q)]);
-      return { title: 'Изделия группы', total, items: rows.map((r) => ({ label: s(r.name), sub: s(r.sku), href: '#products?open=' + String(r._id) })) };
+      const phrases = db.collection('dict_values'), ph = sectionPhraseRefs(d._id);
+      const [rows, total, texts, textTotal] = await Promise.all([
+        db.collection('products').find(q).sort({ name: 1 }).limit(15).project({ name: 1, sku: 1 }).toArray(), db.collection('products').countDocuments(q),
+        phrases.find(ph).limit(15).project({ name: 1 }).toArray(), phrases.countDocuments(ph),
+      ]);
+      return { title: 'Изделия и тексты паспорта группы', total: total + textTotal, items: [
+        ...rows.map((r) => ({ label: s(r.name), sub: s(r.sku), href: '#products?open=' + String(r._id) })),
+        ...texts.map((r) => ({ label: s(r.name), href: '#dicts?d=passportPhrases&open=' + String(r._id) })),
+      ] };
     },
-    reassign: async (db, from, to) => reassignProductCategory(db, from._id, to._id),
+    reassign: async (db, from, to) => {
+      const products = await reassignProductCategory(db, from._id, to._id);
+      return products + await replacePhraseGroup(db, from, to);
+    },
   };
 
   const sections: DictBase = {
@@ -133,15 +166,33 @@ export function productGroupDefs({ translit }: Ctx): DictBase[] {
       if (n > 0) throw new ConflictException(`В разделе «${s(d.name)}» есть группы (${n}) — удалить нельзя. Сначала перенесите группы в другой раздел.`);
     },
     usage: async (db, docs) => {
-      const rows = await db.collection('categories').aggregate([{ $match: { ...GROUPS, parentId: { $in: docs.map((d) => d._id) } } }, { $group: { _id: '$parentId', n: { $sum: 1 } } }]).toArray();
-      return new Map(rows.map((r) => [String(r._id), r.n as number]));
+      const ids = docs.map(d => d._id);
+      const groups = await db.collection('categories').aggregate([{ $match: { ...GROUPS, parentId: { $in: ids } } }, { $group: { _id: '$parentId', n: { $sum: 1 } } }]).toArray();
+      const counts = new Map(groups.map((r) => [String(r._id), r.n as number]));
+      for (const ref of [...await countProducts(db, ids), ...await qtyByPhraseGroup(db, ids)]) {
+        counts.set(String(ref._id), (counts.get(String(ref._id)) ?? 0) + Number(ref.n));
+      }
+      return counts;
     },
     related: async (db, d) => {
       const q = { ...GROUPS, parentId: d._id };
-      const [rows, total] = await Promise.all([db.collection('categories').find(q).sort({ name: 1 }).limit(15).project({ name: 1, groupNo: 1 }).toArray(), db.collection('categories').countDocuments(q)]);
-      return { title: 'Группы раздела', total, items: rows.map((r) => ({ label: s(r.name), sub: r.groupNo ? `№ ${s(r.groupNo)}` : '', href: '#dicts?d=productGroups&of=dict&open=' + String(r._id) })) };
+      const phrases = db.collection('dict_values'), ph = sectionPhraseRefs(d._id);
+      const products = db.collection('products'), pr = { deletedAt: null, categoryId: d._id };
+      const [rows, total, texts, textTotal, direct, productTotal] = await Promise.all([
+        db.collection('categories').find(q).sort({ name: 1 }).limit(15).project({ name: 1, groupNo: 1 }).toArray(), db.collection('categories').countDocuments(q),
+        phrases.find(ph).limit(15).project({ name: 1 }).toArray(), phrases.countDocuments(ph),
+        products.find(pr).limit(15).project({ name: 1, sku: 1 }).toArray(), products.countDocuments(pr),
+      ]);
+      return { title: 'Группы, изделия и тексты паспорта раздела', total: total + textTotal + productTotal, items: [
+        ...rows.map((r) => ({ label: s(r.name), sub: r.groupNo ? `№ ${s(r.groupNo)}` : '', href: '#dicts?d=productGroups&of=dict&open=' + String(r._id) })),
+        ...direct.map((r) => ({ label: s(r.name), sub: s(r.sku), href: '#products?open=' + String(r._id) })),
+        ...texts.map((r) => ({ label: s(r.name), href: '#dicts?d=passportPhrases&open=' + String(r._id) })),
+      ] };
     },
-    reassign: async (db, from, to) => (await db.collection('categories').updateMany({ ...GROUPS, parentId: from._id }, { $set: { parentId: to._id } })).modifiedCount,
+    reassign: async (db, from, to) => {
+      const groups = await db.collection('categories').updateMany({ ...GROUPS, parentId: from._id }, { $set: { parentId: to._id, updatedAt: new Date() } });
+      return groups.modifiedCount + await reassignProductCategory(db, from._id, to._id) + await replacePhraseGroup(db, from, to);
+    },
   };
   return [groups, sections];
 }

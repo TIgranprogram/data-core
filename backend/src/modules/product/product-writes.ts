@@ -213,17 +213,17 @@ export function reassignProductPassportPhrase(db: Db, root: string, fromId: stri
 
 /** Группа изделия. updatedAt не ставим: раньше поле категории менялось без метки. */
 export async function reassignProductCategory(db: Db, fromId: unknown, toId: unknown) {
-  const result = await products(db).updateMany({ categoryId: fromId }, { $set: { categoryId: toId } });
+  const result = await products(db).updateMany({ deletedAt: null, categoryId: fromId }, { $set: { categoryId: toId } });
   return result.modifiedCount;
 }
 
 /** Признак изделия: сначала новое значение, потом старое. Обратный порядок стёр бы связь. */
 export async function reassignProductFacet(db: Db, fromId: unknown, toId: unknown) {
-  const filter = { facetValueIds: fromId };
+  const filter = { deletedAt: null, facetValueIds: fromId };
   const coll = products(db);
-  const added = await coll.updateMany(filter, { $addToSet: { facetValueIds: toId } });
-  await coll.updateMany(filter, { $pull: { facetValueIds: fromId } });
-  return added.modifiedCount;
+  await coll.updateMany(filter, { $addToSet: { facetValueIds: toId } });
+  const removed = await coll.updateMany(filter, { $pull: { facetValueIds: fromId } });
+  return removed.modifiedCount;
 }
 
 /** Пустое название в договоре. Уже заполненное и пустой текст не пишем. */

@@ -7,7 +7,7 @@ import { trackMoved, type MovedLog, MOVED_IDS_MAX } from './dicts.moved';
 type Call = { coll: string; op: string; filter: unknown; update?: Record<string, unknown>; opts?: unknown };
 
 /** Память вместо Mongo: документы по коллекциям, журнал записей по порядку, счётчик `busy` по коллекциям. */
-function fake(data: Record<string, Record<string, unknown>[]>, counts: Record<string, number> = {}) {
+function fake(data: Record<string, Record<string, unknown>[]>, counts: Record<string, number> = {}, historic: Record<string, unknown[]> = {}) {
   const calls: Call[] = [];
   const db = {
     collection: (coll: string) => {
@@ -18,6 +18,7 @@ function fake(data: Record<string, Record<string, unknown>[]>, counts: Record<st
         findOne: async (f: { _id?: unknown }) => (f?._id ? rows().find((r) => String(r._id) === String(f._id)) ?? null : rows()[0] ?? null),
         countDocuments: async () => counts[coll] ?? 0,
         aggregate: () => ({ toArray: async () => [] }),
+        distinct: async (path: string) => historic[path] ?? [],
         updateMany: async (filter: unknown, update: Record<string, unknown>, opts?: unknown) => { calls.push({ coll, op: 'updateMany', filter, update, opts }); return { modifiedCount: 3 }; },
         updateOne: async (filter: unknown, update: Record<string, unknown>) => { calls.push({ coll, op: 'updateOne', filter, update }); return { modifiedCount: 1, matchedCount: 1 }; },
       };
@@ -177,7 +178,7 @@ describe('справочники: права на удаление, встрое
     expect(st.locked!({ _id: oid(), code: 'MY_ICON' } as Doc)).toBeNull();
     const id = oid();
     const { svc } = fake({ dict_values: [{ _id: id, dict: 'passportStyle', code: 'COLOR_ALL', name: 'Цвет' }] });
-    expect(await svc.usage('passportStyle', String(id))).toEqual({ busy: false, sections: [], tracked: false, locked: 'Встроено в программу' });
+    expect(await svc.usage('passportStyle', String(id))).toEqual({ busy: false, sections: [], tracked: false, locked: 'Встроено в программу', mergeBlocked: expect.any(String) });
   });
 
   it('merge занятого: менеджеру 403, админу можно; в журнал уходят movedIds', async () => {
@@ -198,12 +199,56 @@ describe('справочники: права на удаление, встрое
     await expect(svc.merge('units', String(a), String(b), manager)).resolves.toHaveProperty('moved');
   });
 
+  it('не скрывает ссылку из прежней редакции: карточка, usage, список и POST согласованы', async () => {
+    const a = oid(), b = oid();
+    const { svc, calls } = fake({ dict_values: [
+      { _id: a, dict: 'passportElements', name: 'Элемент А', kind: 'part' },
+      { _id: b, dict: 'passportElements', name: 'Элемент Б', kind: 'part' },
+    ] }, {}, { 'revisions.data.elements': [String(a).toUpperCase()] });
+    expect(await svc.usage('passportElements', String(a))).toMatchObject({ busy: true, mergeBlocked: expect.stringContaining('сохранённом паспорте') });
+    expect(await svc.get('passportElements', String(a))).toMatchObject({ mergeBlocked: expect.stringContaining('сохранённом паспорте') });
+    expect((await svc.list('passportElements')).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: String(a), mergeBlocked: expect.stringContaining('сохранённом паспорте') }),
+      expect.objectContaining({ id: String(b), mergeBlocked: null }),
+    ]));
+    await expect(svc.merge('passportElements', String(a), String(b), admin)).rejects.toThrow('сохранённом паспорте');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('проверяет нормализованный id, другой родитель, предыдущую версию и неподдерживаемый справочник до любой записи', async () => {
+    const a = oid(), b = oid(), parent = oid();
+    const version = new Date('2026-01-02T03:04:05.000Z');
+    const { svc, calls } = fake({ dict_values: [
+      { _id: a, dict: 'productFacetValues', parentId: parent },
+      { _id: b, dict: 'productFacetValues', parentId: oid(), updatedAt: version },
+    ], units: [{ _id: a, symbol: 'шт' }, { _id: b, symbol: 'штук', updatedAt: version }] });
+    await expect(svc.merge('units', `units:${String(a)}`, String(a).toUpperCase(), admin)).rejects.toThrow('Выберите другое значение');
+    await expect(svc.merge('productFacetValues', String(a), String(b), admin)).rejects.toThrow('разным областям');
+    await expect(svc.merge('units', String(a), String(b), admin, null)).rejects.toThrow('Цель объединения изменилась');
+    await expect(svc.merge('passportPhrases', String(a), String(b), admin)).rejects.toThrow('переносятся не полностью');
+    expect(calls).toHaveLength(0);
+  });
+
+  it('для одного родителя захватывает сначала цель, затем источник и переносит все живые ссылки', async () => {
+    const a = oid(), b = oid(), parent = oid();
+    const { svc, calls } = fake({ dict_values: [
+      { _id: a, dict: 'productFacetValues', parentId: parent },
+      { _id: b, dict: 'productFacetValues', parentId: parent },
+    ] });
+    await expect(svc.merge('productFacetValues', String(a), String(b), admin, null)).resolves.toMatchObject({ moved: 6 });
+    expect(calls.slice(0, 2).map(c => c.filter)).toEqual([
+      expect.objectContaining({ _id: b, updatedAt: null, deletedAt: null }), expect.objectContaining({ _id: a, updatedAt: null, deletedAt: null }),
+    ]);
+    expect(cascade(calls).map(c => c.coll)).toEqual(['products', 'products', 'dict_values', 'dict_values']);
+    expect(cascade(calls).every(c => (c.filter as Doc).deletedAt === null)).toBe(true);
+  });
+
   it('usage: занято → разделы; свободно → пусто; tracked по справочнику', async () => {
     const id = oid();
     const busy = fake({ color_references: [{ _id: id, name: 'RAL 1' }] }, { incomes: 1 });
-    expect(await busy.svc.usage('colors', String(id))).toEqual({ busy: true, sections: ['Остатки', 'Заявки', 'Позиции и оплаты'], tracked: true, locked: null });
+    expect(await busy.svc.usage('colors', String(id))).toEqual({ busy: true, sections: ['Остатки', 'Заявки', 'Позиции и оплаты'], tracked: true, locked: null, mergeBlocked: null });
     const free = fake({ color_references: [{ _id: id, name: 'RAL 1' }] });
-    expect(await free.svc.usage('colors', String(id))).toEqual({ busy: false, sections: [], tracked: true, locked: null });
+    expect(await free.svc.usage('colors', String(id))).toEqual({ busy: false, sections: [], tracked: true, locked: null, mergeBlocked: null });
     const sv = fake({ dict_values: [{ _id: id, dict: 'services', name: 'Доставка' }] });
     expect((await sv.svc.usage('services', String(id))).tracked).toBe(false);
   });

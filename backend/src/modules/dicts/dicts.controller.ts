@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, UseInterceptors } from '@nestjs/common';
-import { ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBadRequestResponse, ApiBody, ApiConflictResponse, ApiNotFoundResponse, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -119,11 +119,25 @@ export class DictsController {
   }
 
   @Post(':key/:id/merge')
+  @ApiBody({ schema: { type: 'object', required: ['intoId'], properties: {
+    intoId: { type: 'string', description: 'ObjectId цели, допускается префикс ключа справочника' },
+    expectedTargetUpdatedAt: { type: 'string', format: 'date-time', nullable: true, description: 'Версия цели из последнего чтения' },
+  } } })
+  @ApiOkResponse({ description: 'Актуальная запись цели и результаты переноса', schema: {
+    type: 'object', additionalProperties: true, required: ['id', 'moved'],
+    properties: {
+      id: { type: 'string' }, moved: { type: 'integer', minimum: 0 },
+      archiveSkipped: { type: 'integer', minimum: 0, description: 'Число пропущенных архивных ссылок (если встретились)' },
+    },
+  } })
+  @ApiBadRequestResponse({ description: 'Неверный ID, версия или объединение с собой' })
+  @ApiNotFoundResponse({ description: 'Справочник или живое значение не найдено' })
+  @ApiConflictResponse({ description: 'Несовместимая область, неполный перенос или устаревшая запись' })
   @HttpCode(200)
   @Roles('manager')
   // журнал «dict.merged» (с id перенесённых записей) пишет сам сервис
-  merge(@Param('key') key: string, @Param('id') id: string, @Body() body: { intoId?: string }, @CurrentUser() user: AuthenticatedUser) {
+  merge(@Param('key') key: string, @Param('id') id: string, @Body() body: { intoId?: string; expectedTargetUpdatedAt?: unknown }, @CurrentUser() user: AuthenticatedUser) {
     this.dicts.assertCanEdit(key, user);
-    return this.dicts.merge(key, id, String(body?.intoId ?? ''), user);
+    return this.dicts.merge(key, id, String(body?.intoId ?? ''), user, body?.expectedTargetUpdatedAt);
   }
 }
