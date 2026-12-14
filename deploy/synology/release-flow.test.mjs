@@ -41,7 +41,7 @@ cmd="\u0024{!#}"
 printf 'ssh %s\\n' "$cmd" >> trace.log
 if [[ "$cmd" == *'bash -s'* ]]; then
  body="$(cat)"; printf '%s\\n' "$body" >> trace.log
- if [[ "$cmd" == *'-- acquire '* && "$FAIL_MODE" == busy ]]; then exit 1; fi
+ if [[ "$cmd" == *'-- acquire-release '* && "$FAIL_MODE" == busy ]]; then exit 1; fi
  if [[ "$body" == *'prepare_receive_reserve "$@"'* ]]; then [[ "$FAIL_MODE" != protectedRemote ]] || exit 1; fi
  if [[ "$body" == *'build backend >/tmp/dc-build.log'* && ( "$FAIL_MODE" == build || "$FAIL_MODE" == rollbackfail || "$FAIL_MODE" == protectedAuto ) ]]; then exit 1; fi
  if [[ "$body" == *'publish_artifact /opt/data-core'* ]]; then
@@ -105,13 +105,14 @@ for(const mode of ['ok','fast']){
 for(const mode of ['busy','changed','corrupt']){
  test('выпуск при '+mode+' останавливается до замены и публикации',()=>{
   const r=run(mode);assert.notEqual(r.status,0);assert.equal(r.manifest,'');
+  assert.equal((r.trace.match(/^ssh bash -s -- acquire-release /gm) || []).length, 1);
   assert.doesNotMatch(r.trace,/mv backend backend\.replacing|git push origin|DC_ROLLBACK_ROOT=/);
  });
 }
 
 for(const reason of ['rollbackfail','disconnect','manualfail']){
  test('неподтверждённая операция удерживает замок первого обновления: '+reason,()=>{
-  const r=run(reason);assert.notEqual(r.status,0);assert.match(r.trace,/ssh bash -s -- acquire /);
+  const r=run(reason);assert.notEqual(r.status,0);assert.match(r.trace, reason === 'manualfail' ? /ssh bash -s -- acquire / : /ssh bash -s -- acquire-release /);
   assert.doesNotMatch(r.trace,/ssh bash -s -- release /);assert.doesNotMatch(r.trace,/git push origin/);
   assert.match(r.stdout,/блокировка выпуска сохранена|Блокировка выпуска и старого моста сохранена/);
  });

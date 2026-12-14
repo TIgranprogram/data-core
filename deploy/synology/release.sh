@@ -54,11 +54,16 @@ server_gate() {
 set -euo pipefail
 cd /opt/data-core
 case "$1" in
-  acquire)
-    take_operation_lock "$PWD" "$2"
-    # Точное место существующего cron-flock, без чтения окружения или секретов.
-    sw="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/host-switch"}}{{.Source}}{{end}}{{end}}' datacore-backend)" &&
-      hold_watch_lock "$PWD" "$sw" "$2" || { release_operation_lock "$PWD" "$2"; echo "СТОП: хост-мост занят или не подтверждён его замок"; exit 1; } ;;
+  acquire|acquire-release)
+    # Берём ровно один bind каталога очереди. Неполная настройка завершает выпуск до замены.
+    sw="$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/host-switch"}}{{println .Source}}{{end}}{{end}}' datacore-backend)"
+    [[ "$sw" == /* && "$sw" != *$'\n'* ]]
+    if [[ "$1" == acquire-release ]]; then
+      hold_watch_lock "$PWD" "$sw" "$2" release || { echo "СТОП: хост-мост занят или не подтверждён его замок"; exit 1; }
+    else
+      take_operation_lock "$PWD" "$2"
+      hold_watch_lock "$PWD" "$sw" "$2" || { release_operation_lock "$PWD" "$2"; echo "СТОП: хост-мост занят или не подтверждён его замок"; exit 1; }
+    fi ;;
   release)
     [[ "$(cat .ha-operation/owner)" == "$2" ]]
     rm -f .ha-operation/release.tgz .ha-operation/receive-reserve.tgz .ha-operation/expected-writer-image
@@ -173,7 +178,7 @@ cleanup_release() {
   exit "$RC"
 }
 trap cleanup_release EXIT
-server_gate acquire "$LOCK_ID" || { echo "СТОП: сервер занят выкладкой или переключением"; exit 1; }
+server_gate acquire-release "$LOCK_ID" || { echo "СТОП: сервер занят выкладкой или переключением"; exit 1; }
 LOCKED=1
 PINNED_PREV="$("${SSH[@]}" 'cd /opt/data-core && { if test -f .release-commit; then cat .release-commit; elif test -f .receive-replay-recovery; then cat .receive-replay-recovery; fi; }')"
 [[ "$PINNED_PREV" == "$PREV" ]] || { echo "СТОП: пока шли проверки, сервер сменил выпуск"; exit 1; }

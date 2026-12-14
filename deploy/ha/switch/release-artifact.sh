@@ -97,30 +97,75 @@ check_upgrade_queue() {
 # никакой второй процесс не начинает выкладку или восстановление на этом хосте.
 take_operation_lock() {
   mkdir "$1/.ha-operation" 2>/dev/null || { echo 'Сервер занят выкладкой или переключением.' >&2; return 1; }
-  printf '%s\n' "$2" > "$1/.ha-operation/owner"
+  if ! printf '%s\n' "$2" > "$1/.ha-operation/owner"; then
+    rmdir "$1/.ha-operation" 2>/dev/null || echo 'Владелец операции не записан. Каталог замка требует проверки.' >&2
+    return 1
+  fi
 }
-# Совместимо с мостом до C166. Фоновый процесс держит штатный flock старого cron,
-# пока файл владельца принадлежит этой операции. После потери управляющего SSH
-# блокировка сохраняется вместе с записью незакончившегося выпуска.
-hold_watch_lock() {
-  local gate="$1/.ha-operation" switch_dir="$2" owner="$3" i
-  [[ -d "$switch_dir" && "$(cat "$gate/owner")" == "$owner" ]] || return 1
+# Выпуск уступает очереди и текущей работе моста. Включая висячие ссылки.
+watch_release_idle() {
+  [[ ! -e "$1/request" && ! -L "$1/request" && ! -e "$1/current" && ! -L "$1/current" ]]
+}
+# Keeper наследует уже захваченный fd. Он сохраняет замок при потере SSH до снятия owner.
+hold_watch_lock() (
+  local dc=$1 switch_dir=$2 owner=$3 mode=${4:-immediate}
+  local gate="$1/.ha-operation" keeper='' created=0 i rc
+  [[ "$switch_dir" == /* && -d "$switch_dir" && ! -L "$switch_dir" && ! -L "$switch_dir/.lock" ]] || return 1
+  case "$mode" in
+    release)
+      [[ "$owner" == release-* && ! -e "$gate" && ! -L "$gate" && -f "$switch_dir/.lock" ]] || return 1
+      watch_release_idle "$switch_dir" && check_upgrade_queue "$switch_dir" || return 1
+      exec 9<"$switch_dir/.lock" || return 1
+      for i in {1..41}; do
+        watch_release_idle "$switch_dir" && [[ ! -e "$gate" && ! -L "$gate" ]] || return 1
+        if flock -n -E 75 9; then break; else rc=$?; fi
+        [[ "$rc" == 75 && "$i" != 41 ]] || return 1
+        /bin/sleep 0.1
+      done
+      [[ ! -L "$switch_dir/.lock" && /proc/self/fd/9 -ef "$switch_dir/.lock" ]] || return 1
+      watch_release_idle "$switch_dir" || return 1
+      ;;
+    immediate)
+      [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
+      exec 9>>"$switch_dir/.lock" || return 1
+      flock -n 9 || return 1
+      ;;
+    *) return 1 ;;
+  esac
+  trap '
+    if [[ -n "$keeper" ]]; then kill "$keeper" 2>/dev/null || true; wait "$keeper" 2>/dev/null || true; fi
+    if (( created )); then release_operation_lock "$dc" "$owner"; fi
+  ' EXIT
+  trap 'exit 1' HUP INT TERM
+  if [[ "$mode" == release ]]; then
+    # Пока watcher держит flock, он может принять заявку. Не ставим owner раньше.
+    take_operation_lock "$dc" "$owner" || return 1
+    created=1
+    watch_release_idle "$switch_dir" || return 1
+  fi
+  [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] && check_upgrade_queue "$switch_dir" || return 1
   nohup bash -c '
-    gate=$1; switch_dir=$2; expected=$3
-    exec 9>"$switch_dir/.lock" || exit 1
-    flock -n 9 || { touch "$gate/watch-busy"; exit 1; }
-    trap '\''rm -f "$gate/watch-held"'\'' EXIT
-    touch "$gate/watch-held" || exit 1
-    while [[ "$(cat "$gate/owner" 2>/dev/null)" == "$expected" ]]; do /bin/sleep 1; done
-  ' hold-watch "$gate" "$switch_dir" "$owner" </dev/null >/dev/null 2>&1 &
-  local keeper=$!
+    cd -- "$1" || exit 1
+    expected=$2
+    [[ "$(cat owner 2>/dev/null)" == "$expected" ]] || exit 1
+    trap '\''rm -f -- watch-held'\'' EXIT
+    trap '\''exit 1'\'' HUP INT TERM
+    touch watch-held || exit 1
+    while [[ "$(cat owner 2>/dev/null)" == "$expected" ]]; do /bin/sleep 1 9>&-; done
+  ' hold-watch "$gate" "$owner" </dev/null >/dev/null 2>&1 &
+  keeper=$!
   for i in {1..50}; do
-    if [[ -f "$gate/watch-held" ]]; then check_upgrade_queue "$switch_dir"; return $?; fi
-    [[ ! -f "$gate/watch-busy" ]] && kill -0 "$keeper" 2>/dev/null || return 1
+    kill -0 "$keeper" 2>/dev/null || return 1
+    if [[ -f "$gate/watch-held" ]]; then
+      [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
+      if [[ "$mode" == release ]]; then watch_release_idle "$switch_dir" || return 1; fi
+      trap - EXIT HUP INT TERM
+      return 0
+    fi
     /bin/sleep 0.1
   done
   return 1
-}
+)
 release_operation_lock() {
   local gate="$1/.ha-operation" owner="$2" i
   [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
