@@ -390,6 +390,7 @@ test('C322 · дополнительная приёмка заказов и со
     await select(page, side, 'Заказ', '-', 'Без № заказа · 1');
     await seen(['Л-4']);
     await side.getByRole('checkbox', { name: 'Только в производстве' }).check();
+    await scope.getByText(/По этим условиям позиций нет/).waitFor();
     await seen([]);
     assert.match(await order.locator('option[value="-"]').innerText(), /Без № заказа · 0/);
     await side.getByRole('button', { name: 'Сбросить фильтры' }).click();
