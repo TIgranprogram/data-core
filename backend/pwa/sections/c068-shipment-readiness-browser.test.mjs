@@ -5,7 +5,7 @@ import test, { after, before } from 'node:test';
 import { chromium } from '../../../tools/design-checks/node_modules/playwright-core/index.mjs';
 import { findBrowser } from '../../../tools/browser-path.mjs';
 
-const origin = 'http://shipment.test';
+const origin = 'http://127.0.0.1:4068';
 const assets = new URL('../', import.meta.url);
 const shipments = '/api/salesorders/order/shipments';
 const user = { id: 'c068-manager', role: 'manager', displayName: 'Проверка отгрузки', sections: ['salesorders'], canMoney: false };
@@ -15,7 +15,7 @@ const assembly = { id: 'module', title: 'Модульная конструкци
   requiresProductionReason: true, canShip: false, missing: ['Ещё в работе: Сварка'], links: [{ label: 'Открыть W-12', href: '#work?open=work-12' }] };
 const reserved = { id: 'stock', title: 'Покупная секция', unit: 'шт', qty: 3, canShip: false, missing: ['Бронь не выдана со склада'] };
 let browser;
-before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
+before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true, args: ['--disable-background-networking'] }); });
 after(async () => { await browser?.close(); });
 
 async function fixture(t, { lines, theme, width = 1440, newWork = false }) {

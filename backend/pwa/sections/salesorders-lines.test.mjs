@@ -17,7 +17,7 @@ const contract = (id, extra = {}) => ({ id, orderNo: id.toUpperCase(), stage: 'n
 const fixture = ({ canEditOrders = true, role = 'manager' } = {}) => {
   const patches = [], tabs = [];
   const h = (tag, opts, ...children) => ({ tag, opts, children });
-  const stack = () => ({ children: [], append(...nodes) { this.children.push(...nodes.filter(Boolean)); } });
+  const stack = () => ({ dataset: {}, children: [], append(...nodes) { this.children.push(...nodes.filter(Boolean)); } });
   const sandbox = vm.createContext({
     session: { canEditOrders, role, sees: () => true },
     h, stack, button: (opts) => h('button', opts), actions: (...nodes) => h('actions', {}, ...nodes),
