@@ -1,8 +1,9 @@
-import {
+import { Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../ha-background-gate';
 import { UnitService } from '../../modules/unit/unit.service';
 
 interface SeedUnit {
@@ -26,28 +27,31 @@ const DEFAULT_UNITS: readonly SeedUnit[] = [
 export class UnitsSeed implements OnApplicationBootstrap {
   private readonly logger = new Logger(UnitsSeed.name);
 
-  constructor(private readonly units: UnitService) {}
+  constructor(private readonly units: UnitService, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    for (const u of DEFAULT_UNITS) {
-      try {
-        await this.units.findByKey(u.key);
-      } catch {
+    await this.ha.runStartup('UnitsSeed', async () => {
+      for (const u of DEFAULT_UNITS) {
         try {
-          await this.units.create({
-            key: u.key,
-            label: u.label,
-            symbol: u.symbol,
-            category: u.category,
-            sortOrder: u.sortOrder,
-            isActive: true,
-            isSystem: true,
-          });
-          this.logger.log(`Unit seeded: ${u.key}`);
-        } catch (err) {
-          this.logger.warn(`Could not seed unit ${u.key}: ${(err as Error).message}`);
+          await this.units.findByKey(u.key);
+        } catch {
+          try {
+            if (this.ha.isReadOnly()) return;
+            await this.units.create({
+              key: u.key,
+              label: u.label,
+              symbol: u.symbol,
+              category: u.category,
+              sortOrder: u.sortOrder,
+              isActive: true,
+              isSystem: true,
+            });
+            this.logger.log(`Unit seeded: ${u.key}`);
+          } catch (err) {
+            this.logger.warn(`Could not seed unit ${u.key}: ${(err as Error).message}`);
+          }
         }
       }
-    }
+    });
   }
 }

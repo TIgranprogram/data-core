@@ -1,8 +1,9 @@
-import {
+import { Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../ha-background-gate';
 import { StatusService } from '../../modules/status/status.service';
 
 const DEFAULT_STATUSES = [
@@ -73,33 +74,37 @@ const DEFAULT_WORKFLOWS = [
 export class StatusesSeed implements OnApplicationBootstrap {
   private readonly logger = new Logger(StatusesSeed.name);
 
-  constructor(private readonly status: StatusService) {}
+  constructor(private readonly status: StatusService, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    for (const s of DEFAULT_STATUSES) {
-      const existing = await this.status
-        .findStatuses(s.entityType)
-        .then((arr) => arr.find((d) => d.statusId === s.statusId));
-      if (existing) continue;
-      try {
-        await this.status.createStatus({ ...s });
-        this.logger.log(`Status seeded: ${s.entityType}/${s.statusId}`);
-      } catch (err) {
-        this.logger.warn(`Could not seed Status ${s.entityType}/${s.statusId}: ${(err as Error).message}`);
+    await this.ha.runStartup('StatusesSeed', async () => {
+      for (const s of DEFAULT_STATUSES) {
+        const existing = await this.status
+          .findStatuses(s.entityType)
+          .then((arr) => arr.find((d) => d.statusId === s.statusId));
+        if (existing) continue;
+        try {
+          if (this.ha.isReadOnly()) return;
+          await this.status.createStatus({ ...s });
+          this.logger.log(`Status seeded: ${s.entityType}/${s.statusId}`);
+        } catch (err) {
+          this.logger.warn(`Could not seed Status ${s.entityType}/${s.statusId}: ${(err as Error).message}`);
+        }
       }
-    }
 
-    for (const w of DEFAULT_WORKFLOWS) {
-      const existing = await this.status
-        .findWorkflows(w.entityType)
-        .then((arr) => arr.find((d) => d.name === w.name));
-      if (existing) continue;
-      try {
-        await this.status.createWorkflow({ ...w });
-        this.logger.log(`Workflow seeded: ${w.entityType}/${w.name}`);
-      } catch (err) {
-        this.logger.warn(`Could not seed Workflow ${w.entityType}/${w.name}: ${(err as Error).message}`);
+      for (const w of DEFAULT_WORKFLOWS) {
+        const existing = await this.status
+          .findWorkflows(w.entityType)
+          .then((arr) => arr.find((d) => d.name === w.name));
+        if (existing) continue;
+        try {
+          if (this.ha.isReadOnly()) return;
+          await this.status.createWorkflow({ ...w });
+          this.logger.log(`Workflow seeded: ${w.entityType}/${w.name}`);
+        } catch (err) {
+          this.logger.warn(`Could not seed Workflow ${w.entityType}/${w.name}: ${(err as Error).message}`);
+        }
       }
-    }
+    });
   }
 }

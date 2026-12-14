@@ -1,4 +1,4 @@
-import {
+import { Inject,
   BadRequestException,
   ConflictException,
   ForbiddenException,
@@ -7,6 +7,7 @@ import {
   NotFoundException,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { UpdateDictionaryLabelDto } from './dto/update-dictionary-label.dto';
@@ -42,28 +43,32 @@ export class DictionaryLabelService implements OnApplicationBootstrap {
   constructor(
     @InjectModel(DictionaryLabel.name)
     private readonly model: Model<DictionaryLabelDocument>,
+    @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    for (const seed of SEED_LABELS) {
-      const existing = await this.model
-        .findOne({ organizationId: null, scope: seed.scope, key: seed.key })
-        .exec();
-      if (existing) continue;
+    await this.ha.runStartup('DictionaryLabelService', async () => {
+      for (const seed of SEED_LABELS) {
+        const existing = await this.model
+          .findOne({ organizationId: null, scope: seed.scope, key: seed.key })
+          .exec();
+        if (existing) continue;
 
-      try {
-        await this.model.create({
-          ...seed,
-          organizationId: null,
-          isActive: true,
-          isSystem: true,
-        });
-      } catch (err) {
-        // A parallel boot may win the insert; keep startup idempotent.
-        if ((err as { code?: number })?.code !== 11000) throw err;
+        try {
+          if (this.ha.isReadOnly()) return;
+          await this.model.create({
+            ...seed,
+            organizationId: null,
+            isActive: true,
+            isSystem: true,
+          });
+        } catch (err) {
+          // A parallel boot may win the insert; keep startup idempotent.
+          if ((err as { code?: number })?.code !== 11000) throw err;
+        }
       }
-    }
-    this.logger.log(`Dictionary labels seeded: ${SEED_LABELS.length} defaults checked`);
+      this.logger.log(`Dictionary labels seeded: ${SEED_LABELS.length} defaults checked`);
+    });
   }
 
   async list(

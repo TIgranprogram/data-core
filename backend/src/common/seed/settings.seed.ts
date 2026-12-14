@@ -1,8 +1,9 @@
-import {
+import { Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../ha-background-gate';
 import { SettingService } from '../../modules/setting/setting.service';
 
 const DEFAULT_SETTINGS = [
@@ -42,20 +43,23 @@ const DEFAULT_SETTINGS = [
 export class SettingsSeed implements OnApplicationBootstrap {
   private readonly logger = new Logger(SettingsSeed.name);
 
-  constructor(private readonly settings: SettingService) {}
+  constructor(private readonly settings: SettingService, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    for (const s of DEFAULT_SETTINGS) {
-      const existing = await this.settings
-        .findAll(s.group)
-        .then((arr) => arr.find((d) => d.key === s.key));
-      if (existing) continue;
-      try {
-        await this.settings.set(s.key, s.value, s.group, s.description);
-        this.logger.log(`Default setting seeded: ${s.key}`);
-      } catch (err) {
-        this.logger.warn(`Could not seed setting ${s.key}: ${(err as Error).message}`);
+    await this.ha.runStartup('SettingsSeed', async () => {
+      for (const s of DEFAULT_SETTINGS) {
+        const existing = await this.settings
+          .findAll(s.group)
+          .then((arr) => arr.find((d) => d.key === s.key));
+        if (existing) continue;
+        try {
+          if (this.ha.isReadOnly()) return;
+          await this.settings.set(s.key, s.value, s.group, s.description);
+          this.logger.log(`Default setting seeded: ${s.key}`);
+        } catch (err) {
+          this.logger.warn(`Could not seed setting ${s.key}: ${(err as Error).message}`);
+        }
       }
-    }
+    });
   }
 }

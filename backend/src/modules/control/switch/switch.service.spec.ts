@@ -133,6 +133,100 @@ describe('SwitchService и режим «только чтение»', () => {
     else expect(call(sw, 'POST', '/api/salesorders').r.code).toBe(409);
   });
 
+  it('C330: стартовые записи ожидают подтверждения и выполняются по очереди только один раз', async () => {
+    process.env.HA_SELF = 'office';
+    const { sw, db, doc } = make();
+    const read = jest.spyOn(db.collection('app_control_state'), 'findOne')
+      .mockRejectedValueOnce(new Error('учебный отказ Mongo'));
+    let finish!: () => void;
+    const slow = new Promise<void>(resolve => { finish = resolve; });
+    const first = jest.fn(() => slow);
+    const second = jest.fn(async () => {});
+    await sw.runStartup('permissions', first);
+    await sw.runStartup('roles', second);
+    expect(read).toHaveBeenCalledTimes(1);
+
+    await sw.refresh();
+    expect(doc().role).toBe('standby');
+    doc().role = 'main';
+    doc().mode = 'readonly';
+    await sw.refresh();
+    expect(first).not.toHaveBeenCalled();
+
+    doc().mode = 'normal';
+    await sw.refresh();
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).not.toHaveBeenCalled();
+    await sw.refresh();
+    expect(first).toHaveBeenCalledTimes(1);
+
+    doc().role = 'standby';
+    await sw.refresh();
+    finish();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(second).not.toHaveBeenCalled();
+
+    doc().role = 'main';
+    await sw.refresh();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(first).toHaveBeenCalledTimes(2); // прерванный переходом сид повторяется на новом главном
+    expect(second).toHaveBeenCalledTimes(1);
+    await sw.refresh();
+    expect(first).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it('C330: главный дожидается начальной записи, без HA состояние не читается', async () => {
+    const { sw, doc } = make();
+    const write = jest.fn(async () => {});
+    await sw.runStartup('seed', write);
+    expect(doc().role).toBe('main');
+    expect(write).toHaveBeenCalledTimes(1);
+
+    delete process.env.HA_SELF;
+    const local = make();
+    await local.sw.runStartup('seed', write);
+    expect(local.db.colls.size).toBe(0);
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+  it('C330: promote до VPS и откат не запускают сиды, подтверждённый finish запускает один раз', async () => {
+    process.env.HA_SELF = 'office';
+    const { sw, doc } = make();
+    const write = jest.fn(async () => {});
+    await sw.runStartup('zones', write);
+
+    const job = (id: string) => ({
+      id, direction: 'home->office', step: 'verify', state: 'running', startedAt: new Date().toISOString(),
+    });
+    doc().job = job('first-attempt');
+    await sw.report({ id: 'first-attempt', step: 'promote', state: 'running', role: 'main', mode: 'normal' }, 'S3CRET', false);
+    expect(sw.isReadOnly()).toBe(true);
+    expect(call(sw, 'POST', '/api/salesorders').r.code).toBe(503);
+    expect(write).not.toHaveBeenCalled();
+
+    doc().job.state = 'done'; // без подтверждённого finish домен ещё не доказан
+    await sw.refresh();
+    expect(sw.isReadOnly()).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    doc().job.state = 'failed';
+    await sw.refresh();
+    expect(sw.isReadOnly()).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    Object.assign(doc(), { role: 'standby', mode: 'readonly', job: null });
+    await sw.refresh();
+    expect(write).not.toHaveBeenCalled();
+
+    doc().job = job('second-attempt');
+    await sw.report({ id: 'second-attempt', step: 'promote', state: 'running', role: 'main', mode: 'normal' }, 'S3CRET', false);
+    await sw.refresh();
+    expect(write).not.toHaveBeenCalled();
+    await sw.report({ id: 'second-attempt', step: 'finish', state: 'done', role: 'main', mode: 'normal' }, 'S3CRET', false);
+    await sw.refresh();
+    expect(sw.isReadOnly()).toBe(false);
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   it('C330: поздний ответ refresh не возвращает главную роль после подтверждённого отчёта моста', async () => {
     const { sw, db, doc } = make();
     await sw.refresh();

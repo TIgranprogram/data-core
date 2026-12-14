@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection, ClientSession } from 'mongoose';
 import { DataVersionService } from '../../common/data-version/data-version.service';
@@ -8,9 +9,13 @@ import { financialArticleUsage } from './financial-article-usage';
 @Injectable()
 export class ExpenseArticlesService implements OnModuleInit {
   private readonly log = new Logger(ExpenseArticlesService.name);
-  constructor(@InjectConnection() private readonly connection: Connection, @Optional() private readonly versions?: DataVersionService, @Optional() private readonly writer?: FinancialArticleWriter) {}
-  async onModuleInit() { try { await this.seed(); } catch (e) { this.log.warn(`Статьи не засеяны: ${e instanceof Error ? e.message : e}`); } }
-  async seed() { if (!this.writer) throw new Error('Транзакционная запись статей не подключена'); return this.writer.seed(); }
+  constructor(@InjectConnection() private readonly connection: Connection, @Optional() private readonly versions?: DataVersionService, @Optional() private readonly writer?: FinancialArticleWriter, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate) {}
+  async onModuleInit() {
+    await this.ha.runStartup('ExpenseArticlesService', async () => {
+      try { await this.seed(); } catch (e) { this.log.warn(`Статьи не засеяны: ${e instanceof Error ? e.message : e}`); }
+    });
+  }
+  async seed() { if (!this.writer) throw new Error('Транзакционная запись статей не подключена'); return this.writer.seed(() => !this.ha.isReadOnly()); }
   async docs(options: { includeDeleted?: boolean; session?: ClientSession } = {}): Promise<ArticleDoc[]> {
     return await this.connection.db!.collection('expensearticles').find(options.includeDeleted ? {} : { deletedAt: null }, { session: options.session }).limit(10001).toArray() as unknown as ArticleDoc[];
   }

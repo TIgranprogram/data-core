@@ -1,8 +1,9 @@
-import {
+import { Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../ha-background-gate';
 import { ConfigService } from '@nestjs/config';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -129,16 +130,22 @@ export class AdminSeed implements OnApplicationBootstrap {
     private readonly config: ConfigService,
     @InjectModel(User.name)
     private readonly userModel: Model<UserDocument>,
+    @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    await this.seedRoles();
-    await this.seedAdmin();
-    await this.backfillOwner();
+    await this.ha.runStartup('AdminSeed', async () => {
+      await this.seedRoles();
+      if (this.ha.isReadOnly()) return;
+      await this.seedAdmin();
+      if (this.ha.isReadOnly()) return;
+      await this.backfillOwner();
+    });
   }
 
   private async seedRoles(): Promise<void> {
     for (const r of SYSTEM_ROLES) {
+      if (this.ha.isReadOnly()) return;
       const existing = await this.roles.findByName(r.name);
       if (existing) {
         // TZ-ACCESS-303: merge newly catalogued pageKeys into system roles
@@ -158,6 +165,7 @@ export class AdminSeed implements OnApplicationBootstrap {
             if (missingPerms.length > 0) {
               patch.permissions = [...(existing.permissions ?? []), ...missingPerms];
             }
+            if (this.ha.isReadOnly()) return;
             await this.roles.update(existing.id, patch);
             this.logger.log(
               `System role merged: ${r.name}` +
@@ -180,6 +188,7 @@ export class AdminSeed implements OnApplicationBootstrap {
           : r.permissions;
 
       try {
+        if (this.ha.isReadOnly()) return;
         await this.roles.create({
           name: r.name,
           label: r.label,
@@ -244,6 +253,7 @@ export class AdminSeed implements OnApplicationBootstrap {
 
     const owners = await this.userModel.find({ isOwner: true }).exec();
     if (owners.length === 0) {
+      if (this.ha.isReadOnly()) return;
       await this.userModel
         .updateOne({ _id: bootstrapAdmin._id }, { $set: { isOwner: true } })
         .exec();
@@ -295,6 +305,7 @@ export class AdminSeed implements OnApplicationBootstrap {
 
     // TZ-238: bootstrap admin is a system user with no organizationId
     try {
+      if (this.ha.isReadOnly()) return;
       await this.users.create({
         username,
         email: `${username}@kppdf.local`,

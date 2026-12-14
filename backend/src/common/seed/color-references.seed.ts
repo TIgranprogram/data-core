@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../ha-background-gate';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import {
@@ -29,26 +30,30 @@ export class ColorReferencesSeed implements OnApplicationBootstrap {
   constructor(
     @InjectModel(ColorReference.name)
     private readonly model: Model<ColorReferenceDocument>,
+    @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate,
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    const existing = await this.model
-      .findOne({ slug: SYSTEM_DEFAULT_COLOR_SLUG })
-      .exec();
-    if (existing) return;
+    await this.ha.runStartup('ColorReferencesSeed', async () => {
+      const existing = await this.model
+        .findOne({ slug: SYSTEM_DEFAULT_COLOR_SLUG })
+        .exec();
+      if (existing) return;
 
-    await this.model.create({
-      name: 'Не выбран',
-      slug: SYSTEM_DEFAULT_COLOR_SLUG,
-      hex: '#9CA3AF',
-      description: 'Системный цвет по умолчанию — цвет не выбран',
-      isActive: true,
-      isDefault: true,
-      isSystem: true,
-      // organizationId intentionally absent → system (global) scope.
+      if (this.ha.isReadOnly()) return;
+      await this.model.create({
+        name: 'Не выбран',
+        slug: SYSTEM_DEFAULT_COLOR_SLUG,
+        hex: '#9CA3AF',
+        description: 'Системный цвет по умолчанию — цвет не выбран',
+        isActive: true,
+        isDefault: true,
+        isSystem: true,
+        // organizationId intentionally absent → system (global) scope.
+      });
+      this.logger.log(
+        `ColorReference seeded: system «Не выбран» (${SYSTEM_DEFAULT_COLOR_SLUG})`,
+      );
     });
-    this.logger.log(
-      `ColorReference seeded: system «Не выбран» (${SYSTEM_DEFAULT_COLOR_SLUG})`,
-    );
   }
 }

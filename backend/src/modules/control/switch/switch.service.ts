@@ -40,8 +40,12 @@ type PeerProbe = {
 @Injectable()
 export class SwitchService implements OnModuleInit, OnModuleDestroy {
   private readonly log = new Logger(SwitchService.name);
-  private cache: Pick<SwitchDoc, 'mode' | 'role'> | null = null;
+  private cache: (Pick<SwitchDoc, 'mode' | 'role'> & { promoting: boolean }) | null = null;
   private cacheEpoch = 0;
+  private initialRole?: Promise<void>;
+  private readonly deferredStartup = new Map<string, () => Promise<void>>();
+  private drainingStartup = false;
+  private stopped = false;
   private timer?: NodeJS.Timeout;
   private autoTimer?: NodeJS.Timeout;
   private autoKick?: NodeJS.Timeout;
@@ -61,7 +65,7 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
 
   async onModuleInit() {
     if (!this.enabled) return;
-    try { await this.refresh(); } catch (e) { this.log.warn(`режим переключения: ${(e as Error).message}`); }
+    await this.initializeRole();
     this.timer = setInterval(() => void this.refresh().catch(() => undefined), CACHE_MS);
     this.timer.unref();
     // C042-A3: главный сам обновляет копию у запасного, пока ПК дома выключен
@@ -70,7 +74,48 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     this.autoKick = setTimeout(() => void this.autoRefresh().catch(() => undefined), 30_000);
     this.autoKick.unref();
   }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); if (this.autoTimer) clearInterval(this.autoTimer); if (this.autoKick) clearTimeout(this.autoKick); }
+  onModuleDestroy() {
+    this.stopped = true;
+    this.deferredStartup.clear();
+    if (this.timer) clearInterval(this.timer);
+    if (this.autoTimer) clearInterval(this.autoTimer);
+    if (this.autoKick) clearTimeout(this.autoKick);
+  }
+
+  private initializeRole(): Promise<void> {
+    return this.initialRole ??= this.refresh().then(() => undefined).catch((error: Error) => {
+      this.log.warn(`режим переключения: ${error.message}`);
+    });
+  }
+
+  /** Сиды остаются в своих lifecycle-хуках и возобновляются после подтверждения главного. */
+  async runStartup(name: string, write: () => Promise<void>): Promise<void> {
+    if (!this.enabled) return write();
+    await this.initializeRole();
+    if (this.stopped) return;
+    if (!this.isReadOnly() && !this.drainingStartup && !this.deferredStartup.size) {
+      await write();
+      if (this.isReadOnly() && !this.stopped) this.deferredStartup.set(name, write);
+      return;
+    }
+    this.deferredStartup.set(name, write);
+    void this.drainStartup();
+  }
+
+  private async drainStartup(): Promise<void> {
+    if (this.drainingStartup || this.stopped || this.isReadOnly() || !this.deferredStartup.size) return;
+    this.drainingStartup = true;
+    try {
+      // Задачи onModuleInit поставлены раньше onApplicationBootstrap. Права нужны сиду ролей и администратора.
+      for (const [name, write] of this.deferredStartup) {
+        if (this.stopped || this.isReadOnly()) break;
+        try { await write(); }
+        catch (error) { this.log.warn(`Стартовая задача ${name}: ${(error as Error).message}`); }
+        if (this.isReadOnly()) break;
+        this.deferredStartup.delete(name);
+      }
+    } finally { this.drainingStartup = false; }
+  }
 
   assertEnabled(): SwitchSelf {
     const s = this.self;
@@ -83,6 +128,7 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     if (!this.enabled) return null;
     if (this.cache?.role === 'standby') return 'standby';
     if (this.cache?.role !== 'main') return 'initializing';
+    if (this.cache.promoting) return 'switching';
     if (this.cache.mode === 'normal') return null;
     return this.cache.mode === 'readonly' ? 'switching' : 'initializing';
   }
@@ -100,9 +146,15 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     return (await col.findOne(this.filter()))! as SwitchDoc;
   }
 
-  private remember(d: Pick<SwitchDoc, 'mode' | 'role'> | null) {
+  private remember(d: Pick<SwitchDoc, 'mode' | 'role' | 'job'> | null) {
     this.cacheEpoch++;
-    this.cache = d && { mode: d.mode, role: d.role };
+    // promote/main/normal приходит до переключения VPS. Только finish/done закрывает входящую передачу.
+    const job = d?.job;
+    const self = this.self;
+    const inbound = self && job?.direction === `${peerOf(self)}->${self}`;
+    const promoting = !!job && (job.step === 'promote' || !!inbound) && (job.step !== 'finish' || job.state !== 'done');
+    this.cache = d && { mode: d.mode, role: d.role, promoting };
+    void this.drainStartup();
   }
 
   /** Раз в 2 с (и по требованию): подтянуть документ, снять брошенную работу. */
@@ -221,6 +273,7 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
     const self = this.self;
     if (!self) return { queued: false, reason: 'Переключение не включено.' };
     const doc = (await this.refresh())!;
+    if (this.cache?.promoting) return { queued: false, reason: 'Входящая передача ещё не подтверждена.' };
     const now = Date.now();
     const reason = idleReason(doc) ?? refreshDomainReason(doc, self, now, !!doc.scheduleConfig);
     if (reason) return { queued: false, reason };

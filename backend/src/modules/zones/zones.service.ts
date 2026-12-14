@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types, type Connection, type Model } from 'mongoose';
 import { oid } from '../../common/list-query';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { NotificationsService } from '../notifications/notifications.service';
 import { DEFAULT_ZONES, MANAGEMENT, isWorking, personLabel, routeNotice, unassignedText, type Route } from './zone-routing';
 import { scanLowStock, scanPassports, scanReservations } from './zone-events';
@@ -31,21 +32,27 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
     @InjectModel(Handoff.name) private readonly handoffs: Model<HandoffDocument>,
     @InjectConnection() private readonly connection: Connection,
     private readonly notices: NotificationsService,
+    @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate,
   ) {}
 
   private db() { return this.connection.db!; }
 
   async onApplicationBootstrap() {
-    try { await this.seed(); } catch (e) { this.log.warn(`Сид зон не выполнен: ${(e as Error).message}`); }
+    await this.ha.runStartup('ZonesService', async () => {
+      try { await this.seed(); } catch (e) { this.log.warn(`Сид зон не выполнен: ${(e as Error).message}`); }
+    });
     if (process.env.NODE_ENV !== 'test') this.timer = setInterval(() => void this.tick(), 60 * 60_000);
   }
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
 
   /** Раз в час: уволенных снять с зон, руководству напомнить «Не назначено» (не чаще раза в сутки). */
   private async tick() {
-    const run = async (name: string, fn: () => Promise<unknown>) => { try { await fn(); } catch (e) { this.log.warn(`${name}: ${(e as Error).message}`); } };
+    const run = async (name: string, fn: () => Promise<unknown>) => {
+      if (this.ha.isReadOnly()) return;
+      try { await fn(); } catch (e) { this.log.warn(`${name}: ${(e as Error).message}`); }
+    };
     await run('Проверка зон', async () => { await this.releaseFired(); await this.remindUnassigned(); });
-    const notify = (zone: string, n: ZoneNotice, dedupeDays: number) => this.notifyZone(zone, n, { dedupeDays });
+    const notify = (zone: string, n: ZoneNotice, dedupeDays: number) => this.notifyZone(zone, n, { dedupeDays, background: true });
     await run('Брони к выдаче', () => scanReservations(this.db(), notify));
     await run('Остаток ниже минимума', () => scanLowStock(this.db(), notify));
     await run('Паспорта к отгрузке', () => scanPassports(this.db(), notify));
@@ -54,6 +61,7 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
   /** Недостающие базовые зоны по коду (повтор безопасен; переименованные и скрытые не трогаем). */
   async seed() {
     for (const z of DEFAULT_ZONES) {
+      if (this.ha.isReadOnly()) return;
       await this.zones.updateOne({ code: z.code, deletedAt: null }, { $setOnInsert: { ...z, active: true, system: true } }, { upsert: true }).exec();
     }
   }
@@ -211,7 +219,7 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
   }
 
   /** Назначить зоны сотруднику (полный список): добавленные открываются, снятые получают дату «по». */
-  async setZones(id: string, codes: string[], actorId?: string, note?: string) {
+  async setZones(id: string, codes: string[], actorId?: string, note?: string, background = false) {
     const p = await this.personDoc(id);
     const live = new Set((await this.liveZones()).map((z) => String(z.code)));
     const want = [...new Set(codes.map((c) => String(c).trim()).filter(Boolean))];
@@ -220,6 +228,7 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
     const have = (p.zoneCodes as string[] | undefined) ?? [];
     const now = new Date();
     const by = actorId && Types.ObjectId.isValid(actorId) ? new Types.ObjectId(actorId) : undefined;
+    if (background && this.ha.isReadOnly()) return this.row(p);
     for (const c of want.filter((c) => !have.includes(c))) {
       await this.assignments.create({ zoneCode: c, personId: p._id as Types.ObjectId, from: now, to: null, byUserId: by, note: note?.trim() || undefined });
     }
@@ -269,13 +278,20 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
   // ───────── уволенные, напоминания ─────────
   /** Уволенных снять с зон (в историю — дата «по»). */
   async releaseFired() {
+    if (this.ha.isReadOnly()) return 0;
     const rows = await this.db().collection('persons').find({ deletedAt: null, status: 'fired', zoneCodes: { $exists: true, $ne: [] } }, { projection: { _id: 1 } }).toArray();
-    for (const p of rows) await this.setZones(String(p._id), [], undefined, 'Сотрудник уволен');
-    return rows.length;
+    let released = 0;
+    for (const p of rows) {
+      if (this.ha.isReadOnly()) break;
+      await this.setZones(String(p._id), [], undefined, 'Сотрудник уволен', true);
+      released++;
+    }
+    return released;
   }
 
   /** Руководству — «Не назначено: …», не чаще раза в сутки на человека. Возвращает, скольким ушло. */
   async remindUnassigned(now = new Date()) {
+    if (this.ha.isReadOnly()) return 0;
     const { unassigned } = await this.listZones();
     if (!unassigned.length) return 0;
     const users = await this.zoneUserIds([MANAGEMENT]);
@@ -283,7 +299,7 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
     let sent = 0;
     for (const uid of users) {
       const done = await this.db().collection('notifications').findOne({ userId: new Types.ObjectId(uid), type: 'zone_unassigned', createdAt: { $gte: since } }, { projection: { _id: 1 } });
-      if (done) continue;
+      if (done || this.ha.isReadOnly()) continue;
       if (await this.notices.safe({ userId: uid, type: 'zone_unassigned', text: unassignedText(unassigned.map((z) => z.name)), href: '#staff?tab=zones', zoneCode: MANAGEMENT })) sent++;
     }
     return sent;
@@ -314,7 +330,7 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
    * Отправить уведомление по зоне. Исполнителя действия не уведомляем. Никого нет — руководству с пометкой «Не назначено: <зона>».
    * Ошибки не пробрасываются. Возвращает маршрут и число отправленных.
    */
-  async notifyZone(zoneCode: string, n: ZoneNotice, opts: { personId?: unknown; actorId?: string; dedupeDays?: number } = {}): Promise<Route & { sent: number }> {
+  async notifyZone(zoneCode: string, n: ZoneNotice, opts: { personId?: unknown; actorId?: string; dedupeDays?: number; background?: boolean } = {}): Promise<Route & { sent: number }> {
     const r = await this.route(zoneCode, opts.personId).catch((e) => { this.log.warn(`Маршрут зоны ${zoneCode}: ${(e as Error).message}`); return null; });
     if (!r) return { userIds: [], zoneCode, unassigned: false, via: 'zone', sent: 0 };
     let sub = n.sub;
@@ -323,7 +339,11 @@ export class ZonesService implements OnApplicationBootstrap, OnModuleDestroy {
       sub = [unassignedText([name]), n.sub].filter(Boolean).join(' · ');
     }
     let sent = 0;
-    for (const uid of r.userIds) if (!(await this.seen(uid, n, opts.dedupeDays)) && await this.notices.safe({ ...n, sub, userId: uid, zoneCode }, opts.actorId)) sent++;
+    for (const uid of r.userIds) {
+      if (await this.seen(uid, n, opts.dedupeDays)) continue;
+      if (opts.background && this.ha.isReadOnly()) break;
+      if (await this.notices.safe({ ...n, sub, userId: uid, zoneCode }, opts.actorId)) sent++;
+    }
     return { ...r, sent };
   }
 

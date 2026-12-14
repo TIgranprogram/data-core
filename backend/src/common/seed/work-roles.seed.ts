@@ -1,4 +1,5 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../ha-background-gate';
 import { RoleService } from '../../modules/role/role.service';
 
 /**
@@ -14,17 +15,20 @@ export const WORK_ROLES = [
 export class WorkRolesSeed implements OnApplicationBootstrap {
   private readonly logger = new Logger(WorkRolesSeed.name);
 
-  constructor(private readonly roles: RoleService) {}
+  constructor(private readonly roles: RoleService, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    for (const r of WORK_ROLES) {
-      try {
-        if (await this.roles.findByName(r.name)) continue;
-        await this.roles.create({ ...r, appSections: [...r.appSections], permissions: [], isSystem: false });
-        this.logger.log(`Role seeded: ${r.name}`);
-      } catch (err) {
-        this.logger.warn(`Could not seed role ${r.name}: ${(err as Error).message}`);
+    await this.ha.runStartup('WorkRolesSeed', async () => {
+      for (const r of WORK_ROLES) {
+        try {
+          if (await this.roles.findByName(r.name)) continue;
+          if (this.ha.isReadOnly()) return;
+          await this.roles.create({ ...r, appSections: [...r.appSections], permissions: [], isSystem: false });
+          this.logger.log(`Role seeded: ${r.name}`);
+        } catch (err) {
+          this.logger.warn(`Could not seed role ${r.name}: ${(err as Error).message}`);
+        }
       }
-    }
+    });
   }
 }

@@ -1,4 +1,5 @@
-import { ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { Inject, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { WorkType, WorkTypeDocument } from './work-type.schema';
@@ -10,19 +11,21 @@ import { isUsedByCrm } from '../../common/catalog/catalog-references';
 export class WorkTypeService implements OnModuleInit {
   private readonly logger = new Logger(WorkTypeService.name);
 
-  constructor(@InjectModel(WorkType.name) private readonly model: Model<WorkTypeDocument>) {}
+  constructor(@InjectModel(WorkType.name) private readonly model: Model<WorkTypeDocument>, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate) {}
 
   /** TZ-COST-301 — idempotent: missing/null hourlyRate → 0. */
   async onModuleInit(): Promise<void> {
-    const res = await this.model
-      .updateMany(
-        { $or: [{ hourlyRate: { $exists: false } }, { hourlyRate: null }] },
-        { $set: { hourlyRate: 0 } },
-      )
-      .exec();
-    if (res.modifiedCount > 0) {
-      this.logger.log(`TZ-COST-301 backfill hourlyRate=0 for ${res.modifiedCount} work type(s)`);
-    }
+    await this.ha.runStartup('WorkTypeService', async () => {
+      const res = await this.model
+        .updateMany(
+          { $or: [{ hourlyRate: { $exists: false } }, { hourlyRate: null }] },
+          { $set: { hourlyRate: 0 } },
+        )
+        .exec();
+      if (res.modifiedCount > 0) {
+        this.logger.log(`TZ-COST-301 backfill hourlyRate=0 for ${res.modifiedCount} work type(s)`);
+      }
+    });
   }
 
   async create(dto: CreateWorkTypeDto): Promise<WorkTypeDocument> {

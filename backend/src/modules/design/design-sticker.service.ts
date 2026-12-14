@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
+import { Inject, BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { InjectModel } from '@nestjs/mongoose';
 import { Types, type Model } from 'mongoose';
 import { oid } from '../../common/list-query';
@@ -25,15 +26,18 @@ export const stickerView = (s: Record<string, unknown>) => ({
 @Injectable()
 export class DesignStickerService implements OnApplicationBootstrap {
   private readonly log = new Logger(DesignStickerService.name);
-  constructor(@InjectModel(DesignSticker.name) private readonly model: Model<DesignStickerDocument>) {}
+  constructor(@InjectModel(DesignSticker.name) private readonly model: Model<DesignStickerDocument>, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate) {}
 
   async onApplicationBootstrap() {
-    try { await this.seedSystem(); } catch (e) { this.log.warn(`Сид системных стикеров не выполнен: ${(e as Error).message}`); }
+    await this.ha.runStartup('DesignStickerService', async () => {
+      try { await this.seedSystem(); } catch (e) { this.log.warn(`Сид системных стикеров не выполнен: ${(e as Error).message}`); }
+    });
   }
 
   /** Upsert по {boardKey,key}: существующие (в т.ч. скрытые админом) не трогаем. */
   async seedSystem() {
     for (const s of SYSTEM) {
+      if (this.ha.isReadOnly()) return;
       await this.model.updateOne({ boardKey: BOARD, key: s.key, deletedAt: null }, { $setOnInsert: { ...s, boardKey: BOARD, kind: 'system', visible: true } }, { upsert: true }).exec();
     }
   }

@@ -39,6 +39,20 @@ describe('CurrenciesSeed', () => {
     );
   });
 
+  it('C330: при паузе между чтением и созданием не пишет валюту', async () => {
+    let blocked = false;
+    findOne.mockReturnValueOnce({ exec: async () => { blocked = true; return null; } });
+    const seed = new CurrenciesSeed(currencyService, currencyModel, {
+      isReadOnly: () => blocked,
+      runStartup: (_name, write) => write(),
+    });
+    await seed.onApplicationBootstrap();
+    expect(create).not.toHaveBeenCalled();
+    blocked = false;
+    await seed.onApplicationBootstrap();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it('does not recreate RUB or legacy currencies on repeated bootstrap', async () => {
     findOne.mockReturnValue({
       exec: jest.fn().mockResolvedValue({ key: 'RUB', isActive: true }),

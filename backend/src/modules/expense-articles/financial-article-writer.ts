@@ -142,7 +142,7 @@ export class FinancialArticleWriter {
     finally { await session.endSession(); }
     return resultId!;
   }
-  async seed() {
+  async seed(canWrite = () => true) {
     const session = await this.connection.startSession(); let result = { seeded: 0, payroll: false };
     try { await session.withTransaction(async () => {
       const docs = await this.docs(session) as Row[], revision = await this.revision(session), now = new Date();
@@ -153,9 +153,15 @@ export class FinancialArticleWriter {
         if (!parent) { parent = { _id: new Types.ObjectId(), name: 'Оплата труда и персонал', code: 'payroll-group', type: 'expense', nodeKind: 'group', selectable: false, parentId: null, categoryIds: [], version: 0, deletedAt: null, sortOrder: 0, createdAt: now, updatedAt: now }; insert.push(parent); }
         insert.push({ _id: new Types.ObjectId(), name: PAYROLL_NAME, code: PAYROLL_CODE, type: 'expense', nodeKind: 'article', selectable: true, parentId: parent._id, categoryIds: [], version: 0, deletedAt: null, sortOrder: 0, createdAt: now, updatedAt: now });
       }
-      if (!insert.length) { if (!(await this.counters.findOne(counterKey).session(session).lean().exec())) await this.counters.create([{ ...counterKey, seq: 0 }], { session }); result = { seeded: 0, payroll: false }; return; }
+      if (!insert.length) {
+        const counter = await this.counters.findOne(counterKey).session(session).lean().exec();
+        if (!counter && canWrite()) await this.counters.create([{ ...counterKey, seq: 0 }], { session });
+        result = { seeded: 0, payroll: false };
+        return;
+      }
       const graph = buildFinancialTree([...docs, ...insert] as ArticleDoc[], { includeArchived: true });
       if (graph.diagnostics.some(d => insert.some(n => String(n._id) === d.id))) throw new BadRequestException('Системные статьи требуют сверки дерева');
+      if (!canWrite()) return;
       await this.bump(revision, session); await this.articles.insertMany(insert, { session, ordered: true });
       await this.log('financialArticle.seed', null, { insertedIds: insert.map(d => d._id) }, revision, session);
       result = { seeded: docs.length ? 0 : insert.length, payroll: !!docs.length };

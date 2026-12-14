@@ -1,8 +1,8 @@
 import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, localBackgroundGate, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { ClientSession, Connection } from 'mongoose';
 import { Types } from 'mongoose';
-import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { withLineWrite } from '../../common/order-archive/write';
 import { withPlanWrite } from './plan-write';
 import { oid } from '../../common/list-query';
@@ -36,7 +36,7 @@ export class OrderLinePlanService implements OnModuleInit {
   constructor(
     @InjectConnection() private readonly connection: Connection,
     private readonly facts: WorkFactsService,
-    @Inject(HA_BACKGROUND_GATE) private readonly haGate?: HaBackgroundGate,
+    @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate = localBackgroundGate,
   ) {}
 
   private db() { return this.connection.db!; }
@@ -45,14 +45,17 @@ export class OrderLinePlanService implements OnModuleInit {
 
   /** Справочник «Части изделия (для работ)»: пока пуст — заводим стойки, навес, наполнение, основание. */
   async onModuleInit() {
-    try {
-      const dict = this.db().collection('dict_values');
-      if (await dict.countDocuments({ dict: PARTS_DICT }, { limit: 1 })) return;
-      const now = new Date();
-      await dict.insertMany(DEFAULT_PARTS.map((name, i) => ({ dict: PARTS_DICT, name, sortOrder: String(i + 1), deletedAt: null, createdAt: now, updatedAt: now })));
-    } catch (e) {
-      this.log.warn(`Части изделия по умолчанию не заведены: ${(e as Error).message}`);
-    }
+    await this.ha.runStartup('OrderLinePlanService', async () => {
+      try {
+        const dict = this.db().collection('dict_values');
+        if (await dict.countDocuments({ dict: PARTS_DICT }, { limit: 1 })) return;
+        const now = new Date();
+        if (this.ha.isReadOnly()) return;
+        await dict.insertMany(DEFAULT_PARTS.map((name, i) => ({ dict: PARTS_DICT, name, sortOrder: String(i + 1), deletedAt: null, createdAt: now, updatedAt: now })));
+      } catch (e) {
+        this.log.warn(`Части изделия по умолчанию не заведены: ${(e as Error).message}`);
+      }
+    });
   }
 
   private async income(incomeId: string): Promise<Income> {
@@ -82,7 +85,7 @@ export class OrderLinePlanService implements OnModuleInit {
   async ensure(inc: Income, fromRead = false): Promise<Doc> {
     const found = await this.plans().findOne({ incomeId: inc._id });
     if (found) return found as Doc;
-    if (fromRead && this.haGate?.isReadOnly()) {
+    if (fromRead && this.ha.isReadOnly()) {
       throw new ConflictException({
         code: 'ORDER_LINE_PLAN_REQUIRED',
         message: 'План позиции ещё не создан. Откройте позицию на работающем основном сервере.',

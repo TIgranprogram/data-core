@@ -1,3 +1,6 @@
+import { getModelToken } from '@nestjs/mongoose';
+import { Test } from '@nestjs/testing';
+import { Permission } from './permission.schema';
 import { PERMISSIONS } from '../../common/seed/permissions.constants';
 import { PermissionsService } from './permissions.service';
 
@@ -21,6 +24,14 @@ function make() {
 }
 
 describe('PermissionsService', () => {
+  it('C330: Nest не создаёт сервис без обязательного HA-провайдера', async () => {
+    const { model } = make();
+    await expect(Test.createTestingModule({
+      providers: [PermissionsService, { provide: getModelToken(Permission.name), useValue: model }],
+    }).compile()).rejects.toThrow('HA_BACKGROUND_GATE');
+    expect(model.bulkWrite).not.toHaveBeenCalled();
+  });
+
   it('onModuleInit: upsert по key для каждого права каталога', async () => {
     const { model, service } = make();
     await service.onModuleInit();

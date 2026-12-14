@@ -1,8 +1,9 @@
-import {
+import { Inject,
   Injectable,
   Logger,
   OnApplicationBootstrap,
 } from '@nestjs/common';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../ha-background-gate';
 import { FeatureFlagService } from '../../modules/feature-flag/feature-flag.service';
 import { MATERIAL_CARD_API_FLAG } from '../../modules/material/material-card-flag';
 import { STOCK_MOVE_API_FLAG } from '../../modules/stock/stock-move-flag';
@@ -99,18 +100,21 @@ const DEFAULT_FLAGS = [
 export class FeatureFlagsSeed implements OnApplicationBootstrap {
   private readonly logger = new Logger(FeatureFlagsSeed.name);
 
-  constructor(private readonly flags: FeatureFlagService) {}
+  constructor(private readonly flags: FeatureFlagService, @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    // C260–C265: новая база начинает с API. Перезапуск сохраняет аварийные настройки.
-    for (const { key, ...settings } of DEFAULT_FLAGS) {
-      try {
-        if (await this.flags.seedDefault(key, settings)) {
-          this.logger.log(`FeatureFlag seeded: ${key}`);
+    await this.ha.runStartup('FeatureFlagsSeed', async () => {
+      // C260–C265: новая база начинает с API. Перезапуск сохраняет аварийные настройки.
+      for (const { key, ...settings } of DEFAULT_FLAGS) {
+        try {
+          if (this.ha.isReadOnly()) return;
+          if (await this.flags.seedDefault(key, settings)) {
+            this.logger.log(`FeatureFlag seeded: ${key}`);
+          }
+        } catch (err) {
+          this.logger.warn(`Could not seed FeatureFlag ${key}: ${(err as Error).message}`);
         }
-      } catch (err) {
-        this.logger.warn(`Could not seed FeatureFlag ${key}: ${(err as Error).message}`);
       }
-    }
+    });
   }
 }

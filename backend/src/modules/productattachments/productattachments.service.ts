@@ -45,13 +45,15 @@ export class ProductAttachmentsService implements OnModuleInit, OnModuleDestroy 
   async onModuleInit() {
     // ночная чистка: раз в час проверяем время, работаем в 03:xx (повтор в тот же час безопасен)
     if (process.env.NODE_ENV !== 'test') this.timer = setInterval(() => { if (new Date().getHours() === PURGE_HOUR) void this.purgeDeleted().catch((e) => this.log.warn(`Чистка вложений: ${(e as Error).message}`)); }, 3600_000);
-    try {
-      if (await this.types.countDocuments({ dict: TYPES_DICT }, { limit: 1 })) return;
-      const now = new Date();
-      await this.types.insertMany(DEFAULT_TYPES.map((name, i) => ({ dict: TYPES_DICT, name, order: String(i + 1), deletedAt: null, createdAt: now, updatedAt: now })));
-    } catch (e) {
-      this.log.warn(`Виды вложений по умолчанию не заведены: ${(e as Error).message}`);
-    }
+    await this.switchService.runStartup('ProductAttachmentsService', async () => {
+      try {
+        if (await this.types.countDocuments({ dict: TYPES_DICT }, { limit: 1 }) || this.switchService.isReadOnly()) return;
+        const now = new Date();
+        await this.types.insertMany(DEFAULT_TYPES.map((name, i) => ({ dict: TYPES_DICT, name, order: String(i + 1), deletedAt: null, createdAt: now, updatedAt: now })));
+      } catch (e) {
+        this.log.warn(`Виды вложений по умолчанию не заведены: ${(e as Error).message}`);
+      }
+    });
   }
 
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
