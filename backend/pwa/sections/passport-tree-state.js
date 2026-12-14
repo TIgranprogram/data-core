@@ -5,7 +5,7 @@ const textKey = (value) => String(value || '').replace(/\s+/g, ' ').trim().toLoc
 export function phraseDuplicateKey(row) {
   const text = textKey(row.text);
   if (!text) return '';
-  return JSON.stringify([text, !!row.allCategories, row.allCategories ? [] : sorted(row.categories),
+  return JSON.stringify([String(row.parentId || ''), text, !!row.allCategories, row.allCategories ? [] : sorted(row.categories),
     sorted(row.kindIds), sorted(row.facetValueIds), sorted(row.groupIds), sorted(row.partIds),
     row.section || '', row.slot ?? 1, !!row.required, !!row.isDefault, row.installTypeId || null]);
 }

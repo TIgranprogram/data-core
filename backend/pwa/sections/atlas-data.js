@@ -124,9 +124,9 @@ export const NODES = [
       { id: 'teksty-i-chasti', t: 'Тексты и части паспорта', l: 'по типу/виду/критериям изделия или «Для всех»; вопросы воронки только недостающие; готовое и единственное подставляются; тексты и общие разделы — таблицы с родителем, связями и источником, правка справа; пустое краткое описание ведёт к связанным с видом текстам и штатному созданию раздела → варианта', out: ['docs'] },
       { id: 'stati-rashodov', t: 'Статьи расходов', l: 'дерево статей для «Денег»', out: ['expenses'] },
     ],
-    rules: ['Части и материалы паспорта (в том числе каркас) — в группе «Паспорта · части и материалы». Поиск меню находит справочник; поиск и фильтры справа отбирают записи.', 'При пустом поиске в меню доступны сообщение «Справочник не найден» и очистка поиска. Открытый справочник остаётся на экране.', 'В справочниках категорий продукции по умолчанию виден действующий каталог. «Вне каталога» показывает остальные записи для проверки и сохраняет их исторические связи.', 'Запись справочника используют многие изделия. Перед правкой проверьте, кому она подходит.', 'Выпущенный паспорт не получает новые тексты сам.'],
+    rules: ['Части и материалы паспорта (в том числе каркас) — в группе «Паспорта · части и материалы». Поиск меню находит справочник; поиск и фильтры справа отбирают записи.', 'При пустом поиске в меню доступны сообщение «Справочник не найден» и очистка поиска. Открытый справочник остаётся на экране.', 'В справочниках категорий продукции по умолчанию виден действующий каталог. «Вне каталога» показывает остальные записи для проверки и сохраняет их исторические связи.', 'Запись справочника используют многие изделия. Перед правкой проверьте, кому она подходит.', 'Дубли сверяются в одной области. Объединение переносит связи только к доступной записи в этой же области. У текстов паспорта объединение недоступно.', 'Выпущенный паспорт не получает новые тексты сам.'],
     docs: ['docs/MAP.md — dicts, category, work-type, color-reference', 'docs/PASSPORTS-V2.md'], tech: 'categories, worktypes, color_references, passporttemplates',
-    code: ['backend/src/modules/dicts', 'backend/src/modules/category', 'backend/src/modules/work-type', 'backend/src/modules/color-reference', 'backend/src/modules/expense-articles', 'backend/pwa/sections/dicts.js', 'backend/pwa/sections/dicts-menu.js', 'backend/pwa/sections/products/catalog-membership.js'] },
+    code: ['backend/src/modules/dicts', 'backend/src/modules/category', 'backend/src/modules/work-type', 'backend/src/modules/color-reference', 'backend/src/modules/expense-articles', 'backend/pwa/sections/dicts.js', 'backend/pwa/sections/dicts-ops.js', 'backend/pwa/sections/passport-tree-state.js', 'backend/pwa/sections/dicts-menu.js', 'backend/pwa/sections/products/catalog-membership.js'] },
   { id: 'products', tpl: 'card', tplStatus: 'ok', band: 'prod', col: 1, sec: 'products', t: 'ИЗДЕЛИЕ', big: true, l: ['артикул, фото, категория,', 'состав → модули → детали'],
     productMap: true,
     inside: [
@@ -163,7 +163,7 @@ export const NODES = [
     ],
     rules: ['Модуль = сборка (productmodules). В меню — после «Продукция», до «Детали».', 'Состав модуля раскрывается в изделии «по цепочке».'],
     docs: ['docs/PRODUCT.md — словарь состава', 'docs/MAP.md — product-module'], tech: 'productmodules',
-    code: ['backend/src/modules/product-module', 'backend/pwa/sections/modules.js', 'backend/pwa/sections/comp-editor.js', 'backend/pwa/sections/catalog-entry-blocks.js'] },
+    code: ['backend/src/modules/product-module', 'backend/pwa/sections/modules.js', 'backend/pwa/sections/module-category-picker.js', 'backend/pwa/sections/comp-editor.js', 'backend/pwa/sections/catalog-entry-blocks.js'] },
   { id: 'parts', tpl: 'card', tplStatus: 'ok', band: 'prod', col: 3, sec: 'parts', t: 'Деталь', l: ['изготавливаем из сырья', 'входит в модуль или прямо в изделие'],
     productMap: true,
     inside: [

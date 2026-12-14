@@ -10,7 +10,7 @@ const row = (id, extra = {}) => ({ id, parentId: 'purpose', text: 'Предна�
 
 test('одинаковые фразы с разными ограничениями не являются дублями', () => {
   for (const extra of [{ groupIds: ['stand'] }, { kindIds: ['kind'] }, { facetValueIds: ['facet'] },
-    { categories: 'TRN' }, { allCategories: true }, { partIds: ['part'] }, { isDefault: true }, { required: true }]) {
+    { categories: 'TRN' }, { allCategories: true }, { partIds: ['part'] }, { isDefault: true }, { required: true }, { parentId: 'another-branch' }]) {
     assert.equal(state.phraseDuplicates([row('a'), row('b', extra)]).size, 0);
   }
 });

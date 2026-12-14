@@ -8,8 +8,10 @@ import { h } from '../core/dom.js';
 import { qty } from '../core/format.js';
 import { patch } from '../core/router.js';
 import { section, sku as kitSku, stack, table } from '../ui/kit/index.js';
+import { toast } from '../ui/kit/toast.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { buildCompForm, compositionPeek } from './comp-editor.js';
+import { moduleCategoryOptions, moduleCategoryPicker } from './module-category-picker.js';
 import { catalogPhotoBlock, catalogPhotoColumn, catalogWhereUsed } from './catalog-entry-blocks.js';
 
 const canWrite = () => (['admin', 'manager'].includes(session.role) || session.user?.isOwner === true) && session.sees('modules');
@@ -27,13 +29,6 @@ const catOf = (r) => {
 };
 
 const asList = (resp) => (Array.isArray(resp) ? resp : (resp?.items || []));
-
-/** Категории модулей (Category.type = module). Сервер отдаёт массив. */
-async function catOptions() {
-  return asList(await api('/categories', { query: { type: 'module' } }).catch(() => []))
-    .map((c) => ({ value: idOf(c), label: c.name || c.fullPath || 'Категория' }))
-    .filter((c) => c.value);
-}
 
 /** Поиск, категория и страницы на клиенте: у /modules нет {items,total}. */
 function normalize(resp, q) {
@@ -131,7 +126,14 @@ export const modules = {
     sidebar: true,
     limit: 50,
     filters: [
-      { key: 'categoryId', label: 'Категория', allLabel: 'Все категории', options: catOptions },
+      { key: 'categoryId', label: 'Категория', allLabel: 'Все категории', options: async () => {
+        try { return await moduleCategoryOptions(); }
+        catch (error) {
+          toast(error?.status === 403 ? 'У вашей роли нет доступа к категориям модулей.'
+            : 'Не загрузился фильтр категорий. Откройте раздел ещё раз.', { error: true });
+          return [];
+        }
+      } },
     ],
     columns: [
       catalogPhotoColumn,
@@ -172,16 +174,12 @@ export const modules = {
   },
 
   form: {
-    fields: async () => {
-      const cats = await catOptions();
-      return [
-        cats.length ? null : { note: h('span', null, 'Добавьте категорию модуля: ', h('a', { href: '#dicts?d=moduleCategories' }, 'Справочники → Категории модулей')) },
-        { key: 'name', label: 'Название', required: true, max: 200, wide: true },
-        { key: 'article', label: 'Обозначение', required: true, max: 64 },
-        { key: 'categoryId', label: 'Категория', type: 'select', required: true, choose: true, options: cats },
-        { key: 'weight', label: 'Вес, кг', type: 'number', min: 0 },
-      ];
-    },
+    fields: () => [
+      { key: 'name', label: 'Название', required: true, max: 200, wide: true },
+      { key: 'article', label: 'Обозначение', required: true, max: 64 },
+      { key: 'categoryId', label: 'Категория', type: 'widget', required: true, widget: moduleCategoryPicker },
+      { key: 'weight', label: 'Вес, кг', type: 'number', min: 0 },
+    ],
     toInitial: (r) => ({ name: r.name || '', article: r.article || '', categoryId: catOf(r).id, weight: r.weight ?? '' }),
     toBody: (v) => {
       const name = String(v.name || '').trim();

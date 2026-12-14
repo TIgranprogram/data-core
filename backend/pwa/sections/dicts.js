@@ -6,21 +6,19 @@ import { api, PREFIX, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { busyBlock, failBlock } from '../ui/kit/busy.js';
 import { current, go, patch } from '../core/router.js';
-import { modal } from '../ui/kit/dialog.js';
-import { toast } from '../ui/kit/toast.js';
 import { lookups } from './lookups.js';
 import { CAT_NAMES, KINDS, KINDS_V2, kindName } from '../core/passport-kinds.js';
-import { searchBox, tagPick, button, select, enhanceSelect, navList, layout, stack, toolbar, headbar, pad, section, actions, badge, empty, hint as hintKit, photoStrip as kitPhotoStrip } from '../ui/kit/index.js';
+import { searchBox, tagPick, button, select, navList, layout, stack, toolbar, headbar, pad, section, actions, badge, empty, hint as hintKit, photoStrip as kitPhotoStrip } from '../ui/kit/index.js';
 import { filterPanel } from '../ui/kit/filter-panel.js';
 import { mountTexts, TEXTS_KEY } from './passport-texts.js';
 import { mountTree, TREE_KEY } from './passport-tree.js';
 import { mountZones, ZONES_KEY } from './stock-zones.js';
 import { catChipsField, refChipsField, passportKindElements } from '../ui/cat-chips.js';
-import { dupeCounts, qualityBadges, qualityFilter } from '../ui/quality.js';
+import { qualityBadges, qualityFilter } from '../ui/quality.js';
 import { passportCategoryOptions } from './passports/common.js';
 import { dictSearchTokens, dictHaystack, buildDictsNav, flatNavItems } from './dicts-search.js';
 import { dictsTable, fmt, linesToKinds, loadCodeNames, productGroupSortBtns, SCOPE_DICTS, offeredInPassportList } from './dicts-sort.js';
-import { removeDictItem, toggleDictCandidates } from './dicts-ops.js';
+import { dictDuplicateCounts, mergeDialog, updateCatalogDict, removeDictItem, toggleDictCandidates } from './dicts-ops.js';
 /** Справочники: #dicts?d=…; карточка of=dict; ptexts/passportPhrases/склады — отдельные экраны. */
 const dictKey = () => current().params.d || 'categories';
 const workTypesText = (r) => { const all = r.dictInfo?.refs?.worktypes || []; const ids = r.workTypeIds?.length ? r.workTypeIds : r.workTypeId ? [r.workTypeId] : []; return ids.map((id) => all.find((o) => String(o.value) === String(id))?.label).filter(Boolean).join(', '); };
@@ -28,7 +26,6 @@ const isAdmin = () => session.role === 'admin' || session.user?.isOwner === true
 const isLocked = (meta, r) => (meta?.locked || []).some((l) => (l.id && String(l.id) === String(r.id)) || (l.code && r.code && String(l.code) === String(r.code)));
 export function mountDicts(params) {
   let groups = [];
-  let outsideCatalog = false;
   let data = null;
   let q = '', menuQ = '', sectionFilter = '', kindFilter = '', catFilter = '', scopeMode = 'short';
   let passCats = []; // типы паспорта для фильтра «как в выпадающем списке»
@@ -88,11 +85,14 @@ export function mountDicts(params) {
     const scope = productDictKeys.includes(dict.key);
     const refs = dict.refs?.productSections || [];
     const canonical = scope ? catalogDictRows(dict.key, allItems, refs) : allItems;
-    const items = scope && outsideCatalog ? allItems.filter(row => !canonical.includes(row)) : canonical;
+    const { catalog, open } = current().params;
+    const outside = scope ? allItems.filter(row => !canonical.includes(row)) : [];
+    const outsideCatalog = catalog === 'outside' || (!catalog && outside.some(row => String(row.id) === String(open)));
+    const items = outsideCatalog && scope ? outside : canonical;
     const cols = dict.columns.filter((c) => !(c.key === 'salaryRate' && !session.canPayroll));
     const fieldOf = (k) => dict.fields.find((f) => f.key === k);
     const tk = dictSearchTokens(q); // GALV_HOT / оцинк — dicts-search.js
-    const dup = dupeCounts(items, (x) => (x.material ? `${x.material}|${x.name}` : x.name)); // дубль имени у того же материала
+    const dup = dictDuplicateCounts(items);
     const sections = dict.key === 'productGroups' ? refs.filter(ref => outsideCatalog || catalogSection(ref.label)) : [];
     const supportsKind = dict.fields.some((f) => f.key === 'kind' && (f.options || []).some((o) => o.value === 'material') && (f.options || []).some((o) => o.value === 'coating'));
     const supportsScope = SCOPE_DICTS.has(dict.key);
@@ -134,7 +134,7 @@ export function mountDicts(params) {
       for (const [mode, label] of [[true, 'Вне каталога'], [false, 'Каталог']]) {
         summaryControls.unshift(button({ label: label + ' · ' + (mode ? allItems.length - canonical.length : canonical.length),
           kind: outsideCatalog === mode ? 'primary' : 'ghost', onClick: () => {
-            outsideCatalog = mode; sectionFilter = ''; qf = 'all'; renderTable();
+            sectionFilter = ''; qf = 'all'; patch({ catalog: mode ? 'outside' : 'canonical' }); renderTable();
           } }));
       }
     }
@@ -162,7 +162,7 @@ export function mountDicts(params) {
         canEdit: canEditDict(), isLocked: (r) => isLocked(dict, r), lockBadge, colorBadge,
         fieldOf: (k) => fieldOf(k), fmt: (f, v) => fmt(f, v, dict.refs), dup,
         openId: current().params.open,
-        qualityCell: (r) => { const m = qualityBadges({ dupe: dup.get(r.id) || 0, dupeHint: 'Такое же название есть у другой записи — объедините' }); return m.length ? h('span', null, ...m) : ''; },
+        qualityCell: (r) => { const m = qualityBadges({ dupe: dup.get(r.id) || 0, dupeHint: 'Есть запись с таким же названием в этой области. Проверьте назначение и связи.' }); return m.length ? h('span', null, ...m) : ''; },
         onOpen: (r) => patch({ of: 'dict', open: r.id, new: undefined }),
         onEdit: (r) => patch({ of: 'dict', open: r.id, new: undefined }),
         onRemove: (r, btn) => removeDictItem({ dictKey: dictKey(), row: r, btn, reload }),
@@ -200,10 +200,6 @@ export function mountDicts(params) {
       passCats = SCOPE_DICTS.has(key) ? await passportCategoryOptions().catch(() => []) : [];
       if (id !== loadId) return;
       groups = g.items; data = d; loading = false;
-      const opened = current().params.open;
-      if (opened && productDictKeys.includes(key) && d.items.some(row => row.id === opened)) {
-        outsideCatalog = !catalogDictRows(key, d.items, d.dict.refs?.productSections).some(row => row.id === opened);
-      }
       curNewTitle = d.dict.newTitle || null;
       editRoles = g.items.flatMap((x) => x.items).find((i) => i.key === d.dict.key)?.editRoles || null;
       stockReadOnly = d.dict.readOnly === true;
@@ -224,26 +220,8 @@ export function mountDicts(params) {
   reload();
   return {
     el, reload,
-    update: (p) => { if (p.d === TEXTS_KEY && shown === TEXTS_KEY) { texts?.update(); return; } if (p.d === TREE_KEY && shown === TREE_KEY) { tree?.update(); return; } if (p.d === ZONES_KEY && shown === ZONES_KEY) { zonesView?.reload(); return; } if (p.d !== shown) { shown = p.d; outsideCatalog = false; sbx.clear(); q = ''; qf = 'all'; sectionFilter = ''; kindFilter = ''; catFilter = ''; scopeMode = 'short'; cand.hidden = true; data = null; addBtn.hidden = true; candBtn.hidden = true; body.replaceChildren(busyBlock('справочник', { retry: () => reload() })); reload(); } },
+    update: (p) => { if (p.d === TEXTS_KEY && shown === TEXTS_KEY) { texts?.update(); return; } if (p.d === TREE_KEY && shown === TREE_KEY) { tree?.update(); return; } if (p.d === ZONES_KEY && shown === ZONES_KEY) { zonesView?.reload(); return; } if (p.d !== shown) { shown = p.d; sbx.clear(); q = ''; qf = 'all'; sectionFilter = ''; kindFilter = ''; catFilter = ''; scopeMode = 'short'; cand.hidden = true; data = null; addBtn.hidden = true; candBtn.hidden = true; body.replaceChildren(busyBlock('справочник', { retry: () => reload() })); reload(); } else renderTable(); },
   };
-}
-/** Объединить дубль: всё связанное перейдёт к выбранному, этот — в корзину. */
-async function mergeDialog(r, ctx) {
-  if (FINANCIAL_KEYS.has(dictKey())) { toast('Объединение статей недоступно. Используйте перенос или архив.', { error: true }); return; }
-  const all = (await api(`/dicts/${dictKey()}`)).items.filter((x) => x.id !== r.id);
-  const sel = enhanceSelect(select({ options: [['', '— выберите —'], ...all.map((x) => [x.id, x.name])], label: 'Оставить' }));
-  const done = await modal({
-    title: 'Объединить «' + r.name + '»',
-    okText: 'Объединить',
-    body: h('div', null,
-      hintKit(`Это то же самое, что другое значение (дубль, другое написание)? Всё, где используется «${r.name}», перейдёт к выбранному, а «${r.name}» уйдёт в корзину.`),
-      h('label', { class: 'field' }, h('span', null, 'Оставить'), sel)),
-    onOk: async () => {
-      if (!sel.value) throw new Error('Выберите, с чем объединить');
-      return api(`/dicts/${dictKey()}/${r.id}/merge`, { method: 'POST', body: { intoId: sel.value } });
-    },
-  });
-  if (done) { toast(`Объединено: перенесено записей — ${done.moved}`); lookups.reset?.(); ctx.close(); window.dispatchEvent(new CustomEvent('data-changed')); patch({ of: 'dict', open: done.id }); }
 }
 /** Карточка справочника (правая панель): открывается из «Справочников» (of=dict). */
 /** Справочник с ограничением правки (`editRoles`, группа «Паспорта» — директор и админ); остальные — как раньше. */
@@ -293,7 +271,7 @@ export const dict = {
     view: (r) => (r.dictInfo?.fields || []).filter((f) => !['name', 'firstName', 'lastName', 'patronymic'].includes(f.key) || r.dict === 'persons')
       .filter((f) => f.type !== 'money' || session.canMoney)
       .map((f) => [f.key === 'workTypeId' && r.dict === 'persons' ? 'Виды работ' : f.label, f.key === 'workTypeId' && r.dict === 'persons' ? workTypesText(r) : isPhoto(f) ? photoStrip(r, f) : f.type === 'color' && r[f.key] ? h('span', null, colorBadge(r[f.key]), ' ', r[f.key]) : fmt(f, r[f.key], r.dictInfo.refs)]),
-    actions: (r) => FINANCIAL_KEYS.has(dictKey()) ? [] : [{ label: 'Объединить с…', run: (row, ctx) => mergeDialog(row, ctx) }],
+    actions: (r) => !canEditDict() || FINANCIAL_KEYS.has(dictKey()) || r.mergeBlocked || typeof r.mergeScope !== 'string' ? [] : [{ label: 'Объединить с…', run: (row, ctx) => mergeDialog(dictKey(), row, ctx) }],
   },
   form: {
     // поля и списки выбора — с сервера (описание справочника), чтобы форма всегда совпадала с тем, что он хранит
@@ -318,11 +296,14 @@ export const dict = {
       // «Используется в: …» из /usage (сбой — без строки; правка при этом работает)
       const u = isNew ? null : await api(`/dicts/${key}/${r.id}/usage`).catch(() => null);
       const secs = (u?.sections || []).join(', ') || 'других разделах';
+      let newGroupParent = '';
       const NAME_KEYS = ['name', 'firstName', 'lastName'];
       const usageField = isNew ? null : { key: '_usage', label: '', type: 'widget', wide: true, summary: () => '',
         widget: () => ({ el: h('div', null,
           u && u.tracked !== false ? h('div', { class: 'muted' }, u.busy ? `Используется в: ${secs}` : 'Нигде не используется') : null,
-          canEditDict() ? button({ label: 'Объединить с…', size: 'S', onClick: () => mergeDialog(r, { close() {} }) }) : null),
+          canEditDict() && (u?.mergeBlocked || r.mergeBlocked)
+            ? hintKit(u?.mergeBlocked || r.mergeBlocked)
+            : canEditDict() && typeof r.mergeScope === 'string' ? button({ label: 'Объединить с…', size: 'S', onClick: () => mergeDialog(key, r, { close() {} }) }) : null),
         get value() { return ''; }, set value(x) { void x; }, focus() {} }) };
       // «Виды работ» сотрудника — несколько, галочками (workTypeIds; от них зависит, кого предложат на карточку в «В работе»)
       const wtOpts = (info.refs?.worktypes || []).map((o) => ({ code: String(o.value), name: o.label }));
@@ -365,9 +346,13 @@ export const dict = {
               const found = pgItems.find((x) => String(x.groupNo) === t);
               return found ? `Номер уже занят группой «${found.name}»` : null;
             }
-            const found = pgItems.find((x) => String(x.name ?? '').toLowerCase() === t.toLowerCase());
-            return found ? `Группа «${found.name}» уже есть${found.groupNo ? ` (№${found.groupNo})` : ''} — не нужно создавать заново.` : null;
-          }} : {}),
+            const found = pgItems.find((x) => String(x.parentId || '') === newGroupParent && String(x.name ?? '').toLowerCase() === t.toLowerCase());
+            return found ? `Группа «${found.name}» уже есть в этом разделе${found.groupNo ? ` (№${found.groupNo})` : ''}.` : null;
+          }, ...(f.key === 'name' ? { mount: (form) => {
+            const sync = () => { newGroupParent = String(form.get('parentId')); form.input('name').dispatchEvent(new Event('input', { bubbles: true })); };
+            newGroupParent = String(form.get('parentId'));
+            form.on('parentId', sync);
+          } } : {})} : {}),
         hint: f.key === 'code' && f.lockAfterCreate && isNew ? 'Заполнится само из названия' : f.hint, max: 300,
         ...(f.key === 'requiredImages' ? { widget: (v) => tagPick({ options: kindOptions(v), value: linesToKinds(v), label: f.label }), hint: 'Отметьте рисунки, без которых паспорт этого типа не выдаётся' } : {}),
         type: f.key === 'requiredImages' ? 'widget' : isPhoto(f) ? 'photos' : f.type === 'money' ? 'money' : f.type === 'select' ? 'select' : f.type === 'textarea' ? 'textarea' : f.type === 'date' ? 'date' : 'text',
@@ -389,7 +374,7 @@ export const dict = {
     toInitial: (r) => ({ ...r, workTypeIds: r.workTypeIds?.length ? r.workTypeIds : r.workTypeId ? [r.workTypeId] : [], ...Object.fromEntries((r.dictInfo?.fields || []).filter(isPhoto).map((f) => [f.key, idsOf(r[f.key]).map((id) => ({ id, url: r.photos?.[id]?.url, thumb: r.photos?.[id]?.thumb || r.photos?.[id]?.url }))])) }),
     toBody: (v) => FINANCIAL_KEYS.has(dictKey()) ? financialArticleBody(v) : Object.fromEntries(Object.entries(v).filter(([k, x]) => !k.startsWith('_') && !(k === 'code' && (x === '' || x == null))).map(([k, x]) => [k, k === 'workTypeIds' ? String(x || '').split(',').map((t) => t.trim()).filter(Boolean) : k === 'requiredImages' ? (Array.isArray(x) ? x.map((kind) => (kind === 'assembly' ? 'assembly (если разборное)' : kind)).join('\n') : '') : photoKeys.get(k) === 'photo' ? (Array.isArray(x) ? x[0] || '' : '') : x === null || x === undefined ? (photoKeys.has(k) ? [] : '') : x])),
     create: (b) => FINANCIAL_KEYS.has(dictKey()) ? financialDictWrite(dictKey(), null, 'create', b) : api(`/dicts/${dictKey()}`, { method: 'POST', body: b }).then((r) => { lookups.reset?.(); return r; }),
-    update: (id, b) => FINANCIAL_KEYS.has(dictKey()) ? financialDictWrite(dictKey(), { id }, 'update', b) : api(`/dicts/${dictKey()}/${id}`, { method: 'PATCH', body: b }).then((r) => { lookups.reset?.(); if (r?.moved > 0) toast('Название изменено везде'); return r; }),
+    update: (id, b, row) => FINANCIAL_KEYS.has(dictKey()) ? financialDictWrite(dictKey(), { id }, 'update', b) : updateCatalogDict(dictKey(), id, b, row),
   },
   remove: { noTrash: true, // значения справочников на экране «Корзина» не показываются: у каждого справочника свой адрес
     text: (r) => `Удалить «${r.name}» из справочника «${r.dictInfo?.title || ''}»?`,

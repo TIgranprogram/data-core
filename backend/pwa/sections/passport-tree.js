@@ -2,7 +2,7 @@ import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { busyBlock, failBlock } from '../ui/kit/busy.js';
 import { current, patch } from '../core/router.js';
-import { confirmDlg, modal } from '../ui/kit/dialog.js';
+import { confirmDlg } from '../ui/kit/dialog.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { button, select, empty, tagPick, searchBox } from '../ui/kit/index.js';
 import { catChips } from '../ui/cat-chips.js';
@@ -14,7 +14,7 @@ import { VARS, VAR_LABELS, canEditTexts, withVars } from './passport-texts.js';
 /**
  * «Справочники → Паспорта → Тексты паспорта» (ПВ, 2026-10-25): слева дерево «раздел → вариант → подвариант» с метками «пусто» / «дубль · N»
  * и фильтром «Все / Пустые / Дубли»; справа (панель, DESIGN §5) — вариант: текст, типы паспорта галочками («Для всех» первым), порядок,
- * «по умолчанию», «Объединить с…», «Убрать». Данные — dict_values passportPhrases (узел: parentId, text, categories, allCategories, order, required, isDefault).
+ * «по умолчанию», «Убрать». Данные — dict_values passportPhrases (узел: parentId, text, categories, allCategories, order, required, isDefault).
  * Адрес: #dicts?d=passportPhrases; панель — of=ptnode&open=<id узла> | new.<id родителя>.
  */
 import { loadPhraseTableReferences, phraseDictionaryTable } from './passport-dict-table.js';
@@ -101,7 +101,7 @@ export function mountTree() {
       open: (id) => patch({ of: 'ptnode', open: id, new: undefined }),
       add: (id) => patch({ of: 'ptnode', open: 'new.' + id, new: undefined }),
       quality: (node) => qualityBadges({ empty: model.isEmpty(node), dupe: model.dupes.get(node.id) || 0,
-        dupeHint: 'Одинаковый текст и условия. Перед объединением проверьте связанные записи.' }),
+        dupeHint: 'Одинаковый текст и условия в одной ветке.' }),
       gap: (node) => !!catFilter && !node.parentId && !secHasFit(node), renderText: withVars,
     }));
   }
@@ -151,7 +151,7 @@ async function getNode(id) {
   if (!m.byId.has(n.id)) m.byId.set(n.id, n);
   return { ...full, ...n, kind: 'node', cats: d.cats, facetOpts, groupOpts,
     facetValueIds: (full.facetValueIds || []).map(String), groupIds: (full.groupIds || []).map(String), hasChildren: m.children(n.id).length > 0, isRoot: !n.parentId, pathText: m.path(n).slice(0, -1).join(' › '), rootName: m.rootOf(n).name,
-    siblings: m.leavesOf(m.rootOf(n).id).filter((l) => l.id !== n.id && l.parentId).map((l) => ({ id: l.id, name: l.name, text: l.text })) };
+  };
 }
 
 function nodeForm(r) {
@@ -171,13 +171,13 @@ function nodeForm(r) {
   const groupPick = r.groupOpts?.length ? tagPick({ label: 'Группы изделий', options: r.groupOpts, value: r.groupIds || [] }) : null;
   const ids = (p) => { try { return JSON.parse(p.value || '[]'); } catch { return []; } };
   const tools = [];
-  if (r.kind === 'node' && !isRoot && !r.hasChildren) tools.push(button({ label: 'Объединить с…', size: 'S', onClick: () => mergeInto(r) }));
   if (r.kind === 'node' && !isRoot) tools.push(button({ label: 'Убрать', kind: 'danger', size: 'S', onClick: () => removeNode(r) }));
   if (r.kind === 'node' && !isRoot && (r.hasChildren || !r.text.trim()) && r.pathText.split(' › ').length < 3) tools.push(button({ label: '+ Подвариант', size: 'S', onClick: () => patch({ of: 'ptnode', open: 'new.' + r.id }) }));
   if (isRoot && r.section === 'simple-description' && !r.hasChildren && !r.text.trim()) tools.push(button({ label: 'Добавить текст описания', size: 'S', onClick: () => patch({ of: 'ptnode', open: 'new.' + r.id }) }));
   const where = r.contextRoot ? `Шаг 1 из 2. Создайте раздел для вида «${r.pathText.split(' · ').at(-1)}». Вид и тип уже заданы. После сохранения откроется ввод текста.` : r.descriptionStep ? 'Шаг 2 из 2. Впишите подтверждённое краткое описание изделия и сохраните. Назначение хранится отдельно.' : r.kind === 'new' ? `Новый вариант в разделе «${r.pathText}».` : isRoot ? 'Раздел паспорта: здесь его название, порядок и обязательность; варианты — ниже в дереве.' : `${r.pathText}${r.used ? ` · используется: ${r.used}` : ''}`;
   const el = h('div', { class: 'form-grid pt-form' },
     h('p', { class: 'hint wide' }, where, ' Выданные паспорта не меняются; черновики подхватят новый текст при открытии.'),
+    r.kind === 'node' && leaf ? h('p', { class: 'hint wide' }, r.mergeBlocked || 'Объединение текстов недоступно: выбранный в черновике вариант может потерять связь.') : null,
     h('label', { class: 'field wide' }, h('span', null, isRoot ? 'Название раздела' : 'Название варианта', h('span', { class: 'req' }, ' *')), name),
     leaf ? h('label', { class: 'field wide' }, h('span', null, 'Текст'), ta, err) : null,
     leaf ? h('details', { class: 'month-group wide' }, h('summary', null, `Переменные (${VARS.length}) — клик вставляет в текст`), vars, h('div', { class: 'hint' }, 'Если у изделия значение не заполнено, в паспорте будет «[… не заполнено]».')) : null,
@@ -216,15 +216,6 @@ async function saveNode(id, body) {
   refresh();
   const sid = String(saved?.id || id);
   return getNode(sid);
-}
-
-async function mergeInto(r) {
-  if (!r.siblings.length) { toast('В разделе нет других вариантов', { error: true }); return; }
-  const sel = select({ label: 'Оставить', options: [['', '— выберите —'], ...r.siblings.map((x) => [x.id, ((s) => (s.length > 30 ? s.slice(0, 29) + '…' : s))(x.name + (x.text ? ' — ' + x.text : ''))])] });
-  const done = await modal({ title: `Объединить «${r.name}»`, okText: 'Объединить',
-    body: h('div', { class: 'pt-merge' }, h('p', { class: 'hint' }, 'Это тот же вариант другими словами? Выбранный останется, «' + r.name + '» уйдёт в корзину, а где он выбран — переключится на выбранный.'), h('label', { class: 'field' }, h('span', null, 'Оставить'), sel)),
-    onOk: async () => { if (!sel.value) throw new Error('Выберите, с чем объединить'); return api(`${DICT}/${r.id}/merge`, { method: 'POST', body: { intoId: sel.value } }); } });
-  if (done) { r.onRemoved?.(); refresh(); toast('Объединено'); patch({ of: 'ptnode', open: String(done.id || sel.value) }); }
 }
 
 async function removeNode(r) {

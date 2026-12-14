@@ -8,6 +8,7 @@ import { button, hint, stack, textInput, empty, select, field, confirmDlg } from
 import { funnel } from '../../ui/kit/funnel.js';
 import { toast, toastError } from '../../ui/kit/toast.js';
 import { parseNum } from '../../core/format.js';
+import { moduleCategoryPicker } from '../module-category-picker.js';
 import { sidePanel } from './book-shared.js';
 
 const KIND_LABEL = { module: 'Модуль (сборка)', part: 'Деталь', purchased: 'Покупное', product: 'Изделие комплекса', material: 'Материал' };
@@ -303,57 +304,58 @@ export async function mountCompositionFunnel(slot, productId, { onDone } = {}) {
   };
 
   const paintCreate = async (forKind) => {
-    createHost.replaceChildren(h('p', { class: 'hint' }, 'Готовлю форму…'));
+    const pending = hint('Готовлю форму…');
+    createHost.replaceChildren(pending);
+    const isModule = forKind === 'module';
     let catOpts = [];
-    if (forKind === 'module' || forKind === 'part') {
+    if (!isModule) {
       try {
-        const cats = await api('/categories', { query: { type: forKind === 'module' ? 'module' : 'material', limit: 200 } });
+        const cats = await api('/categories', { query: { type: 'material', limit: 200 } });
         catOpts = (cats.items || cats || []).map((c) => [String(c.id || c._id), c.name || c.fullPath || 'Категория']);
       } catch { catOpts = []; }
     }
+    if (!createHost.contains(pending)) return;
     const name = textInput({ label: 'Название', value: '', required: true });
     const art = textInput({ label: 'Обозначение (артикул)', value: '', required: true });
-    const catLabel = forKind === 'module' ? 'Категория модуля' : 'Категория детали';
-    const catSel = catOpts.length
-      ? select({ label: catLabel, options: forKind === 'module' ? catOpts : [['', 'Без категории'], ...catOpts], value: forKind === 'module' ? catOpts[0][0] : '' })
+    let create;
+    const moduleCategory = isModule ? moduleCategoryPicker('', value => { if (create) create.disabled = !value; }) : null;
+    const catSel = !isModule && catOpts.length
+      ? select({ label: 'Категория детали', options: [['', 'Без категории'], ...catOpts], value: '' })
       : null;
+    create = button({
+      label: 'Создать и выбрать',
+      kind: 'secondary',
+      size: 'S',
+      disabled: isModule,
+      onClick: async () => {
+        try {
+          if (!name.value.trim() || !art.value.trim()) { toast('Укажите название и обозначение'); return; }
+          if (isModule && !moduleCategory.id) { toast('Выберите категорию модуля'); return; }
+          const body = isModule
+            ? { name: name.value.trim(), article: art.value.trim(), categoryId: moduleCategory.id }
+            : { name: name.value.trim(), article: art.value.trim(), unit: 'шт', materialKind: 'part', categoryId: catSel?.value || null };
+          const created = await api(isModule ? '/modules' : '/materials', { method: 'POST', body });
+          const id = String(created.id || created._id);
+          catalog = await loadCatalog(forKind);
+          kind = forKind;
+          pickId = id;
+          createHost.replaceChildren();
+          funnelUi = null;
+          applyFunnel();
+          toast('Создано — укажите количество и нажмите «В состав».');
+        } catch (e) { toastError(e, 'создать'); }
+      },
+    });
     createHost.replaceChildren(stack(
-      h('h4', { class: 'bk-side-h' }, forKind === 'module' ? 'Новый модуль' : 'Новая деталь'),
+      h('h4', { class: 'bk-side-h' }, isModule ? 'Новый модуль' : 'Новая деталь'),
       hint('Минимум для состава; полное редактирование — в разделе позже.'),
       name.el,
       art.el,
-      catSel ? field(catLabel, catSel) : (forKind === 'module' ? h('p', { class: 'hint' }, 'Добавьте категорию: ', h('a', { href: '#dicts?d=moduleCategories' }, 'Справочники → Категории модулей')) : null),
-      h('div', { class: 'bk-ed-row' },
-        button({
-          label: 'Создать и выбрать',
-          kind: 'secondary',
-          size: 'S',
-          disabled: forKind === 'module' && !catSel,
-          onClick: async () => {
-            try {
-              if (!name.value.trim() || !art.value.trim()) { toast('Укажите название и обозначение'); return; }
-              const body = forKind === 'module'
-                ? { name: name.value.trim(), article: art.value.trim(), categoryId: catSel.value }
-                : { name: name.value.trim(), article: art.value.trim(), unit: 'шт', materialKind: 'part', categoryId: catSel?.value || null };
-              const created = forKind === 'module'
-                ? await api('/modules', { method: 'POST', body })
-                : await api('/materials', { method: 'POST', body });
-              const id = String(created.id || created._id);
-              catalog = await loadCatalog(forKind);
-              kind = forKind;
-              pickId = id;
-              createHost.replaceChildren();
-              funnelUi = null;
-              applyFunnel();
-              toast('Создано — укажите количество и нажмите «В состав».');
-            } catch (e) { toastError(e, 'создать'); }
-          },
-        }),
-        button({ label: 'Отмена', kind: 'ghost', size: 'S', onClick: () => createHost.replaceChildren() }),
-      ),
+      moduleCategory ? field('Категория модуля', moduleCategory.el, { required: true }) : catSel ? field('Категория детали', catSel) : null,
+      h('div', { class: 'bk-ed-row' }, create,
+        button({ label: 'Отмена', kind: 'ghost', size: 'S', onClick: () => createHost.replaceChildren() })),
     ));
   };
-
   const save = button({
     label: 'Сохранить состав',
     kind: 'primary',
