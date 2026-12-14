@@ -5,6 +5,9 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C332 | Защищённое обновление офиса и новые вложения резерва | [ТЗ](C332-office-release-backups/TZ.md) · [План](../../starozhil/PLAN.md#task-C332) |
+| C331 | Переходы в замороженную CRM | [Приёмка](C331-remove-crm-links/UI-REVIEW.md) · [План](../../starozhil/PLAN.md#task-C331) |
+| C330 | Передача домена и рабочей базы на офис, домашний резерв | [Приёмка](C330-office-primary/OPERATIONS.md) · [План](../../starozhil/PLAN.md#task-C330) |
 | C321 | Проверка и заполнение фотографий метизов отдельным чатом владельца | [Промпт владельца](C321-fastener-photos/PROMPT.md) · [ТЗ](C321-fastener-photos/TZ.md) · [План](../../starozhil/PLAN.md#task-C321) |
 | C320 | Компактный каскад фильтров в каталоге и формах подбора | [ТЗ](C320-filter-design/TZ.md) · [Отчёт](C320-filter-design/REPORT.md) · [Дизайн](C320-filter-design/UI-REVIEW.md) · [План](../../starozhil/PLAN.md#task-C320) |
 | C319 | Excel корзины со встроенными фотографиями точных позиций | [ТЗ](C319-basket-photo-xlsx/TZ.md) · [Отчёт](C319-basket-photo-xlsx/REPORT.md) · [Дизайн](C319-basket-photo-xlsx/UI-REVIEW.md) · [План](../../starozhil/PLAN.md#task-C319) |
