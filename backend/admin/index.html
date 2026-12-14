@@ -226,9 +226,8 @@
       <p class="panel-note">Место на диске сервера, где лежат база, фото и бэкапы. Больше 80% — жёлтый, больше 90% — красный: пора чистить старые бэкапы или добавлять диск. Выкладка останавливается сама, если свободно меньше 2 ГБ.</p>
       <div id="server-box" class="srv"><p class="muted">Нажмите кнопку, чтобы загрузить.</p></div>
       <p class="muted small">Кэш Docker: нет доступа из приложения</p>
-      <h3>Подозрительные запросы</h3>
-      <div id="security-box" class="srv"><p class="muted">Нажмите кнопку, чтобы загрузить.</p></div>
-      <h3>Входы и действия</h3>
+      <button id="security-link" class="btn" type="button" hidden>Безопасность в «Состоянии»</button>
+      <h3 id="visits-heading" tabindex="-1">Входы и действия</h3>
       <div id="visits-box" class="srv"><p class="muted">Нажмите кнопку, чтобы загрузить.</p></div>
       <h3>Резервные копии</h3>
       <p class="panel-note">В таблице — объём содержимого каждой копии. Одинаковые фото могут храниться через общие файлы: складывать размеры строк для подсчёта занятого места нельзя.</p>
@@ -257,6 +256,7 @@
     <main id="tab-control" class="tab-panel" hidden>
       <div class="panel-head"><h2>Состояние</h2></div>
       <p class="panel-note">Как чувствует себя сайт: скорость, ошибки, копии, диск и ночные проверки. Показатели записываются каждую ночь.</p>
+      <section id="security-root" class="cx-card" tabindex="-1" aria-label="Безопасность" hidden></section>
       <div id="control-root"></div>
     </main>
 
@@ -392,6 +392,7 @@
   </section>
 
   <script src="control-dashboard.js"></script>
+  <script src="security-dashboard.js"></script>
   <script src="control-questions.js"></script>
   <script src="exception-review.js"></script>
   <script src="control-switch-schedule.js"></script>

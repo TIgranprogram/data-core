@@ -73,6 +73,7 @@
     $('#whoami').textContent = u ? `${u.username} · ${u.roleLabel || ROLE_RU[u.role] || u.role}${u.isOwner ? ' · владелец' : ''}` : '';
     // Переходы: CRM живёт на корне домена только в публичном контуре (/db/…)
     $('#crm-link').hidden = !PREFIX;
+    syncSecurity?.();
     loadRoleList().then(() => loadUsers()); refreshHealth(); window.backupNudge?.({ api, $, el, store, saveBackup, toast });
   }
   // Встроенные роли — единственная таблица: [код, название, описание прав, «права как у» доступно]. Остальное выводится из неё.
@@ -141,6 +142,7 @@
   function showLogin() {
     $('#app-view').hidden = true;
     $('#login-view').hidden = false;
+    syncSecurity?.();
   }
 
   async function refreshHealth() {
@@ -429,9 +431,11 @@
   }
 
   // ---- Tabs ----
+  const syncSecurity = window.dcSecurity?.setup({ $, api, el, simpleTable, isAdmin: () => store.user?.role === 'admin' });
   document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
     document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === t));
     document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.id !== `tab-${t.dataset.tab}`; });
+    syncSecurity?.();
     if (t.dataset.tab === 'keys') loadKeys();
     if (t.dataset.tab === 'roles') loadRoles();
     if (t.dataset.tab === 'tables') loadCollections();
@@ -1461,18 +1465,6 @@ curl -s "${BASE_URL}/meta/schema" -H "Authorization: Bearer $KEY"`;
     t.append(tb); wrap.append(t); return wrap;
   }
   const fmtDt = (v) => (v ? new Date(v).toLocaleString('ru-RU') : '—');
-  async function loadSecurity(days = 1) {
-    const box = $('#security-box');
-    try {
-      const d = await api('/health/security?days=' + days);
-      const sw = el('div', 'srv-btns');
-      [[1, 'Сутки'], [7, 'Неделя']].forEach(([n, t]) => { const b = el('button', 'btn' + (n === days ? ' btn-primary' : ''), t); b.type = 'button'; b.addEventListener('click', () => { b.disabled = true; loadSecurity(n); }); sw.append(b); });
-      const body = d.items.length
-        ? simpleTable(['Адрес', 'Всего отказов', 'Нет входа (401)', 'Запрещено (403)', 'Не найдено (404)', 'Неудачных входов'], d.items.map((i) => [i.ip, i.total, i.c401, i.c403, i.c404, i.loginFail]))
-        : el('p', 'muted', 'Подозрительных запросов нет');
-      box.replaceChildren(sw, body);
-    } catch (e) { box.replaceChildren(el('p', 'error', 'Не удалось загрузить: ' + e.message)); }
-  }
   async function loadVisits() {
     const box = $('#visits-box');
     try {
@@ -1748,7 +1740,6 @@ curl -s "${BASE_URL}/meta/schema" -H "Authorization: Bearer $KEY"`;
   }
   function serverIdle() {
     idleBox('#server-box', { what: 'Сколько места занято на диске сервера.', wait: 'Обычно до 10 секунд.' }, 'Проверить место на диске', loadServer);
-    idleBox('#security-box', { what: 'Кто и с какого адреса получал отказы и ошибки входа.', wait: 'Обычно пара секунд.' }, 'Показать подозрительные запросы', () => loadSecurity(1));
     idleBox('#visits-box', { what: 'Кто последним входил и что менял за неделю.', wait: 'Обычно пара секунд.' }, 'Показать входы и действия', loadVisits);
     idleBox('#backups-box', { what: 'Список ночных копий базы и фото — для скачивания.', wait: 'Обычно до 10 секунд.' }, 'Показать копии', loadBackups);
     idleBox('#offsite-box', { what: 'Куда и когда отправлять зашифрованные копии вне дома.', wait: 'Обычно пара секунд.' }, 'Настроить копии вне дома', loadOffsite);

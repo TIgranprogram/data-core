@@ -83,6 +83,7 @@
 
     const bar = el('div', 'cc-pbar'), body = el('div', 'cc-body');
     root.replaceChildren(bar, body);
+    let loadId = 0;
 
     function drawBar() {
       const seg = el('div', 'cc-seg'); seg.setAttribute('role', 'group'); seg.setAttribute('aria-label', 'Период');
@@ -130,26 +131,38 @@
       return c;
     }
 
-    function drawHead(latest, defs) {
+    function drawHead(latest, defs, data) {
       const box = el('div');
       const row = el('div', 'cc-headline');
-      if (latest) {
+      if (data.monthly) {
+        row.append(el('b', '', 'Последние значения за выбранные месяцы'));
+      } else if (latest) {
         row.append(el('b', '', 'Последний снимок: ' + dayRu(latest.date)));
         const age = Math.round((Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) - new Date(latest.date + 'T00:00:00Z').getTime()) / DAY);
         if (age > 1) { const s = el('span', 'badge bad', 'снимок устарел: ' + age + ' дн. назад'); row.append(s); }
       } else row.append(el('b', '', 'Снимков пока нет'));
       const m = latest ? latest.m || {} : {};
-      const v = (k) => (m[k] == null ? null : m[k]);
+      const point = k => data.monthly
+        ? data.cur.findLast(item => item.m[k] != null)
+        : latest && m[k] != null ? { k: latest.date, m } : null;
+      const v = k => point(k)?.m[k] ?? null;
+      const observed = k => {
+        const sample = point(k);
+        return data.monthly && sample ? 'Месяц значения — ' + sample.k : '';
+      };
+      const metric = (title, key, unit) => card(title, fmt(v(key), unit), observed(key));
       const U = (k) => (defs.get(k) ? defs.get(k).unit : '');
-      const red = v('code.steps_red'), green = v('code.steps_green');
+      const run = point('code.steps_red');
+      const red = run?.m['code.steps_red'], green = run?.m['code.steps_green'];
+      const runSub = red == null || green == null ? '' : ['прошло шагов: ' + green, observed('code.steps_red')].filter(Boolean).join(' · ');
       const cards = el('div', 'cc-cards');
       cards.append(
-        card('Ответ сервера, медленные 5%', fmt(v('speed.p95_ms'), U('speed.p95_ms'))),
-        card('Ошибок у пользователей', fmt(v('errors.total'), U('errors.total'))),
-        card('Записей, которые нужно заполнить', fmt(v('data.fill_total'), U('data.fill_total'))),
-        card('Возраст последней копии', fmt(v('backups.local_age_h'), 'ч')),
-        card('Диск занят', fmt(v('storage.disk_used_pct'), '%')),
-        card('Ночной прогон', red == null || green == null ? NODATA : red === 0 ? 'всё прошло' : 'упало шагов: ' + red, red == null || green == null ? '' : 'прошло шагов: ' + green),
+        metric('Ответ сервера, медленные 5%', 'speed.p95_ms', U('speed.p95_ms')),
+        metric('Ошибок у пользователей', 'errors.total', U('errors.total')),
+        metric('Записей, которые нужно заполнить', 'data.fill_total', U('data.fill_total')),
+        metric('Возраст последней копии', 'backups.local_age_h', 'ч'),
+        metric('Диск занят', 'storage.disk_used_pct', '%'),
+        card('Ночной прогон', red == null || green == null ? NODATA : red === 0 ? 'всё прошло' : 'упало шагов: ' + red, runSub),
       );
       box.append(row, cards);
       return box;
@@ -213,6 +226,7 @@
     }
 
     async function load() {
+      const request = ++loadId;
       body.replaceChildren(el('p', 'muted', 'Загрузка…'));
       try {
         const [cat, latestRes, data] = await Promise.all([
@@ -220,6 +234,7 @@
           api(`/control/daily?from=${iso(new Date(today.getTime() - 10 * DAY))}&to=${iso(today)}&limit=20`),
           fetchPeriod(),
         ]);
+        if (request !== loadId) return;
         catalog = cat;
         const defs = new Map(items(cat).map((d) => [d.key, d]));
         const dayRows = items(latestRes);
@@ -229,12 +244,15 @@
           body.replaceChildren(e); return;
         }
         const title = el('p', 'panel-note', data.monthly ? 'Графики по месяцам: берётся последнее значение месяца. Изменение — к такому же прошлому периоду.' : 'Графики по дням. Изменение — к такому же прошлому периоду (последнее значение к последнему).');
-        const nodes = [drawHead(latest, defs), title, drawGroups(data, defs, cat.groups || {})];
+        const nodes = [drawHead(latest, defs, data), title, drawGroups(data, defs, cat.groups || {})];
         // «Прогоны»: по дням, если период дневной; иначе — последние дни из короткой выборки
         nodes.push(drawRuns(data.monthly ? dayRows.map((r) => ({ k: r.date, m: r.m || {} })) : data.cur));
         body.replaceChildren(...nodes);
-        if (!data.cur.length) body.prepend(el('p', 'muted', 'За выбранный период снимков нет — показаны только последние данные в шапке.'));
+        if (!data.cur.length) body.prepend(el('p', 'muted', data.monthly
+          ? 'За выбранные месяцы снимков нет.'
+          : 'За выбранный период снимков нет — показаны только последние данные в шапке.'));
       } catch (e) {
+        if (request !== loadId) return;
         const msg = /403|Forbidden/i.test(e.message) ? 'Этот раздел доступен только администратору.' : 'Не удалось загрузить показатели. Проверьте связь и попробуйте ещё раз.';
         const box = el('div', 'cx-card'); const retry = el('button', 'btn btn-primary', 'Повторить'); retry.type = 'button';
         retry.addEventListener('click', load);

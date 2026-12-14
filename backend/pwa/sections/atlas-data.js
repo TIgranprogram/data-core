@@ -394,6 +394,6 @@ export const NODES = [
     inside: SERVER_GUIDE.steps,
     rules: ['Копирование данных и обновление кода имеют отдельные графики. Автоматическое переключение домена не включается.', 'Расписание сохраняется с ревизией; job и слоты постоянны, один запуск за раз. Не догонять ночное обновление днём.', 'Только принятый immutable выпуск главного; неизвестная готовность запрещает опасные шаги. CRM и главный Mongo не менять.'],
     docs: ['docs/crew/C166-server-schedules/TZ.md', 'docs/MAP.md — control/switch', 'deploy/synology/README.md'], tech: 'app_control_state: switch (scheduleConfig, scheduleRuntime, domain)',
-    code: ['backend/src/modules/control/switch', 'backend/admin/control-switch.js', 'deploy/ha/switch', 'deploy/synology/backup.sh'] },
+    code: ['backend/src/modules/control/switch', 'backend/admin/control-switch.js', 'deploy/ha/switch', 'deploy/synology/backup.sh', 'backend/admin/security-dashboard.js', 'backend/src/modules/disk/security.ts'] },
 ];
 export { LINKS } from './atlas-links.js';
