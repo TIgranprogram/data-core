@@ -5,9 +5,10 @@
 import { h } from '../../core/dom.js';
 import { toast } from '../../ui/kit/toast.js';
 import { button, hint } from '../../ui/kit/index.js';
-import { openMaterialsInBook, openDimsInBook, openCompositionInBook } from './book-side-edit.js';
+import { openMaterialsInBook, openCompositionInBook } from './book-side-edit.js';
 import { installationPlanOf, imageKindAllowed, imageKindLabel } from './common.js';
 import { isBookSetting } from './book-template-edit.js';
+import { routesToBookMeasurement } from './book-measurements.js';
 import { focusMatches } from './book-focus-keys.js';
 
 // C141: страницы «Сначала» ищутся по `data-focus` на блоках листа, без текстовых эвристик.
@@ -96,10 +97,6 @@ export function mountBookFocus(host, ctx) {
           openMaterialsInBook(ctx.sideSlot, pid, { ...options, focusParts: key === 'parts' });
           return;
         }
-        if (key === 'dimensions' || key === 'weightKg' || key === 'length' || key === 'width' || key === 'height' || key === 'weight') {
-          openDimsInBook(ctx.sideSlot, pid, options);
-          return;
-        }
         if (key === 'composition') {
           openCompositionInBook(ctx.sideSlot, pid, options);
           return;
@@ -117,6 +114,7 @@ export function mountBookFocus(host, ctx) {
           size: 'S',
           cls: 'bk-focus-btn',
           onClick: (e) => {
+            if (routesToBookMeasurement(key)) { ctx.focusMeasurement(key); return; }
             if (descriptionChoice) { ctx.openSetting('simpleDescription', e.currentTarget); return; }
             if (r.productId && (key === 'category' || key === 'simpleDescription' || key.startsWith('modules:') || isBookSetting(key))) {
               ctx.openSetting(key, e.currentTarget);

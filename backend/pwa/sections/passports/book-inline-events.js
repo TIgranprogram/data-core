@@ -5,7 +5,7 @@ export function bindBookInlineEvents(view, open) {
     open();
   });
   view.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.target === view) { event.preventDefault(); open(); }
+    if ((event.key === 'Enter' || (event.key === ' ' && view.matches('[data-measurement]'))) && event.target === view) { event.preventDefault(); open(); }
   });
 }
 

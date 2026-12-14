@@ -1,6 +1,6 @@
 /**
  * C141/C143: правка полей изделия в правой колонке книжки — без ухода в карточку.
- * Материалы, части, габариты, монтаж (+ способ и глубина Г), назначение, числа passport-defaults, состав.
+ * Материалы, части, монтаж (+ способ и глубина Г), назначение, числа passport-defaults, состав.
  */
 import { api, session } from '../../core/api.js';
 import { h } from '../../core/dom.js';
@@ -159,70 +159,6 @@ export async function openMaterialsInBook(slot, productId, { focusParts = false,
       button({ label: 'К подсказкам', kind: 'ghost', size: 'S', onClick: () => done({ saved: false }) }));
   }
 }
-
-/** Короткая форма габаритов/веса в слоте книжки. */
-export async function openDimsInBook(slot, productId, { onDone } = {}) {
-  const isCurrent = beginEdit(slot);
-  const done = (r) => { endEdit(slot); onDone?.(r); };
-  slot.replaceChildren(h('p', { class: 'hint' }, 'Загружаю…'));
-  try {
-    const prod = await api(`/showcase/${productId}`);
-    const d = prod.dimensions || {};
-    const { buildForm } = await import('../../ui/kit/form.js');
-    if (!isCurrent()) return;
-    const initial = { length: d.length ?? '', width: d.width ?? '', height: d.height ?? '', weightKg: prod.weightKg ?? '' };
-    const form = buildForm([
-      { key: 'length', label: 'Длина, мм', type: 'number', min: 0 },
-      { key: 'width', label: 'Ширина, мм', type: 'number', min: 0 },
-      { key: 'height', label: 'Высота, мм', type: 'number', min: 0 },
-      { key: 'weightKg', label: 'Вес, кг', type: 'number', min: 0 },
-    ], initial);
-    const save = button({
-      label: 'Сохранить в изделие', kind: 'secondary', size: 'S', disabled: !session.canEdit,
-      onClick: async () => {
-        const end = busyBtn(save);
-        try {
-          const { values: v } = form.read();
-          if (!v) return;
-          const changed = (key) => String(v[key] ?? '') !== String(initial[key]);
-          const dimensions = ['length', 'width', 'height'].filter(changed);
-          const body = {};
-          if (dimensions.length) body.dimensions = {
-            ...d, unit: d.unit || 'мм',
-            ...Object.fromEntries(dimensions.map((key) => [key, v[key] ?? null])),
-          };
-          if (changed('weightKg')) body.weightKg = v.weightKg ?? null;
-          if (!Object.keys(body).length) { done({ saved: false }); return; }
-          await patchProduct(productId, body);
-          toast('Габариты и вес записаны в изделие.');
-          done({ saved: true });
-        } catch (e) { toastError(e, 'сохранить габариты'); }
-        finally { end(); }
-      },
-    });
-    const back = protectSide(slot, form.dirty, save, done);
-    const aiStatus = h('p', { class: 'hint bk-toc-hint', 'aria-live': 'polite' });
-    const d0 = prod.dimensions || {};
-    const rowsText = [
-      `Длина: ${d0.length || '—'}`, `Ширина: ${d0.width || '—'}`,
-      `Высота (над грунтом): ${d0.height || '—'}`, `Вес, кг: ${prod.weightKg || '—'}`,
-    ].join('\n');
-    const aiBtn = focusAiBtn('dims', {
-      productLabel: [prod.article, prod.name].filter(Boolean).join(' — '),
-      rowsText,
-    }, aiStatus);
-    slot.replaceChildren(sidePanel('Габариты и вес',
-      h('div', { class: 'bk-ed-row' }, save, back, aiBtn),
-      aiStatus,
-      form.el,
-    ));
-  } catch (e) {
-    if (!isCurrent()) return;
-    toastError(e, 'открыть габариты');
-    done({ saved: false });
-  }
-}
-
 
 /** Состав изделия — дерево + воронка (C142), без ухода из книжки. */
 export async function openCompositionInBook(slot, productId, { onDone } = {}) {

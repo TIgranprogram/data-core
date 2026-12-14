@@ -12,6 +12,7 @@ import { numbersOf } from './traits.js';
 import { SRC_LABEL } from './card-blocks.js';
 import { tableNumbers, figureNumbers, refsOf } from './book-refs.js';
 import { compositionSheet } from './book-composition-tree.js';
+import { bookMeasurement, hasBookMeasurement } from './book-measurements.js';
 import { passportNamePatch } from './book-inline-events.js';
 import { exerciseBookBlocks } from './book-exercise.js';
 import { shortModuleBlocks, visibleShortModules } from './book-modules.js';
@@ -86,7 +87,7 @@ export function buildBook(ctx) {
   const hd = (s, focus) => h('h3', { class: 'bk-h', ...(focus ? { 'data-focus': focus } : {}) }, s);
     const sub = (s, focus) => h('h4', { class: 'bk-sub bk-h', ...(focus ? { 'data-focus': focus } : {}) }, s);
   const cap = (key, s) => h('p', { class: 'bk-cap' }, `Таблица ${tabs[key]} — ${s}`);
-  const table = (cols, rows) => kitTable({ columns: cols.map((label) => ({ label })), rows: rows.map((cells) => ({ cells })) });
+  const table = (cols, rows, cls) => kitTable({ cls, columns: cols.map((label) => ({ label })), rows: rows.map((cells) => ({ cells })) });
   const cell = (text, spec) => ctx.editable(h('span', { class: 'bk-cell' }, text || h('span', { class: 'muted' }, '—')), spec);
   const textP = (text, spec, src, { prefix, edit } = {}) => {
     const view = h('p', { class: 'bk-p' }, prefix ? h('b', null, prefix + ' ') : null, shown(text) || h('span', { class: 'muted' }, 'Не заполнено'),
@@ -118,13 +119,22 @@ export function buildBook(ctx) {
 
   // таблицы описания
   const specTable = () => {
+    let unavailable = '';
     const rows = SPEC.filter(([, key, always]) => always || (r[key] !== undefined && r[key] !== null && r[key] !== ''))
-      .map(([label, key]) => [label, cell(numText(r[key]), scalarSpec(label, numText(r[key]), (v) => {
-        const n = Number(String(v).trim().replace(',', '.'));
-        if (!String(v).trim() || !Number.isFinite(n)) throw new Error('Введите число');
-        return ctx.patchPassport({ [key]: n });
-      }, template ? { open: ctx.openDimensions } : {}))]);
-    return [cap('specs', 'Габаритные размеры и масса изделия'), table(['Наименование', 'Значение'], rows)];
+      .map(([label, key]) => {
+        if (hasBookMeasurement(key)) {
+          const spec = bookMeasurement(ctx, key, label);
+          unavailable ||= spec.hint;
+          const view = h('div', { class: 'bk-cell bk-measurement', 'data-measurement': key, title: spec.hint || null }, spec.text || '—');
+          return [label, { v: ctx.editable(view, spec), cls: 'bk-measurement-col' }];
+        }
+        return [label, cell(numText(r[key]), scalarSpec(label, numText(r[key]), (v) => {
+          const n = Number(String(v).trim().replace(',', '.'));
+          if (!String(v).trim() || !Number.isFinite(n)) throw new Error('Введите число');
+          return ctx.patchPassport({ [key]: n });
+        }, { readonly: !!template }))];
+      });
+    return [cap('specs', 'Габаритные размеры и масса изделия'), unavailable ? h('p', { class: 'bk-mark' }, unavailable) : null, table(['Наименование', 'Значение'], rows, 'bk-measurement-table')];
   };
   const modules = (r.modules || []).filter((m) => m && String(m.name || '').trim() && Number(m.qty) > 0);
   const modulesBlock = () => h('div', { class: 'bk-p' }, ...modules.map((m, i) => h('p', null, `${i + 1}. ${String(m.name).trim()}${m.dims ? ' · Габариты: ' + m.dims : ''} · Количество: ${numText(m.qty)} шт.`)));
