@@ -1,4 +1,5 @@
 import request from 'supertest';
+import { PDFDocument } from 'pdf-lib';
 import { Types, mongo } from 'mongoose';
 import { PassportIssue, type IssueHost } from '../../src/modules/product-passport/passport-issue';
 import { ProductPassport, type ProductPassportDocument } from '../../src/modules/product-passport/product-passport.schema';
@@ -13,6 +14,7 @@ import { MatchingService } from '../../src/modules/matching/matching.service';
 import { claimPassportLine, epochOf, passportLine } from '../../src/common/passport/line-source';
 import { UPLOAD_DIR } from '../../src/modules/photos/image-upload.options';
 import { unlinkPrint } from '../../src/modules/product-passport/passport-print-file';
+import { SwitchService } from '../../src/modules/control/switch/switch.service';
 
 function assertC170TestDatabase() {
   const { MONGO_DB_TEST: testDb, MONGO_DB: db, MONGO_URI: uri, MONGO_PORT: port } = process.env;
@@ -142,6 +144,68 @@ describe('C170 выбор вложенного паспорта', () => {
     await sources().select(String(order),String(income),{mode:'site',expectedRevision:v.selection.revision,contextToken:v.contextToken},actor);
     expect(await files.purgeDeleted()).toBeGreaterThanOrEqual(1);
     await expect(files.restore(String(product),String(file))).rejects.toMatchObject({status:400});const f=await db().collection('productattachments').findOne({_id:file});expect(f!.purgeState).toBe('removed');expect(f!.fileRemovedAt).toBeTruthy();
+  });
+  it('C330: резерв читает старый черновик и печатает прежний файл без записи', async () => {
+    const dbx = db();
+    const passports = dbx.collection('productpassports');
+    const sw = ctx.module.get(SwitchService);
+    const state = dbx.collection<{ _id: string }>('app_control_state');
+    const previousSelf = process.env.HA_SELF;
+    const previousState = await state.findOne({ _id: 'switch' });
+    const draftId = new Types.ObjectId(), printedId = new Types.ObjectId();
+    const legacy = { _id: draftId, productId: product, name: 'Старый учебный черновик', status: 'draft', deletedAt: null };
+    const printed = { _id: printedId, productId: product, incomeId: income, salesOrderId: order, name: 'Выданный учебный паспорт', status: 'issued',
+      passportNumber: 'C330', printFile: { path: '/uploads/' + rel, originalName: 'legacy.pdf' }, deletedAt: null };
+    const card = (query = '') => http().get('/api/passports/' + draftId + query).set(authHeader(token));
+    const pdf = (query = '') => http().get('/api/passports/' + printedId + '/pdf' + query).set(authHeader(token));
+    const orderPdf = () => http().get('/api/passports/order/' + order + '/pdf').set(authHeader(token));
+    const zip = () => http().get('/api/passports/zip?search=C330').set(authHeader(token));
+    try {
+      const fixturePdf = await PDFDocument.create();
+      fixturePdf.addPage();
+      await fs.writeFile(path.resolve(UPLOAD_DIR, rel), await fixturePdf.save());
+      await passports.insertMany([legacy, printed]);
+      await http().get('/api/passports/' + draftId).expect(401);
+      process.env.HA_SELF = 'office';
+      for (const [role, mode] of [['standby', 'normal'], ['fixture-unknown', 'normal'], ['main', 'readonly']]) {
+        await state.updateOne({ _id: 'switch' }, { $set: { role, mode, job: null } }, { upsert: true });
+        await sw.refresh();
+        expect(sw.isReadOnly()).toBe(true);
+        await card().expect(200);
+        await card('?readOnly=0').expect(200);
+        await pdf().expect('Content-Type', /application\/pdf/).expect(200);
+        await orderPdf().expect('Content-Type', /application\/pdf/).expect(200);
+        await zip().expect('Content-Type', /application\/zip/).expect(200);
+        await http().get('/api/passports/' + draftId + '/pdf?mode=stand').set(authHeader(token)).expect(400);
+        // Предпросмотр остаётся POST с прежней проверкой общего шлюза.
+        await http().post('/api/passports/preview').set(authHeader(token)).send({ productId: String(product) })
+          .expect(role === 'standby' ? 409 : 503);
+        expect(await passports.findOne({ _id: draftId })).toEqual(legacy);
+        expect(await passports.findOne({ _id: printedId })).toEqual(printed);
+      }
+      await state.updateOne({ _id: 'switch' }, { $set: { role: 'main', mode: 'normal' } });
+      await sw.refresh();
+      expect(sw.isReadOnly()).toBe(false);
+      await card('?readOnly=1').expect(200);
+      await pdf('?readOnly=1').expect(200);
+      expect(await passports.findOne({ _id: draftId })).toEqual(legacy);
+      expect(await passports.findOne({ _id: printedId })).toEqual(printed);
+      await card().expect(200);
+      expect(await passports.findOne({ _id: draftId })).toMatchObject({ name: 'Изделие C170' });
+      await pdf().expect(200);
+      expect(await passports.findOne({ _id: printedId })).toMatchObject({ pdfIssuedAt: expect.any(Date) });
+      process.env.HA_SELF = '';
+      await passports.replaceOne({ _id: draftId }, legacy);
+      await card().expect(200);
+      expect(await passports.findOne({ _id: draftId })).toMatchObject({ name: 'Изделие C170' });
+    } finally {
+      if (previousSelf === undefined) delete process.env.HA_SELF;
+      else process.env.HA_SELF = previousSelf;
+      if (previousState) await state.replaceOne({ _id: 'switch' }, previousState, { upsert: true });
+      else await state.deleteOne({ _id: 'switch' });
+      if (previousSelf) await sw.refresh();
+      await passports.deleteMany({ _id: { $in: [draftId, printedId] } });
+    }
   });
   it('C330: проходит за 500 защищённых, учитывает архив и legacy пути выданных редакций',async()=>{
     const dbx=db(), attachments=dbx.collection('productattachments'), archives=dbx.collection('salesorderarchives');

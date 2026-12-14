@@ -3,10 +3,11 @@ import { PassportImportService } from './passport-import.service';
 import { PassportImportContextResponseDto, PassportImportDto, PassportImportResponseDto } from './dto/passport-import.dto';
 import { PassportSourceDto, PassportSourceTicketDto, PassportCandidatesDto } from './dto/passport-source.dto';
 import { AppSection } from '../../common/decorators/app-section.decorator';
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBadRequestResponse, ApiConflictResponse, ApiConsumes, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { memoryStorage } from 'multer';
 import { PDF_UPLOAD_MAX_BYTES } from '../photos/image-upload.options';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -43,7 +44,18 @@ const attachment = (name: string) => `attachment; filename="passport.${name.ends
 @AppSection('passports')
 @Controller()
 export class ProductPassportController {
-  constructor(private readonly service: ProductPassportService, private readonly pdfs: PassportPdfService, private readonly looks: PassportLookService, private readonly sources: PassportSourceService, private readonly importer: PassportImportService) {}
+  constructor(
+    private readonly service: ProductPassportService,
+    private readonly pdfs: PassportPdfService,
+    private readonly looks: PassportLookService,
+    private readonly sources: PassportSourceService,
+    private readonly importer: PassportImportService,
+    @Inject(HA_BACKGROUND_GATE) private readonly ha: HaBackgroundGate,
+  ) {}
+
+  private readsWithoutWrites(readOnly?: string): boolean {
+    return readOnly === '1' || this.ha.isReadOnly();
+  }
 
   @Get('products/:productId/passport-import-context')
   @ApiOkResponse({ type: PassportImportContextResponseDto })
@@ -330,7 +342,7 @@ export class ProductPassportController {
   @Roles(...EDIT)
   @ApiQuery({ name: 'readOnly', required: false, description: '1 — выгрузка без записи снимков и отметок скачивания' })
   async zip(@Query() q: Record<string, string>, @Res({ passthrough: true }) res: Response) {
-    const buf = await this.pdfs.zip(q, { stamp: q.stamp === '1', mode: q.mode === 'print' ? 'print' : 'pages', ...(q.readOnly === '1' ? { readOnly: true } : {}) });
+    const buf = await this.pdfs.zip(q, { stamp: q.stamp === '1', mode: q.mode === 'print' ? 'print' : 'pages', ...(this.readsWithoutWrites(q.readOnly) ? { readOnly: true } : {}) });
     res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': attachment(`Паспорта_${new Date().toISOString().slice(0, 10)}.zip`) });
     return new StreamableFile(buf);
   }
@@ -385,7 +397,7 @@ export class ProductPassportController {
   @ApiQuery({ name: 'readOnly', required: false, description: '1 — печать без записи снимков и отметок скачивания' })
   async orderPdf(@Param('orderId') orderId: string, @Query('variant') variant: string, @Query('stamp') stamp: string, @Query('mode') mode: string, @Query('bw') bw: string, @Query('seal') seal: string, @Query('sign') sign: string, @Query('ids') ids: string, @Res({ passthrough: true }) res: Response, @Query('readOnly') readOnly?: string) {
     const only = String(ids ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-    const r = await this.pdfs.orderPdf(orderId, { stamp: stamp === '1', seal: seal === undefined ? undefined : seal !== '0', sign: sign === undefined ? undefined : sign !== '0', mode: mode === 'print' ? 'print' : 'pages', mono: bw === '1', variant: variantOf(variant), ...(readOnly === '1' ? { readOnly: true } : {}) }, only);
+    const r = await this.pdfs.orderPdf(orderId, { stamp: stamp === '1', seal: seal === undefined ? undefined : seal !== '0', sign: sign === undefined ? undefined : sign !== '0', mode: mode === 'print' ? 'print' : 'pages', mono: bw === '1', variant: variantOf(variant), ...(this.readsWithoutWrites(readOnly) ? { readOnly: true } : {}) }, only);
     // X-Skipped-Passports — отдельные вложения позиции; X-Failed-Passports — ошибки выбранных экземпляров.
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': attachment(r.filename), ...(r.skipped.length ? { 'X-Skipped-Passports': encodeURIComponent(JSON.stringify(r.skipped)) } : {}), ...(r.failed.length ? { 'X-Failed-Passports': encodeURIComponent(JSON.stringify(r.failed)) } : {}), ...(r.skipped.length || r.failed.length ? { 'Access-Control-Expose-Headers': [r.skipped.length ? 'X-Skipped-Passports' : '', r.failed.length ? 'X-Failed-Passports' : ''].filter(Boolean).join(', ') } : {}) });
     return new StreamableFile(r.buf);
@@ -443,7 +455,7 @@ export class ProductPassportController {
   @Roles(...VIEW)
   @ApiQuery({ name: 'readOnly', required: false, description: '1 — открыть сохранённый паспорт без синхронизации и записи' })
   findOne(@Param('id') id: string, @Query('readOnly') readOnly?: string) {
-    return readOnly === '1' ? this.service.get(id, { readOnly: true }) : this.service.get(id);
+    return this.readsWithoutWrites(readOnly) ? this.service.get(id, { readOnly: true }) : this.service.get(id);
   }
 
   /**
@@ -465,7 +477,7 @@ export class ProductPassportController {
   async pdf(@Param('id') id: string, @Query('stamp') stamp: string, @Query('mode') mode: string, @Query('bw') bw: string, @Query('seal') seal: string, @Query('sign') sign: string, @Query('variant') variant: string, @Query('pack') pack: string, @Res({ passthrough: true }) res: Response, @Query('readOnly') readOnly?: string) {
     const kind = packOf(pack);
     if (mode === 'stand' && kind !== 'passport') throw new BadRequestException('Лист для стенда печатается отдельно от технического описания');
-    const r = mode === 'stand' ? await this.pdfs.stand(id, readOnly === '1') : await this.pdfs.pdf(id, { stamp: stamp === '1', seal: seal !== '0', sign: sign !== '0', mode: mode === 'print' ? 'print' : 'pages', mono: bw === '1', variant: variantOf(variant), pack: kind, ...(readOnly === '1' ? { readOnly: true } : {}) });
+    const r = mode === 'stand' ? await this.pdfs.stand(id, this.readsWithoutWrites(readOnly)) : await this.pdfs.pdf(id, { stamp: stamp === '1', seal: seal !== '0', sign: sign !== '0', mode: mode === 'print' ? 'print' : 'pages', mono: bw === '1', variant: variantOf(variant), pack: kind, ...(this.readsWithoutWrites(readOnly) ? { readOnly: true } : {}) });
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': attachment(r.filename) });
     return new StreamableFile(r.buf);
   }
