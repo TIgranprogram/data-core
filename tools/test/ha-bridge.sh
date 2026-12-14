@@ -5,6 +5,10 @@ set -euo pipefail
 base="$(cd "$(dirname "$0")/../.." && pwd)"
 lab="$(mktemp -d)"
 trap 'rm -rf -- "$lab"' EXIT
+if [[ "${C330_REAL_RSYNC:-0}" == 1 ]]; then
+  export REAL_RSYNC="$(command -v rsync)"
+  [[ -n "$REAL_RSYNC" ]] || exit 1
+fi
 export LAB="$lab" HOME="$lab/home" PATH="$lab/home/bin:$PATH"
 mkdir -p "$HOME/bin"
 export DC_DIR="$lab/source" DATA_DIR="$lab/data" HA_SWITCH_DIR_HOST="$lab/data/switch"
@@ -27,11 +31,18 @@ STUB
     ;;
 esac
 printf mock > "$HA_PEER_DATA/switch/secret"
-printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/flock"
-cp "$HOME/bin/flock" "$HOME/bin/sleep"
+printf '#!/bin/bash\nexit 0\n' > "$HOME/bin/sleep"
+case "$(uname -s)" in
+  MSYS*|MINGW*) cp "$HOME/bin/sleep" "$HOME/bin/flock" ;;
+esac
 cat > "$HOME/bin/rsync" <<'STUB'
 #!/usr/bin/env bash
+set -euo pipefail
 [[ "$*" == *'--ignore-existing'* && "$*" == *'/uploads/'* ]] || exit 90
+if [[ -n "${REAL_RSYNC:-}" && -n "${C330_TEST_TRANSPORT:-}" ]]; then
+  while [[ "${1:-}" != -e ]]; do shift; done
+  "$REAL_RSYNC" --list-only --8-bit-output -e "$2" "mock-peer:$DATA_DIR/uploads/" | grep -q 'с пробелом'
+fi
 echo photos >> "$LAB/actions"
 STUB
 cat > "$HOME/bin/docker" <<'STUB'
@@ -85,6 +96,17 @@ STUB
 cat > "$HOME/bin/ssh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+if [[ -n "${C330_TEST_TRANSPORT:-}" && "$*" == *'mock-peer rsync --server --sender '* ]]; then
+  if [[ "$C330_TEST_TRANSPORT" == pinned ]]; then
+    [[ "$*" == *'StrictHostKeyChecking=yes'* && "$*" != *accept-new* && "$*" == *'HostKeyAlias=peer.example'* &&
+       "$*" == *'KnownHostsCommand=none'* && "$*" == *'VerifyHostKeyDNS=no'* ]]
+  else
+    printf '%s\n' "$@" | grep -Fxq "ProxyCommand=$HA_PEER_PROXY"
+  fi
+  while [[ "${1:-}" != mock-peer ]]; do shift; done
+  shift; [[ "$1" == rsync ]]; shift
+  exec "$REAL_RSYNC" "$@"
+fi
 cmd="${!#}"; n=$(( $# - 1 )); host="${!n}"
 if [[ "$host" == mock-vps ]]; then
   case "$cmd" in
@@ -174,16 +196,44 @@ echo office > "$lab/domain"; rm "$lab/disappear"; run_bridge
 assert_report 'Домен у соседа, этот сервер переведён в запасные.'
 [[ "$(cat "$lab/role")" == standby && ! -e "$HA_SWITCH_DIR_HOST/current" ]]
 echo 'PASS — потеря VPS во время readonly и подтверждение чужого владения после перезапуска'
+# Неверный pin или обёртка оставляет всё незахваченным и не обновляет heartbeat.
+if [[ -n "${REAL_RSYNC:-}" ]]; then
+  ssh-keygen -q -t ed25519 -N '' -f "$lab/fixture-host"
+  { printf 'peer.example '; cat "$lab/fixture-host.pub"; } > "$lab/known-hosts"
+  cp "$HOME/bin/ssh" "$HOME/bin/c330-ssh"
+  printf sample > "$DATA_DIR/uploads/файл с пробелом"
+  export HA_PEER_SSH_WRAPPER="$HOME/bin/c330-ssh" HA_PEER_KNOWN_HOSTS="$lab/known-hosts" HA_PEER_KEY="$lab/fixture-host"
+  export HA_PEER_HOST_KEY_ALIAS=missing.example
+  rm -f "$HA_SWITCH_DIR_HOST/alive"
+  queue abc330 refresh
+  if run_bridge; then exit 1; fi
+  [[ -f "$HA_SWITCH_DIR_HOST/request" && ! -e "$HA_SWITCH_DIR_HOST/current" && ! -e "$HA_SWITCH_DIR_HOST/alive" ]]
+  export HA_PEER_HOST_KEY_ALIAS=peer.example HA_PEER_SSH_WRAPPER="$HOME/bin/invalid wrapper"
+  if run_bridge; then exit 1; fi
+  [[ -f "$HA_SWITCH_DIR_HOST/request" && ! -e "$HA_SWITCH_DIR_HOST/current" && ! -e "$HA_SWITCH_DIR_HOST/alive" ]]
+  rm "$HA_SWITCH_DIR_HOST/request"
+  unset HA_PEER_HOST_KEY_ALIAS HA_PEER_SSH_WRAPPER HA_PEER_KNOWN_HOSTS HA_PEER_KEY
+  echo 'PASS — неверная обёртка или pin не захватывают заявку'
+fi
 for direction in home office; do
   export HA_SELF="$direction"
   if [[ "$direction" == home ]]; then other=office; id=abc004; else other=home; id=abc005; fi
   echo "$direction" > "$lab/domain"; echo main > "$lab/role"; echo standby > "$lab/peer-role"
+  if [[ -n "${REAL_RSYNC:-}" ]]; then
+    if [[ "$direction" == home ]]; then
+      export C330_TEST_TRANSPORT=pinned HA_PEER_SSH_WRAPPER="$HOME/bin/c330-ssh" HA_PEER_KEY="$lab/fixture-host"
+      export HA_PEER_HOST_KEY_ALIAS=peer.example HA_PEER_KNOWN_HOSTS="$lab/known-hosts"
+    else
+      export C330_TEST_TRANSPORT=legacy HA_PEER_PROXY="ssh -o 'UserKnownHostsFile=/fixture known hosts' -W %h:%p mock-vps"
+    fi
+  fi
   : > "$lab/actions"; queue "$id" switch
   if ! run_bridge; then tail -10 "$HA_SWITCH_DIR_HOST/switch.log"; cat "$lab/actions"; exit 1; fi
   [[ "$(cat "$lab/domain")" == "$other" && "$(cat "$lab/role")" == standby && "$(cat "$lab/peer-role")" == main ]]
   grep -Fxq restore "$lab/actions"
   grep -Fxq "vps-$other" "$lab/actions"
   [[ ! -f "$HA_SWITCH_DIR_HOST/current" && ! -f "$HA_SWITCH_DIR_HOST/request" && ! -d "$DC_DIR/.ha-operation" ]]
+  unset C330_TEST_TRANSPORT HA_PEER_SSH_WRAPPER HA_PEER_HOST_KEY_ALIAS HA_PEER_KNOWN_HOSTS HA_PEER_PROXY HA_PEER_KEY
   echo "PASS — ручной маршрут $direction → $other"
 done
 export HA_SELF=home; echo home > "$lab/domain"; echo main > "$lab/role"; echo standby > "$lab/peer-role"

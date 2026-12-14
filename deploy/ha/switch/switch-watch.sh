@@ -14,6 +14,8 @@
 #   HA_SELF                home|office (иначе из .env)         HA_PEER_SSH   user@host второго сервера
 #   HA_PEER_HOST           hostname второго сервера (ОБЯЗАТЕЛЕН: защита от переключения «не на тот сервер»)
 #   HA_PEER_PORT (22)      HA_PEER_KEY  ключ для передачи      HA_PEER_PROXY ProxyCommand (Sportin → VM через VPS :4222)
+#   HA_PEER_SSH_WRAPPER (необязательно) — абсолютный исполняемый путь SSH-обёртки.
+#   Для неё обязательны HA_PEER_HOST_KEY_ALIAS и HA_PEER_KNOWN_HOSTS с заранее закреплённым ключом.
 #   HA_PEER_DC_DIR (/opt/data-core)  HA_PEER_DATA (/var/lib/datacore)  HA_PEER_API (http://127.0.0.1:3001)
 #   HA_VPS_SSH root@vps    HA_VPS_KEY  ключ ТОЛЬКО для dc-switch   HA_API (http://127.0.0.1:3001)
 #   HA_COUNT_COLLS  коллекции для сверки (по умолчанию 5 главных)
@@ -53,6 +55,37 @@ T_VERIFY="${T_VERIFY:-120}"; T_VPS="${T_VPS:-60}"; T_REPORT="${T_REPORT:-15}"; T
 RO_BUDGET="${RO_BUDGET:-600}"
 PEER_INFO_EVERY="${PEER_INFO_EVERY:-60}"
 
+# Строгий транспорт проверяется до heartbeat и захвата заявки.
+PEER_SSH_BIN=ssh
+PEER_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+PEER_ALIAS_PATTERN='^([a-zA-Z0-9][a-zA-Z0-9.-]*|\[[a-zA-Z0-9.:-]+\]:[0-9]+)$'
+if [[ -n "${HA_PEER_SSH_WRAPPER:-}" ]]; then
+  if [[ ! "$HA_PEER_SSH_WRAPPER" =~ ^/[a-zA-Z0-9._/-]+$ || ! -f "$HA_PEER_SSH_WRAPPER" || ! -x "$HA_PEER_SSH_WRAPPER" ||
+        ! "${HA_PEER_HOST_KEY_ALIAS:-}" =~ $PEER_ALIAS_PATTERN ||
+        "${HA_PEER_KEY:-}" != /* || ! -f "$HA_PEER_KEY" || ! -r "$HA_PEER_KEY" ||
+        ! "${HA_PEER_KNOWN_HOSTS:-}" =~ ^/[a-zA-Z0-9._/-]+$ || ! -f "$HA_PEER_KNOWN_HOSTS" || ! -r "$HA_PEER_KNOWN_HOSTS" ]] ||
+      ! ssh-keygen -F "$HA_PEER_HOST_KEY_ALIAS" -f "$HA_PEER_KNOWN_HOSTS" >/dev/null 2>&1; then
+    printf '%s\n' 'СТОП: для SSH-обёртки моста нужны исполняемый путь, ключ передачи и заранее закреплённый ключ соседа.' >&2
+    exit 1
+  fi
+  PEER_SSH_BIN="$HA_PEER_SSH_WRAPPER"
+  PEER_OPTS+=(-F /dev/null -o StrictHostKeyChecking=yes -o UpdateHostKeys=no -o IdentitiesOnly=yes
+    -o "HostKeyAlias=$HA_PEER_HOST_KEY_ALIAS" -o "UserKnownHostsFile=$HA_PEER_KNOWN_HOSTS"
+    -o GlobalKnownHostsFile=/dev/null -o KnownHostsCommand=none -o VerifyHostKeyDNS=no -o CheckHostIP=no)
+elif [[ -n "${HA_PEER_HOST_KEY_ALIAS:-}" || -n "${HA_PEER_KNOWN_HOSTS:-}" ]]; then
+  printf '%s\n' 'СТОП: для закрепления SSH-ключа соседа нужна обёртка моста.' >&2
+  exit 1
+else
+  PEER_OPTS+=(-o StrictHostKeyChecking=accept-new)
+  [[ -n "${HA_PEER_PROXY:-}" ]] && PEER_OPTS+=(-o "UserKnownHostsFile=${SW_DIR}/known_hosts")
+fi
+[[ -n "${HA_PEER_PROXY:-}" ]] && PEER_OPTS+=(-o "ProxyCommand=$HA_PEER_PROXY")
+[[ -n "${HA_PEER_KEY:-}" ]] && PEER_OPTS+=(-i "$HA_PEER_KEY")
+[[ -n "${HA_PEER_PORT:-}" ]] && PEER_OPTS+=(-p "$HA_PEER_PORT")
+# Парсер rsync -e принимает кавычки и удваивание кавычки внутри аргумента, а не Bash printf %q.
+RSH="$PEER_SSH_BIN"
+for o in "${PEER_OPTS[@]}"; do RSH+=" '${o//\'/\'\'}'"; done
+
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 L() { printf '%s %s\n' "$(now)" "$*" >> "$LOG"; }
 # строка → JSON-строка (без python/node на хосте)
@@ -77,15 +110,9 @@ exec 9>"${SW_DIR}/.lock"
 flock -n 9 || exit 0
 
 # ---------- ssh/vps ----------
-PEER_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 -o StrictHostKeyChecking=accept-new)
-[[ -n "${HA_PEER_KEY:-}" ]] && PEER_OPTS+=(-i "$HA_PEER_KEY")
-[[ -n "${HA_PEER_PORT:-}" ]] && PEER_OPTS+=(-p "$HA_PEER_PORT")
-[[ -n "${HA_PEER_PROXY:-}" ]] && PEER_OPTS+=(-o "ProxyCommand=$HA_PEER_PROXY" -o "UserKnownHostsFile=${SW_DIR}/known_hosts")
 VPS_OPTS=(-o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o StrictHostKeyChecking=accept-new)
 [[ -n "${HA_VPS_KEY:-}" ]] && VPS_OPTS+=(-i "$HA_VPS_KEY")
-RSH="ssh"; for o in "${PEER_OPTS[@]}"; do RSH+=" $(printf '%q' "$o")"; done
-
-peer() { local t="$1"; shift; timeout "$t" ssh "${PEER_OPTS[@]}" "$HA_PEER_SSH" "$@"; }
+peer() { local t="$1"; shift; timeout "$t" "$PEER_SSH_BIN" "${PEER_OPTS[@]}" "$HA_PEER_SSH" "$@"; }
 vps() { timeout "$T_VPS" ssh "${VPS_OPTS[@]}" "$HA_VPS_SSH" "$@"; }
 # переменные для скриптов, выполняемых на втором сервере (обычные, не экспортируемые)
 peer_vars() { printf 'DC=%q PD=%q PAPI=%q EXPECT_HOST=%q EXPECT_SELF=%q; ' "$PEER_DC" "$PEER_DATA" "$PEER_API" "${HA_PEER_HOST:-}" "$PEER_NAME"; }
