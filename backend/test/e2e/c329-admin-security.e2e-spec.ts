@@ -59,4 +59,40 @@ describe('C329 — контракт сводки безопасности', () =
     expect(week.items).toContainEqual(expect.objectContaining({ ip, total: 15, c401: 12 }));
     expect(week.to).toBe(today.to);
   });
+  it('показывает ограничение выдачи и сохраняет приоритет адресов с отказами входа', async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const expireAt = new Date(Date.parse(day) + 30 * 86400_000);
+    const focus = '198.51.100.31';
+    await ctx.connection.collection('security_events').insertMany([
+      ...Array.from({ length: 205 }, (_, i) => ({ day, ip: '203.0.113.' + (i + 1), c404: 50, expireAt })),
+      { day, ip: focus, c401: 1, loginFail: 1, expireAt },
+    ]);
+    const result = await http().get(endpoint).set(authHeader(admin)).expect(200);
+    expect(result.body.items).toHaveLength(200);
+    expect(result.body.items).toContainEqual(expect.objectContaining({ ip: focus }));
+    expect(result.body.coverage).toEqual(expect.objectContaining({ partial: true, sourcesTruncated: true }));
+    expect(result.body.totals.c404).toBe(205 * 50 + 2);
+    expect(result.body.alerts).toEqual([]);
+  });
+
+  it('сохраняет дневной отказ при штатном закрытии и читает его после повторного запуска', async () => {
+    const day = new Date().toISOString().slice(0, 10);
+    const persistedHealth401 = async () => {
+      const rows = await ctx.connection.collection('security_events').aggregate<{ count: number }>([
+        { $match: { day, batch: { $exists: true } } },
+        { $group: { _id: null, count: { $sum: '$totals.counters.c401Health' } } },
+      ]).toArray();
+      return rows[0]?.count ?? 0;
+    };
+    const before = await persistedHealth401();
+    await http().get(endpoint).expect(401);
+    await ctx.app.close();
+    ctx = await createTestApp({ strictValidation: true, preserveDatabase: true });
+
+    expect(await persistedHealth401()).toBe(before + 1);
+    const result = await http().get(endpoint).set(authHeader(admin)).expect(200);
+    expect(result.body.totals.c401).toBeGreaterThanOrEqual(before + 1);
+    expect(result.body.alerts).toEqual([]);
+  });
+
 });

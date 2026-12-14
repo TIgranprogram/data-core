@@ -82,7 +82,12 @@ export class SecurityService implements OnModuleDestroy {
     this.timer.unref();
   }
 
-  async onModuleDestroy() { clearInterval(this.timer); await this.flush(); }
+  async onModuleDestroy() {
+    clearInterval(this.timer);
+    await this.flush();
+    // Пока шла предыдущая запись, могли завершиться другие запросы.
+    await this.flush();
+  }
 
   private col() { return this.connection.db!.collection<{ _id: string } & Record<string, unknown>>('security_events'); }
 

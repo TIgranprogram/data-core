@@ -96,4 +96,30 @@ describe('C329 · наблюдение за отказами API', () => {
       expect(bulkWrite.mock.calls[0][0][0].updateOne.update.$set.totals.counters.requests).toBe(1);
     } finally { await service.onModuleDestroy(); }
   });
+  it('при штатной остановке дописывает запрос, завершившийся во время записи', async () => {
+    function finish() {
+      const response = Object.assign(new EventEmitter(), { statusCode: 404 });
+      new SecurityMiddleware().use({
+        method: 'GET', url: '/api/test', socket: { remoteAddress: ip }, headers: {},
+      } as Request, response as unknown as Response, jest.fn());
+      response.emit('finish');
+    }
+    let release!: () => void;
+    const writing = new Promise<void>(resolve => { release = resolve; });
+    const bulkWrite = jest.fn().mockReturnValueOnce(writing).mockResolvedValue(undefined);
+    const db = { collection: () => ({ bulkWrite, createIndex: jest.fn().mockResolvedValue(undefined) }) };
+    const service = new SecurityService({ db } as unknown as Connection);
+
+    finish();
+    const first = service.flush();
+    finish();
+    const stopping = service.onModuleDestroy();
+    release();
+    await Promise.all([first, stopping]);
+
+    expect(bulkWrite).toHaveBeenCalledTimes(2);
+    const saved = bulkWrite.mock.calls.map(([batch]) => batch[0].updateOne.update.$set.totals.counters.requests);
+    expect(saved).toEqual([1, 1]);
+  });
+
 });
