@@ -44,3 +44,12 @@ test('диаграмма не считает и не сбрасывает ста
   assert.equal(state.count, 1);
   assert.ok(!Object.hasOwn(state.clear, 'status'));
 });
+
+test('явный сброс производственных статусов возвращает открытые, не затрагивая другие списки', () => {
+  const section = { filters: [{ key: 'status', type: 'chips', noAll: true, defaultValue: 'queue,work', resetToDefault: true }] };
+  const selection = listFilterState(section, { status: 'cancelled', q: 'скамья', page: '2' }, {});
+  assert.equal(selection.count, 1);
+  assert.deepEqual(selection.clear, { status: undefined, q: undefined, page: undefined });
+  assert.equal(listFilterState(section, {}, {}).count, 0);
+  assert.equal(listFilterState(section, { status: 'queue,work' }, {}).count, 0);
+});

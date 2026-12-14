@@ -5,7 +5,7 @@ import { actions, busyBlock, button, empty, failBlock, funnel, hint, openSide, p
 import { filterPanel } from '../ui/kit/filter-panel.js';
 import { buildModel } from './work-schedule-tree.js';
 import { shiftWorkFocus, validDate, workFocus, workFocusTitle } from './work-schedule-period.js';
-import { DAY, NONE, SCHEDULE, day, dmy, iso, partOf, pref, savePref, steps, typeOf, workLabel, isLegacyCommonWork } from './work-schedule-shared.js';
+import { DAY, NONE, SCHEDULE, day, dmy, iso, partOf, pref, rememberStep, savePref, steps, typeOf, workLabel, isLegacyCommonWork } from './work-schedule-shared.js';
 export { wsStep } from './work-schedule-step.js';
 
 /*
@@ -117,9 +117,11 @@ function createSchedule(el, p0, set, extra0 = {}, host = {}) {
       if (my !== seq) return;
       loading = false;
       windowDates = dates;
-      data = { people: r.people || [], bars: r.bars || [], load: r.load || [], legend: r.legend || [] };
-      steps.clear();
-      for (const b of data.bars) steps.set(String(b.stepId), { bar: b, people: data.people });
+      const people = r.people || [];
+      const bars = (r.bars || []).map((b) => rememberStep(b, people));
+      const visible = new Set(bars.map((b) => String(b.stepId)));
+      for (const key of steps.keys()) { if (!visible.has(key)) steps.delete(key); }
+      data = { people, bars, load: r.load || [], legend: r.legend || [] };
       paint();
     } catch (e) {
       if (my !== seq) return;

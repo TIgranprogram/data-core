@@ -26,8 +26,9 @@ function routeTable(task) {
     rows: route.map((step) => {
       const state = task.status === 'done' ? 'done' : task.status === 'waiting' ? 'next' : step.state;
       const status = stepLabels[state];
+      const name = h('span', { 'data-work-route-name': '' }, step.name);
       return { selected: state === 'current', cells: [
-        step.note ? stack(step.name, hint(step.note)) : step.name,
+        step.note ? stack(name, hint(step.note)) : name,
         status ? toneBadge(status.label, status.tone) : '',
       ] };
     }),

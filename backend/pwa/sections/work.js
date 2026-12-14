@@ -135,8 +135,10 @@ export const work = {
     export: false,
     searchPlaceholder: 'Поиск: W-12, изделие, № заказа, заказчик, артикул…',
     emptyText: 'Заданий пока нет.', emptyHint: 'Откройте заказ и нажмите «Запустить в работу».',
+    // Общая группировка API исключает отменённые, точное число есть в ответе выбранного статуса.
+    normalize: (resp, query) => query.status === 'cancelled' ? { ...resp, counts: { ...resp.counts, cancelled: resp.total } } : resp,
     filters: [
-      { key: 'status', label: 'Статус', type: 'chips', noAll: true, defaultValue: 'waiting,work',
+      { key: 'status', label: 'Статус', type: 'chips', noAll: true, defaultValue: 'waiting,work', resetToDefault: true,
         options: () => [{ value: 'waiting,work', label: 'Открытые' }, { value: 'waiting', label: STATUS.waiting.label }, { value: 'work', label: STATUS.work.label }, { value: 'done', label: STATUS.done.label }, { value: 'cancelled', label: STATUS.cancelled.label }, { value: 'waiting,work,done', label: 'Все' }],
         count: (resp, v) => (v === 'waiting,work' ? (resp.counts?.waiting || 0) + (resp.counts?.work || 0) : v === 'waiting,work,done' ? resp.counts?.all : resp.counts?.[v]) },
       { key: 'assigneeId', label: 'Все исполнители', type: 'select', options: () => people() },

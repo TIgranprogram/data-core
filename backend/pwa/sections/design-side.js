@@ -87,7 +87,7 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
     const only = q.orderId === o.orderId;
     const url = `${location.origin}${location.pathname}#design?of=designorder&open=${o.orderId}`;
     const g1 = [{ label: 'Открыть в «Заказах»', onSelect: () => go('salesorders', { open: o.orderId }, { kind: 'card' }) },
-      { label: only ? 'Сбросить: показать все заказы' : 'Показать только этот заказ', onSelect: () => go('design', { ...current().params, designOrder: only ? undefined : o.orderId }, { replace: true }) },
+      { label: only ? 'Сбросить: показать все заказы' : 'Показать только этот заказ', onSelect: () => go('design', { ...current().params, orderId: only ? undefined : o.orderId, designOrder: undefined, page: undefined }, { replace: true }) },
       { label: 'Копировать ссылку', onSelect: () => copyLink(url) }];
     const g2 = canEdit && o.counts.free !== 0 ? [{ label: 'На распределение все позиции', onSelect: () => act(() => distributeOrder(o.orderId)) }] : [];
     const g3 = canEdit ? [{ label: 'Убрать из проектирования', danger: true, onSelect: () => act(() => dropOrder(o)) }] : [];

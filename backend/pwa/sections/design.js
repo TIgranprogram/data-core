@@ -27,6 +27,8 @@ export const STATUS = DESIGN_STATUS;
 const ORDER = ['queue', 'work', 'paused', 'done', 'cancelled'];
 const PRIO_OPTS = Object.entries(ORDER_PRIORITY).map(([value, p]) => ({ value, label: p.label }));
 const STATUS_OPTS = ORDER.map((value) => ({ value, label: STATUS[value].label }));
+const OPEN_STATUSES = 'queue,work';
+const NON_CANCELLED_STATUSES = 'queue,work,done,paused';
 
 // ---------- сотрудники (исполнители) ----------
 export const people = async () => (await staffOptions()).filter((p) => !p.fired).map((p) => ({ value: p.value, label: p.name })).sort((a, b) => a.label.localeCompare(b.label, 'ru'));
@@ -130,12 +132,18 @@ export const design = {
     export: false,
     searchPlaceholder: 'Поиск: D-12, название, № заказа, заказчик, артикул…',
     emptyText: 'Задач проектирования пока нет.', emptyHint: 'В карточке заказа нажмите «Передать в проектирование» — задачи появятся здесь.',
-    query: (P) => ({ status: P.status || 'queue,work', orderId: P.designOrder }),
+    query: (P) => ({ status: P.status && P.status !== 'all' ? P.status : OPEN_STATUSES, orderId: P.designOrder }),
+    // Сервер группирует статусы без отбора по вопросам. Только total учитывает оба фильтра.
+    normalize: (resp, query) => query.needsAnswer === '1' ? { ...resp, questionStatus: query.status } : resp,
     extraKeys: ['designOrder'],
     filters: [
-      { key: 'status', label: 'Статус', type: 'chips', noAll: true, defaultValue: 'queue,work',
-        options: () => [{ value: 'queue,work', label: 'Открытые' }, ...STATUS_OPTS.map((o) => ({ value: o.value, label: o.label })), { value: 'queue,work,done,paused', label: 'Без отменённых' }],
-        count: (resp, v) => (v === 'queue,work' ? (resp.counts?.queue || 0) + (resp.counts?.work || 0) : v === 'queue,work,done,paused' ? resp.counts?.all : resp.counts?.[v]) },
+      { key: 'status', label: 'Статус', type: 'chips', noAll: true, defaultValue: OPEN_STATUSES, resetToDefault: true,
+        options: () => [{ value: OPEN_STATUSES, label: 'Открытые' }, ...STATUS_OPTS, { value: NON_CANCELLED_STATUSES, label: 'Без отменённых' }],
+        count: (resp, value) => {
+          if (resp.questionStatus) return value === resp.questionStatus ? resp.total : undefined;
+          if (!resp.counts) return undefined;
+          return value.split(',').reduce((sum, status) => sum + (resp.counts[status] ?? 0), 0);
+        } },
       { key: 'needsAnswer', label: 'Вопросы', type: 'chips',
         options: () => [{ value: '1', label: 'Есть вопрос без ответа', hint: 'В задаче задан вопрос — ответьте в обсуждении карточки' }],
         count: (resp, v) => (v === '1' ? resp.counts?.needsAnswer : undefined) },

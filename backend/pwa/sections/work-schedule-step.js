@@ -4,7 +4,7 @@ import { plural } from '../core/format.js';
 import { actions, button, sideForm, sideNote, stack, toast, toastError } from '../ui/kit/index.js';
 import { applyNorm, markStep } from './work-facts.js';
 import { readonlyStepHistory, stepHistoryField } from './work-step-history.js';
-import { SCHEDULE, day, dmy, iso, partOf, round, startOfWeek, steps, titleOf, DAY } from './work-schedule-shared.js';
+import { SCHEDULE, day, dmy, iso, partOf, rememberStep, round, startOfWeek, steps, titleOf, DAY } from './work-schedule-shared.js';
 
 /* Правая панель шага Ганта (of=wsstep): исполнитель, даты, факт «Начал / Закончил», норма. Вызывается кликом по полосе work-schedule.js. */
 
@@ -13,7 +13,7 @@ async function stepRec(id) {
   if (!rec) {
     const t = Date.now();
     const r = await api(SCHEDULE, { query: { from: iso(startOfWeek() - 28 * DAY), to: iso(t + 120 * DAY) } });
-    for (const b of r.bars || []) steps.set(String(b.stepId), { bar: b, people: r.people || [] });
+    for (const b of r.bars || []) rememberStep(b, r.people || []);
     rec = steps.get(String(id));
   }
   if (!rec) throw new Error('Шаг не найден — возможно, его убрали из плана');
@@ -39,7 +39,8 @@ function factWidget(r) {
     pending = true; paintFact();
     try {
       const res = await markStep(b.planId, b.stepId, what);
-      Object.assign(b, res.bar || {}); if (res.rev != null) b.rev = res.rev;
+      const fresh = rememberStep({ ...b, ...res.bar, rev: res.rev ?? b.rev }, r.people);
+      Object.assign(b, fresh);
       toast(what === 'start' ? 'Начало отмечено' : 'Окончание отмечено');
       window.dispatchEvent(new Event('data-changed'));
     } catch (e) { toastError(e, 'отметить шаг'); }

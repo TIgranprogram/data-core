@@ -11,6 +11,16 @@ export const round = (v) => Math.round((Number(v) || 0) * 10) / 10;
 /** stepId → { bar, people } — для панели шага и переноса полосы. */
 export const steps = new Map();
 
+export function rememberStep(bar, people) {
+  const key = String(bar.stepId);
+  const current = steps.get(key)?.bar;
+  // Запрос диаграммы может завершиться после записи и вернуть предыдущую версию плана.
+  const newer = current?.rev != null && bar.rev != null && current.rev > bar.rev;
+  const remembered = newer ? current : bar;
+  steps.set(key, { bar: remembered, people });
+  return remembered;
+}
+
 const WHOLE_PRODUCT = 'Изделие целиком';
 export const partOf = (b) => b.partName?.trim() || WHOLE_PRODUCT;
 export const partKeyOf = (b) => b.partRowId || b.partId || (partOf(b) === WHOLE_PRODUCT ? null : partOf(b));

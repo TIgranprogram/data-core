@@ -75,3 +75,13 @@ test('маршрут использует состояние операции, �
   const [, zero] = card.body({ ...row, qty: 0, unit: 'шт' }, {}, []).filter(Boolean);
   assert.equal(zero[1][1], '0 шт');
 });
+
+test('длинное название операции без примечания остаётся переносимым', () => {
+  const name = 'Учебная операция с длинным названием без примечания';
+  const record = task('work', 0, { route: [{ ...route[0], state: 'current', name }] });
+  const result = fixture().card.body(record, {}, []);
+  const operations = result.find(item => item?.label === 'Маршрут задания');
+  const content = operations.rows[0].cells[0];
+  assert.equal(content.props?.['data-work-route-name'], '');
+  assert.equal(content.children?.[0], name);
+});
