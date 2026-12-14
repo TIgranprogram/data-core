@@ -3,4 +3,10 @@
 # Запуск из любой папки репо:  bash remote-access/deploy.sh      (флаги release.sh, напр. --data, передаются как есть)
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
-VM=datacore-vm KEY="$HOME/.ssh/datacore_work" bash deploy/synology/release.sh "$@"
+if [[ -v VM || -v KEY || -n "${DC_RELEASE_SSH_CONFIG:-}" ]]; then
+  [[ -n "${VM:-}" && -n "${KEY:-}" ]] || { echo "СТОП: укажите VM и KEY вместе"; exit 1; }
+else
+  VM=datacore-vm
+  KEY="$HOME/.ssh/datacore_work"
+fi
+VM="$VM" KEY="$KEY" exec bash deploy/synology/release.sh "$@"
