@@ -1563,6 +1563,33 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 .bk-keys, .bk-st { color: var(--muted); font-size: var(--fs-sm); }
 .bk-body .k-table { margin: 1cqw 0 2cqw; font-size: 2cqw; }
 .bk-cell { display: inline-block; min-width: 3cqw; }
+.bk-measurement-table { table-layout: fixed; }
+.bk-measurement-table th:last-child { width: 52%; }
+.bk-measurement.bk-edit { display: inline-block; cursor: pointer; border-bottom: 1px dashed var(--primary); }
+.bk-measurement.bk-edit.is-editing { display: block; border-bottom: 0; min-width: 0; }
+.bk-measurement-edit { margin: 0; padding: var(--s2); box-shadow: none; }
+.bk-measurement-edit .bk-measurement-input { width: 12ch; max-width: 100%; font-size: var(--fs-table); }
+.bk-measurement-edit .bk-ed-row { flex-wrap: wrap; }
+.bk-measurement-edit .bk-st { overflow-wrap: anywhere; }
+.bk-measurement-edit .bk-ed-row:has(.bk-st:empty) { display: none; }
+.bk-measurement-edit .btn.bk-measurement-cancel { color: var(--text); border-color: var(--border-strong); }
+.bk-section-measurements { width: 100%; text-align: center; margin-top: var(--s2); font-size: max(var(--fs-xs), 2.15cqw); }
+.bk-section-measurements.bk-edit { cursor: pointer; text-decoration: underline dashed; text-underline-offset: .2em; }
+.bk-section-measurements.is-editing { text-align: start; text-decoration: none; }
+.bk-section-inputs { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.bk-section-inputs .bk-measurement-part { flex: 1 1 8em; min-width: 0; }
+.bk-section-inputs input { max-width: 100%; }
+
+.bk-measurement-table th, .bk-measurement-table td { white-space: normal; overflow-wrap: anywhere; }
+.bk-measurement-edit .bk-ed-label { white-space: normal; overflow-wrap: anywhere; }
+.bk-measurement-edit .btn { max-width: 100%; height: auto; min-height: var(--control-compact); white-space: normal; }
+@media (max-width: 1200px) {
+  .bk-main:not(.is-edit-wide):has(.bk-measurement-table) > .bk-toc { width: clamp(12rem, 26vw, 20rem); }
+  .bk-fit .bk-page:has(.bk-measurement-table) { padding-inline: var(--s4); }
+  .bk-page .bk-measurement-table th, .bk-page .bk-measurement-table td { padding-inline: var(--s1); }
+}
+
+
 .bk-firm, .bk-tm { font-style: italic; }
 .bk-appx { display: block; }
 .bk-cover .bk-band { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-strong); padding-bottom: 2cqw; font-size: 3cqw; }
@@ -1578,7 +1605,7 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 .bk-body [data-book-module] .bk-p { font-size: max(var(--fs-xs), 2.45cqw); }
 .bk-body [data-book-module-heading] { font-size: max(var(--fs-sm), 2.8cqw); }
 .bk-body [data-book-module-image] { display: block; inline-size: 100%; block-size: 34cqw; object-fit: contain; }
-.bk-fig .btn { position: absolute; top: 0; right: 0; }
+.bk-fig > .btn { position: absolute; top: 0; right: 0; }
 .bk-noimg { width: 100%; text-align: center; color: var(--muted); border: 1px dashed var(--border-strong); padding: var(--s4); font-size: var(--fs-sm); }
 .bk-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s4); flex-wrap: wrap; padding: var(--s2) var(--s4); border-top: 1px solid var(--border); }
 .bk-foot .k-src-legend { margin: 0; }
