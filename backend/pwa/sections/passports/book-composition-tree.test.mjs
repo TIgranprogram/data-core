@@ -38,17 +38,19 @@ test('черновик и выпущенный паспорт показываю
 function renderDescription(row) {
   const source = readFileSync(new URL('./book-blocks.js', import.meta.url), 'utf8');
   const modules = source.slice(source.indexOf('  const modules ='), source.indexOf('  const rulesList ='));
+  const shortRender = readFileSync(new URL('./book-modules.js', import.meta.url), 'utf8')
+    .replace(/^import .*\r?\n/gm, '').replace(/^export /gm, '');
   const description = source.slice(source.indexOf('  const descrSection ='), source.indexOf('  const rulesSection ='));
   const output = [];
   const sandbox = vm.createContext({
     r: row, ctx: { compTree: { lines: [{ label: 'BOM', qty: 2 }] } },
     template: null, short: row.presentationVersion === 1 && row.variant === 'short',
     t: {}, plan: { descrNo: '1' },
-    h: (tag, attrs, ...children) => ({ tag, attrs, children }), numText: String,
-    push: (...nodes) => output.push(...nodes), hd: (v) => v, sub: (v) => v,
+    h: (tag, attrs, ...children) => ({ tag, attrs, children }), numText: String, photoUrl: (url) => url,
+    push: (...nodes) => output.push(...nodes), hd: (v) => v, sub: (v) => ({ title: v, dataset: {} }),
     specTable: () => [], compositionSheet: () => 'Дерево BOM', rulesList() {},
   });
-  vm.runInContext(modules + description + '\ndescrSection();', sandbox);
+  vm.runInContext(shortRender + '\n' + modules + description + '\ndescrSection();', sandbox);
   return JSON.stringify(output);
 }
 
@@ -76,5 +78,17 @@ test('упрощённый экземпляр оставляет характе�
   const rendered = renderDescription({ presentationVersion: 1, variant: 'short', compositionPresentation: 'both',
     modules: [{ name: 'Секция', qty: 2 }] });
   assert.match(rendered, /Основные технические данные/);
-  assert.doesNotMatch(rendered, /Дерево BOM|Модули: сохранённое описание/);
+  assert.doesNotMatch(rendered, /Дерево BOM|Модули: сохранённое описание|Состав изделия: модули/);
+});
+
+test('новый short показывает ручной список в книжке без подстановки дерева', () => {
+  const rendered = renderDescription({
+    presentationVersion: 1, variant: 'short', shortModules: true,
+    modules: [{ name: 'Печатная секция', qty: 2, photoId: 'aa' }],
+    moduleImageUrls: { aa: '/uploads/fixture.png' },
+  });
+  assert.match(rendered, /Состав изделия: модули/);
+  assert.match(rendered, /Печатная секция/);
+  assert.match(rendered, /fixture\.png/);
+  assert.doesNotMatch(rendered, /Дерево BOM/);
 });

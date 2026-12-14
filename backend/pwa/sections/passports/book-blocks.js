@@ -14,6 +14,7 @@ import { tableNumbers, figureNumbers, refsOf } from './book-refs.js';
 import { compositionSheet } from './book-composition-tree.js';
 import { passportNamePatch } from './book-inline-events.js';
 import { exerciseBookBlocks } from './book-exercise.js';
+import { shortModuleBlocks, visibleShortModules } from './book-modules.js';
 
 const numText = (v) => (v === undefined || v === null || v === '' ? '' : String(v).replace('.', ','));
 const SPEC = [['Длина (L), мм', 'length', 1], ['Ширина (B), мм', 'width', 1], ['Высота (H), мм', 'height', 1], ['Ширина посадки (Bп), мм', 'seatWidth'],
@@ -148,6 +149,12 @@ export function buildBook(ctx) {
     if (!short && live?.lines?.length) {
       const sheet = compositionSheet(live.lines);
       if (sheet) push(sub(`${plan.descrNo}.${++k} Состав изделия`, 'composition elements'), sheet);
+    }
+    const shortModules = visibleShortModules(r);
+    if (shortModules.length) {
+      const heading = sub(`${plan.descrNo}.${++k} Состав изделия: модули`, 'modules');
+      heading.dataset.bookModuleHeading = '';
+      push(heading, ...shortModuleBlocks(shortModules, r.moduleImageUrls));
     }
     if (!short && modules.length && r.compositionPresentation !== 'tree') {
       push(sub(`${plan.descrNo}.${++k} Модули: сохранённое описание`, 'modules'), modulesBlock());

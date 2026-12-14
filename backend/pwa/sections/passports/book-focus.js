@@ -118,7 +118,7 @@ export function mountBookFocus(host, ctx) {
           cls: 'bk-focus-btn',
           onClick: (e) => {
             if (descriptionChoice) { ctx.openSetting('simpleDescription', e.currentTarget); return; }
-            if (r.productId && (key === 'category' || key === 'simpleDescription' || isBookSetting(key))) {
+            if (r.productId && (key === 'category' || key === 'simpleDescription' || key.startsWith('modules:') || isBookSetting(key))) {
               ctx.openSetting(key, e.currentTarget);
               return;
             }

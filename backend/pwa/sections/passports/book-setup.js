@@ -195,11 +195,13 @@ export function bookSettingOpener(S, editTemplateSide, openDescription) {
 }
 
 /** Монтаж экземпляра правится в нём; прочие пункты сохраняют существующий переход к шаблону. */
-export function bookFocusSettingOpener({ S, runHeadAction, editDraftTemplate, openDescription, editSetting, openInstanceInstallation }) {
+export function bookFocusSettingOpener({ S, runHeadAction, editDraftTemplate, openDescription, openModules, editSetting, openInstanceInstallation }) {
   return async (key, button) => {
     if (key === 'installationTypeId' && !S.template) return openInstanceInstallation();
     if (!S.template) await runHeadAction(button, null, editDraftTemplate);
-    if (S.template) key === 'simpleDescription' ? openDescription() : editSetting(key);
+    if (!S.template) return;
+    if (key.startsWith('modules:')) return openModules?.();
+    return key === 'simpleDescription' ? openDescription() : editSetting(key);
   };
 }
 

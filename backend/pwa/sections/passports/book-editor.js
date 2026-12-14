@@ -19,7 +19,8 @@ import { mountBookFocus } from './book-focus.js';
 import { imageStrip } from './book-images.js';
 import { ilogicBlock } from './book-ilogic.js';
 import { SRC_LABEL } from './card-blocks.js';
-import { bindBookInlineEvents, bookEscapeHandler } from './book-inline-events.js';
+import { bindBookInlineEvents, bookEscapeHandler, clearBookSide } from './book-inline-events.js';
+import { openBookModules } from './book-modules.js';
 import { loadBookTemplate, saveBookTemplate, templateDocument } from './book-template.js';
 import { issueBookInstance } from './book-issue.js';
 import { bookNameOpener, orderNameButton } from './book-name.js';
@@ -65,7 +66,9 @@ export async function openBookEditor(passport, { template = null, position, onCl
     h('p', { class: 'hint bk-toc-hint' }, can()
       ? 'Выберите поле на листе или пункт слева.'
       : 'Паспорт открыт только для чтения.'),
-    S.template?.variant === 'short' && can() ? button({ label: 'Краткое описание', size: 'S', onClick: openDescription }) : null,
+    S.template?.variant === 'short' && can() ? h('div', { class: 'bk-ed-row' },
+      button({ label: 'Краткое описание', size: 'S', onClick: openDescription }),
+      button({ label: 'Модули изделия', size: 'S', onClick: openModules })) : null,
     S.template?.variant === 'full' && can() ? h('div', { class: 'bk-ed-row' },
       button({ label: 'Части и материалы', size: 'S', onClick: () => openProductSide(openMaterialsInBook) }),
       button({ label: 'Состав изделия', size: 'S', onClick: () => openProductSide(openCompositionInBook) })) : null);
@@ -121,13 +124,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     return view;
   }
 
-  /** Состав в слоте: спросить, если строки менялись; иначе очистить молча. Материалы тоже снимают is-wide. */
-  function clearSide() {
-    slot._bkLeave = null;
-    slot._bkOpening = null; choicesApi?.hideSimple(false);
-    side.classList.remove('is-wide', 'is-editing');
-    side.closest('.bk-main')?.classList.remove('is-edit-wide');
-  }
+  const clearSide = () => clearBookSide(slot, side, choicesApi);
   async function leaveSide() {
     if (slot._bkLeave && !await slot._bkLeave()) return false;
     clearSide();
@@ -156,7 +153,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
       choicesApi?.refresh();
     }
   }
-  function editTemplateSide(open, { description = false, followDictionary = false, followPurpose = false } = {}) {
+  function editTemplateSide(open, { description = false, followDictionary = false, followPurpose = false, focusLabel } = {}) {
     const trigger = document.activeElement;
     openSide(() => {
       choicesApi?.hideSimple(description);
@@ -169,6 +166,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
           sideDone(result);
           if (followPurpose && result?.saved) { editSetting('purpose'); return; }
           if (followDictionary && result?.saved && !S.template.simpleDescriptionSource) { openDictionaryDescription(); return; }
+          if (focusLabel) [...slot.querySelectorAll('button')].find((item) => item.textContent.trim() === focusLabel)?.focus({ preventScroll: true });
           if (description) (trigger?.isConnected && trigger !== document.body ? trigger : slot.querySelector('button'))?.focus();
         },
         openDictionary: openDictionaryDescription,
@@ -178,6 +176,8 @@ export async function openBookEditor(passport, { template = null, position, onCl
       })).catch((e) => { if (slot._bkOpening === token) { sideDone(); toastError(e); } });
     });
   }
+  function openModules() { editTemplateSide(openBookModules, { focusLabel: 'Модули изделия' }); }
+  ctx.openModules = openModules;
   function openDescription() { editTemplateSide(openSimpleDescription, { description: true }); }
   function openDictionaryDescription() { editTemplateSide(openDescriptionSetup, { description: true, followDictionary: true }); }
   ctx.openSimple = openDescription;
@@ -386,7 +386,7 @@ export async function openBookEditor(passport, { template = null, position, onCl
     S, get can() { return can(); }, pagesEl: pages,
     sideSlot: slot,
     openSide,
-    openSetting: bookFocusSettingOpener({ S, runHeadAction, editDraftTemplate, openDescription, editSetting, openInstanceInstallation: () => openSide(() => openBookInstanceInstallation(slot, S.r, { done: sideDone, isCurrent: () => back.isConnected, save: async (change) => { await lock(() => patchPassport(change)); await refreshRow(); } })) }),
+    openSetting: bookFocusSettingOpener({ S, runHeadAction, editDraftTemplate, openDescription, openModules, editSetting, openInstanceInstallation: () => openSide(() => openBookInstanceInstallation(slot, S.r, { done: sideDone, isCurrent: () => back.isConnected, save: async (change) => { await lock(() => patchPassport(change)); await refreshRow(); } })) }),
     openChoices: (root) => choicesApi?.focus(root),
     sideHome: () => { releaseSlot(() => slot.replaceChildren(sideEmpty())); },
     onChanged: async () => {
