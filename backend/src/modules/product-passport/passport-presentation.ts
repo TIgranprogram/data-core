@@ -90,6 +90,7 @@ export interface PassportPrintSources {
   readiness: PassportReadiness;
   install: InstallKind;
   effectiveImages: Doc[];
+  sectionDimensions?: import('../../common/passport/section-dimensions').SectionDimensions | null;
   standardImages: Doc[];
   photoUrls?: Record<string, string>;
   supplier: { id: string; name: string; hasSeal: boolean; hasSignature: boolean } | null;

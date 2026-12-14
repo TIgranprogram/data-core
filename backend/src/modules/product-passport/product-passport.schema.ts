@@ -71,6 +71,8 @@ export class ProductPassport {
   @Prop() creationScopeKey?: string;
   /** Использованные источники печати редакции. */
   @Prop({ type: Object }) printSnapshot?: Record<string, unknown>;
+  @Prop({ type: Object }) sectionDimensions?: import('../../common/passport/section-dimensions').SectionDimensions | null;
+  @Prop({ type: String }) sectionDimensionsInstallationId?: string | null;
   @Prop({ type: Object }) exerciseInstructions?: import('../../common/passport/exercise-instructions').ExerciseInstructions;
   @Prop({ type: Object }) simpleDescription?: SimpleDescription<Types.ObjectId>;
   @Prop() kindId?: string;
@@ -288,6 +290,7 @@ export const ProductPassportSchema = SchemaFactory.createForClass(ProductPasspor
 ProductPassportSchema.set('toJSON', { transform: (_doc, ret) => {
   delete ret.creationScopeKey;
   delete ret.printSnapshot;
+  delete ret.sectionDimensionsInstallationId;
   return ret;
 } });
 // Уникальность (ПС.1). Частичные индексы: старые записи kppdf без новых полей не мешают; дубль 2491 — вне индекса.

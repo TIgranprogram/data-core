@@ -2,7 +2,7 @@ import { PdfImage, PdfOrg, PdfPassport } from './passport-pdf';
 import { ComposedSection } from './passport-compose';
 import { InstallParts, MaintenanceTable } from './passport-compose-parts';
 
-export interface PdfImageV2 extends PdfImage { refCode?: string }
+export interface PdfImageV2 extends PdfImage { refCode?: string; sectionDimensionsCaption?: string }
 export interface PdfPassportV2 extends PdfPassport {
   presentationVersion?: number;
   variant?: string;

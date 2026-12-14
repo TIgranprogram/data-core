@@ -6,6 +6,7 @@ import { parseChoices } from '../../common/passport/phrase-tree';
 import { parseOverrides, type TextOverrides } from '../../common/passport/text-overrides';
 import { parseJoints, WhenError } from '../../common/passport/traits';
 import type { SimpleDescription } from '../../common/passport/simple-description';
+import { readSectionDimensions, type SectionDimensions } from '../../common/passport/section-dimensions';
 
 /**
  * Значения паспорта по умолчанию у изделия каталога (БЗ-6 Э4b): `products.passportDefaults` — только новое поле
@@ -14,12 +15,14 @@ import type { SimpleDescription } from '../../common/passport/simple-description
 export const PASSPORT_CATEGORY_CODES = ['DIO', 'DSP', 'TRN', 'WRK', 'BLG'] as const;
 export const MANUAL_TEXT_KEYS = ['description', 'purpose', 'installationMethod'] as const;
 export const NUMS = ['ageFrom', 'ageTo', 'heightMin', 'heightMax', 'weightMax', 'maxUsers', 'fallHeight', 'siteLength', 'siteWidth', 'serviceLifeYears', 'warrantyMonths', 'foundationDepth'] as const; // foundationDepth — глубина Г, мм (iLogic «Схема установки», 2026-11-13)
-export const PRESENTATION_DEFAULT_KEYS = ['simpleDescription', 'manualDescription', 'manualPurpose', 'manualInstall', 'exerciseInstructions'] as const;
+export const PRESENTATION_DEFAULT_KEYS = ['simpleDescription', 'manualDescription', 'manualPurpose', 'manualInstall', 'exerciseInstructions', 'sectionDimensions', 'sectionDimensionsInstallationId'] as const;
 
 export interface PassportDefaults {
   passportCategory?: string;
   exerciseInstructions?: ExerciseInstructions;
   simpleDescription?: SimpleDescription<Types.ObjectId>;
+  sectionDimensions?: SectionDimensions | null;
+  sectionDimensionsInstallationId?: string | null;
   /** C100: вид изделия (id записи справочника «Виды изделий», строкой) — свой вид изделия главнее вида группы. */
   kindId?: string;
   elements?: Types.ObjectId[]; materialIds?: Types.ObjectId[]; installationTypeId?: Types.ObjectId | null; isKit?: boolean;
@@ -90,13 +93,19 @@ export function normalizePassportDefaults(b: Record<string, unknown>): PassportD
 }
 
 /** Для ответа API: ObjectId → строки. */
-export const presentPassportDefaults = (d: PassportDefaults | null | undefined) => (!d ? null : {
-  ...d,
-  ...(d.elements ? { elements: d.elements.map(String) } : {}),
-  ...(d.materialIds ? { materialIds: d.materialIds.map(String) } : {}),
-  ...(d.installationTypeId ? { installationTypeId: String(d.installationTypeId) } : {}),
-  ...(d.simpleDescription ? { simpleDescription: { ...d.simpleDescription, partIds: (d.simpleDescription.partIds ?? []).map(String) } } : {}),
-});
+export function presentPassportDefaults(d: PassportDefaults | null | undefined) {
+  if (!d) return null;
+  const defaults = { ...d };
+  delete defaults.sectionDimensionsInstallationId;
+  return {
+    ...defaults,
+    ...(d.elements ? { elements: d.elements.map(String) } : {}),
+    ...(d.materialIds ? { materialIds: d.materialIds.map(String) } : {}),
+    ...(d.installationTypeId ? { installationTypeId: String(d.installationTypeId) } : {}),
+    ...(d.simpleDescription ? { simpleDescription: { ...d.simpleDescription, partIds: (d.simpleDescription.partIds ?? []).map(String) } } : {}),
+    ...(d.sectionDimensions !== undefined ? { sectionDimensions: readSectionDimensions(d.sectionDimensions) } : {}),
+  };
+}
 
 /** Старый PUT и массовая отмена заменяют только прежние настройки. Выражение читает текущую версию в самой операции. */
 export function legacyDefaultsReplacement(value: PassportDefaults) {

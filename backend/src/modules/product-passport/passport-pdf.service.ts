@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, PayloadTooLargeException } from '@nestjs/common';
 import { printableText, type PrintGap } from './passport-blanks';
 import { currentGameText, gamePrintStyle } from './passport-game-equipment';
-import { has as hasNum } from './passport-pdf-v2-common';
+import { has as hasNum, num } from './passport-pdf-v2-common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { promises as fs } from 'fs';
 import { Types, type Connection } from 'mongoose';
@@ -28,6 +28,7 @@ import { readPassportImage } from './passport-image-files';
 import { boostFaint } from './passport-print-tune';
 import { isBriefPresentation, type PassportPrintSources } from './passport-presentation';
 import { parseModules, ShortModuleImageError, type PassportModule } from '../../common/passport/modules';
+import { readSectionDimensions, sectionDimensionsForPhoto, sectionImageKindForPlan } from '../../common/passport/section-dimensions';
 
 type Doc = Record<string, unknown>;
 type PdfOpts = { stamp?: boolean; seal?: boolean; sign?: boolean; mode?: 'pages' | 'print'; mono?: boolean; variant?: PassportVariant; readOnly?: boolean };
@@ -305,10 +306,23 @@ export class PassportPdfService {
     // C153: имя и текст экземпляра уже сохранены; договор задаёт имя только при создании паспорта.
     // черновик/предпросмотр: рисунки изделия по видам, остальные из паспорта; выпущенный — как раньше (его images[])
     const projectedImages = p.presentationVersion === 1 ? frozen?.effectiveImages ?? p.effectiveImages as Doc[] | undefined : undefined;
-    const imgs = ((projectedImages ?? (opts.readOnly ? p.images ?? [] : await this.passports.effectiveImages(p))) as Array<{ kind: string; photoId: Types.ObjectId | string; order?: number; caption?: string; refCode?: string; url?: string }>).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+    const imgs = ((projectedImages ?? (opts.readOnly ? p.images ?? [] : await this.passports.effectiveImages(p))) as Array<{ kind: string; photoId: Types.ObjectId | string; order?: number; caption?: string; refCode?: string; url?: string; standard?: boolean }>).slice().sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
     const photoIds = imgs.map((i) => String(i.photoId)).filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id));
     const photos = !projectedImages && photoIds.length ? await this.connection.collection('photos').find({ _id: { $in: photoIds }, deletedAt: null }, { projection: { storageUrl: 1 } }).toArray() : [];
     const url = new Map(photos.map((x) => [String(x._id), x.storageUrl as string]));
+    const installs = frozen ? null : await this.passports.installs();
+    // Вариант паспорта, категория и способ установки решают, какие рисунки печатать (passport-variants.ts).
+    const installationPlan = frozen ? frozen.installationPlan : foundationPlan(installationProfile(installs?.get(String(p.installationTypeId ?? ''))), p.foundationSupportCount);
+    const ctx = { category: String(p.passportCategory ?? ''), installationPlan, install: frozen?.install ?? installKindOf(installs?.get(String(p.installationTypeId ?? ''))), variant };
+    // Исторические снимки до C179 сохраняют свой набор рисунков.
+    if (frozen && !installationPlan) ctx.installationPlan = { ...planOfContext(ctx), allowedKinds: ['foundation', 'holes', 'mounting', 'embedded_layout'] };
+    // У выданной книжки — только её снимок. В старом формате проверяем установку по сохранённой привязке.
+    const storedSection = readSectionDimensions(p.sectionDimensions);
+    const liveSection = p.presentationVersion === 1 ? (p.status === 'draft' ? storedSection : null)
+      : sectionDimensionsForPhoto(storedSection, p.sectionDimensionsInstallationId, p.installationTypeId, storedSection?.photoId);
+    const section = frozen ? readSectionDimensions(frozen.sectionDimensions) : liveSection;
+    const sectionKind = section && installationPlan ? sectionImageKindForPlan(installationPlan) : null;
+    let sectionCaptionUsed = false;
     const byKind: Record<string, PdfImageV2[]> = { overview: [], dimensions: [], safety: [], mounting: [] };
     for (const i of imgs) {
       const buf = await this.file(projectedImages ? i.url : url.get(String(i.photoId)));
@@ -321,12 +335,16 @@ export class PassportPdfService {
             ? await sharp(buf).trim({ background: '#ffffff', threshold: 24 }).jpeg({ quality: 90 }).toBuffer().catch(() => buf)
             : await prepareDimensionImage(buf)
           : k === 'overview' ? await boostFaint(buf) : buf; // обложка: блёклый рендер из САПР — контрастнее
-        (byKind[k] ||= []).push({ buf: image, caption: i.caption, refCode: i.refCode });
+        const fig: PdfImageV2 = { buf: image, caption: i.caption, refCode: i.refCode };
+        if (section && !sectionCaptionUsed && !i.standard && k === sectionKind && String(i.photoId) === section.photoId) {
+          fig.sectionDimensionsCaption = `Д — ${num(section.length)} мм, Ш — ${num(section.width)} мм`;
+          sectionCaptionUsed = true;
+        }
+        (byKind[k] ||= []).push(fig);
       }
     }
     // стандартные схемы узлов способа установки — по видам, где своих нет (Э9.5)
     const projectedStandard = p.presentationVersion === 1 ? frozen?.standardImages ?? p.standardImages as Doc[] | undefined : undefined;
-    const installs = frozen ? null : await this.passports.installs();
     if (projectedStandard) {
       for (const x of projectedStandard) {
         const buf = await this.file(x.url as string | undefined);
@@ -338,10 +356,6 @@ export class PassportPdfService {
       const su = new Map(sp.map((x) => [String(x._id), x.storageUrl as string]));
       for (const x of std) { const buf = await this.file(su.get(x.photoId)); if (buf) (byKind[x.kind] ||= []).push({ buf }); }
     }
-    // вариант паспорта, категория и способ установки решают, какие рисунки печатать (passport-variants.ts)
-    const ctx = { category: String(p.passportCategory ?? ''), installationPlan: frozen?.installationPlan ?? (!frozen ? foundationPlan(installationProfile(installs?.get(String(p.installationTypeId ?? ''))), p.foundationSupportCount) : undefined), install: frozen?.install ?? installKindOf(installs?.get(String(p.installationTypeId ?? ''))), variant };
-    // Исторические снимки до C179 сохраняют свой набор рисунков.
-    if (frozen && !frozen.installationPlan) ctx.installationPlan = { ...planOfContext(ctx), allowedKinds: ['foundation', 'holes', 'mounting', 'embedded_layout'] };
     const images = filterImagesByKind(byKind, ctx);
     if (ctx.installationPlan && (!frozen || frozen.installationPlan)) for (const kind of ctx.installationPlan.managedKinds) {
       for (const image of images[kind] ?? []) if (!image.caption) image.caption = ctx.installationPlan.labels[kind];

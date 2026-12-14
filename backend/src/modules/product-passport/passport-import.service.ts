@@ -14,6 +14,7 @@ import { ProductPassportService } from './product-passport.service';
 import { IMPORT_KINDS, REQUIRED_IMPORT_KINDS, PassportImportDto, type PassportImportConfirmedDto, type PassportImportInstallationResponseDto } from './dto/passport-import.dto';
 import { installationProfile } from './passport-variants';
 import { productPassportCode } from './passport-from-product';
+import { sectionDimensionsForPhoto, sectionImageKindForPlan } from '../../common/passport/section-dimensions';
 
 export interface PassportImportResult {
   status: 'applied' | 'unchanged'; updatedKinds: string[]; confirmedFields: string[];
@@ -91,7 +92,7 @@ export class PassportImportService {
 
   async context(id: string) {
     const current = await this.state(this.oid(id));
-    return { contextToken: current.token, supportsHoles: true, supportsSupportCount: true, installationTypeId: importInstallationId(current.product), installations: importInstallations(current.installs, current.category) };
+    return { contextToken: current.token, supportsHoles: true, supportsSupportCount: true, supportsSectionDimensions: true, installationTypeId: importInstallationId(current.product), installations: importInstallations(current.installs, current.category) };
   }
 
   /** Общий протокол с PhotosService: запись защиты сериализуется с захватом удаления. */
@@ -160,6 +161,11 @@ export class PassportImportService {
         const productInstallId = chosen ?? importInstallationId(current.product);
         const productInstallationKind = importInstallationKind({ installationTypeId: productInstallId }, current.installs);
         const productPlan = installationProfile(current.installs.find(i => String(i._id) === String(productInstallId)) as Doc | undefined);
+        const sectionKind = sectionImageKindForPlan(productPlan);
+        const sectionSize = dto.confirmed.sectionDimensions;
+        if (sectionSize && !sectionKind) {
+          throw new BadRequestException('Размеры сечения А–А не применяются к выбранной схеме установки');
+        }
         if ((kinds.has('holes') || dto.supportCount !== undefined) && (productInstallationKind !== 'foundation' || !productPlan.allowedKinds.includes('holes'))) {
           throw new BadRequestException('План ям не применяется к выбранному способу установки');
         }
@@ -175,6 +181,18 @@ export class PassportImportService {
         if (!productPlan.depthApplicable) delete numbers.product['passportDefaults.foundationDepth'];
         if (dto.confirmed.foundationDepth !== undefined && !productPlan.depthApplicable) result.warnings.push('Глубина Г не применяется к выбранному способу установки и не изменена');
         const productSet: Doc = {};
+        const defaults = (current.product.passportDefaults as Doc | undefined) ?? {};
+        const sectionFields = (prior: Doc, photoId: unknown) => {
+          if (!prior.sectionDimensions && !sectionSize) return {};
+          const pair = sectionKind && photoId ? (sectionSize
+            ? { length: sectionSize.length, width: sectionSize.width, photoId: String(photoId) }
+            : sectionDimensionsForPhoto(prior.sectionDimensions, prior.sectionDimensionsInstallationId, productInstallId, photoId)) : null;
+          const installId = pair ? productInstallId : null;
+          return same(prior.sectionDimensions, pair) && same(prior.sectionDimensionsInstallationId, installId)
+            ? {} : { sectionDimensions: pair, sectionDimensionsInstallationId: installId };
+        };
+        const sectionPhotoId = sectionKind ? selected.get(sectionKind)?.photoId : undefined;
+        for (const [key, value] of Object.entries(sectionFields(defaults, sectionPhotoId))) productSet[`passportDefaults.${key}`] = value;
         // Старое правило с отдельной разметкой не сообщает количество опор.
         const priorHole = current.links.find(i => i.kind === 'holes');
         const changedHole = kinds.has('holes') && (!priorHole || await hash(priorHole.photoId) !== selected.get('holes')!.sha);
@@ -235,6 +253,9 @@ export class PassportImportService {
             images.push(keep ? old[0] : { ...(old[0] ?? {}), kind, photoId: incoming.photoId, order: old[0]?.order ?? passportKinds.indexOf(kind) });
           }
           if (imageChanged) patch.images = images;
+          // У черновика фактическая схема берётся с изделия, у выданного — из его набора.
+          const sectionPhoto = isIssued(passport as Doc) ? images.find(i => i.kind === sectionKind)?.photoId : sectionPhotoId;
+          Object.assign(patch, sectionFields(passport, sectionPhoto));
           // В историю переходят все прежние managed-рисунки: не только первый,
           // использованный для дедупликации, но и дубли/legacy foundation анкеров.
           if (imageChanged) for (const old of own) {
@@ -248,6 +269,15 @@ export class PassportImportService {
         for (const old of current.links) if (changedLinks.includes(String(old.kind))) await hash(old.photoId);
         // Запись общей точки изделия исключает незаметное пересечение двух импортов.
         await claimWritableOrders(db, session, changes.map(change => change.order?._id));
+        if (current.product.passportDefaults == null) {
+          const prefix = 'passportDefaults.';
+          const paths = Object.keys(productSet).filter(key => key.startsWith(prefix));
+          // MongoDB не принимает dotted $set под явно записанным null.
+          if (paths.length) {
+            productSet.passportDefaults = Object.fromEntries(paths.map(key => [key.slice(prefix.length), productSet[key]]));
+            for (const key of paths) delete productSet[key];
+          }
+        }
         await importPassportProductFields(db, productId, productSet, session);
         for (const kind of changedLinks) {
           await db.collection('productphotos').updateMany({ productId, purpose: 'passport', kind, deletedAt: null }, { $set: { deletedAt: new Date(), updatedAt: new Date() } }, { session });
@@ -279,7 +309,7 @@ export class PassportImportService {
             throw new ConflictException(`Паспорт ${passport.passportNumber ?? pid}: ${error instanceof Error ? error.message : 'не удалось подготовить редакцию'}. Весь импорт отменён`);
           }
         }
-        result.status = 'applied'; result.updatedKinds = [...changedLinks]; result.confirmedFields = [...Object.keys(numbers.product), ...(chosen !== undefined ? ['passportDefaults.installationTypeId'] : [])];
+        result.status = 'applied'; result.updatedKinds = [...changedLinks]; result.confirmedFields = [...Object.keys(numbers.product), ...(chosen !== undefined ? ['passportDefaults.installationTypeId'] : []), ...(sectionSize ? ['passportDefaults.sectionDimensions'] : [])];
       });
       return result;
     } finally { await session.endSession(); }

@@ -92,7 +92,8 @@ export function planFigures(texts: string[], rawImages: Partial<Record<string, P
     n += 1;
     fig.set(k, [...(fig.get(k) || []), n]);
     const base = KIND_TITLE[k] || k;
-    return { no: n, kind: k, img, caption: `Рисунок ${n} — ${img.caption?.trim() || (k === 'assembly' ? `${base}, шаг ${i + 1}` : base)}` };
+    const caption = `Рисунок ${n} — ${img.caption?.trim() || (k === 'assembly' ? `${base}, шаг ${i + 1}` : base)}`;
+    return { no: n, kind: k, img, caption: img.sectionDimensionsCaption ? `${img.sectionDimensionsCaption}\n${caption}` : caption };
   };
   const inline = new Map<string, PlannedFig[]>();
   const inlineKinds = APPENDIX_GROUPS.flatMap((g) => g.kinds).filter((k) => images[k]?.length && paraRef(k) >= 0).sort((a, b) => paraRef(a) - paraRef(b));

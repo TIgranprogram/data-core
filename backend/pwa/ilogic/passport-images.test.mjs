@@ -71,6 +71,23 @@ test('C325: буквы на осях разреза А–А, легенда бе
   assert.match(upload, /If writeSize Then confirmed.Add\("dimensions", New With \{\s+\.length = dimensions\(0\), \.width = dimensions\(1\), \.height = dimensions\(2\), \.unit = "мм"\}\)/);
 });
 
+test('C327: реальные размеры сечения уходят отдельно только с поддержкой сервера и согласием', () => {
+  const cut = rule.match(/stage = "Габариты по разрезу"([\s\S]*?)stage = "Экспорт схемы установки в PNG"/)?.[1];
+  const measurement = rule.match(/Function MeasureSection[\s\S]*?End Function/)?.[0];
+  assert.ok(cut && measurement);
+  assert.match(rule, /Dim sectionDimensions As Double\(\) = Nothing/);
+  assert.equal((rule.match(/sectionDimensions = MeasureSection\(/g) || []).length, 1);
+  assert.match(cut, /sectionDimensions = MeasureSection\(section.Width, section.Height, section.Scale\)/);
+  assert.match(cut, /If Not online OrElse Not plan.SupportsSectionDimensions Then\s+Dim legend .+"Д — длина сечения; Ш — ширина сечения"/);
+  assert.doesNotMatch(cut, /FormatMm|sectionDimensions\(/);
+  assert.match(measurement, /Not Double.IsFinite\(scale\) OrElse scale <= 0 Then Return Nothing/);
+  assert.match(measurement, /lengthMm As Double = RoundMm\(viewWidth \/ scale \* 10\)\s+Dim widthMm As Double = RoundMm\(viewHeight \/ scale \* 10\)/);
+  assert.match(measurement, /Not Double.IsFinite\(lengthMm\) OrElse Not Double.IsFinite\(widthMm\) OrElse lengthMm <= 0 OrElse widthMm <= 0 Then Return Nothing/);
+  assert.match(pick, /SupportsSectionDimensions=context.TryGetProperty\("supportsSectionDimensions",capability\) AndAlso capability.ValueKind=Global.System.Text.Json.JsonValueKind.True/);
+  assert.match(upload, /Dim writeSection As Boolean = plan.SupportsSectionDimensions AndAlso sectionDimensions IsNot Nothing AndAlso\s+MessageBox.Show\([\s\S]*?FormatMm\(sectionDimensions\(0\)\)[\s\S]*?FormatMm\(sectionDimensions\(1\)\)[\s\S]*?MessageBoxDefaultButton.Button2\) = DialogResult.Yes/);
+  assert.match(upload, /If writeSection Then confirmed.Add\("sectionDimensions", New With \{.length = sectionDimensions\(0\), .width = sectionDimensions\(1\)\}\)/);
+});
+
 test('только подтверждённые конечные числа, отказ ничего не очищает', () => {
   assert.match(upload, /Dim sizeKnown As Boolean = .*mm > 0 .*Not Double.IsInfinity\(mm\).*Not Double.IsNaN\(mm\)/);
   assert.match(upload, /Dim massKnown As Boolean = massKg > 0 .*Not Double.IsNaN\(massKg\)/);

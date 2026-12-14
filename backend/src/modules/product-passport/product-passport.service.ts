@@ -1,8 +1,9 @@
 import { withStoredPassportWrite } from '../../common/order-archive/write';
-import { passportProductVersion, withPassportProductWrite } from './passport-product-write';
+import { claimPassportProduct, passportProductVersion, withPassportProductWrite } from './passport-product-write';
 import { assertSitePassport, copyPassportValue, lineBaseline, passportLine, stalePassport, withPassportSite, type PassportLine } from '../../common/passport/line-source';
 import { parseModules, ShortModuleImageError, type PassportModule } from '../../common/passport/modules';
-import { foundationPlan, reconcileInstallationRules, installationProfile, imageKindAllowed, installKindOf, variantOf, PASSPORT_VARIANTS, type PassportVariant } from './passport-variants';
+import { foundationPlan, reconcileInstallationRules, installationProfile, imageKindAllowed, installKindOf, variantOf, PASSPORT_VARIANTS, type InstallationPlan, type PassportVariant } from './passport-variants';
+import { assertSectionDimensionsTarget, liveSectionImages, parseSectionDimensions, parseSectionDimensionsTarget, projectSectionDimensions, protectSectionPhoto, sectionImageKindForPlan, sectionUsesProduct, type SectionDimensions, type SectionDimensionsTarget, type SectionImage } from '../../common/passport/section-dimensions';
 import { blankItems } from './passport-blanks';
 import { assertRevisionRemovable, revisionRows } from './passport-revisions';
 import { compositionPresentation } from './passport-composition-presentation';
@@ -204,12 +205,15 @@ export class ProductPassportService {
     // обязательные виды картинок (для сортировки в карточке и форме): safety_zone = safety (v1)
     const instRec = (await this.installs()).get(String(doc.installationTypeId ?? '')) ?? null;
     const vopts = { installationPlan: foundationPlan(installationProfile(instRec), doc.foundationSupportCount), variant: 'short' as const, install: installKindOf(instRec) };
+    const defaults = !isIssued(doc) && sectionUsesProduct(vopts.installationPlan, effectiveImages) ? prod?.passportDefaults ?? {} : undefined;
+    const section = await this.sectionProjection(doc, vopts.installationPlan, effectiveImages, undefined, defaults);
+    delete doc.sectionDimensionsInstallationId;
     const rules = imageRules(doc as never, cat, { category: String(doc.passportCategory ?? ''), ...vopts });
     const requiredImages = rules.required.map((k) => (k === 'safety_zone' ? 'safety' : k));
     const productImageKinds = [...new Set(eff.filter((i) => !((doc.images as Doc[]) || []).includes(i as never)).map((i) => String(i.kind)))];
     const choiceMissing = await this.choiceMissing(doc, vopts.install);
     const revisionList = await this.revisionList(doc);
-    return { ...doc, ...presentPrint(doc), installationPlan: vopts.installationPlan, ...(revisionList.length ? { revisionList } : {}), productImageKinds, imageSlots: rules.slots, fromProduct, fromProductFields, productCategory, categoryDiffers: !!productCategory && !!doc.passportCategory && productCategory !== doc.passportCategory, images, effectiveImages, standardImages, requiredImages, missing: [...missingFieldsV2({ ...doc, images: [...eff, ...std] } as never, cat, vopts), ...choiceMissing.map((m) => m.label), ...jointsMissing(doc).map((m) => m.label)], ...(choiceMissing.length ? { missingChoices: choiceMissing } : {}), ...(standardWarningsList.length ? { standardWarnings: standardWarningsList } : {}), supplierOrg: supplierOrg ? { id: String(supplierOrg._id), name: supplierOrg.name, hasSeal: (supplierOrg.assets || []).some((a: Doc) => a.role === 'seal'), hasSignature: (supplierOrg.assets || []).some((a: Doc) => a.role === 'signature') } : null };
+    return { ...doc, ...section, ...presentPrint(doc), installationPlan: vopts.installationPlan, ...(revisionList.length ? { revisionList } : {}), productImageKinds, imageSlots: rules.slots, fromProduct, fromProductFields, productCategory, categoryDiffers: !!productCategory && !!doc.passportCategory && productCategory !== doc.passportCategory, images, effectiveImages, standardImages, requiredImages, missing: [...missingFieldsV2({ ...doc, images: [...eff, ...std] } as never, cat, vopts), ...choiceMissing.map((m) => m.label), ...jointsMissing(doc).map((m) => m.label)], ...(choiceMissing.length ? { missingChoices: choiceMissing } : {}), ...(standardWarningsList.length ? { standardWarnings: standardWarningsList } : {}), supplierOrg: supplierOrg ? { id: String(supplierOrg._id), name: supplierOrg.name, hasSeal: (supplierOrg.assets || []).some((a: Doc) => a.role === 'seal'), hasSignature: (supplierOrg.assets || []).some((a: Doc) => a.role === 'signature') } : null };
   }
 
   /** Что задаёт изделие в паспорте-черновике (только отличия от `cur`); пусто — паспорт без изделия или выдан. */
@@ -368,6 +372,7 @@ export class ProductPassportService {
     delete set.creationKey;
     delete set.nameSource;
     delete set.expectedUpdatedAt;
+    delete set.expectedSectionDimensionsTarget;
     for (const f of OID_FIELDS) if (f in set) set[f] = set[f] ? this.oid(set[f]) : null;
     if ('date' in set) set.date = set.date ? new Date(String(set.date)) : null;
     for (const k of ['saleDate', 'installedAt'] as const) if (k in set) set[k] = set[k] ? new Date(String(set[k])) : null;
@@ -389,6 +394,64 @@ export class ProductPassportService {
     if (String(current?.title ?? '').trim() !== dto.name.trim()) {
       throw new ConflictException('Название позиции заказа изменилось. Откройте паспорт заново и проверьте название.');
     }
+  }
+
+  private sectionProjection(doc: Doc, plan: InstallationPlan, images: SectionImage[], session?: ClientSession, defaults?: Doc) {
+    const saved = defaults ?? doc;
+    return liveSectionImages(this.connection.db!, images, plan, session).then(live =>
+      projectSectionDimensions(plan, live, doc.installationTypeId, saved?.sectionDimensions, saved?.sectionDimensionsInstallationId));
+  }
+
+  private sectionDefaults(defaults: Doc | undefined): Doc {
+    return defaults?.sectionDimensions === undefined ? {} : {
+      sectionDimensions: defaults.sectionDimensions, sectionDimensionsInstallationId: defaults.sectionDimensionsInstallationId,
+    };
+  }
+
+  /** Для старого изделия с реальной схемой А–А книжка сверяет тот же способ, что импорт и выбор фото. */
+  private async templateSectionInstallation(product: Doc, usual: unknown, session?: ClientSession): Promise<Doc> {
+    const rootId = product.installationTypeId;
+    if (!Types.ObjectId.isValid(String(rootId ?? '')) || String(rootId) === String(usual ?? '')) return {};
+    const install = (await this.installs(session)).get(String(rootId));
+    const plan = installationProfile(install?.isActive === false ? null : install);
+    const kind = sectionImageKindForPlan(plan);
+    if (!kind) return {};
+    const photos = await this.connection.db!.collection('productphotos').find({
+      productId: product._id, purpose: 'passport', kind, deletedAt: null,
+    }, { session, projection: { photoId: 1 } }).toArray();
+    const live = await liveSectionImages(this.connection.db!, photos.map(p => ({ kind, photoId: p.photoId })), plan, session);
+    return live.length ? { installationTypeId: rootId } : {};
+  }
+
+  private async applySectionPatch(cur: Doc, set: Doc, dto: UpdateProductPassportDto, session: ClientSession) {
+    if (presentPrint(cur).printSource === 'file') throw new ConflictException('Печать использует прикреплённый PDF. Разрез на этом документе изменить нельзя');
+    const pair = parseSectionDimensions(dto.sectionDimensions);
+    const expectedTarget = parseSectionDimensionsTarget(dto.expectedSectionDimensionsTarget);
+    const issued = isIssued(cur);
+    if (!issued && cur.productId) await claimPassportProduct(this.connection, cur.productId, session);
+    const snapshot = cur.printSnapshot as PassportPrintSources | undefined;
+    const install = (await this.installs(session)).get(String(cur.installationTypeId ?? ''));
+    const plan = snapshot?.installationPlan ?? installationProfile(install?.isActive === false ? null : install);
+    const images = issued && snapshot ? snapshot.effectiveImages : presentEffectiveImages(cur.images as Doc[] ?? [],
+      await this.effectiveImages(cur, session), new Map());
+    if (!issued && sectionUsesProduct(plan, images)) {
+      throw new ConflictException('Схема взята из изделия. Измените размеры сечения в шаблоне паспорта');
+    }
+    // У выданного со снимком применимость прежней пары задаёт снимок той же редакции.
+    const basis = issued && snapshot ? {
+      ...cur, sectionDimensions: snapshot.sectionDimensions ?? null, sectionDimensionsInstallationId: cur.installationTypeId,
+    } : cur;
+    const { sectionDimensionsTarget: target } = await this.sectionProjection(basis, plan, images, session);
+    assertSectionDimensionsTarget(expectedTarget, target);
+    if (pair) {
+      if (pair.photoId !== target?.photoId || ['installationTypeId', 'productId', 'images'].some(key =>
+        Object.prototype.hasOwnProperty.call(set, key) && canon(set[key] ?? null) !== canon(cur[key] ?? null))) {
+        throw new ConflictException('Схема или способ установки изменились. Перечитайте паспорт');
+      }
+      await protectSectionPhoto(this.connection.db!, pair.photoId, session);
+    }
+    set.sectionDimensions = pair;
+    set.sectionDimensionsInstallationId = pair ? target!.installationTypeId : null;
   }
 
   /** Новый паспорт: номера выдаёт сервер (если не заданы явно), описание собирается из частей, комплектность по умолчанию. */
@@ -655,12 +718,21 @@ export class ProductPassportService {
   }
 
   async update(id: string, dto: UpdateProductPassportDto, opts: { session?: ClientSession; newRevision?: boolean; user?: { id?: string; role?: string; isOwner?: boolean } } = {}): Promise<ProductPassportDocument> {
+    const editingSection = dto.sectionDimensions !== undefined;
+    if (editingSection && (!dto.expectedUpdatedAt || dto.expectedSectionDimensionsTarget === undefined)) {
+      throw new BadRequestException('Для правки размеров сечения укажите версию паспорта и открытую схему установки');
+    }
+    if (editingSection && !opts.session) {
+      const session = await this.connection.startSession();
+      try { return await session.withTransaction(() => this.update(id, dto, { ...opts, session })); }
+      finally { await session.endSession(); }
+    }
     const doc = await this.findById(id, opts.session);
     // Выпуск пишет снимок транзакционным updateOne. Пустые maps в нём нужны для точного сравнения с BSON при сохранении.
     const cur = doc.toObject({ minimize: doc.presentationVersion !== 1 }) as unknown as Doc;
     if (cur.status === 'annulled') throw new ConflictException('Паспорт аннулирован — изменить его нельзя');
     if (dto.expectedUpdatedAt !== undefined && new Date(dto.expectedUpdatedAt).getTime() !== new Date(cur.updatedAt as Date).getTime()) {
-      throw new ConflictException('Паспорт изменён другим действием. Откройте его заново и проверьте название.');
+      throw new ConflictException(editingSection ? 'Паспорт изменён другим действием. Откройте его заново и проверьте схему.' : 'Паспорт изменён другим действием. Откройте его заново и проверьте название.');
     }
     if (dto.name !== undefined && dto.name !== cur.name && presentPrint(cur).printSource === 'file') {
       throw new ConflictException('Название на обложке задаёт готовый PDF. Для изменения замените файл печати.');
@@ -672,6 +744,7 @@ export class ProductPassportService {
     if (cur.exerciseInstructions && 'productId' in set && String(set.productId ?? '') !== String(cur.productId ?? '')) throw new ConflictException('Инструкция привязана к прежнему изделию; создайте новый паспорт выбранного изделия');
     const issued = isIssued(cur);
     const presentation = cur.presentationVersion === 1;
+    if (editingSection) await this.applySectionPatch(cur, set, dto, opts.session!);
     if (isBriefPresentation(cur) && issued && cur.shortModules === true && 'modules' in set) {
       if (JSON.stringify(set.modules) !== JSON.stringify(cur.modules ?? [])) throw new ConflictException('Модули выпущенного паспорта сохранены. Список для новых паспортов меняется в шаблоне изделия');
       delete set.modules;
@@ -737,7 +810,22 @@ export class ProductPassportService {
         set.textSnapshot = { ...snapshot, fieldEdits };
       }
     }
-    const changed = Object.keys(set).filter((k) => k !== 'passportNo' && JSON.stringify(set[k] ?? null) !== JSON.stringify(cur[k] ?? null) && !(String(set[k] ?? '') === '' && (cur[k] === undefined || cur[k] === null)));
+    if (!editingSection && cur.sectionDimensions && ('images' in set || 'installationTypeId' in set)) {
+      const after = { ...cur, ...set };
+      const install = (await this.installs(opts.session)).get(String(after.installationTypeId ?? ''));
+      const images = await this.effectiveImages(after, opts.session);
+      if (!(await this.sectionProjection(after, installationProfile(install), images, opts.session)).sectionDimensions) {
+        set.sectionDimensions = null;
+        set.sectionDimensionsInstallationId = null;
+      }
+    }
+    const changed = Object.keys(set).filter((k) => {
+      if (k === 'sectionDimensions') {
+        // Явная очистка черновика не наследует пару из шаблона.
+        return canon(set[k] ?? null) !== canon(cur[k] ?? null) || (editingSection && set[k] === null && cur[k] === undefined);
+      }
+      return k !== 'passportNo' && JSON.stringify(set[k] ?? null) !== JSON.stringify(cur[k] ?? null) && !(String(set[k] ?? '') === '' && (cur[k] === undefined || cur[k] === null));
+    });
     const locked = changed.filter((k) => !(AFTER_PRINT_FIELDS as readonly string[]).includes(k) && !(NUMBER_FIELDS as readonly string[]).includes(k) && k !== 'manualText');
     if (issued && locked.length) {
       // Явная правка модулей — новая редакция: богатые сведения должны стать видимыми, прежний режим остаётся в истории.
@@ -759,9 +847,9 @@ export class ProductPassportService {
     // конфликт — 409 до записи (категория и текст остаются прежними). Без текста — собрать сразу (как при создании).
     const after = { ...cur, ...set };
     if (presentation && issued && set.revision) {
-      await this.refreshRevisionPrint(doc, cur, after, locked);
+      await this.refreshRevisionPrint(doc, cur, after, locked, opts.session);
     } else if (presentation && !issued && !preserveInstallation) {
-      const prepared = await this.evaluatePresentation(after, 'instance');
+      const prepared = await this.evaluatePresentation(after, 'instance', opts.session);
       if (prepared.readiness.missing.some((m) => m.key === 'textSnapshot')) throw new ConflictException('Не удалось пересобрать ручной текст — перечитайте книжку');
       doc.set({
         textSnapshot: prepared.document.textSnapshot,
@@ -1114,9 +1202,15 @@ export class ProductPassportService {
     const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null });
     if (!prod) throw new NotFoundException(`Изделие ${productId} не найдено`);
     const p: Doc = { _id: new Types.ObjectId(), productId: prod._id, status: 'draft', passportNumber: '', ...(await productPatch(this.connection.db!, prod as Doc, { captureExercise: true })) };
+    Object.assign(p, await this.templateSectionInstallation(prod, p.installationTypeId));
     const built = await this.buildText(p, undefined, undefined, true);
     if (!built) throw new BadRequestException('У изделия не выбран тип паспорта — PDF собирается по нему. Задайте тип паспорта в группе или виде изделия');
-    return withShippingCheck({ ...p, textSnapshot: { ...built.text, sizeLayout: 2, at: new Date() } });
+    const plan = installationProfile((await this.installs()).get(String(p.installationTypeId ?? '')));
+    const section = await this.sectionProjection(p, plan, await this.effectiveImages(p, undefined, false), undefined, prod.passportDefaults);
+    return withShippingCheck({
+      ...p, ...section, sectionDimensionsInstallationId: section.sectionDimensions ? section.sectionDimensionsTarget?.installationTypeId : null,
+      textSnapshot: { ...built.text, sizeLayout: 2, at: new Date() },
+    });
   }
 
   /** Прежнее представление из сохранённых полей, если у старой записи отсутствует снимок. */
@@ -1128,18 +1222,27 @@ export class ProductPassportService {
 
   async savePassportTemplate(productId: string, changes: Doc, expected: Doc, variant?: PassportVariant) {
     if (!Types.ObjectId.isValid(productId)) throw new NotFoundException('Изделие не найдено');
-    await patchPassportTemplate(this.connection.db!, new Types.ObjectId(productId), changes, expected);
+    const version = Object.prototype.hasOwnProperty.call(changes, 'sectionDimensions')
+      ? await passportProductVersion(this.connection, productId) : null;
+    await withPassportProductWrite(this.connection, version, undefined, async session => {
+      // Тот же источник, что в книжке: способ установки шаблона может прийти из воронки, а не из legacy-поля изделия.
+      const current = session ? await this.passportTemplate(productId, variant, false, session) : undefined;
+      const target = current?.document.sectionDimensionsTarget as SectionDimensionsTarget | null | undefined;
+      await patchPassportTemplate(this.connection.db!, new Types.ObjectId(productId), changes, expected, session, target);
+    });
     return this.passportTemplate(productId, variant);
   }
 
-  async passportTemplate(productId: string, variant: PassportVariant = 'short', forPreview = false) {
+  async passportTemplate(productId: string, variant: PassportVariant = 'short', forPreview = false, session?: ClientSession) {
     if (!Types.ObjectId.isValid(productId)) throw new NotFoundException('Изделие не найдено');
-    const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null });
+    const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null }, { session });
     if (!prod) throw new NotFoundException('Изделие не найдено');
     const productFields = await productPatch(this.connection.db!, prod as Doc, { presentation: true, brief: variant === 'short', captureExercise: true });
+    const sectionInstall = await this.templateSectionInstallation(prod, productFields.installationTypeId, session);
     const { document, readiness, suggestions } = await this.evaluatePresentation({
-      ...productFields, productId, presentationVersion: 1, variant, status: 'draft',
-    }, 'template', undefined, undefined, forPreview);
+      ...productFields, ...sectionInstall, ...this.sectionDefaults(prod.passportDefaults), productId, presentationVersion: 1, variant, status: 'draft',
+    }, 'template', session, undefined, forPreview);
+    delete document.sectionDimensionsInstallationId;
     return {
       mode: 'template' as const, productId, presentationVersion: 1 as const, variant,
       product: { name: String(prod.name ?? ''), article: prod.sku ? String(prod.sku) : null, dimensions: prod.dimensions ?? null, weightKg: Number(prod.weightKg) > 0 ? Number(prod.weightKg) : null,
@@ -1319,10 +1422,18 @@ export class ProductPassportService {
     const rows = newIds.length ? await db.collection('photos').find({ _id: { $in: newIds.map((id) => new Types.ObjectId(id)) }, deletedAt: null }, { session, projection: { storageUrl: 1 } }).toArray() : [];
     const urls = new Map([...Object.entries(frozenUrls), ...rows.map((r): [string, string] => [String(r._id), String(r.storageUrl ?? '')])]);
     const present = (row: PassportImageLike) => ({ ...row, photoId: String(row.photoId), url: urls.get(String(row.photoId)) ?? null });
+    const sectionPlan = installation?.isActive === false && !previous?.print.installationPlan ? undefined : installationPlan;
+    const effectiveImages = presentEffectiveImages(own, effective, urls).filter(i => imageKindAllowed(String(i.kind), options())).map((i) => ({ ...i, photoId: String(i.photoId) }));
+    const inherited = mode === 'instance' && !isIssued(document) && document.productId && sectionUsesProduct(sectionPlan, effectiveImages)
+      ? (await db.collection('products').findOne({ _id: this.oid(document.productId), deletedAt: null },
+        { projection: { passportDefaults: 1 }, session }))?.passportDefaults ?? {} : undefined;
+    const section = sectionPlan ? await this.sectionProjection(document, sectionPlan, effectiveImages, session, inherited)
+      : { sectionDimensions: null, sectionDimensionsTarget: null };
     Object.assign(document, {
+      ...section,
       images: own.map(present),
       installationPlan,
-      effectiveImages: presentEffectiveImages(own, effective, urls).filter(i => imageKindAllowed(String(i.kind), options())).map((i) => ({ ...i, photoId: String(i.photoId) })),
+      effectiveImages,
       standardImages: standard.filter(i => imageKindAllowed(String(i.kind), options())).map((i) => present({ ...i })),
       requiredImages, imageSlots: rules.slots,
     });
@@ -1334,11 +1445,14 @@ export class ProductPassportService {
 
   private async refreshRevisionPrint(doc: ProductPassportDocument, current: Doc, after: Doc, changed: string[], session?: ClientSession) {
     const print = current.printSnapshot as PassportPrintSources | undefined;
-    const reuseText = !!print && !!current.textSnapshot && changed.every((key) => key === 'images' || key === 'foundationSupportCount');
+    const sectionChanged = changed.includes('sectionDimensions') || changed.includes('sectionDimensionsInstallationId');
+    const reuseText = !!print && !!current.textSnapshot && changed.every((key) => ['images', 'foundationSupportCount', 'sectionDimensions', 'sectionDimensionsInstallationId'].includes(key));
     // В images при выпуске записываются и типовые схемы. Не считать их собственными при новой редакции.
     const priorSchemes = new Set((print?.standardImages ?? []).map((i) => `${i.kind}/${i.photoId}`));
     const images = ((after.images as PassportImageLike[]) ?? []).filter((i) => !priorSchemes.has(`${i.kind}/${i.photoId}`));
-    const evaluated = await this.evaluatePresentation({ ...after, images }, 'instance', session, print ? { print, reuseText, changedCount: changed.includes('foundationSupportCount') } : undefined);
+    const evaluated = await this.evaluatePresentation({
+      ...after, images, ...(!sectionChanged && print ? { sectionDimensions: print.sectionDimensions ?? null } : {}),
+    }, 'instance', session, print ? { print, reuseText, changedCount: changed.includes('foundationSupportCount') } : undefined);
     const methodChanged = changed.includes('installationTypeId') && String(current.installationTypeId ?? '') !== String(after.installationTypeId ?? '');
     const missingOnlyNewScheme = methodChanged && evaluated.installationPlan.known && evaluated.readiness.missing.every(m => {
       const kind = m.key.replace(/^img_/, '');
@@ -1366,7 +1480,7 @@ export class ProductPassportService {
         if (evaluated.readiness.missing.some(m => m.key === 'textSnapshot')) throw new ConflictException('Не удалось пересобрать текст паспорта');
         doc.set('textSnapshot', evaluated.document.textSnapshot);
       }
-    } else if (fields.some(k => k !== 'images' && k !== 'foundationSupportCount') && after.passportCategory) {
+    } else if (fields.some(k => !['images', 'foundationSupportCount', 'sectionDimensions', 'sectionDimensionsInstallationId'].includes(k)) && after.passportCategory) {
       after.textSnapshot = { ...(current.textSnapshot as Snap ?? {}), sizeLayout: 2 };
       if ((current.textSnapshot as Snap | undefined)?.sections) await this.rebuildSafe(doc, after, session);
       else await this.applySnapshot(doc, after, session);
@@ -1395,6 +1509,7 @@ export class ProductPassportService {
       : evaluated?.readiness ?? (printSnapshot as { readiness?: PassportReadiness } | undefined)?.readiness;
     if (readiness && bindingError) addBindingBlocker(readiness, bindingError);
     const document = evaluated?.document ?? own;
+    delete document.sectionDimensionsInstallationId;
     const frozenSource = (raw.textSnapshot as { simpleDescriptionSource?: SimpleDescriptionSource } | undefined)?.simpleDescriptionSource;
     const installationPlan = evaluated?.installationPlan ?? (printSnapshot as PassportPrintSources | undefined)?.installationPlan ?? foundationPlan(installationProfile((await this.installs()).get(String(raw.installationTypeId ?? ''))), raw.foundationSupportCount);
     const revisionList = await this.revisionList(raw);
@@ -1402,8 +1517,12 @@ export class ProductPassportService {
     const savedIds = savedImages.map(image => String(image.photoId ?? '')).filter(value => Types.ObjectId.isValid(value)).map(value => this.oid(value));
     const savedPhotos = savedIds.length ? await this.connection.collection('photos').find({ _id: { $in: savedIds }, deletedAt: null }, { projection: { storageUrl: 1 } }).toArray() : [];
     const savedUrls = new Map(savedPhotos.map(photo => [String(photo._id), String(photo.storageUrl ?? '')]));
+    const frozen = printSnapshot as PassportPrintSources | undefined;
+    const section = evaluated ? {} : await this.sectionProjection(frozen && !draft ? {
+      ...raw, sectionDimensions: frozen.sectionDimensions ?? null, sectionDimensionsInstallationId: raw.installationTypeId,
+    } : raw, installationPlan, binding.installationMismatch ? savedImages : frozen?.effectiveImages ?? (raw.images as Doc[] ?? []));
     return {
-      ...document, ...presentPrint(raw), installationPlan, fromProduct: draft && !!raw.productId && !binding.installationMismatch,
+      ...document, ...section, ...presentPrint(raw), installationPlan, fromProduct: draft && !!raw.productId && !binding.installationMismatch,
       ...(!draft && isBriefPresentation(document) && document.shortModules === true
         ? { moduleImageUrls: publicShortModuleUrls(document.modules as PassportModule[] ?? [], (printSnapshot as PassportPrintSources | undefined)?.photoUrls ?? {}) } : {}),
       ...(!draft && frozenSource?.kind === 'parts' ? { simpleDescriptionSource: frozenSource } : {}),
@@ -1441,6 +1560,10 @@ export class ProductPassportService {
     for (const key of ['purpose', 'installationMethod', 'installationTypeId', 'serviceLifeYears', 'warrantyMonths', 'ageFrom', 'ageTo', 'heightMin', 'heightMax', 'weightMax', 'maxUsers', 'fallHeight', 'siteLength', 'siteWidth', 'foundationDepth', 'seatsCount']) {
       if (document[key] !== undefined) fields[key] = document[key];
     }
+    if (document.sectionDimensions || current.sectionDimensions !== undefined) Object.assign(fields, {
+      sectionDimensions: document.sectionDimensions,
+      sectionDimensionsInstallationId: document.sectionDimensions ? String(document.installationTypeId) : null,
+    });
     if (current.incomeId) fields.creationScopeKey = lineScopeKey(current.incomeId);
     if (isBriefPresentation(document)) {
       const modules = document.modules as PassportModule[];
@@ -1459,7 +1582,9 @@ export class ProductPassportService {
     const rows = extra.length ? await db.collection('photos').find({ _id: { $in: extra.map((id) => new Types.ObjectId(id)) }, deletedAt: null }, { session, projection: { storageUrl: 1 } }).toArray() : [];
     for (const row of rows) urls.set(String(row._id), String(row.storageUrl ?? ''));
     for (const [id, source] of moduleSources) urls.set(id, source.url);
-    const images = { effectiveImages: document.effectiveImages as Doc[], standardImages: document.standardImages as Doc[], photoUrls: Object.fromEntries(urls) };
+    const sectionDimensions = (document.sectionDimensions as SectionDimensions | undefined) ?? null;
+    if (sectionDimensions && session) await protectSectionPhoto(db, sectionDimensions.photoId, session);
+    const images = { effectiveImages: document.effectiveImages as Doc[], standardImages: document.standardImages as Doc[], sectionDimensions, photoUrls: Object.fromEntries(urls) };
     if (previous && reuseStyle) return { ...previous, ...images, readiness, install, installationPlan };
     const companyId = document.supplierOrgId ? this.oid(document.supplierOrgId) : null;
     const company = companyId ? await db.collection('organizations').findOne({ _id: companyId, deletedAt: null, isOurCompany: true }, { session }) : null;

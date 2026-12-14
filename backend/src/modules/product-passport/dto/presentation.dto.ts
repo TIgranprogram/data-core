@@ -41,19 +41,35 @@ const MODULES_SCHEMA = {
     },
   },
 };
+const SECTION_DIMENSIONS_SCHEMA = {
+  type: 'object' as const, nullable: true, additionalProperties: false, required: ['length', 'width', 'photoId'],
+  properties: {
+    length: { type: 'number' as const, minimum: 0, exclusiveMinimum: true },
+    width: { type: 'number' as const, minimum: 0, exclusiveMinimum: true },
+    photoId: { type: 'string' as const, pattern: '^[0-9a-fA-F]{24}$' },
+  },
+};
+const SECTION_TARGET_SCHEMA = {
+  type: 'object' as const, nullable: true, additionalProperties: false, required: ['photoId', 'kind', 'installationTypeId'],
+  properties: {
+    photoId: SECTION_DIMENSIONS_SCHEMA.properties.photoId,
+    kind: { type: 'string' as const, enum: ['foundation', 'mounting'] },
+    installationTypeId: SECTION_DIMENSIONS_SCHEMA.properties.photoId,
+  },
+};
 
 export class PatchPassportTemplateDto {
   @ApiProperty({
-    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA, modules: MODULES_SCHEMA },
-    description: 'Собственные поля для записи. simpleDescription: {mode:"parts",partIds:[...]} для сборки из частей, {text,partIds} или {mode:"manual",text,partIds} для своего текста, null для сброса. modules заменяет список в переданном порядке; [] очищает список.',
+    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA, modules: MODULES_SCHEMA, sectionDimensions: SECTION_DIMENSIONS_SCHEMA },
+    description: 'Собственные поля для записи. simpleDescription: {mode:"parts",partIds:[...]} для сборки из частей, {text,partIds} или {mode:"manual",text,partIds} для своего текста, null для сброса. modules заменяет список в переданном порядке; [] очищает список. sectionDimensions задаёт отдельные размеры А–А в мм для точного фото, null снимает подпись.',
     example: { simpleDescription: { mode: 'parts', partIds: ['6537c21dd0f2c297559c4394'] } },
   })
   @IsObject()
   changes!: Record<string, unknown>;
 
   @ApiProperty({
-    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA, modules: { ...MODULES_SCHEMA, nullable: true } },
-    description: 'Прежние собственные значения с теми же ключами. exerciseInstructions, simpleDescription и modules передаются целиком из defaults или как null при отсутствии. При конфликте чтения и сохранения возвращается 409.',
+    type: 'object', additionalProperties: true, properties: { exerciseInstructions: EXERCISE_SCHEMA, modules: { ...MODULES_SCHEMA, nullable: true }, sectionDimensions: SECTION_DIMENSIONS_SCHEMA, sectionDimensionsTarget: SECTION_TARGET_SCHEMA },
+    description: 'Прежние собственные значения с теми же ключами. exerciseInstructions, simpleDescription, modules и sectionDimensions передаются целиком из defaults или как null при отсутствии. При изменении sectionDimensions дополнительно передаётся sectionDimensionsTarget из document, включая null при отсутствии схемы. При конфликте чтения и сохранения возвращается 409.',
     example: { simpleDescription: null },
   })
   @IsObject()

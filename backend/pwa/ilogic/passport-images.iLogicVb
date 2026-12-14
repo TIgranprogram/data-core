@@ -210,6 +210,7 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     drawing.Update()
 
     Dim depthMm As Double=0
+    Dim sectionDimensions As Double() = Nothing
     Dim picture As String
     stage = "Экспорт габаритного листа в PNG"
     drawing.Activate()
@@ -362,6 +363,7 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
     Finally
         cutDims.ExitEdit()
     End Try
+    sectionDimensions = MeasureSection(section.Width, section.Height, section.Scale)
     Dim secCenterX As Double = (secLeft + secRight) / 2
     SchemeNote(cutNotes, tg, secCenterX - 0.1, dimY + 0.55, "Д", 0.35)
     SchemeNote(cutNotes, tg, dimX + 0.3, (secTop + secBottom) / 2 + 0.25, "Ш", 0.35)
@@ -370,16 +372,21 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
         section.Label.Position = tg.CreatePoint2d(secCenterX, labelY)
     Catch
     End Try
-    Dim legend As Inventor.GeneralNote = SchemeNote(cutNotes, tg, secCenterX, labelY - 0.65, "Д — длина сечения; Ш — ширина сечения", 0.3)
-    Dim legendBounds As Inventor.Box2d = legend.RangeBox
-    Dim legendPosition As Inventor.Point2d = legend.Position
-    legend.Position = tg.CreatePoint2d(legendPosition.X + secCenterX - (legendBounds.MinPoint.X + legendBounds.MaxPoint.X) / 2, legendPosition.Y)
-    drawing.Update()
-    legendBounds = legend.RangeBox
-    ' рамка рисунка включает обозначения под разрезом
-    Dim schemeLeft As Double = Math.Min(Math.Min(gl, gDimX - 1.3), legendBounds.MinPoint.X) - 0.4
-    Dim schemeRight As Double = Math.Max(Math.Max(gr, dimX + 1.6), legendBounds.MaxPoint.X) + 0.4
-    Dim schemeTop As Double = fTop + 0.5, schemeBottom As Double = Math.Max(0, Math.Min(labelY - 0.8, legendBounds.MinPoint.Y - 0.3))
+    Dim schemeLeft As Double = Math.Min(gl, gDimX - 1.3) - 0.4
+    Dim schemeRight As Double = Math.Max(gr, dimX + 1.6) + 0.4
+    Dim schemeTop As Double = fTop + 0.5, schemeBottom As Double = Math.Max(0, labelY - 0.8)
+    ' Совместимая подсказка для локальных файлов и сайта без отдельной подписи.
+    If Not online OrElse Not plan.SupportsSectionDimensions Then
+        Dim legend As Inventor.GeneralNote = SchemeNote(cutNotes, tg, secCenterX, labelY - 0.65, "Д — длина сечения; Ш — ширина сечения", 0.3)
+        Dim legendBounds As Inventor.Box2d = legend.RangeBox
+        Dim legendPosition As Inventor.Point2d = legend.Position
+        legend.Position = tg.CreatePoint2d(legendPosition.X + secCenterX - (legendBounds.MinPoint.X + legendBounds.MaxPoint.X) / 2, legendPosition.Y)
+        drawing.Update()
+        legendBounds = legend.RangeBox
+        schemeLeft = Math.Min(schemeLeft, legendBounds.MinPoint.X - 0.4)
+        schemeRight = Math.Max(schemeRight, legendBounds.MaxPoint.X + 0.4)
+        schemeBottom = Math.Max(0, Math.Min(schemeBottom, legendBounds.MinPoint.Y - 0.3))
+    End If
 
     stage = "Экспорт схемы установки в PNG"
     installationSheet.Activate()
@@ -408,7 +415,7 @@ Sub Prepare(app As Inventor.Application, model As Inventor.Document, ByRef stage
         stage = "Чтение массы модели"
         Dim massKg As Double = ModelMassKg(model)
         Dim importSummary As String = ""
-        Dim target As String = UploadPassportImages(model, folder, dimensions, depthMm, massKg, stage, importSummary, picture, plan, supportCount)
+        Dim target As String = UploadPassportImages(model, folder, dimensions, depthMm, massKg, stage, importSummary, picture, plan, supportCount, sectionDimensions)
         If target <> "" Then
             stage = "Открытие паспорта изделия"
             Dim productUrl As String = APP_BASE & target
@@ -561,7 +568,7 @@ End Function
 
 Class ImportPlan
     Public ProductId, ContextToken As String
-    Public SupportsHoles, SupportsSupportCount As Boolean
+    Public SupportsHoles, SupportsSupportCount, SupportsSectionDimensions As Boolean
     Public Installation As Global.System.Text.Json.JsonElement
 End Class
 
@@ -635,6 +642,7 @@ Function PickProductPlan(model As Inventor.Document,plan As ImportPlan,ByRef sta
             Dim capability As Global.System.Text.Json.JsonElement
             plan.SupportsHoles=context.TryGetProperty("supportsHoles",capability) AndAlso capability.ValueKind=Global.System.Text.Json.JsonValueKind.True
             plan.SupportsSupportCount=context.TryGetProperty("supportsSupportCount",capability) AndAlso capability.ValueKind=Global.System.Text.Json.JsonValueKind.True
+            plan.SupportsSectionDimensions=context.TryGetProperty("supportsSectionDimensions",capability) AndAlso capability.ValueKind=Global.System.Text.Json.JsonValueKind.True
             plan.Installation=installation.Clone()
             Return True
     End Using
@@ -662,7 +670,8 @@ Function PassportClient() As Global.System.Net.Http.HttpClient
 End Function
 
 Function UploadPassportImages(model As Inventor.Document, folder As String,
-                              dimensions As Double(), depthMm As Double, massKg As Double, ByRef stage As String, ByRef importSummary As String, picture As String, plan As ImportPlan, supportCount As Integer) As String
+                              dimensions As Double(), depthMm As Double, massKg As Double, ByRef stage As String, ByRef importSummary As String, picture As String, plan As ImportPlan, supportCount As Integer,
+                              sectionDimensions As Double()) As String
     Dim concrete=supportCount>0
     Using client=PassportClient()
             Dim holesPath=System.IO.Path.Combine(folder,"05_Разметка ям.png")
@@ -697,6 +706,13 @@ Function UploadPassportImages(model As Inventor.Document, folder As String,
                     "Глубина Г", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button1) = DialogResult.Yes
 
+            Dim writeSection As Boolean = plan.SupportsSectionDimensions AndAlso sectionDimensions IsNot Nothing AndAlso
+                MessageBox.Show(
+                    "Записать размеры разреза А–А: Д — " & FormatMm(sectionDimensions(0)) & " мм, Ш — " & FormatMm(sectionDimensions(1)) & " мм?" & vbCrLf &
+                    "«Нет» — отправить рисунки без новых размеров сечения.",
+                    "Размеры сечения", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                    MessageBoxDefaultButton.Button2) = DialogResult.Yes
+
             stage = "Проверка существующих рисунков"
             Dim previous As Global.System.Collections.Generic.Dictionary(Of String, String) = ReadPassportSlots(client, photosPath)
             Dim thirdKind=JsonString(installation, "thirdImportKind")
@@ -725,6 +741,7 @@ Function UploadPassportImages(model As Inventor.Document, folder As String,
                 .length = dimensions(0), .width = dimensions(1), .height = dimensions(2), .unit = "мм"})
             If writeMass Then confirmed.Add("weightKg", massKg)
             If writeDepth Then confirmed.Add("foundationDepth", depthMm)
+            If writeSection Then confirmed.Add("sectionDimensions", New With {.length = sectionDimensions(0), .width = sectionDimensions(1)})
             Dim images As New Global.System.Collections.Generic.List(Of Object) From {
                     New With {.kind = "overview", .photoId = overviewId},
                     New With {.kind = "dimensions", .photoId = dimensionsId},
@@ -2025,6 +2042,15 @@ End Function
 ' «1:10», «1:2,5»
 Function ScaleText(scale As Double) As String
     Return "1:" & Math.Round(1 / scale, 1).ToString("0.#", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"))
+End Function
+
+' Границы вида на листе заданы в сантиметрах. Масштаб переводит их в габариты сечения модели.
+Function MeasureSection(viewWidth As Double, viewHeight As Double, scale As Double) As Double()
+    If Not Double.IsFinite(scale) OrElse scale <= 0 Then Return Nothing
+    Dim lengthMm As Double = RoundMm(viewWidth / scale * 10)
+    Dim widthMm As Double = RoundMm(viewHeight / scale * 10)
+    If Not Double.IsFinite(lengthMm) OrElse Not Double.IsFinite(widthMm) OrElse lengthMm <= 0 OrElse widthMm <= 0 Then Return Nothing
+    Return New Double() {lengthMm, widthMm}
 End Function
 
 Function FormatMm(value As Double) As String

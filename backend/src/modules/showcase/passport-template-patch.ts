@@ -1,21 +1,22 @@
 import { exerciseInstructions } from '../../common/passport/exercise-instructions';
-import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { Types } from 'mongoose';
+import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
+import { Types, type ClientSession } from 'mongoose';
 import { checkChoices, toNode } from '../../common/passport/phrase-tree';
 import { MAX_OVERRIDE_TEXT } from '../../common/passport/text-overrides';
 import { renderSelectedParts, selectedPartsIssue, type SimpleDescription } from '../../common/passport/simple-description';
 import { MANUAL_TEXT_KEYS, normalizePassportDefaults, NUMS, PRESENTATION_DEFAULT_KEYS } from './passport-defaults';
 import type { Db } from './showcase-common';
 import { resolveKind } from '../../common/passport/kind';
-import { commitPassportTemplate } from '../../common/product-owner-port';
+import { commitBulkProductRow, commitPassportTemplate } from '../../common/product-owner-port';
 import { inheritedPassportCategory } from '../../common/passport/passport-inherit';
+import { assertSectionDimensionsTarget, parseSectionDimensions, parseSectionDimensionsTarget, protectSectionPhoto, type SectionDimensions, type SectionDimensionsTarget } from '../../common/passport/section-dimensions';
 
 type Rec = Record<string, unknown>;
 const MAP_KEYS = ['textChoices', 'textOverrides'] as const;
 const arrays = ['elements', 'materialIds', 'manualText', 'modules', 'joints'];
 const editable = new Set<string>([
   'passportCategory', 'kindId', 'installationTypeId', 'isKit', 'seatsCount', 'facetValueIds',
-  ...arrays, ...MAP_KEYS, ...NUMS, ...PRESENTATION_DEFAULT_KEYS,
+  ...arrays, ...MAP_KEYS, ...NUMS, ...PRESENTATION_DEFAULT_KEYS.filter(key => key !== 'sectionDimensionsInstallationId'),
 ]);
 const error = (key: string) => new BadRequestException(`${key}: неверное значение`);
 const isRec = (x: unknown): x is Rec => !!x && typeof x === 'object' && Object.getPrototypeOf(x) === Object.prototype;
@@ -96,7 +97,9 @@ function rootValue(key: string, raw: unknown) {
 /** Оба редактора оперируют только собственными значениями. Корни карт — отдельные единицы разрешения конфликтов. */
 export function parseTemplatePatch(changes: Rec, expected: Rec) {
   const to: Rec = {}, from: Rec = {};
-  for (const key of sameKeys(changes, expected, 'Шаблон')) {
+  const parsedTarget = has(changes, 'sectionDimensions') ? parseSectionDimensionsTarget(expected.sectionDimensionsTarget) : undefined;
+  const previous = parsedTarget === undefined ? expected : Object.fromEntries(Object.entries(expected).filter(([key]) => key !== 'sectionDimensionsTarget'));
+  for (const key of sameKeys(changes, previous, 'Шаблон')) {
     if (!editable.has(key)) throw error(key);
     if ((MAP_KEYS as readonly string[]).includes(key)) {
       const a = changes[key], b = expected[key];
@@ -122,12 +125,15 @@ export function parseTemplatePatch(changes: Rec, expected: Rec) {
     } else if (key === 'simpleDescription') {
       to[key] = simpleDescription(changes[key], false);
       from[key] = simpleDescription(expected[key], true);
+    } else if (key === 'sectionDimensions') {
+      to[key] = parseSectionDimensions(changes[key]);
+      from[key] = parseSectionDimensions(expected[key]);
     } else {
       to[key] = valueOf(key, changes[key]);
       from[key] = valueOf(key, expected[key]);
     }
   }
-  return { to, from };
+  return { to, from, ...(parsedTarget === undefined ? {} : { parsedTarget }) };
 }
 
 function replaceKeys(path: string, changes: Rec) {
@@ -165,18 +171,18 @@ function compareOwnValue(path: string, key: string, value: unknown) {
       false,
     ] };
   }
-  if (!['simpleDescription', 'exerciseInstructions'].includes(key) || value === null) return { $eq: [{ $ifNull: [current, null] }, { $literal: value }] };
+  if (!['simpleDescription', 'exerciseInstructions', 'sectionDimensions'].includes(key) || value === null) return { $eq: [{ $ifNull: [current, null] }, { $literal: value }] };
   // BSON учитывает порядок ключей объекта. Порядок ссылок внутри partIds остаётся частью сравнения.
   const fields = Object.entries(value as Rec).map(([k, v]) => ({ k, v }));
   return { $cond: [{ $eq: [{ $type: current }, 'object'] }, { $setEquals: [{ $objectToArray: current }, { $literal: fields }] }, false] };
 }
 
-export async function patchPassportTemplate(db: Db, productId: Types.ObjectId, changes: Rec, expected: Rec) {
+export async function patchPassportTemplate(db: Db, productId: Types.ObjectId, changes: Rec, expected: Rec, session?: ClientSession, sectionTarget?: SectionDimensionsTarget | null) {
   const filter = { _id: productId, deletedAt: null };
   const products = db.collection('products');
-  const product = await products.findOne(filter);
+  const product = session ? await products.findOne(filter, { session }) : await products.findOne(filter);
   if (!product) throw new NotFoundException('Изделие не найдено');
-  const { to, from } = parseTemplatePatch(changes, expected);
+  const { to, from, parsedTarget } = parseTemplatePatch(changes, expected);
   const dv = db.collection('dict_values');
   const facets = to.facetValueIds as Types.ObjectId[] | null | undefined;
   if (facets?.length) {
@@ -238,6 +244,23 @@ export async function patchPassportTemplate(db: Db, productId: Types.ObjectId, c
     if (Object.keys(roots).length) fields[map] = replaceKeys(`${path}.${map}`, roots);
   }
   const compare = Object.entries(from).map(([k, v]) => compareOwnValue(k === 'facetValueIds' ? '$$ROOT' : path, k, v));
+  if (has(to, 'sectionDimensions')) {
+    if (!session || sectionTarget === undefined) throw new Error('Для записи размеров сечения требуется расчёт шаблона в транзакции');
+    const rootInstall = product.installationTypeId ?? null;
+    const defaultsInstall = product.passportDefaults?.installationTypeId ?? null;
+    const pair = to.sectionDimensions as SectionDimensions | null;
+    fields.sectionDimensionsInstallationId = null;
+    assertSectionDimensionsTarget(parsedTarget ?? null, sectionTarget);
+    if (pair) {
+      if (Object.keys(to).length !== 1 || pair.photoId !== sectionTarget?.photoId) {
+        throw new ConflictException('Схема или способ установки изменились. Сохраните размеры разреза отдельно');
+      }
+      await protectSectionPhoto(db, pair.photoId, session);
+      fields.sectionDimensionsInstallationId = { $literal: sectionTarget.installationTypeId };
+    }
+    compare.push(compareOwnValue('$$ROOT', '__v', product.__v ?? null));
+    compare.push(compareOwnValue('$$ROOT', 'installationTypeId', rootInstall), compareOwnValue(path, 'installationTypeId', defaultsInstall));
+  }
   // Валидация признаков относится к прочитанной категории. Её параллельная смена требует перечитать шаблон.
   if (facets?.length) {
     compare.push(compareOwnValue('$$ROOT', 'categoryId', product.categoryId ?? null));
@@ -247,5 +270,6 @@ export async function patchPassportTemplate(db: Db, productId: Types.ObjectId, c
   if (Object.keys(fields).length) set.passportDefaults = replaceKeys(path, fields);
   if (has(to, 'facetValueIds')) set.facetValueIds = facets === null ? '$$REMOVE' : { $literal: facets };
   // Mongo 4.4: конвейер атомарно инициализирует null/отсутствующее поле и сливает только затронутые пути.
-  await commitPassportTemplate(db, filter, compare, set);
+  if (session) await commitBulkProductRow(db, productId, { $expr: { $and: compare } }, [{ $set: set }], session);
+  else await commitPassportTemplate(db, filter, compare, set);
 }
