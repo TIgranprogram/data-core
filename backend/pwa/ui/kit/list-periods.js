@@ -1,5 +1,6 @@
 import { h } from '../../core/dom.js';
 import { qty } from '../../core/format.js';
+import { productionRowInteraction, usesProductionRowKeys } from '../../core/list-row-interaction.js';
 
 const MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
 
@@ -14,6 +15,7 @@ export function periodState(sectionId, rerender) {
 /** Месяцы и годы (фаза М): завершённое сворачивается строками «Сентябрь 2026 · 34». */
 export function paintPeriods({ per, rows, P, L, canAct, onOpen, actionButton, tbody, cards, state, markSelected }) {
   const { opened, toggle } = state;
+  const keyboard = usesProductionRowKeys(L);
   const now = new Date();
   const curYM = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
   const all = !!P.q; // при поиске всё раскрыто
@@ -27,16 +29,23 @@ export function paintPeriods({ per, rows, P, L, canAct, onOpen, actionButton, tb
   const keys = [...months.keys()].sort().reverse();
   const cols = L.columns.length + (canAct ? 1 : 0);
   const trs = []; const lis = [];
-  const head = (k, label, n, items, level, isOpen) => {
+  const head = (k, label, n, items, level, isOpen, canToggle) => {
     const tot = per.total ? per.total(items) : null;
-    trs.push(h('tr', { class: 'period-row lvl' + level + (isOpen ? ' open' : ''), onclick: () => toggle(k) },
+    const focusable = keyboard && canToggle;
+    const disclosure = focusable ? { 'data-period-key': k, 'aria-expanded': String(isOpen) } : null;
+    const togglePeriod = (event) => {
+      const restore = focusable && document.activeElement === event.currentTarget;
+      toggle(k);
+      if (restore) tbody.querySelector(`tr[data-period-key="${k}"]`)?.focus({ preventScroll: true });
+    };
+    trs.push(h('tr', { ...disclosure, ...productionRowInteraction(focusable, togglePeriod), class: 'period-row lvl' + level + (isOpen ? ' open' : '') },
       h('td', { colspan: cols }, h('span', { class: 'p-caret', 'aria-hidden': 'true' }, isOpen ? '▾' : '▸'), h('b', null, label), h('span', { class: 'p-n' }, qty(n)), tot ? h('span', { class: 'p-tot' }, tot) : null)));
     lis.push(h('li', { class: 'period-li lvl' + level, onclick: () => toggle(k) }, h('span', null, (isOpen ? '▾ ' : '▸ ') + label), h('span', { class: 'p-n' }, qty(n)), tot ? h('span', { class: 'p-tot' }, tot) : null));
   };
   const rowsOf = (items) => items.forEach((row) => {
     const i = rows.indexOf(row);
     const trClsP = L.rowClass ? L.rowClass(row) : '';
-    const tr = h('tr', { class: trClsP || undefined, onclick: () => onOpen(row), dataset: { i: String(i) } }, L.columns.map((c) => h('td', { class: c.cls || '' }, c.render ? c.render(row) : row[c.key] ?? '')));
+    const tr = h('tr', { ...productionRowInteraction(keyboard, () => onOpen(row)), class: trClsP || undefined, dataset: { i: String(i) } }, L.columns.map((c) => h('td', { class: c.cls || '' }, c.render ? c.render(row) : row[c.key] ?? '')));
     if (canAct) tr.append(h('td', { class: 'act' }, actionButton(row)));
     trs.push(tr);
     lis.push(h('li', { onclick: () => onOpen(row) }, L.card.thumb ? L.card.thumb(row) : null,
@@ -54,14 +63,14 @@ export function paintPeriods({ per, rows, P, L, canAct, onOpen, actionButton, tb
     if (nested) {
       const items = ks.flatMap((k) => months.get(k));
       const yk = 'y' + y; const isOpen = all || opened.has(yk);
-      head(yk, y + ' год', items.length, items, 0, isOpen);
+      head(yk, y + ' год', items.length, items, 0, isOpen, !all);
       show = isOpen;
     }
     if (!show) continue;
     for (const k of ks) {
       const items = months.get(k);
       const isOpen = all || k === curYM || opened.has(k) || (keys.length === 1);
-      head(k, monthName(k), items.length, items, nested ? 1 : 0, isOpen);
+      head(k, monthName(k), items.length, items, nested ? 1 : 0, isOpen, !all && k !== curYM && keys.length > 1);
       if (isOpen) rowsOf(items);
     }
   }

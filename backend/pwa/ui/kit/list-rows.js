@@ -3,6 +3,7 @@ import { qty } from '../../core/format.js';
 import { button } from './index.js';
 import { toastError } from './toast.js';
 import { patch } from '../../core/router.js';
+import { productionRowInteraction, usesProductionRowKeys } from '../../core/list-row-interaction.js';
 
 /** Кнопки следующего шага в строке: делают дело на месте, список обновляется без моргания. */
 export function rowActions(L, load, onChanged) {
@@ -51,6 +52,7 @@ export function paintGallery({ galleryBox, rows, L, P, bindLong, bulkOn, pickBox
 export function paintRows({ rows, L, canAct, bulkOn, tbody, cards, pickBox, rowClick, openOrPick, bindLong, actionButton }) {
   const trs = [];
   let group = null;
+  const keyboard = usesProductionRowKeys(L);
   const span = L.columns.length + (L.rowAction ? 1 : 0) + (bulkOn ? 1 : 0);
   rows.forEach((row, i) => {
     if (L.groupBy) {
@@ -62,7 +64,7 @@ export function paintRows({ rows, L, canAct, bulkOn, tbody, cards, pickBox, rowC
       }
     }
     const trCls = L.rowClass ? L.rowClass(row) : '';
-    const tr = h('tr', { class: trCls || undefined, onclick: (e) => rowClick(row, e), dataset: { i: String(i) } },
+    const tr = h('tr', { ...productionRowInteraction(keyboard, (e) => rowClick(row, e)), class: trCls || undefined, dataset: { i: String(i) } },
       bulkOn ? h('td', { class: 'pick' }, pickBox(row)) : null,
       L.columns.map((c) => h('td', { class: c.cls || '' }, c.render ? c.render(row) : row[c.key] ?? '')));
     if (canAct) tr.append(h('td', { class: 'act' }, actionButton(row)));
