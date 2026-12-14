@@ -10359,9 +10359,62 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Обычная правка карточки или условная правка ровно одного размера либо массы.",
+                "properties": {
+                  "expectedMeasurements": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "description": "Условие из GET /showcase/:id. Одно поле: dimensions с длиной, шириной, высотой и единицей либо weightKg. Пустое значение — null.",
+                    "properties": {
+                      "dimensions": {
+                        "type": "object",
+                        "nullable": true,
+                        "additionalProperties": false,
+                        "required": [
+                          "length",
+                          "width",
+                          "height",
+                          "unit"
+                        ],
+                        "properties": {
+                          "length": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "width": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "height": {
+                            "type": "number",
+                            "nullable": true
+                          },
+                          "unit": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "weightKg": {
+                        "type": "number",
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "Измерения изменились или указан занятый артикул."
           }
         },
         "tags": [
@@ -21221,7 +21274,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>."
+            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>. Размеры А–А: defaults.sectionDimensions — прежнее значение для CAS, document.sectionDimensions — пара {length,width,photoId} в мм для фактического рисунка или null, document.sectionDimensionsTarget — доступная цель {photoId,kind,installationTypeId} или null."
           }
         },
         "tags": [
@@ -21265,7 +21318,7 @@
         },
         "responses": {
           "200": {
-            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>."
+            "description": "Шаблон и готовность паспорта. Optional defaults.exerciseInstructions={initialPosition,movement,muscles}; textSnapshot.exerciseInstructions содержит те же части и source:{kind:product,productId}. Редактируется только шаблон, существующие экземпляры автоматически не обновляются. Для краткого описания из частей defaults.simpleDescription содержит mode и partIds; вычисленный текст доступен в simpleDescriptionSource {kind:\"parts\",partIds,text,invalidPartIds?} и в textSnapshot.description. Для short: defaults.modules — сохранённый список, document.shortModules=true — признак его показа в книге, document.modules — порядок печати, document.moduleImageUrls — публичные ссылки по photoId. Ошибка рисунка указана в readiness.missing с ключом modules:<номер строки>. Размеры А–А: defaults.sectionDimensions — прежнее значение для CAS, document.sectionDimensions — пара {length,width,photoId} в мм для фактического рисунка или null, document.sectionDimensionsTarget — доступная цель {photoId,kind,installationTypeId} или null."
           },
           "400": {
             "description": "Недопустимое поле или значение шаблона, включая неверную строку модуля."
@@ -33196,6 +33249,10 @@
             "type": "boolean",
             "description": "Сервер поддерживает дополнительный рисунок holes для бетонируемых опор."
           },
+          "supportsSectionDimensions": {
+            "type": "boolean",
+            "description": "Сервер принимает отдельно подтверждённые размеры разреза А–А."
+          },
           "contextToken": {
             "type": "string"
           },
@@ -33215,6 +33272,7 @@
         "required": [
           "supportsSupportCount",
           "supportsHoles",
+          "supportsSectionDimensions",
           "contextToken",
           "installationTypeId",
           "installations"
@@ -33272,6 +33330,27 @@
           "unit"
         ]
       },
+      "SectionSizeDto": {
+        "type": "object",
+        "properties": {
+          "length": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Длина сечения Д, мм."
+          },
+          "width": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Ширина сечения Ш, мм."
+          }
+        },
+        "required": [
+          "length",
+          "width"
+        ]
+      },
       "PassportImportConfirmedDto": {
         "type": "object",
         "properties": {
@@ -33296,6 +33375,14 @@
             "type": "number",
             "minimum": 0,
             "description": "Одобренная глубина основания, мм."
+          },
+          "sectionDimensions": {
+            "description": "Подтверждённое сечение А–А в мм. Сервер связывает его с фактическим фото после дедупликации.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SectionSizeDto"
+              }
+            ]
           }
         }
       },
@@ -33403,7 +33490,7 @@
             }
           },
           "confirmedFields": {
-            "description": "Одобренные поля изделия: dimensions, weightKg, passportDefaults.foundationDepth, passportDefaults.installationTypeId.",
+            "description": "Одобренные поля изделия: dimensions, weightKg, passportDefaults.foundationDepth, passportDefaults.installationTypeId, passportDefaults.sectionDimensions.",
             "type": "array",
             "items": {
               "type": "string"
@@ -33593,9 +33680,35 @@
                     }
                   }
                 }
+              },
+              "sectionDimensions": {
+                "type": "object",
+                "nullable": true,
+                "additionalProperties": false,
+                "required": [
+                  "length",
+                  "width",
+                  "photoId"
+                ],
+                "properties": {
+                  "length": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "width": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "photoId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{24}$"
+                  }
+                }
               }
             },
-            "description": "Собственные поля для записи. simpleDescription: {mode:\"parts\",partIds:[...]} для сборки из частей, {text,partIds} или {mode:\"manual\",text,partIds} для своего текста, null для сброса. modules заменяет список в переданном порядке; [] очищает список.",
+            "description": "Собственные поля для записи. simpleDescription: {mode:\"parts\",partIds:[...]} для сборки из частей, {text,partIds} или {mode:\"manual\",text,partIds} для своего текста, null для сброса. modules заменяет список в переданном порядке; [] очищает список. sectionDimensions задаёт отдельные размеры А–А в мм для точного фото, null снимает подпись.",
             "example": {
               "simpleDescription": {
                 "mode": "parts",
@@ -33662,9 +33775,62 @@
                   }
                 },
                 "nullable": true
+              },
+              "sectionDimensions": {
+                "type": "object",
+                "nullable": true,
+                "additionalProperties": false,
+                "required": [
+                  "length",
+                  "width",
+                  "photoId"
+                ],
+                "properties": {
+                  "length": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "width": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true
+                  },
+                  "photoId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{24}$"
+                  }
+                }
+              },
+              "sectionDimensionsTarget": {
+                "type": "object",
+                "nullable": true,
+                "additionalProperties": false,
+                "required": [
+                  "photoId",
+                  "kind",
+                  "installationTypeId"
+                ],
+                "properties": {
+                  "photoId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{24}$"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "foundation",
+                      "mounting"
+                    ]
+                  },
+                  "installationTypeId": {
+                    "type": "string",
+                    "pattern": "^[0-9a-fA-F]{24}$"
+                  }
+                }
               }
             },
-            "description": "Прежние собственные значения с теми же ключами. exerciseInstructions, simpleDescription и modules передаются целиком из defaults или как null при отсутствии. При конфликте чтения и сохранения возвращается 409.",
+            "description": "Прежние собственные значения с теми же ключами. exerciseInstructions, simpleDescription, modules и sectionDimensions передаются целиком из defaults или как null при отсутствии. При изменении sectionDimensions дополнительно передаётся sectionDimensionsTarget из document, включая null при отсутствии схемы. При конфликте чтения и сохранения возвращается 409.",
             "example": {
               "simpleDescription": null
             }
@@ -33805,6 +33971,55 @@
           }
         }
       },
+      "SectionDimensionsDto": {
+        "type": "object",
+        "properties": {
+          "length": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Длина сечения Д, мм."
+          },
+          "width": {
+            "type": "number",
+            "minimum": 0,
+            "exclusiveMinimum": true,
+            "description": "Ширина сечения Ш, мм."
+          },
+          "photoId": {
+            "type": "string",
+            "description": "ID фактически показанной схемы установки."
+          }
+        },
+        "required": [
+          "length",
+          "width",
+          "photoId"
+        ]
+      },
+      "SectionDimensionsTargetDto": {
+        "type": "object",
+        "properties": {
+          "photoId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "foundation",
+              "mounting"
+            ]
+          },
+          "installationTypeId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "photoId",
+          "kind",
+          "installationTypeId"
+        ]
+      },
       "UpdateProductPassportDto": {
         "type": "object",
         "properties": {
@@ -33844,6 +34059,24 @@
             "type": "string",
             "format": "date-time",
             "description": "updatedAt открытого экземпляра; устаревшая версия получает 409."
+          },
+          "sectionDimensions": {
+            "nullable": true,
+            "description": "Размеры показанной схемы А–А; null снимает подпись. Требуется expectedUpdatedAt.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SectionDimensionsDto"
+              }
+            ]
+          },
+          "expectedSectionDimensionsTarget": {
+            "nullable": true,
+            "description": "Цель редактора до изменения размеров. Обязательна при sectionDimensions; null — показанная схема отсутствовала.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/SectionDimensionsTargetDto"
+              }
+            ]
           }
         }
       },
