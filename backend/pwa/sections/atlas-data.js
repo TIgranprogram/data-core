@@ -108,7 +108,7 @@ export const NODES = [
 
   { id: 'matching', tpl: 'queue', tplStatus: 'legacy', band: 'quality', col: 1, sec: null, href: '#salesorders?view=table', where: 'Заказы → «Несопоставленные» в шапке', t: 'Сопоставление', l: ['позиция заказа ↔', 'изделие из каталога'],
     seq: true, inside: [
-      { id: 'nesopostavlennye', t: 'Несопоставленные', l: 'позиции договора без изделия', in: ['customercontract', 'salesorders'] },
+      { id: 'nesopostavlennye', t: 'Несопоставленные', l: 'раскройте очередь в «Заказах»: список прокручивается внутри блока, «Показать ещё» добавляет страницы', in: ['customercontract', 'salesorders'] },
       { id: 'podbor', t: 'Подбор', l: 'похожие изделия или «Выбрать из каталога»: поиск, раздел, группа, серия и фото с увеличением', in: ['products'] },
       { id: 'podtverdit', t: 'Подтвердить', l: 'изделие закрепляется за позицией', out: ['salesorders'] },
     ],
