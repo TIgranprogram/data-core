@@ -100,7 +100,7 @@ function increment(counters: Counters, status: number, kind: SecurityKind, autho
 export class SecurityTracker {
   readonly startedAt = new Date();
   private days = new Map<string, Day>();
-  private recent = new Map<number, Map<string, { count: number; last: number }>>();
+  private recent = new Map<number, { total: number; sources: Map<string, { count: number; last: number }> }>();
   private lostUntil = 0;
 
   record(ip: string | null, status: number, kind: SecurityKind, authorized = false, at = Date.now(), unverifiedProxy = false) {
@@ -110,9 +110,11 @@ export class SecurityTracker {
     increment(day.totals, status, kind, authorized);
     day.dirty = true;
     day.unverifiedProxy ||= unverifiedProxy;
+    const loginRefused = kind === 'login' && status === 401;
+    const window = loginRefused ? this.recordRecentTotal(at) : null;
     if (!ip) { day.partial ||= refused && !unverifiedProxy; return; }
     let source = day.login.get(ip) ?? day.common.get(ip);
-    const priority = kind === 'login' && (status === 401 || status === 429);
+    const priority = loginRefused || (kind === 'login' && status === 429);
     if (priority && !day.login.has(ip) && day.login.size < MAX_LOGIN_ADDRESSES) {
       source ??= this.source(day.common.size < MAX_COMMON_ADDRESSES);
       day.common.delete(ip);
@@ -125,7 +127,7 @@ export class SecurityTracker {
     if (!source) { day.partial ||= refused; return; }
     increment(source.counters, status, kind, authorized);
     if (refused) source.lastFailureAt = new Date(at);
-    if (priority && status === 401) this.trackRecent(ip, at, day);
+    if (window) this.trackRecent(window.sources, ip, at, day);
   }
 
   private source(requestsKnown: boolean): Source {
@@ -154,10 +156,15 @@ export class SecurityTracker {
     return minute;
   }
 
-  private trackRecent(ip: string, at: number, day: Day) {
+  private recordRecentTotal(at: number) {
     const minute = this.trimRecent(at);
-    const sources = this.recent.get(minute) ?? new Map<string, { count: number; last: number }>();
-    this.recent.set(minute, sources);
+    const window = this.recent.get(minute) ?? { total: 0, sources: new Map<string, { count: number; last: number }>() };
+    window.total++;
+    this.recent.set(minute, window);
+    return window;
+  }
+
+  private trackRecent(sources: Map<string, { count: number; last: number }>, ip: string, at: number, day: Day) {
     const current = sources.get(ip);
     if (!current && sources.size >= MAX_LOGIN_ADDRESSES) { day.partial = true; return; }
     sources.set(ip, { count: (current?.count ?? 0) + 1, last: at });
@@ -166,13 +173,20 @@ export class SecurityTracker {
   recentFailures(at: number) {
     this.trimRecent(at);
     const out = new Map<string, { count: number; last: number }>();
-    for (const sources of this.recent.values()) {
+    for (const { sources } of this.recent.values()) {
       for (const [ip, entry] of sources) {
         const previous = out.get(ip);
         out.set(ip, { count: (previous?.count ?? 0) + entry.count, last: Math.max(previous?.last ?? 0, entry.last) });
       }
     }
     return out;
+  }
+
+  recentLoginTotal(at: number) {
+    this.trimRecent(at);
+    let total = 0;
+    for (const window of this.recent.values()) total += window.total;
+    return total;
   }
 
   lost(at: number) { return at < this.lostUntil; }

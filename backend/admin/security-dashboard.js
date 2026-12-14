@@ -145,9 +145,13 @@
       if (d.coverage?.partial || d.coverage?.sourcesTruncated) notes.push(el('p', 'error', 'Охват неполный. Часть событий или адресов могла не попасть в сводку.'));
       const series = (snapshot.alerts || []).length;
       const { attempts, windowMinutes } = d.threshold || {};
-      alertBox.hidden = !series;
+      const overall = d.overallLoginAlert?.loginFail;
+      const showOverall = !series && Number.isSafeInteger(overall) && overall > 0;
+      alertBox.hidden = !series && !showOverall;
       alertBox.replaceChildren();
       if (series) alertBox.append(el('strong', '', 'Серия отказов входа.'), ' Адресов с серией — ' + count(series) + '. Сверьте журнал и действующие доступы.');
+      else if (showOverall) alertBox.append(el('strong', '', 'Серия отказов входа по всем адресам.'),
+        ' В коротком окне — ' + count(overall) + ' ответов 401 при входе. Адрес может быть неизвестен. Сверьте «Входы и действия» и журнал.');
       const threshold = Number.isSafeInteger(attempts) && Number.isSafeInteger(windowMinutes) ?
         el('p', 'muted small', 'Ориентир в настройках приложения — ' + count(attempts) + ' отказов за ' + count(windowMinutes) + ' календарных минут UTC, включая текущую.') : null;
       const counts = unavailable ? {} : d.totals;

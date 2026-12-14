@@ -134,6 +134,8 @@ export class SecurityService implements OnModuleDestroy {
       .sort((a, b) => b[1].count - a[1].count || b[1].last - a[1].last || a[0].localeCompare(b[0]))
       .slice(0, SOURCE_LIMIT + 1)
       .map(([ip, event]) => ({ ip, loginFail: event.count, lastFailureAt: new Date(event.last) }));
+    const recentLoginTotal = tracker.recentLoginTotal(at);
+    const overallLoginAlert = !alerts.length && recentLoginTotal >= SECURITY_ALERT.attempts ? { loginFail: recentLoginTotal } : null;
     const reasons: string[] = [];
     if (this.writeUnavailable) reasons.push('write_unavailable');
     if (tracker.lost(at)) reasons.push('lost_windows');
@@ -168,7 +170,7 @@ export class SecurityService implements OnModuleDestroy {
         loginFail: totals.modern ? totals.loginFail ?? 0 : null,
       },
       coverage: { partial: reasons.length > 0 || sourcesTruncated, reasons, sourcesTruncated },
-      threshold: SECURITY_ALERT, alerts: alerts.slice(0, SOURCE_LIMIT),
+      threshold: SECURITY_ALERT, alerts: alerts.slice(0, SOURCE_LIMIT), overallLoginAlert,
     };
   }
 

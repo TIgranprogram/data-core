@@ -12299,6 +12299,17 @@
                         }
                       }
                     },
+                    "overallLoginAlert": {
+                      "type": "object",
+                      "nullable": true,
+                      "description": "401 при входе по всем адресам в коротком окне. При адресной тревоге отсутствует.",
+                      "properties": {
+                        "loginFail": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
                     "alerts": {
                       "type": "array",
                       "items": {

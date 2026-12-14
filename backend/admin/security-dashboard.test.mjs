@@ -219,3 +219,24 @@ for (const role of ['manager', null]) test('C329: без запроса свод
   assert.equal(await page.locator('#security-root').isVisible(), false);
   assert.deepEqual(securityCalls, []);
 });
+
+test('C329: общая серия без адреса и без дубля адресного предупреждения', { skip: browserMissing }, async t => {
+  const { page, errors, response } = await fixture(t);
+  const root = page.locator('#security-root');
+  let addresses = [];
+  response(route => route.fulfill({ json: {
+    totals: { loginFail: 6 }, items: [], alerts: addresses,
+    overallLoginAlert: { loginFail: 6 }, coverage: { partial: true, reasons: ['unverified_proxy'] },
+    threshold: { attempts: 5, windowMinutes: 10 },
+  } }));
+  await tab(page, 'control').click();
+  await root.getByText('Серия отказов входа по всем адресам.', { exact: true }).waitFor();
+  await root.getByText(/В коротком окне — 6 ответов 401 при входе/).waitFor();
+  assert.equal(await root.getByText(/Адресов с серией/).count(), 0);
+
+  addresses = [{ ip: rows[0].ip, loginFail: 5 }];
+  await root.getByRole('button', { name: 'Обновить', exact: true }).click();
+  await root.getByText(/Адресов с серией/).waitFor();
+  assert.equal(await root.getByText('Серия отказов входа по всем адресам.', { exact: true }).count(), 0);
+  assert.deepEqual(errors, []);
+});
