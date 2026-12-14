@@ -4,7 +4,7 @@ import { pic } from '../ui/kit/stock-pic.js';
 import { h } from '../core/dom.js';
 import { date, qty } from '../core/format.js';
 import { current, go } from '../core/router.js';
-import { attachCombo, tabs, table, empty, autoMore, stack, tabs as kitTabs } from '../ui/kit/index.js';
+import { attachCombo, tabs, table, empty, autoMore, sideNote, stack, tabs as kitTabs } from '../ui/kit/index.js';
 import { modal } from '../ui/kit/dialog.js';
 import { funnel } from '../ui/kit/funnel.js';
 import { carousel } from '../ui/kit/gallery.js';
@@ -155,23 +155,25 @@ const sameName = (a, b) => norm(a).toLowerCase() === norm(b).toLowerCase();
 
 /** «Раздел → Группа» воронкой (kit.funnel, П-1): группы — только выбранного раздела, с числом изделий. value поля = JSON {type, group}. */
 function typeGroupWidget(fv) {
-  const types = (fv.sections || []).map((x) => ({ name: norm(x.value ?? x), n: x.n })).filter((x) => x.name);
+  const types = (fv.sections || []).map((x) => ({ name: norm(x?.value ?? x), n: x?.n })).filter((x) => x.name);
   return () => {
-    let type = '', group = '';
+    const onlyType = types.length === 1 ? types[0].name : '';
+    let type = onlyType, group = '';
     const groupsOf = (t) => (fv.groups || []).filter((g) => sameName(g.section, t) && norm(g.value)).map((g) => ({ name: norm(g.value), n: g.n }));
     const steps = () => {
       const gs = type ? groupsOf(type) : [];
       return [
-        { key: 'type', label: 'Раздел', ask: 'выберите раздел продукции', value: type ? String(types.findIndex((x) => x.name === type)) : '', values: types.map((x, i) => ({ id: String(i), label: x.name, count: x.n })) },
+        { key: 'type', label: 'Раздел', ask: 'выберите раздел продукции', skip: types.length < 2, value: type ? String(types.findIndex((x) => x.name === type)) : '', values: types.map((x, i) => ({ id: String(i), label: x.name, count: x.n })) },
         { key: 'group', label: 'Группа', ask: 'выберите группу или оставьте без группы', optional: true, skip: !gs.length, value: group ? String(gs.findIndex((x) => x.name === group)) : '', values: [...gs.map((x, i) => ({ id: String(i), label: x.name, count: x.n })), { id: '', label: 'Без группы' }] },
       ];
     };
     const f = funnel({ steps: steps(), onChange: (key, id) => {
-      if (key === 'type') { type = id === '' ? '' : types[Number(id)]?.name || ''; group = ''; }
+      if (key === 'type') { type = onlyType || (id === '' ? '' : types[Number(id)]?.name || ''); group = ''; }
       else { const gs = groupsOf(type); group = id === '' ? '' : gs[Number(id)]?.name || ''; }
       f.update({ steps: steps() });
     } });
-    return { el: f.el, get value() { return JSON.stringify({ type, group }); }, set value(_) { /* только показ */ } };
+    const note = onlyType ? sideNote('Раздел: ' + onlyType) : !types.length ? sideNote('В справочнике нет разделов продукции.') : null;
+    return { el: note ? stack(note, f.el) : f.el, get value() { return JSON.stringify({ type, group }); }, set value(_) { /* только показ */ } };
   };
 }
 

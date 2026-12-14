@@ -57,8 +57,9 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
     try { setData(await check(kind, row.id, !row.checked)); } catch (e) { toastError(e, 'отметить'); }
   }
   const checkBtn = (kind, row) => {
+    if (!canEdit) return row.checked ? badge('Проверено', 'ok') : 'Не проверено';
     const locked = !!check && (dirty || !row.saved);
-    return button({ label: locked ? 'Сначала сохраните' : row.checked ? badge('✓ проверено — снять', 'ok') : 'Отметить проверенным', kind: row.checked ? 'ghost' : 'secondary', size: 'S', disabled: !canEdit || locked,
+    return button({ label: locked ? 'Сначала сохраните' : row.checked ? badge('✓ проверено — снять', 'ok') : 'Отметить проверенным', kind: row.checked ? 'ghost' : 'secondary', size: 'S', disabled: locked,
       title: locked ? 'Сначала сохраните правки — потом отметьте' : row.checked ? (row.by ? 'Проверил: ' + row.by + '. Нажмите — снять' : 'Нажмите — снять отметку') : 'Отметить как проверенное', onClick: () => toggle(kind, row) });
   };
 
@@ -267,9 +268,11 @@ export const workPlan = sideForm({
   },
   toInitial: () => ({}),
   save: async (v, row) => {
-    const p = row.plan, body = JSON.parse(v.compo || '{"parts":[],"steps":[]}');
+    const p = row.plan;
+    const { parts, steps } = v.compo ?? {};
+    if (!Array.isArray(parts) || !Array.isArray(steps)) throw new Error('Состав позиции не загружен. Откройте панель повторно.');
     let plan;
-    try { plan = await api(`${PLAN}/${p.id}`, { method: 'PUT', body: { rev: p.rev, parts: body.parts, steps: body.steps } }); }
+    try { plan = await api(`${PLAN}/${p.id}`, { method: 'PUT', body: { rev: p.rev, parts, steps } }); }
     catch (e) { if (e.status === 409) toast('План изменил другой человек — обновите панель'); throw e; }
     let toProduct = false;
     if (plan.productId && plan.diff?.changed) {
@@ -281,9 +284,13 @@ export const workPlan = sideForm({
       }
     }
     toast(toProduct ? 'Сохранено в заказе и в продукции' : 'Сохранено в заказе', { sub: plan.launchedAt ? 'Запущенное задание не изменилось' : undefined });
-    return { id: row.incomeId };
+    return { ...row, plan };
   },
 });
+
+workPlan.card.extra = ({ plan, types }) => compositionEditor({
+  parts: plan.parts, steps: plan.steps, types, canEdit: false, fact: plan.fact, leadDays: plan.leadDays,
+}).el;
 
 /* ---------------------------------------------------------------- карточка изделия (продукция) */
 
