@@ -18,7 +18,7 @@
 #   Для неё обязательны HA_PEER_HOST_KEY_ALIAS и HA_PEER_KNOWN_HOSTS с заранее закреплённым ключом.
 #   HA_PEER_DC_DIR (/opt/data-core)  HA_PEER_DATA (/var/lib/datacore)  HA_PEER_API (http://127.0.0.1:3001)
 #   HA_VPS_SSH root@vps    HA_VPS_KEY  ключ ТОЛЬКО для dc-switch   HA_API (http://127.0.0.1:3001)
-#   HA_COUNT_COLLS  коллекции для сверки (по умолчанию 5 главных)
+#   HA_COUNT_COLLS  коллекции для сверки (по умолчанию 5 главных, локальные цели пропускаются)
 # Порядок при kind=switch: проверка (в т.ч. сосед: hostname, HA_SELF, role=standby) → фото заранее (rsync --ignore-existing)
 # → readonly (дальше не более 10 минут) → дамп → передача → восстановление на втором (страховочный дамп с отметкой времени, хранится 3;
 # сосед сразу становится standby) → короткая досинхронизация фото → сверка записей и health → второй главный
@@ -48,7 +48,13 @@ API="${HA_API:-http://127.0.0.1:3001}"
 PEER_DC="${HA_PEER_DC_DIR:-/opt/data-core}"
 PEER_DATA="${HA_PEER_DATA:-/var/lib/datacore}"
 PEER_API="${HA_PEER_API:-http://127.0.0.1:3001}"
-COLLS="${HA_COUNT_COLLS:-users salesorders incomes materials stockmovements}"
+default_counts="users salesorders incomes materials stockmovements"
+read -r -a count_collections <<< "${HA_COUNT_COLLS:-$default_counts}"
+replicated_counts=()
+for collection in "${count_collections[@]}"; do
+  [[ "$collection" == backuptargets ]] || replicated_counts+=("$collection")
+done
+COLLS="${replicated_counts[*]:-$default_counts}"
 # таймауты шагов, секунд; всё время в режиме «только чтение» ограничено RO_BUDGET (10 минут)
 T_SSH="${T_SSH:-30}"; T_DUMP="${T_DUMP:-300}"; T_RESTORE="${T_RESTORE:-300}"; T_PHOTOS="${T_PHOTOS:-3600}"; T_PHOTOS_RO="${T_PHOTOS_RO:-120}"
 T_VERIFY="${T_VERIFY:-120}"; T_VPS="${T_VPS:-60}"; T_REPORT="${T_REPORT:-15}"; T_CODE="${T_CODE:-600}"
@@ -193,8 +199,8 @@ MONGO_AUTH='-u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationData
 COUNTS_SH="$DX -e COLLS datacore-mongo sh -c 'mongo --quiet $MONGO_AUTH datacore --eval \"var cs=\\\"\$COLLS\\\".split(\\\" \\\"); print(cs.map(function(c){return c+\\\"=\\\"+db.getCollection(c).count()}).join(\\\",\\\"))\"'"
 counts_local() { COLLS="$COLLS" timeout "$(cap "$T_VERIFY")" bash -c "$COUNTS_SH"; }
 counts_peer() { peer "$(cap "$T_VERIFY")" "$(peer_vars)cd \"\$DC\" && set -a && . ./.env && set +a && export COLLS=$(printf '%q' "$COLLS"); $COUNTS_SH"; }
-dump_local() { timeout "$(cap "$T_DUMP")" $DX datacore-mongo sh -c "mongodump --quiet $MONGO_AUTH --db datacore --archive --gzip"; }
-# выключить цели копий вне дома на ЭТОМ сервере (на новом главном они остаются как были в дампе)
+dump_local() { timeout "$(cap "$T_DUMP")" $DX datacore-mongo sh -c "mongodump --quiet $MONGO_AUTH --db datacore --excludeCollection backuptargets --archive --gzip"; }
+# Выключаем внешние копии прежнего главного. Новый главный сохраняет свои локальные цели.
 targets_off() { timeout "$T_VERIFY" bash -c "$DX datacore-mongo sh -c 'mongo --quiet $MONGO_AUTH datacore --eval \"var r=db.backuptargets.updateMany({_id:{\\\$ne:\\\"settings\\\"}},{\\\$set:{enabled:false}}); print(r.matchedCount)\"'" >>"$LOG" 2>&1; }
 
 # ---------- скрипты, выполняемые НА втором сервере ----------

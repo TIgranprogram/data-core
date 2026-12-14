@@ -75,11 +75,17 @@ cat > "$HOME/bin/mongorestore" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ " $* " == *' --nsInclude datacore.* '* ]]
-tar -xzf - -C "$LAB/db"
+if [[ " $* " == *' --nsExclude datacore.backuptargets '* ]]; then
+  tar -xzf - -C "$LAB/db" --exclude=./backuptargets
+else
+  [[ " $* " != *' --nsExclude '* ]]
+  tar -xzf - -C "$LAB/db"
+fi
 STUB
 cat > "$HOME/bin/mongodump" <<'STUB'
 #!/usr/bin/env bash
 set -eu
+[[ " $* " != *' --excludeCollection '* ]]
 tar -czf - -C "$LAB/db" .
 STUB
 cat > "$HOME/bin/curl" <<'STUB'
@@ -126,6 +132,7 @@ reset_case() {
   printf 'HA_SELF=%s\nHA_VPS_SSH=test-vps\n' "$1" > "$PD/switch/bridge.env"
   printf 'standby\n' > "$lab/db/role"; printf 'main\n' > "$lab/in/role"
   printf '{"lastAttemptAt":"local"}\n' > "$lab/db/runtime"; printf '{"lastAttemptAt":"source"}\n' > "$lab/in/runtime"
+  printf 'local-%s\n' "$1" > "$lab/db/backuptargets"; echo sent > "$lab/in/backuptargets"
   echo old > "$lab/db/config"; echo new > "$lab/in/config"; echo 7 > "$lab/db/users"; echo 9 > "$lab/in/users"
   echo '{"v":"1111","n":1}' > "$DC/backend/pwa/version.json"
   echo '{"v":"2222","n":2}' > "$lab/src/backend/pwa/version.json"
@@ -155,7 +162,8 @@ for self in office home; do
   if grep -Eq 'docker (stop|start)| up -d ' "$lab/commands"; then exit 1; fi
   ok call_peer apply
   [[ "$(cat "$DC/.release-commit")" == "$commit" && "$(cat "$lab/db/config")" == new && "$(cat "$lab/db/users")" == 9 && "$(cat "$lab/db/runtime")" == '{"lastAttemptAt":"local"}' && "$(cat "$lab/db/role")" == standby ]]
-  [[ "$(release_digest "$DC/.ha-releases/$commit/release.tgz")" == "$hash" ]]
+  [[ "$(release_digest "$DC/.ha-releases/$commit/release.tgz")" == "$hash" &&
+     "$(cat "$lab/db/backuptargets")" == "local-$self" ]]
   echo "PASS — данные, runtime и принятый архив на $self"
 done
 reset_case office; ok call_peer apply data
@@ -174,7 +182,10 @@ reset_case office; ok call_peer stage; echo "$commit" > "$DC/.release-commit"; r
 for fault in health counts; do
   reset_case home; ok call_peer stage
   if [[ "$fault" == health ]]; then touch "$lab/healthfail"; reject call_peer apply; else reject call_peer apply both users=20; fi
-  ok old_ok; [[ ! -e "$DC/.ha-operation" ]]
+  ok old_ok
+  [[ ! -e "$DC/.ha-operation" && "$(cat "$lab/db/backuptargets")" == local-home ]]
+  saved_target="$(tar -xOzf "$(find "$PD/switch" -name 'before-switch-*.archive.gz' -print -quit)" ./backuptargets)"
+  [[ "$saved_target" == local-home ]]
   echo "PASS — подтверждённый откат после $fault"
 done
 reset_case office; ok call_peer stage; touch "$lab/change-owner"; reject call_peer apply

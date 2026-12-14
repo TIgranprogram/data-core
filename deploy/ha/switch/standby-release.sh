@@ -44,7 +44,10 @@ health() {
   done
   return 1
 }
-restore_from() { mongo_cmd mongorestore --quiet --stopOnError --drop --archive --gzip --nsInclude 'datacore.*' < "$1"; }
+restore_from() {
+  local archive=$1; shift
+  mongo_cmd mongorestore --quiet --stopOnError --drop --archive --gzip --nsInclude 'datacore.*' "$@" < "$archive"
+}
 compose_up() {
   docker compose -p "$project" -f docker-compose.prod.yml up -d --no-deps --force-recreate --no-build --pull never backend
 }
@@ -157,7 +160,8 @@ runtime="$(js 'var d=db.app_control_state.findOne({_id:"switch"}); if(!d||d.role
 [[ -n "$runtime" ]]
 vps_owner || exit 23
 dirty=1
-restore_from "$incoming"
+# Настройки внешних копий принадлежат принимающей площадке даже при архиве старого формата.
+restore_from "$incoming" --nsExclude datacore.backuptargets
 # Mongo 4.4: JSON передаётся как файл данных через stdin, не как исполняемый код.
 runtime_js='var r=JSON.parse(cat(file)); var u={$set:{role:"standby",mode:mode}}; if(mode==="normal")u.$set.job=null; if(r===null)u.$unset={scheduleRuntime:1};else u.$set.scheduleRuntime=r; var w=db.app_control_state.updateOne({_id:"switch"},u); assert.eq(w.matchedCount,1);'
 printf '%s' "$runtime" | docker exec -i datacore-mongo sh -c '

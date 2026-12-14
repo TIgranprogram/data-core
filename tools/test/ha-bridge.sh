@@ -13,7 +13,7 @@ export LAB="$lab" HOME="$lab/home" PATH="$lab/home/bin:$PATH"
 mkdir -p "$HOME/bin"
 export DC_DIR="$lab/source" DATA_DIR="$lab/data" HA_SWITCH_DIR_HOST="$lab/data/switch"
 export HA_PEER_DC_DIR="$lab/peer" HA_PEER_DATA="$lab/peer-data" HA_API=http://mock HA_PEER_API=http://peer
-export HA_PEER_SSH=mock-peer HA_PEER_HOST=peer-host HA_VPS_SSH=mock-vps HA_COUNT_COLLS=users
+export HA_PEER_SSH=mock-peer HA_PEER_HOST=peer-host HA_VPS_SSH=mock-vps HA_COUNT_COLLS="backuptargets users backuptargets"
 export PEER_INFO_EVERY=0 MSYS_NO_PATHCONV=1
 mkdir -p "$DC_DIR" "$HA_PEER_DC_DIR" "$HA_SWITCH_DIR_HOST" "$DATA_DIR/uploads" "$HA_PEER_DATA/switch"
 chmod 1777 "$HA_SWITCH_DIR_HOST"
@@ -51,9 +51,9 @@ set -eu
 case "$*" in
   'exec -i datacore-backend node '*) shift 3; exec "$@" ;;
   'ps --format {{.Names}}') echo datacore-backend ;;
-  *'mongodump '*) echo dump ;;
+  *'mongodump '*) [[ "$*" == *' --excludeCollection backuptargets '* ]]; echo dump ;;
   *'backuptargets.updateMany'*) echo 2 ;;
-  *'cs.map('*) echo users=9 ;;
+  *'cs.map('*) [[ "$COLLS" == users ]]; echo users=9 ;;
   *) echo "НЕОЖИДАННЫЙ docker: $*" >&2; exit 90 ;;
 esac
 STUB
