@@ -17,7 +17,6 @@ import { mark } from './mark.js';
 import { viewStore, listKeys, listQuery } from './list-view.js';
 import { paintTiles } from './list-tiles.js';
 import { paintChips } from './list-chips.js';
-import { listFilterState } from '../../core/list-filter-state.js';
 import { periodState, paintPeriods } from './list-periods.js';
 import { rowActions, longPress, paintGallery, paintRows, emptyBlock } from './list-rows.js';
 import { selectionActions } from './selection-actions.js';
@@ -34,13 +33,12 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     P = { ...L.defaults };
     setTimeout(() => { const c = current(); if (c.section === section.id && !Object.keys(c.params).length) patch(L.defaults); }, 0);
   }
-  const { savedView, saveView, st } = viewStore(L, () => P);
+  const { savedView, saveView, st, filterState, openTable, openBoard } = viewStore(L, () => P, patch);
   let rows = [];
   // ---------- Шапка ----------
   const countEl = h('span', { class: 'count' });
-  const btnTable = h('button', { type: 'button', onclick: () => { saveView(L.board?.default || L.gallery?.default ? 'table' : ''); patch({ view: 'table', page: undefined }); } }, icon('table'), L.gantt ? 'Список' : 'Таблица'); // явный view: иначе адрес не меняется и go() не перерисовывает
-  // доска заказов: сбрасываем filter=active — иначе колонки «Отгружен» пустые (active ∩ shipped = ∅) и кажется, что доска «не работает»
-  const btnBoard = h('button', { type: 'button', onclick: () => { saveView('board'); patch({ view: 'board', page: undefined, status: undefined, filter: L.path === '/production-orders' ? 'all' : undefined }); } }, icon('board'), 'Доска');
+  const btnTable = h('button', { type: 'button', onclick: () => openTable() }, icon('table'), L.gantt ? 'Список' : 'Таблица');
+  const btnBoard = h('button', { type: 'button', onclick: openBoard }, icon('board'), 'Доска');
   const btnGallery = h('button', { type: 'button', onclick: () => { saveView('gallery'); patch({ view: 'gallery', page: undefined }); } }, icon('gallery'), 'Галерея');
   const btnGantt = L.gantt ? h('button', { type: 'button', onclick: () => { saveView('gantt'); patch({ view: 'gantt', page: undefined }); } }, 'Гант') : null;
   const viewSwitch = L.board || L.gallery || L.gantt ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Вид' }, btnTable, L.board ? btnBoard : null, L.gallery ? btnGallery : null, btnGantt) : null;
@@ -72,7 +70,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const side = !!(L.sidebar || otherFilters.length || L.toolbarExtra);
   const sideChips = L.sidebar && !L.chipsTop;
   // C266 §3.0: число один раз — в чипе «Все N», не ещё в h1. На доске и Ганте чипы скрыты — число остаётся в h1.
-  const countInChips = chipFilters.some((f) => f.count);
+  const countInChips = () => chipFilters.some((f) => f.count && f.countWhen?.(P) !== false);
   const head = h('div', { class: 'page-head' },
     h('h1', null, section.title, ' ', countEl),
     h('span', { class: 'spacer' }),
@@ -104,7 +102,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const resetBtn = h('button', { class: 'btn btn-sm ls-reset', type: 'button', onclick: () => resetFilters() }, side ? 'Сбросить всё' : 'Сбросить');
   if (!side) toolbar.append(resetBtn);
   let ganttCount = 0;
-  const filterState = () => listFilterState(L, P, st());
   const activeFilters = () => filterState().filters;
   const selCount = () => filterState().count;
   const anyFilter = () => selCount() > 0 || (st().gantt && ganttCount > 0);
@@ -119,7 +116,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   let lastResp = null;
   let rawRows = [];
   Promise.all(chipFilters.map((f) => Promise.resolve(f.options()))).then((o) => { chipOpts = o; renderChips(); });
-  function renderChips() { paintChips({ chipsBox, chipFilters, chipOpts, sideChips, P, isBoard: st().board, lastResp }); }
+  function renderChips() { paintChips({ chipsBox, chipFilters, chipOpts, sideChips, P, isBoard: st().board, lastResp, openTable }); }
 
   // ---------- Таблица и карточки ----------
   const theadRow = h('tr');
@@ -213,7 +210,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     btnGantt?.classList.toggle('active', isGantt);
     btnTable.classList.toggle('active', !isBoard && !isGallery && !isGantt);
     tableBox.hidden = isBoard || isGallery || isGantt; foot.hidden = isBoard || isGantt; galleryBox.hidden = !isGallery;
-    countEl.hidden = countInChips && !isBoard && !isGantt;
+    countEl.hidden = countInChips() && !isBoard && !isGantt;
     if (quickBox) quickBox.hidden = isBoard || isGantt;
     panel.classList.toggle('compact', isBoard || isGantt);
     boardBox.hidden = !isBoard; ganttBox.hidden = !isGantt;
@@ -258,6 +255,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     loadingMore = !!opt.append;
     let { limit, page, sort, board: isBoard, gallery: isGallery, gantt: isGantt } = st();
     if (isGallery) { limit = Number(P.limit) || L.gallery.limit || 100; sort = P.sort || L.gallery.sort || sort; }
+    if (!opt.append && !isBoard && !isGantt && !countInChips() && chipFilters.some((f) => f.countWhen)) countEl.textContent = '';
     let query;
     try { query = await currentQuery(isBoard); } catch (e) {
       if (my !== seq || destroyed) return;

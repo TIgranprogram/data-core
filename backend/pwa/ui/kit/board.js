@@ -26,6 +26,7 @@ import { selectionActions } from './selection-actions.js';
  *   card(row, column) → ещё { body — свои узлы карточки вместо заголовка/мета, cls }; add(ключ колонки) + addLabel — «+ Добавить» в колонке;
  *   columns[].before — постоянный блок перед карточками в общей прокрутке колонки
  *   columns[].emptyText — строка или функция: что написать в пустой колонке (по умолчанию «Пусто»)
+ *   tableMore?(column) → параметры адреса таблицы для «ещё списком»; tableMoreKeys — параметры, сбрасываемые при возвращении на доску
  *   headCount — сумма по колонкам уходит в onTotal (счётчик в шапке)
  *   columns[].hint — строка «что здесь делать» под названием; columns[].money — сумма колонки (resp.sum) для денежных ролей;
  *   columns[].multi = { label, run(rows) → число переведённых } — чекбоксы на карточках и полоса «Выбрано N · label»;
@@ -309,7 +310,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
           const btn = e.currentTarget; btn.disabled = true;
           try { const next = await fetchCol(c, ++col.page, my); paint(col, next, true, my); } catch (ex) { if (destroyed || my !== seq || ex.name === 'AbortError') return; col.page--; btn.disabled = false; toastError(ex); }
         } })
-        : link({ cls: 'col-more', onClick: () => patch({ view: 'table', page: undefined, ...(c.query.status ? { status: c.query.status } : {}) }), label: `ещё ${qty(rest)} — списком →` });
+        : link({ cls: 'col-more', onClick: () => patch({ view: 'table', page: undefined, ...(board.tableMore?.(c) ?? (c.query.status ? { status: c.query.status } : {})) }), label: `ещё ${qty(rest)} — списком →` });
       body.append(col.more);
     }
     // тихая ссылка «+ Добавить задачу» внизу колонки (board.add(ключ колонки))

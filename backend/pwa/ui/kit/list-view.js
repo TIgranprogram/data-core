@@ -1,3 +1,5 @@
+import { listFilterState } from '../../core/list-filter-state.js';
+
 /**
  * Экран-список (CANON §2) — один на все разделы. Состояние — в адресе: page, limit, q, sort, фильтры, view, open.
  * Экран строится ОДИН раз; смена фильтра/страницы/сортировки — update(params): элементы управления не пересоздаются,
@@ -9,7 +11,7 @@
  *   moreActions?(reload) → [{ label, title?, onSelect?, href? }] | [{ title?, sep?, items }] — второстепенные действия шапки в меню «Ещё ▾» (вместе с «⇩ Excel»); в шапке остаётся одна главная кнопка (аудит П2),
  *   columns: [{ key, label, sort?, cls?, render(row) }], columnsFor?(params) → новые колонки после query; sortFor?(params) → default сортировки,
  *   card: { title(row), sub(row), side(row), thumb?(row) },        // вид на телефоне
- *   filters: [{ key, label, type: 'chips'|'select'|'date'|'hidden', options: async () => [{ value, label, hint? }], count?(resp, value) }],
+ *   filters: [{ key, label, type: 'chips'|'select'|'date'|'hidden', options: async () => [{ value, label, hint? }], count?(resp, value), countWhen?(params), boardTableLink?: true — на доске переходы в таблицу }],
  *   footer?(resp), query?(params),
  *   normalize?(resp, query) → { items, total, page, limit } — ответ не постраничный (GET /modules отдаёт массив): поиск и страницы на клиенте,
  *   board?: см. ui/board.js — вид «Доска» (board.mount — своя доска вместо ui/board.js: «Проектирование», sections/design-data.js; board.alt — ещё одно значение ?view=, открывающее доску), ?view=board (board.default — доска по умолчанию, таблица — ?view=table),
@@ -42,13 +44,13 @@ export async function listQuery(L, params, filters, isBoard = false) {
   const query = { search: params.q, ...(await L.query?.(params)) };
   for (const filter of filters) {
     const value = params[filter.key] !== undefined ? params[filter.key] : (filter.defaultValue || '');
-    if (value && value !== 'all' && !(isBoard && filter.key === 'status')) query[filter.key] = value;
+    if (value && value !== 'all' && !(isBoard && (filter.key === 'status' || filter.boardTableLink))) query[filter.key] = value;
   }
   if (isBoard && L.path === '/production-orders' && query.filter && query.filter !== 'all') delete query.filter;
   return query;
 }
 
-export function viewStore(L, getP) {
+export function viewStore(L, getP, patch) {
   const vKey = () => L.viewKey ? 'dc-view-' + L.viewKey : null;
   const savedView = () => { const k = vKey(); if (!k) return ''; try { return localStorage.getItem(k) || ''; } catch { return ''; } };
   const saveView = (v) => { const k = vKey(); if (!k) return; try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* */ } };
@@ -66,7 +68,25 @@ export function viewStore(L, getP) {
       gallery: !!L.gallery && (P.view === 'gallery' || (!!L.landing && !P.view && L.landing.when(P)) || (!!L.gallery.default && !P.view && sv !== 'table') || (!P.view && sv === 'gallery')),
     };
   };
-  return { savedView, saveView, st };
+  const boardTableKeys = L.board?.tableMoreKeys || [];
+  const clearBoardTable = Object.fromEntries(boardTableKeys.map((key) => [key, undefined]));
+  const boardFilters = (L.filters || []).filter((filter) => !filter.boardTableLink);
+  const boardConfig = { ...L, filters: boardFilters, extraKeys: L.extraKeys?.filter((key) => !boardTableKeys.includes(key)) };
+  const filterState = () => {
+    const view = st();
+    const state = listFilterState(view.board ? boardConfig : L, getP(), view);
+    return { ...state, clear: { ...state.clear, ...clearBoardTable } };
+  };
+  const openTable = (changes = {}) => {
+    saveView(L.board?.default || L.gallery?.default ? 'table' : '');
+    patch({ view: 'table', page: undefined, ...changes });
+  };
+  const openBoard = () => {
+    saveView('board');
+    // Доска Заказов показывает все рабочие колонки, включая отгруженное.
+    patch({ ...clearBoardTable, view: 'board', page: undefined, status: undefined, filter: L.path === '/production-orders' ? 'all' : undefined });
+  };
+  return { savedView, saveView, st, filterState, openTable, openBoard };
 }
 
 /** Клавиатура: ↑/↓ — соседняя запись, N — новая, Esc — закрыть панель фильтров на телефоне. */
