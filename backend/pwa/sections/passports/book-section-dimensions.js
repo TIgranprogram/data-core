@@ -22,6 +22,11 @@ export function sectionDimensionChange(raw, photoId) {
   return { length: measurementValue(length), width: measurementValue(width), photoId };
 }
 
+export function sameSectionTarget(a, b) {
+  return !!a && !!b && String(a.photoId) === String(b.photoId) &&
+    a.kind === b.kind && !!a.installationTypeId && String(a.installationTypeId) === String(b.installationTypeId);
+}
+
 function samePair(a, b) {
   return !a && !b || !!a && !!b && a.length === b.length && a.width === b.width && String(a.photoId) === String(b.photoId);
 }
@@ -31,8 +36,10 @@ export function sectionDimensionCaption(ctx, kind, picture) {
   const selection = sectionDimensionDisplay(r, kind, picture);
   if (!selection) return null;
   const { pair, photoId } = selection;
+  const { kind: targetKind, installationTypeId } = r.sectionDimensionsTarget;
+  const target = { photoId, kind: targetKind, installationTypeId };
   const fromProduct = !template && statusOf(r) === 'draft' && r.fromProduct === true;
-  const editable = ctx.can && !ctx.S.measurementBlock && (template || fromProduct ? session.sees('products') : !!r.productId && !!r.updatedAt);
+  const editable = !!installationTypeId && ctx.can && !ctx.S.measurementBlock && (template || fromProduct ? session.sees('products') : !!r.productId && !!r.updatedAt);
   if (!pair && !editable) return null;
   const label = pair ? `Д — ${format(pair.length)} мм, Ш — ${format(pair.width)} мм` : 'Указать размеры сечения';
   const view = h('figcaption', { class: 'bk-section-measurements', 'data-measurement': 'sectionDimensions' }, label);
@@ -51,20 +58,21 @@ export function sectionDimensionCaption(ctx, kind, picture) {
       const change = sectionDimensionChange(raw, photoId);
       if (samePair(change, pair)) return;
       const request = await assertBookMeasurementWritable(ctx);
-      if (template) return ctx.patchTemplate({ sectionDimensions: change }, template.defaults);
+      const options = { expected: { sectionDimensionsTarget: target }, signal: request.signal };
+      if (template) return ctx.patchTemplate({ sectionDimensions: change }, template.defaults, options);
       if (fromProduct) {
-        const source = await loadBookTemplate(r.productId, r.variant);
+        const source = await loadBookTemplate(r.productId, r.variant, { signal: request.signal });
         request.check();
         if (!ctx.isCurrent()) throw new Error('Книжка уже закрыта. Откройте её заново.');
-        if (String(source.document.sectionDimensionsTarget?.photoId) !== photoId ||
+        if (!sameSectionTarget(source.document.sectionDimensionsTarget, target) ||
             !samePair(source.document.sectionDimensions, pair)) {
           throw new Error('Схема или размеры изменились. Скопируйте свой ввод и заново откройте книжку.');
         }
-        return saveBookTemplate(source, { sectionDimensions: change }, source.defaults);
+        return saveBookTemplate(source, { sectionDimensions: change }, source.defaults, options);
       }
       return api('/passports/' + r.id, { method: 'PATCH', signal: request.signal,
         query: statusOf(r) === 'issued' ? { newRevision: 1 } : undefined,
-        body: { sectionDimensions: change, expectedUpdatedAt: r.updatedAt } });
+        body: { sectionDimensions: change, expectedSectionDimensionsTarget: target, expectedUpdatedAt: r.updatedAt } });
     },
   });
 }

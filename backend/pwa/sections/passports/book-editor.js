@@ -104,8 +104,8 @@ export async function openBookEditor(passport, { template = null, position, onCl
 
   let edits = []; // открывалки по порядку на странице — для Tab
   const patchPassport = (body) => { if (S.template) throw new Error('Откройте экземпляр, чтобы изменить его реквизиты.'); return api('/passports/' + pid(), { method: 'PATCH', body }); };
-  const patchTemplate = async (changes, baseline) => {
-    setTemplate(await saveBookTemplate(S.template, changes, baseline));
+  const patchTemplate = async (changes, baseline, options) => {
+    setTemplate(await saveBookTemplate(S.template, changes, baseline, options));
     S.changed = true;
   };
   const ctx = { S, measurementSession, isCurrent: () => back.isConnected && isCurrent(), get can() { return can(); }, firms: null, patchPassport, patchTemplate, refreshRow,

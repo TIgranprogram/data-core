@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 const source = readFileSync(new URL('./book-section-dimensions.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '');
 const { measurementValue } = await import('data:text/javascript,' + encodeURIComponent(
   readFileSync(new URL('./book-measurements.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '')));
-const { sectionDimensionDisplay, sectionDimensionChange } = await import('data:text/javascript,' + encodeURIComponent(
+const { sectionDimensionDisplay, sectionDimensionChange, sameSectionTarget } = await import('data:text/javascript,' + encodeURIComponent(
   'const measurementValue = ' + measurementValue.toString() + ';\n' + source));
 
 const pair = { length: 328, width: 328, photoId: 'original' };
@@ -33,4 +33,13 @@ test('несимметричная пара сохраняется с исход
   assert.deepEqual(sectionDimensionChange('["328,5","211"]', 'schema'), { length: 328.5, width: 211, photoId: 'schema' });
   assert.equal(sectionDimensionChange('[""," "]', 'schema'), null);
   for (const raw of ['["","328"]', '["-2","328"]', '["0","328"]']) assert.throws(() => sectionDimensionChange(raw, 'schema'));
+});
+
+test('смена установки, рисунка или вида инвалидирует прочитанную цель', () => {
+  const target = { photoId: 'original', kind: 'foundation', installationTypeId: 'embedded' };
+  assert.equal(sameSectionTarget({ ...target }, target), true);
+  assert.equal(sameSectionTarget({ ...target, installationTypeId: 'on-surface' }, target), false);
+  assert.equal(sameSectionTarget({ ...target, installationTypeId: null }, target), false);
+  assert.equal(sameSectionTarget({ ...target, kind: 'mounting' }, target), false);
+  assert.equal(sameSectionTarget({ ...target, photoId: 'next' }, target), false);
 });

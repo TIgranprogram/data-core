@@ -10,8 +10,8 @@ export const simpleTextHref = (source) => '#dicts?d=passportPhrases'
 
 const templatePath = (id) => `/showcase/${id}/passport-template`;
 
-export function loadBookTemplate(id, variant = 'short') {
-  return api(templatePath(id), { query: { variant } });
+export function loadBookTemplate(id, variant = 'short', { signal } = {}) {
+  return api(templatePath(id), { signal, query: { variant } });
 }
 
 /** Сравниваем собственные настройки, сохраняя независимые изменения других редакторов. */
@@ -24,11 +24,13 @@ export function templatePatch(defaults, changes) {
   return { expected, changes };
 }
 
-export function saveBookTemplate(template, changes, baseline = template.defaults) {
+export function saveBookTemplate(template, changes, baseline = template.defaults, { expected, signal } = {}) {
+  const body = templatePatch(baseline, changes);
+  if (expected) Object.assign(body.expected, expected);
   return api(templatePath(template.productId), {
     method: 'PATCH',
     query: { variant: template.variant },
-    body: templatePatch(baseline, changes),
+    signal, body,
   });
 }
 
