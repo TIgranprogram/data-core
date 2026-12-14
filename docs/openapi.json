@@ -2796,8 +2796,15 @@
         "operationId": "StockController_warehouses",
         "parameters": [],
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3214,6 +3221,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3333,6 +3350,16 @@
                 }
               }
             }
+          },
+          "409": {
+            "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3367,8 +3394,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3527,8 +3561,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -3877,8 +3918,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -13754,8 +13802,15 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": ""
+          "409": {
+            "description": "ORDER_LINE_PLAN_REQUIRED — план ещё не создан, а запись сейчас недоступна на этой площадке",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -24211,6 +24266,50 @@
         "type": "object",
         "properties": {}
       },
+      "HttpErrorResponseDto": {
+        "type": "object",
+        "properties": {
+          "statusCode": {
+            "type": "integer"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "path": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "message": {
+            "oneOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            ]
+          },
+          "detail": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statusCode",
+          "timestamp",
+          "path",
+          "method",
+          "message"
+        ]
+      },
       "CreateWarehouseDto": {
         "type": "object",
         "properties": {
@@ -24800,50 +24899,6 @@
           "counts",
           "warehouseId",
           "warehouseName"
-        ]
-      },
-      "HttpErrorResponseDto": {
-        "type": "object",
-        "properties": {
-          "statusCode": {
-            "type": "integer"
-          },
-          "timestamp": {
-            "type": "string",
-            "format": "date-time"
-          },
-          "path": {
-            "type": "string"
-          },
-          "method": {
-            "type": "string"
-          },
-          "message": {
-            "oneOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            ]
-          },
-          "detail": {
-            "type": "string"
-          },
-          "code": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "statusCode",
-          "timestamp",
-          "path",
-          "method",
-          "message"
         ]
       },
       "StockLastPurchaseDto": {

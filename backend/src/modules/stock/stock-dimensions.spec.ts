@@ -64,7 +64,7 @@ describe('C242 — поиск нулевой номенклатуры без с�
     const read = jest.fn((name: string) => ({ find: (filter: Record<string, unknown>) => ({ toArray: async () => name === 'categories' ? [{ _id: cat, name: 'Профильная труба' }] : name === 'materials' && !filter.offcutOf ? [material] : [] }) }));
     const storageFind = jest.fn(() => { const chain = { setOptions: () => chain, lean: () => chain, exec: async () => [] }; return chain; });
     const svc = Object.create(StockSearchService.prototype) as StockSearchService;
-    Object.assign(svc, { connection: { db: { collection: read } }, storage: { find: storageFind }, core: { defaultWarehouse: async () => ({ _id: new Types.ObjectId(), name: 'Склад' }) }, photoMap: async () => new Map() });
+    Object.assign(svc, { connection: { db: { collection: read } }, storage: { find: storageFind }, core: { readDefaultWarehouse: async () => ({ _id: new Types.ObjectId(), name: 'Склад' }) }, photoMap: async () => new Map() });
     const scope = scopeOfZones([{ id: 'pipe', categoryIds: [String(cat)] }]);
     const result = await svc.listItems({ search, sort: 'sectionSize' }, scope);
     expect(result.items).toHaveLength(1);

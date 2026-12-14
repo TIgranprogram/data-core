@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import { setRoleSections } from '../../common/app-sections';
 import { setRoleStockScope } from '../../common/stock-scope';
@@ -27,6 +28,22 @@ function make() {
 }
 
 describe('TodayService', () => {
+  it('без активного склада скрывает только его метрику и счётчик, прочие ошибки передаёт вызывающему', async () => {
+    const { svc, stock } = make();
+    const user = { role: 'admin' };
+    const expected = new ConflictException({ code: 'STOCK_DEFAULT_REQUIRED' });
+    stock.listItems.mockRejectedValue(expected);
+    const today = await svc.get(user, {}, NOW);
+    expect(today.metrics).toHaveProperty('orders');
+    expect(today.metrics).not.toHaveProperty('stock');
+    const counters = await svc.counters(user);
+    expect(counters).toHaveProperty('salesorders');
+    expect(counters).not.toHaveProperty('stockLow');
+    const unexpected = new ConflictException({ code: 'UNEXPECTED' });
+    stock.listItems.mockRejectedValue(unexpected);
+    await expect(svc.counters(user)).rejects.toBe(unexpected);
+  });
+
   it('счётчик меню, метрика и лента исключают только старую неприсвоенную очередь услуг', async () => {
     const ids = Array.from({ length: 14 }, () => new Types.ObjectId());
     const [hidden, assigned, catalogTask, standalone, physical, line, product, orderId, oldOrder, historical, deadTask, deadLine, legacyWork, archived] = ids;

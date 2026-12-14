@@ -149,7 +149,8 @@ export class StockSearchService {
 
   /** Строки «Остатков» до фильтра по состоянию, сортировки и страниц: позиции, остатки, «уже заказано», обрезки. */
   private async itemRows(q: Record<string, unknown> & { materialIds?: Types.ObjectId[] }, deleted: boolean, tokens: string[], held = false, hideParts = false) {
-    const wh = await this.core.defaultWarehouse();
+    // Временный выбор резерва не должен попасть в кэш, который прочитает главный после смены роли.
+    const wh = await this.core.readDefaultWarehouse(() => this.versions?.invalidate(['warehouses']));
     const filter: Record<string, unknown> = { deletedAt: deleted ? { $ne: null } : null, ...(held || hideParts ? STOCK_VISIBLE : {}) };
     if (q.categoryId) { const ids = oids(q.categoryId); filter.categoryId = { $in: [...ids, ...ids.map(String)] }; }
     if (q.materialIds) filter._id = { $in: q.materialIds };

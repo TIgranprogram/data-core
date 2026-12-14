@@ -21,6 +21,8 @@ import { StockItemReservationsDto } from './stock-item-reservations.dto';
 import { StockItemsPageDto, StockLookupResultDto } from './stock-search-response.dto';
 import { ITEM_SORT } from './stock.types';
 
+const NO_ACTIVE_WAREHOUSE = { type: HttpErrorResponseDto, description: 'STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке' };
+
 /**
  * Склад на общих коллекциях CRM (materials + storageitems + stockmovements + reservations).
  * Роли — как в CRM kppdf: читать могут все, карточку и справочник меняют admin и manager.
@@ -41,6 +43,7 @@ export class StockController {
 
   @Get('warehouses')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   warehouses() {
     return this.stock.listWarehouses();
   }
@@ -90,6 +93,7 @@ export class StockController {
   @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Недопустимое наличие или поле сортировки либо неизвестная складская зона для пользователя без ограничений' })
   @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
   @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к разделу, роли или зоне склада' })
+  @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 } })
   @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 10000, default: 1000 },
     description: 'Размер страницы. Значения выше 10000 ограничиваются до 10000.' })
@@ -136,6 +140,7 @@ export class StockController {
   @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Неизвестная зона склада для пользователя без ограничений' })
   @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
   @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к разделу, роли или зоне склада' })
+  @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   @ApiQuery({ name: 'zoneId', required: false, description: 'ID доступной зоны из GET /stock/zones.' })
   @ApiQuery({ name: 'catalog', required: false, enum: ['1'], description: '1 — витрина с типом, сортаментом, маркой, размерами, стандартом, сведениями о закупке и фото.' })
   lookup(@Query('zoneId') zoneId: string | undefined, @StockScoped() own: StockScope | null, @Query('catalog') catalog?: string, @CurrentUser() user?: AuthenticatedUser) {
@@ -146,6 +151,7 @@ export class StockController {
   /** Сводка по категориям: позиций всего / к закупке / нет на складе. */
   @Get('categories')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   @ApiQuery({ name: 'zoneId', required: false, description: 'склад из GET /stock/zones; чужой — 403' })
   @ApiQuery({ name: 'held', required: false, description: '1 — категории позиций с положительным физическим остатком' })
   categories(@Query('zoneId') zoneId: string | undefined, @StockScoped() own: StockScope | null, @Query('held') held?: string) {
@@ -186,6 +192,7 @@ export class StockController {
 
   @Get('items/:id')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   get(@Param('id') id: string, @StockScoped() scope: StockScope | null) {
     return this.stock.getItem(id, scope);
   }
@@ -328,6 +335,7 @@ export class StockController {
   @AppSection('stock', 'salesorders')
   @Get('reservations/order/:salesOrderId')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   reservationsByOrder(@Param('salesOrderId') salesOrderId: string, @StockScoped() scope: StockScope | null) {
     return this.stock.reservationsByOrder(salesOrderId, scope);
   }

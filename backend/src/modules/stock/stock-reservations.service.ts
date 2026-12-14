@@ -364,7 +364,7 @@ export class StockReservationsService {
     const [order, docs, wh] = await Promise.all([
       db.collection('salesorders').findOne({ _id: id }, { projection: { orderNo: 1, title: 1, customer: 1, stage: 1, deletedAt: 1 } }),
       this.reservations.find({ salesOrderId: id, status: 'active', deletedAt: null }).sort({ createdAt: 1 }).lean().exec(),
-      this.core.defaultWarehouse(),
+      this.core.readDefaultWarehouse(),
     ]);
     if (!order) throw new NotFoundException('Заказ не найден');
     type Extra = { batchId?: Types.ObjectId; groupName?: string; salesOrderLineId?: Types.ObjectId };

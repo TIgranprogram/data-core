@@ -101,7 +101,7 @@ it('C318 — выдача и признаки по всему отбору, ск
   });
   const svc = Object.create(StockSearchService.prototype) as StockSearchService;
   Object.assign(svc, { connection: { db: { collection: (name: string) => ({ find: (filter: Record<string, unknown>) => find(name, filter) }) } },
-    storage: { find: storageFind }, core: { defaultWarehouse: async () => ({ _id: new Types.ObjectId(), name: 'Учебный склад' }) } });
+    storage: { find: storageFind }, core: { readDefaultWarehouse: async () => ({ _id: new Types.ObjectId(), name: 'Учебный склад' }) } });
   const scope = scopeOfZones([{ id: 'own', categoryIds: [String(own)] }]);
   const q = { search: 'М10', catalogFacets: '1', availability: 'in', status: 'ok', limit: 30 };
   const first = await svc.listItems(q, scope);

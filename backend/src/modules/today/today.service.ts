@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection } from 'mongoose';
 import { openSectionsFor, sectionOpen } from '../../common/app-sections';
@@ -99,7 +99,7 @@ export class TodayService {
           ...filter, status: { $in: ['requested', 'in_progress', 'ordered', null] },
         }) as number;
       }),
-      see('stock') && this.stockCounts(user).then((c) => { out.stockLow = c.low; }),
+      see('stock') && this.stockCounts(user).then((c) => { if (c) out.stockLow = c.low; }),
       see('money') && canSeeMoney(user) && count('incomes', { cancelledAt: null, paidDate: null, paidAmount: { $not: { $gt: 0 } }, shipDate: { $ne: null }, amount: { $gt: 0 } }).then((n) => { out.awaiting = n; }),
       // как чип «В работе» на доске заказов: число заказов производства (группы), не договоров
       see('salesorders') && this.activeProductionCount(db).then((n) => { out.salesorders = n; }),
@@ -232,7 +232,13 @@ export class TodayService {
   }
 
   private async stockCounts(user: { role?: string; isOwner?: boolean } | undefined) {
-    const { counts } = await this.stock.listItems({ limit: 1, held: '1' }, stockScopeFor(user));
-    return { ok: counts.ok, low: counts.low, none: counts.none };
+    try {
+      const { counts } = await this.stock.listItems({ limit: 1, held: '1' }, stockScopeFor(user));
+      return { ok: counts.ok, low: counts.low, none: counts.none };
+    } catch (error) {
+      const response = error instanceof ConflictException ? error.getResponse() : null;
+      if (response && typeof response === 'object' && 'code' in response && response.code === 'STOCK_DEFAULT_REQUIRED') return null;
+      throw error;
+    }
   }
 }

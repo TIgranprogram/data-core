@@ -33,7 +33,7 @@ function setup(quantities: number[], deleted = false) {
   const svc = new StockMovementsService(connection as never, movements as never, reservations as never, materials as never, core as never, search as never, {} as never, flagsOn as never);
   const reader = Object.create(StockSearchService.prototype) as StockSearchService;
   const storage = { find: () => { const chain = { setOptions: () => chain, lean: () => chain, exec: async () => rows.filter((r) => !('deletedAt' in r)) }; return chain; } };
-  Object.assign(reader, { connection, core, storage, photoMap: async () => new Map() });
+  Object.assign(reader, { connection, core: { readDefaultWarehouse: core.defaultWarehouse }, storage, photoMap: async () => new Map() });
   return { svc, reader, rows, materialId, core, find, updates, movements, storageCreate };
 }
 

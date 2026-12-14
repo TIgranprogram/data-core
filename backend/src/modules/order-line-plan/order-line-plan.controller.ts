@@ -1,9 +1,10 @@
 import { Body, Controller, Get, HttpCode, Ip, Param, Patch, Post, Put, Query } from '@nestjs/common';
-import { ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiConflictResponse, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { HttpErrorResponseDto } from '../../common/dto/http-error-response.dto';
 import { ApplyToProductDto, CheckDto, SavePlanDto, StepMarkDto, StepPatchDto } from './dto/order-line-plan.dto';
 import { ScheduleQueryDto } from './dto/work-schedule.dto';
 import { OrderLinePlanService } from './order-line-plan.service';
@@ -34,6 +35,7 @@ export class OrderLinePlanController {
   /** План позиции; при первом открытии создаётся копией из изделия (нет изделия — пустой ручной). */
   @Get('by-income/:incomeId')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiConflictResponse({ type: HttpErrorResponseDto, description: 'ORDER_LINE_PLAN_REQUIRED — план ещё не создан, а запись сейчас недоступна на этой площадке' })
   byIncome(@Param('incomeId') incomeId: string) {
     return this.plans.byIncome(incomeId);
   }

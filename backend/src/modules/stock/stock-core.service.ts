@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, Logger, NotFoundException, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Connection, Model } from 'mongoose';
 import { Types } from 'mongoose';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { inScope, type StockScope } from '../../common/stock-scope';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service';
 import { StorageItem, StorageItemDocument } from './schemas/storage-item.schema';
@@ -46,6 +47,7 @@ export class StockCoreService implements OnModuleInit {
     @InjectModel(Warehouse.name) private readonly warehouses: Model<WarehouseDocument>,
     @InjectModel(StorageItem.name) private readonly storage: Model<StorageItemDocument>,
     private readonly flags?: FeatureFlagService,
+    @Inject(HA_BACKGROUND_GATE) private readonly haGate?: HaBackgroundGate,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -98,8 +100,8 @@ export class StockCoreService implements OnModuleInit {
     }
   }
 
-  private findActiveDefault(session: ClientSession) {
-    return this.warehouses.findOne({ ...activeWarehouse, isDefault: true }).sort(oldestWarehouse).session(session).exec();
+  private findActiveDefault(session?: ClientSession) {
+    return this.warehouses.findOne({ ...activeWarehouse, isDefault: true }).sort(oldestWarehouse).session(session ?? null).exec();
   }
 
   private async reconcileWarehouseDefault(session: ClientSession): Promise<WarehouseDocument | null> {
@@ -113,12 +115,32 @@ export class StockCoreService implements OnModuleInit {
     return selected;
   }
 
+  defaultWarehouse(session?: ClientSession): Promise<WarehouseDocument> {
+    return this.resolveDefaultWarehouse(session);
+  }
+
+  readDefaultWarehouse(onFallback?: () => void): Promise<WarehouseDocument> {
+    return this.resolveDefaultWarehouse(undefined, true, onFallback);
+  }
+
   /** Быстрое чтение одного действующего default. Создание и восстановление идут через того же владельца, что и ручная запись. */
-  async defaultWarehouse(session?: ClientSession): Promise<WarehouseDocument> {
+  private async resolveDefaultWarehouse(session?: ClientSession, fromRead = false, onFallback?: () => void): Promise<WarehouseDocument> {
     const query = this.warehouses.find({ ...liveWarehouse, isDefault: true }).limit(2);
     if (session) query.session(session);
     const defaults = await query.exec();
     if (defaults.length === 1 && defaults[0].isActive !== false) return defaults[0];
+    if (fromRead && this.haGate?.isReadOnly()) {
+      const selected = await this.findActiveDefault(session)
+        ?? await this.warehouses.findOne(activeWarehouse).sort(oldestWarehouse).session(session ?? null).exec();
+      if (selected) {
+        onFallback?.();
+        return selected;
+      }
+      throw new ConflictException({
+        code: 'STOCK_DEFAULT_REQUIRED',
+        message: 'Нет действующего склада. Откройте «Остатки» на работающем основном сервере.',
+      });
+    }
     return this.withWarehouseGuard(async transaction => {
       const selected = await this.reconcileWarehouseDefault(transaction);
       if (selected) return selected;
@@ -128,7 +150,7 @@ export class StockCoreService implements OnModuleInit {
   }
 
   async listWarehouses() {
-    const def = await this.defaultWarehouse();
+    const def = await this.readDefaultWarehouse();
     const items = await this.warehouses.find({ deletedAt: null }).sort({ name: 1 }).lean().exec();
     return { items, total: items.length, defaultId: String(def._id) };
   }

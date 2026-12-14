@@ -48,7 +48,7 @@ svc['connection'] = { db: { collection: (n: string) => (n === 'categories' ? col
 // модель Mongoose здесь НЕ используется (itemRows читает сырой коллекцией); для полноты — пустая
 svc['materials'] = { find: () => ({ setOptions: () => ({ lean: () => ({ exec: async () => [] }) }) }) };
 svc['storage'] = { find: () => ({ setOptions: () => ({ lean: () => ({ exec: async () => [] }) }) }) };
-svc['core'] = { defaultWarehouse: async () => ({ _id: wh, name: 'Главный' }) };
+svc['core'] = { readDefaultWarehouse: async () => ({ _id: wh, name: 'Главный' }) };
 svc['versions'] = null;
 
 describe('T8: фильтр списка по категории (строковая категория kppdf)', () => {

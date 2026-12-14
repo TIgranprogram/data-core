@@ -1,7 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { ClientSession, Connection } from 'mongoose';
 import { Types } from 'mongoose';
+import { HA_BACKGROUND_GATE, type HaBackgroundGate } from '../../common/ha-background-gate';
 import { withLineWrite } from '../../common/order-archive/write';
 import { withPlanWrite } from './plan-write';
 import { oid } from '../../common/list-query';
@@ -32,7 +33,11 @@ const ms = (d: unknown) => (d instanceof Date ? d.getTime() : d ? new Date(d as 
 @Injectable()
 export class OrderLinePlanService implements OnModuleInit {
   private readonly log = new Logger(OrderLinePlanService.name);
-  constructor(@InjectConnection() private readonly connection: Connection, private readonly facts: WorkFactsService) {}
+  constructor(
+    @InjectConnection() private readonly connection: Connection,
+    private readonly facts: WorkFactsService,
+    @Inject(HA_BACKGROUND_GATE) private readonly haGate?: HaBackgroundGate,
+  ) {}
 
   private db() { return this.connection.db!; }
   private plans() { return this.db().collection('orderlineplans'); }
@@ -74,9 +79,15 @@ export class OrderLinePlanService implements OnModuleInit {
   }
 
   /** План позиции: есть — отдаём, нет — копия из изделия (нет изделия — пустой ручной). */
-  async ensure(inc: Income): Promise<Doc> {
+  async ensure(inc: Income, fromRead = false): Promise<Doc> {
     const found = await this.plans().findOne({ incomeId: inc._id });
     if (found) return found as Doc;
+    if (fromRead && this.haGate?.isReadOnly()) {
+      throw new ConflictException({
+        code: 'ORDER_LINE_PLAN_REQUIRED',
+        message: 'План позиции ещё не создан. Откройте позицию на работающем основном сервере.',
+      });
+    }
     return withLineWrite(this.connection, inc._id, async session => {
       const again = await this.plans().findOne({ incomeId: inc._id }, { session });
       if (again) return again as Doc;
@@ -149,7 +160,7 @@ export class OrderLinePlanService implements OnModuleInit {
   /** План позиции (создаётся из изделия при первом открытии). */
   async byIncome(incomeId: string) {
     const inc = await this.income(incomeId);
-    return this.present(await this.ensure(inc), inc);
+    return this.present(await this.ensure(inc, true), inc);
   }
 
   /** Названия частей из справочника: partId без имени → имя из справочника. */
