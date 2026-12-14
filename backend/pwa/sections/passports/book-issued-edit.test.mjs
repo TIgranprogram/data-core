@@ -25,5 +25,19 @@ test('видимое rename использует существующий inline
 
 test('описание issuedshort доступно локально, draftshort не обходит partsflow',()=>{
  const source=readFileSync(new URL('./book-blocks.js',import.meta.url),'utf8');const code=source.slice(source.indexOf('  const descrSection ='),source.indexOf('  const rulesSection ='));
- for(const status of ['draft','issued']){const specs=[];const ctx=vm.createContext({plan:{descrNo:1},template:null,short:true,r:{status},t:{description:'Состав'},refs:{},ctx:{compTree:{lines:[]}},modules:[],statusOf:r=>r.status,orig:()=>null,edited:()=>false,push(){},hd:()=>null,sub:()=>null,textP:(_text,spec)=>{specs.push(spec);},fieldSpec:()=>({editable:true}),specTable:()=>[]});vm.runInContext(code+'\ndescrSection();',ctx);assert.equal(specs[0].readonly,status==='draft'?true:undefined);assert.equal(specs[0].editable,status==='issued'?true:undefined);}
+ const moduleCode = readFileSync(new URL('./book-modules.js', import.meta.url), 'utf8')
+   .replace(/^import .*\r?\n/gm, '').replace(/^export /gm, '');
+ for (const status of ['draft', 'issued']) {
+   const specs = [];
+   const ctx = vm.createContext({
+     plan: { descrNo: 1 }, template: null, short: true, r: { ...issued, status },
+     t: { description: 'Состав' }, refs: {}, ctx: { compTree: { lines: [] } }, modules: [],
+     statusOf: r => r.status, orig: () => null, edited: () => false,
+     push() {}, hd: () => null, sub: () => null, textP: (_text, spec) => specs.push(spec),
+     fieldSpec: () => ({ editable: true }), specTable: () => [],
+   });
+   vm.runInContext(moduleCode + '\n' + code + '\ndescrSection();', ctx);
+   assert.equal(specs[0].readonly, status === 'draft' ? true : undefined);
+   assert.equal(specs[0].editable, status === 'issued' ? true : undefined);
+ }
 });
