@@ -37,7 +37,10 @@ export const stockDimensions = {
   diameter: dim('diameter', 'Диаметр, мм'),
   source: column('source', 'Название / код', 'name', item => {
     const name = stockPositionName(item);
-    const codes = [...new Set([item.article, stockPositionCode(item)].filter(Boolean))].join(' · ');
+    const code = String(stockPositionCode(item));
+    // Внутренний код API может уже включать автоартикул вместе с SKU.
+    const parts = item.supplierArticle || item.pdmCode ? [code] : code.split(' · ');
+    const codes = [...new Set([item.article, ...parts].map(value => String(value ?? '').trim()).filter(Boolean))].join(' · ');
     return h('div', null, h('span', { title: name }, name), codes ? h('div', { class: 'muted small' }, codes) : null);
   }, 'clip name-2'),
   surface: column('surface', 'Поверхность', null, item => /рифл/i.test(item.assortment || '') ? 'Рифлёная' : 'Не указана'),
