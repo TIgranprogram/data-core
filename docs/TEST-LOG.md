@@ -461,6 +461,7 @@
 | 2026-12-11 | 2e3c88432d960199146d9a885bebf8b4631c59e2 | Юниты 4521/4521, PWA 968/968, точный Chromium A2245A 1156 1000→1001, 1159 1000 PASS | E2E 131/131 наборов, 1122/1122 тестов, MongoDB 4.4.30 :27409 | [Полный E2E](crew/C309-supply-journey/evidence/full-e2e.json) |
 | 2026-12-12 | 84b5ed9141ac46c8c54e2ac6b2ab6adf7a76db4c | TypeScript и сборка PASS, юниты 4555/4555, PWA и админка 1114/1114, project-guard 9/9 | E2E 139/139 наборов, 1172/1172 тестов, 0 ошибок и пропусков, одноразовая MongoDB 4.4.30, 12 последовательных групп | [Полный E2E](crew/C287-pre-release-readiness/evidence/full-e2e.json) |
 | 2026-12-14 | 48373120109ebe5ba9b153879ec87601c9b39b62 | TypeScript и сборка PASS, юниты 4573/4573, PWA и админка 1165/1165, project-guard 9/9 | E2E 140/140 наборов, 1182/1182 тестов, 0 ошибок и пропусков, MongoDB 4.4.30, 12 последовательных групп | [Полный E2E](crew/C324-short-passport-modules/evidence/full-e2e.json) |
+| 2026-12-14 | e30db3de493422ec5e97b75e4cb61ef075422182 | TypeScript и сборка PASS, юниты 4628/4628, PWA и админка 1186/1186, project-guard 9/9 | E2E 144/144 набора, 1205/1205 тестов, 0 ошибок и пропусков, MongoDB 4.4.30, 12 последовательных групп | [Полный E2E](crew/C330-office-primary/evidence/full-e2e.json) |
 
 ## Адресные проверки
 
