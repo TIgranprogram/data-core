@@ -22,6 +22,12 @@ function photoOf(value) {
   return value?.url || value?.thumb ? value : null;
 }
 
+/** Готовые снимки строки, включая разрешённое сервером фото материала. */
+export function positionPhotos(row, additional = []) {
+  return [row.photo, ...(row.photos || []), row.materialPhoto, row.photoThumb, ...additional]
+    .map(photoOf).filter(Boolean);
+}
+
 export function basketLineFacts(row, material) {
   const ownArticle = text(row.article);
   const picked = row.variantOnly ? undefined : row.pipe?.sourceMaterials?.find(item => String(item.materialId) === String(row.materialId));

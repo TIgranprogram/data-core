@@ -22,6 +22,7 @@ const panelOf = page => page.getByRole('dialog').last();
 const requestLinkName = row => `№${row.num} · ${row.title}`;
 const supplier = { supplierId: id(501), supplierName: 'Учебный поставщик C309' };
 const stockPhoto = { url: '/uploads/c309-inherited.webp', medium: '/uploads/c309-inherited.webp' };
+const otherStockPhoto = { url: '/uploads/c309-neighbour.webp', medium: '/uploads/c309-neighbour.webp' };
 const requestPhoto = { id: id(602), url: '/db/uploads/c309-own.webp', medium: '/db/uploads/c309-own.webp' };
 const brokenPhoto = { id: id(603), url: '/uploads/c309-broken.webp', medium: '/uploads/c309-broken.webp' };
 const photoPath = photo => photo.url.startsWith('/db/') ? photo.url : '/db' + photo.url;
@@ -33,7 +34,7 @@ function row(num, title, invoice, extra = {}) {
 const linkTo = (number, invoiceStatus, invoiceNo = '') => ({ invoiceId: id(number), invoiceStatus, invoiceNo, invoiceAmount: 43219,
   ...(invoiceStatus === 'draft' ? { invoiceCanAttach: true } : { invoiceDate: '2026-12-09', invoiceCanReceive: true }) });
 const draft = row(1153, 'Профиль для испытания C309', linkTo(2153, 'draft'), { photos: [brokenPhoto] });
-const draftNumbered = row(1154, 'Черновик с номером C309', linkTo(2154, 'draft', 'C309-Ч-54'), { materialPhoto: stockPhoto });
+const draftNumbered = row(1154, 'Черновик с номером C309', linkTo(2154, 'draft', 'C309-Ч-54'), { materialPhoto: otherStockPhoto });
 const issued = row(1155, 'Выставленный счёт C309', linkTo(2155, 'issued', 'C309-В-55'), { priceHint: 43219, photos: [requestPhoto], materialPhoto: stockPhoto });
 const advance = row(1156, 'Счёт с авансом C309', { ...linkTo(2156, 'issued', 'C309-А-56'), invoicePaymentState: 'partial' },
   { receivedQty: 4, qty: 6, priceHint: 43219 });
@@ -50,6 +51,24 @@ const formationRequest = row(1162, 'Позиция в формировании C
 const visualRequest = row(1163, 'Труба профильная прямоугольная 120×60×4, сталь ст3сп, мерная длина 6 м, ГОСТ 8645-68',
   linkTo(2163, 'draft'), { supplierName: 'ООО «Учебный поставщик металлопроката и комплектующих»',
     requestedBy: 'Учебный менеджер', priority: 'urgent', qty: 24, unit: 'м', priceHint: 86400, photos: [requestPhoto] });
+
+const auditPhoto = (key, thumb = key) => ({ url: '/uploads/' + key + '.svg', thumb: '/db/uploads/' + thumb + '.svg' });
+const screw40 = auditPhoto('screw40', 'missing-thumb');
+const screw50 = auditPhoto('screw50');
+const nut = auditPhoto('nut');
+const disc = auditPhoto('disc');
+const auditRows = [
+  row(1156, 'Гайка М8 DIN6334', {}, { status: 'ordered', photo: nut, materialPhoto: nut, photos: [] }),
+  row(1160, 'Позиция в формировании', {}, { status: 'requested', photos: [auditPhoto('formation')] }),
+  row(1159, 'Позиция к заказу', linkTo(9159, 'draft'), { materialPhoto: auditPhoto('ordered') }),
+  row(1136, 'Винт М10×40', {}, { status: 'received', paid: true, photo: screw40, materialPhoto: screw40, photos: [] }),
+  row(1135, 'Винт М10×50', {}, { status: 'received', paid: true, photo: screw50, materialPhoto: screw50, photos: [] }),
+  row(1134, 'Оплаченная позиция', {}, { paid: true, photos: [auditPhoto('paid')], materialPhoto: screw50 }),
+  row(1133, 'Позиция без снимка', {}, { paid: true, photo: auditPhoto('missing-original') }),
+];
+const auditBasket = { id: id(851), revision: 1, state: 'draft', name: 'Корзина C316', linkedRequests: [],
+  rows: [{ materialId: id(852), name: 'Диск без заявки', qty: 1, unit: 'шт', photoThumb: disc.thumb }] };
+const auditColors = { nut: 'orange', formation: 'blue', ordered: 'brown', screw40: 'red', screw50: 'green', paid: 'purple', disc: 'black' };
 
 function invoiceFor(entry) {
   return { id: entry.invoiceId, no: entry.invoiceNo, date: entry.invoiceDate || '', status: entry.invoiceStatus, ...supplier,
@@ -68,7 +87,7 @@ before(async () => { browser = await chromium.launch({ executablePath: findBrows
 after(async () => { await browser?.close(); });
 
 async function fixture(t, { role = 'manager', canMoney = true, theme = 'light', width = 1440,
-  stockReceipt = false, tableAudit = false, photoUpload = false } = {}) {
+  stockReceipt = false, tableAudit = false, photoUpload = false, positionPhotos = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 920 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7500);
@@ -83,7 +102,7 @@ async function fixture(t, { role = 'manager', canMoney = true, theme = 'light', 
   const reads = [], writes = [], images = [], errors = [], receiptAttempts = [], requestQueries = [];
   const photoWrites = [];
   let attachedPhotoIds = [];
-  const visibleRows = tableAudit ? [...rows, formationRequest, visualRequest] : [...rows, visualRequest];
+  const visibleRows = positionPhotos ? auditRows.map((entry) => ({ ...entry })) : tableAudit ? [...rows, formationRequest, visualRequest] : [...rows, visualRequest];
   let stockRequestState = stockRequest;
   const stockRequestPath = requests + '/' + stockRequest.id;
   const stockItemPath = api + '/stock/items/' + stockItem.id;
@@ -99,7 +118,12 @@ async function fixture(t, { role = 'manager', canMoney = true, theme = 'light', 
     }
     if (path.includes('/uploads/')) {
       images.push(path);
-      if (path === photoPath(stockPhoto) || path === photoPath(requestPhoto)) {
+      if (positionPhotos && path.startsWith('/db/uploads/')) {
+        const key = path.slice('/db/uploads/'.length, -'.svg'.length);
+        if (auditColors[key]) return route.fulfill({ contentType: 'image/svg+xml',
+          body: `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="${auditColors[key]}"/></svg>` });
+      }
+      if (path === photoPath(stockPhoto) || path === photoPath(otherStockPhoto) || path === photoPath(requestPhoto)) {
         return route.fulfill({ contentType: 'image/webp', body: await readFile(examplePhoto) });
       }
       return route.fulfill({ status: 404, body: 'Недоступное изображение' });
@@ -125,11 +149,18 @@ async function fixture(t, { role = 'manager', canMoney = true, theme = 'light', 
       }
       return route.fulfill({ json: stockRequestState });
     }
+    if (positionPhotos && method === 'PATCH' && path === requests + '/' + auditRows[1].id) {
+      writes.push({ path, method, body: request.postDataJSON() });
+      const entry = visibleRows[1];
+      entry.status = 'in_progress';
+      return route.fulfill({ json: entry });
+    }
     if (method !== 'GET') {
       writes.push({ path, method });
       return route.fulfill({ status: 405, json: { message: 'Учебный стенд разрешает только чтение' } });
     }
     reads.push(path);
+    if (positionPhotos && path === api + '/supply/baskets') return route.fulfill({ json: items([auditBasket]) });
     if (path === api + '/auth/me') return route.fulfill({ json: user });
     if (path === api + '/audit-logs/record' && url.searchParams.get('entityId') === legacy.id) {
       return route.fulfill({ json: items([{ id: id(801), action: 'supply.request.updated', userName: 'Учебный оператор',
@@ -230,8 +261,8 @@ test('C309: оба черновика ведут в существующую п�
   await panel.getByText(/Черновик счёта/).first().waitFor();
   assert.match(await panel.innerText(), /C309-Ч-54/);
   await assertNoLegacyPayment(panel);
-  await assertPhoto(panel, stockPhoto);
-  assert.ok(images.includes(photoPath(stockPhoto)));
+  await assertPhoto(panel, otherStockPhoto);
+  assert.ok(images.includes(photoPath(otherStockPhoto)));
   assert.equal(await button(panel, 'Убрать фото').count(), 0);
   panel = await openLinkedInvoice(page, panel, draftNumbered, 'Привязать счёт');
   await panel.getByRole('table', { name: 'Товары счёта', exact: true }).waitFor();
@@ -520,3 +551,61 @@ test('C309: справка заявок открывается по atlas и п�
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
 });
+
+for (const theme of ['light', 'dark']) {
+  test('C316: фото позиций на доске и в таблице — ' + theme, async t => {
+    const { page, images, errors, writes } = await fixture(t, { theme, positionPhotos: true });
+    const decoded = async (label, file, scope = page) => {
+      const row = scope.getByText(label, { exact: false }).and(page.locator(':visible')).last();
+      await row.waitFor();
+      const table = await scope.getByRole('row').filter({ hasText: label }).count();
+      const host = table ? scope.getByRole('row').filter({ hasText: label }).first()
+        : row.locator('xpath=ancestor::article[1]');
+      const image = host.locator('img').first();
+      await image.scrollIntoViewIfNeeded();
+      await page.waitForFunction(({ label, file }) => [...document.querySelectorAll('img')].some((img) =>
+        img.currentSrc.endsWith('/db/uploads/' + file + '.svg') && img.complete && img.naturalWidth === 32
+        && (img.closest('tr,article')?.textContent || '').includes(label)), { label, file });
+      assert.equal(await image.evaluate(img => img.decode().then(() => img.draggable)), false);
+    };
+    await page.goto(app + '#requests?view=board');
+    await decoded('Позиция в формировании', 'formation');
+    await decoded('Гайка М8 DIN6334', 'nut');
+    await decoded('Позиция к заказу', 'ordered');
+    await decoded('Оплаченная позиция', 'paid');
+    await decoded('Диск без заявки', 'disc');
+    const rail = page.locator('#requests-status-tab-in_progress');
+    await rail.click();
+    const source = page.getByText('Позиция в формировании', { exact: false }).last();
+    const target = page.locator('#requests-status-panel .col-body');
+    await target.waitFor();
+    await source.scrollIntoViewIfNeeded();
+    const [start, end] = await Promise.all([source.boundingBox(), target.boundingBox()]);
+    await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(end.x + Math.min(end.width / 2, 60), end.y + Math.min(end.height / 2, 40), { steps: 12 });
+    await page.mouse.up();
+    await decoded('Позиция в формировании', 'formation', page.locator('#requests-status-panel'));
+    await rail.click();
+    await page.locator('#requests-status-tab-received').click();
+    await decoded('Винт М10×40', 'screw40');
+    await decoded('Винт М10×50', 'screw50');
+    assert.ok(images.includes('/db/uploads/missing-thumb.svg'));
+    assert.ok(!images.some(path => path.includes('/db/db/')));
+    await shot(page, 'c316-photos-board-' + theme);
+    await page.goto(app + '#requests?view=table&status=received');
+    await decoded('Винт М10×40', 'screw40');
+    await decoded('Винт М10×50', 'screw50');
+    await page.goto(app + '#requests?view=table&status=paid');
+    await decoded('Оплаченная позиция', 'paid');
+    const without = page.getByRole('row').filter({ hasText: 'Позиция без снимка' });
+    await without.scrollIntoViewIfNeeded();
+    await without.locator('img').waitFor({ state: 'detached' });
+    await shot(page, 'c316-photos-table-' + theme);
+    await page.goto(app + '#requests?of=invoicecard&open=' + auditRows[2].invoiceId);
+    await decoded('Позиция к заказу', 'ordered', panelOf(page));
+    await shot(page, 'c316-photos-invoice-' + theme);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(writes, [{ path: requests + '/' + auditRows[1].id, method: 'PATCH', body: { statusLabel: 'Ожидает' } }]);
+  });
+}

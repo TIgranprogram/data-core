@@ -2,6 +2,7 @@ import { h } from '../core/dom.js';
 import { actions, button, hint, posPic, stack } from '../ui/kit/index.js';
 import { pic } from '../ui/kit/stock-pic.js';
 import { readonlyGroup } from '../ui/kit/readonly.js';
+import { positionPhotos } from './basket-line-facts.js';
 import { purchasePositionItems } from './request-basket-purchase-menu.js';
 
 export function basketLineTitle({ name, number }) {
@@ -12,9 +13,17 @@ export function basketLineCaption({ article, color }) {
   return [article && 'Арт. ' + article, color && 'Цвет: ' + color].filter(Boolean).join(' · ');
 }
 
-export function basketLinePicture(details, label) {
-  if (!details) return label;
-  const photo = pic(details.photos[0], { fallback: details.photos.slice(1) });
+export function positionThumbnail(row, cls) {
+  return thumbnailFromPhotos(positionPhotos(row), cls);
+}
+
+function thumbnailFromPhotos(photos, cls) {
+  return pic(photos[0], { fallback: photos.slice(1), cls });
+}
+
+export function basketLinePicture(details, label, row) {
+  const photos = row ? positionPhotos(row, details?.photos || []) : details?.photos || [];
+  const photo = thumbnailFromPhotos(photos);
   if (!photo) return label;
   const item = actions(photo, label);
   item.classList.add('k-cart-position');
@@ -23,7 +32,8 @@ export function basketLinePicture(details, label) {
 
 export function basketDetailsBody(row, details, options) {
   const facts = readonlyGroup({ rows: [['Артикул', details.article], ['Цвет', details.color]] });
-  const image = details.photos.length ? posPic(details.photos[0], 'lg', { fallback: details.photos.slice(1) }) : null;
+  const photos = positionPhotos(row, details.photos);
+  const image = photos.length ? posPic(photos[0], 'lg', { fallback: photos.slice(1) }) : null;
   const history = stack(hint('Загрузка…'));
   const load = async () => {
     try {

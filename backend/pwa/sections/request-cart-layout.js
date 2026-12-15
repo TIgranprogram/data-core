@@ -51,7 +51,7 @@ export function cartPosition(row, selected, title, details = basketLineFacts(row
   const secondary = actions(details.number ? h('small', { class: 'muted' }, 'Заявка ' + details.number) : null,
     row.pipe ? pipeDescription(row) : null, caption ? h('small', { class: 'muted' }, caption) : null, selected);
   secondary.classList.add('k-cart-row-meta');
-  return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary));
+  return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary), row);
 }
 
 export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, canEditLinked = false }) {

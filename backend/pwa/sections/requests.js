@@ -21,7 +21,7 @@ import { quickAdd } from '../ui/quick.js';
 import { openSide, sideForm } from '../ui/kit/side-form.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { lookups, UNITS, unitList, partnerAction, customerActions } from './lookups.js';
-import { pic } from '../ui/kit/stock-pic.js';
+import { positionThumbnail } from './basket-line-details.js';
 import { dictNames } from '../ui/dict-options.js';
 import { joinRef, orderLabel, orderOptions } from './order-options.js';
 import { requestBody, requestPatch, toInitial } from './request-form-payload.js';
@@ -315,7 +315,7 @@ export const requests = {
     ],
     banner: (P) => (P.needsFill ? { text: 'Показаны заявки, которые не попадают в выплаты: нет суммы, даты счёта или нашей компании. Откройте и допишите.', keys: ['needsFill'] } : null),
     columns: [
-      { key: 'pic', label: '', cls: 'pic-cell', render: (r) => pic(r.photo) },
+      { key: 'pic', label: '', cls: 'pic-cell', render: (r) => positionThumbnail(r) },
       { key: 'num', label: '№', sort: 'num', cls: 'num', render: (r) => r.num ?? '' },
       { key: 'requestDate', label: 'Дата', sort: 'requestDate', cls: 'num', render: (r) => date(r.requestDate || r.createdAt) },
       { key: 'title', label: 'Название', sort: 'title', cls: 'clip', render: (r) => h('span', { title: name(r) }, name(r)) },
