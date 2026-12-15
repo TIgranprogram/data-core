@@ -15,8 +15,28 @@ export const requestCatalogScreen = {
       host.append(hint('Для вашей роли доступен просмотр прайсов.'), actions(create, supplierPricesLink()));
       return { destroy: () => editor?.close(), canLeave: () => editor?.canLeave() ?? true };
     }
-    const card = openCard({ ...standaloneRequestCart, newTitle: 'Каталог номенклатуры' }, { mode: 'create', host },
+    let editor;
+    const form = {
+      ...standaloneRequestCart.form,
+      async build(base, ctx) {
+        editor = await standaloneRequestCart.form.build(base, ctx);
+        return editor;
+      },
+    };
+    const open = () => openCard({ ...standaloneRequestCart, form, newTitle: 'Каталог номенклатуры' }, { mode: 'create', host },
       { changed() {}, close: () => go('requests') });
-    return { destroy: card.close, canLeave: card.canLeave };
+    let card = open();
+    return {
+      destroy: () => card.close(),
+      canLeave: () => card.canLeave(),
+      showStorefront() {
+        if (card.isDirty()) return;
+        if (!editor?.writeOutcomeUnknown) { editor?.showStorefront(); return; }
+        // Карточка заблокирована после потери ответа. Пакет уже сохранён отдельно.
+        card.close();
+        editor = null;
+        card = open();
+      },
+    };
   },
 };

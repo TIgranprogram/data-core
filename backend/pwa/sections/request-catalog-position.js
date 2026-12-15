@@ -88,8 +88,8 @@ export function supplierPricesLink() {
 export function catalogHeader({ title, back, query, onSearch, blank, showPrices, allowCreate, category, refresh, useExisting }) {
   const prices = showPrices ? supplierPricesLink() : null;
   const create = allowCreate ? catalogCreatePosition(category, { refreshed: refresh, useExisting }) : null;
-  const search = blank ? null : searchBox({ label: 'Поиск по каталогу', placeholder: 'Название или артикул', value: query, onSearch }).el;
-  return cartToolbar(title, back, search, create || prices ? actions(create, prices) : null);
+  const search = blank ? null : searchBox({ label: 'Поиск по каталогу', placeholder: 'Название или артикул', value: query, onSearch });
+  return { el: cartToolbar(title, back, search?.el, create || prices ? actions(create, prices) : null), search };
 }
 
 const shelves = [

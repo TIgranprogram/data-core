@@ -227,7 +227,12 @@ let navLinks = {};
 let netBar;
 let shellEl;
 function shell() {
-  const link = (id, label, ico) => h('a', { class: 'side-link' + (SEC_OF[id] ? ' sec-' + SEC_OF[id] : ''), href: '#' + id, title: label, onclick: () => shellEl.classList.remove('nav-open') },
+  const link = (id, label, ico) => h('a', { class: 'side-link' + (SEC_OF[id] ? ' sec-' + SEC_OF[id] : ''), href: '#' + id, title: label,
+    onclick: event => {
+      shellEl.classList.remove('nav-open');
+      if (id === 'catalog' && mounted?.section === 'catalog' && event.button === 0 &&
+        !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) mounted.list.showStorefront?.();
+    } },
     icon(ico), h('span', { class: 'lbl' }, label), h('span', { class: 'cnt', hidden: true }));
   // SK-8b: только разделы, отмеченные у роли (нет отметок — все, как раньше)
   navLinks = Object.fromEntries(NAV.filter(([id]) => allowed(id)).map(([id, label, ico]) => [id, link(id, id === 'stock' ? stockNavLabel() : label, ico)]));

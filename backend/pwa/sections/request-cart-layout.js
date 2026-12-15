@@ -1,7 +1,7 @@
 import { h } from '../core/dom.js';
 import { paintOrder } from '../core/order-color.js';
 import { actions, attachCombo, button, empty, headbar, hint, section, stack, table, textInput } from '../ui/kit/index.js';
-import { qty } from '../core/format.js';
+import { plural, qty } from '../core/format.js';
 import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
 import { basketLineCaption, basketLinePicture } from './basket-line-details.js';
 import { basketLineFacts, basketLineLabel, basketMaterialIndex } from './basket-line-facts.js';
@@ -25,6 +25,16 @@ export function cartToolbar(title, navigation, side, secondary) {
   const toolbar = headbar(heading, side);
   toolbar.classList.add('k-cart-toolbar');
   return toolbar;
+}
+
+export function cartReviewToolbar({ count, basket, pending, disabled, toggle, controls }) {
+  const title = basket ? 'Позиции · ' + count : `Корзина · ${count} ${plural(count, 'позиция', 'позиции', 'позиций')}`;
+  const navigation = basket?.orderedEditor && !basket.orderedCanAdd ? null : button({
+    label: pending ? 'К каталогу' : 'Добавить позицию',
+    icon: pending ? null : h('span', { 'aria-hidden': 'true' }, '+'),
+    disabled, onClick: toggle,
+  });
+  return cartToolbar(title, navigation, controls);
 }
 
 export function cartPickerSummary(positionTitle) {

@@ -52,6 +52,11 @@ export function freezeCart(key, draft) {
   localStorage.removeItem(key);
 }
 
+export function archiveActivePending(key) {
+  const active = readCart(key);
+  if (active.pending) freezeCart(key, active);
+}
+
 export function storedRequest(key, uid) {
   for (const id of [packetKey(key, uid), key]) {
     try {

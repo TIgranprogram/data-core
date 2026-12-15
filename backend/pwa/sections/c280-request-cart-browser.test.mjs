@@ -354,6 +354,7 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
         }
         return requests.get(key);
       });
+      if (first && loseFirstResponse === 'broken-json') return route.fulfill({ status: 201, contentType: 'application/json', body: '{' });
       if (first) return route.fulfill({ status: 500, json: { message: 'Ответ потерян после записи первой строки' } });
       return route.fulfill({ status: 201, json: items(rows) });
     }
@@ -3909,6 +3910,232 @@ test('C309: конкретный материал трубы 60×60 и раск�
   assert.deepEqual(errors, []);
 });
 
+for (const theme of ['light', 'dark', 'soft']) test('C303 вход в каталог: витрина, черновик и повтор меню · ' + theme, async t => {
+  const catalog = [6, 8, 10, 12].map((size, index) => ({
+    ...material(index + 4, 'Гайка М' + size, 'шт', 'Г-' + size, 'Крепёж'),
+    supplierId: 'fixture-supplier', supplierName: 'Учебный поставщик',
+  }));
+  const { page, errors } = await fixture(t, { theme, sections: ['requests', 'stock', 'suppliercatalog'], catalog });
+  const key = 'dc-requestcart:c280-user';
+  const rows = catalog.slice(0, 3).map((row, index) => ({ ...row, qty: index + 2 }));
+  const writes = [];
+  page.on('request', req => {
+    if (new URL(req.url()).pathname.startsWith('/api/') && !['GET', 'HEAD', 'OPTIONS'].includes(req.method())) writes.push(req.method());
+  });
+  await page.evaluate(({ key, rows }) => localStorage.setItem(key, JSON.stringify({ rows, pending: null })), { key, rows });
+  const menu = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
+  const work = page.locator('#page');
+  const showcase = work.getByRole('heading', { name: 'Категории номенклатуры' });
+  const cartTitle = work.getByRole('heading', { name: 'Корзина · 3 позиции' });
+  await menu.click();
+  await showcase.or(cartTitle).waitFor();
+  if (await cartTitle.isVisible()) await shot(page, 'C303-catalog-entry-before-' + theme);
+  assert.equal(await showcase.isVisible(), true, 'пункт меню должен открыть витрину даже с непустой корзиной');
+  const counter = btn(work, 'Корзина (3)');
+  await counter.waitFor();
+  assert.equal(await counter.count(), 1);
+  const box = await counter.boundingBox();
+  assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+  assert.equal(await btn(work, 'Создать заявки').count(), 0);
+  await shot(page, 'C303-catalog-entry-' + theme);
+
+  await page.reload();
+  await showcase.waitFor();
+  await btn(work, 'Корзина (3)').click();
+  await cartTitle.waitFor();
+  for (const row of rows) {
+    await btn(work, row.name).waitFor();
+    assert.equal(await quantity(work, row).inputValue(), String(row.qty));
+  }
+  await menu.click();
+  await showcase.waitFor();
+  await btn(work, 'Корзина (3)').waitFor();
+  await work.getByRole('button', { name: /^Крепёж/ }).click();
+  if (await btn(work, 'Все позиции категории').count()) await btn(work, 'Все позиции категории').click();
+  await work.getByPlaceholder('Название или артикул').fill('Гайка');
+  await add(work, catalog[3]);
+  await btn(work, 'Корзина (4)').click();
+  await work.getByRole('heading', { name: 'Корзина · 4 позиции' }).waitFor();
+  for (const row of catalog) await btn(work, row.name).waitFor();
+  await btn(work, 'Добавить позицию').click();
+  assert.equal(await work.getByPlaceholder('Название или артикул').inputValue(), 'Гайка');
+  await btn(work, 'Корзина (4)').waitFor();
+  await page.goto(origin + '/app/#catalog');
+  await page.reload();
+  await showcase.waitFor();
+  await btn(work, 'Корзина (4)').click();
+  for (const row of rows) {
+    await btn(work, row.name).waitFor();
+    assert.equal(await quantity(work, row).inputValue(), String(row.qty));
+  }
+  const stored = await page.evaluate(key => JSON.parse(localStorage.getItem(key)), key);
+  assert.deepEqual(stored.rows.slice(0, 3).map(({ materialId, article, qty }) => ({ materialId, article, qty })),
+    rows.map(({ materialId, article, qty }) => ({ materialId, article, qty })));
+  assert.equal(stored.rows.length, 4);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C303 вход в каталог: повторный выбор из корзины во время загрузки соседнего раздела', async t => {
+  const { page, posts, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'] });
+  const menu = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
+  const work = page.locator('#page');
+  const showcase = work.getByRole('heading', { name: 'Категории номенклатуры' });
+  const cart = work.getByRole('heading', { name: 'Корзина · 1 позиция' });
+  await page.evaluate(row => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify({ rows: [row], pending: null })),
+    { ...stock[2], qty: 6 });
+  await menu.click();
+  await btn(work, 'Корзина (1)').click();
+  await cart.waitFor();
+  const moduleUrl = '**/sections/supplier-catalog.js';
+  let release;
+  const awaitRelease = new Promise(resolve => { release = resolve; });
+  await page.route(moduleUrl, async route => { await awaitRelease; await route.fallback(); });
+  const started = page.waitForRequest(moduleUrl);
+  try {
+    await work.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
+    await started;
+    await page.waitForURL(/#suppliercatalog$/);
+    await cart.waitFor();
+    await menu.click();
+    await page.waitForURL(/#catalog$/);
+    await showcase.waitFor();
+  } finally { release(); }
+  await page.evaluate(() => import('./sections/supplier-catalog.js').then(() => null));
+  await showcase.waitFor();
+  await btn(work, 'Корзина (1)').click();
+  assert.equal(await quantity(work, stock[2]).inputValue(), '6');
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C303 вход в каталог: повтор отправки только явной кнопкой и с исходным пакетом', async t => {
+  const { page, posts, requests, errors } = await fixture(t, { loseFirstResponse: true, sections: ['requests', 'stock', 'suppliercatalog'] });
+  const menu = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
+  const work = page.locator('#page');
+  const showcase = work.getByRole('heading', { name: 'Категории номенклатуры' });
+  const key = 'dc-requestcart:c280-user';
+  await page.evaluate(({ key, row }) => localStorage.setItem(key, JSON.stringify({ rows: [row], pending: null })),
+    { key, row: { ...stock[2], qty: 6 } });
+  await menu.click();
+  await showcase.waitFor();
+  await btn(work, 'Корзина (1)').click();
+  await btn(work, 'Создать заявки').click();
+  const retry = btn(work, 'Повторить отправку');
+  await retry.waitFor();
+  assert.equal(posts.length, 1);
+  assert.equal(requests.size, 1);
+
+  const active = { rows: [{ ...stock[0], qty: 8 }], pending: null };
+  await page.evaluate(({ key, active }) => localStorage.setItem(key, JSON.stringify(active)), { key, active });
+  await page.reload();
+  await showcase.waitFor();
+  await btn(work, 'Корзина (1)').waitFor();
+  assert.equal(await retry.count(), 0);
+  const pending = btn(work, 'Проверить отправку (1)');
+  await pending.click();
+  await retry.waitFor();
+  assert.ok(await quantity(work, stock[2]).isDisabled());
+  assert.equal(await quantity(work, stock[2]).inputValue(), '6');
+  assert.equal(await quantity(work, stock[0]).count(), 0);
+  await btn(work, 'Убрать из списка').waitFor();
+  await menu.click();
+  await showcase.waitFor();
+  assert.equal(posts.length, 1);
+  await pending.click();
+  await retry.click();
+  await page.waitForURL(/#requests(?:\?|$)/);
+  await menu.click();
+  await showcase.waitFor();
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts, [posts[0], posts[0]]);
+  assert.equal(requests.size, 1);
+  assert.equal(await pending.count(), 0);
+  await btn(work, 'Корзина (1)').click();
+  assert.equal(await quantity(work, stock[0]).inputValue(), '8');
+  assert.deepEqual(errors, []);
+});
+
+test('C303 вход в каталог: неполный ответ после записи не блокирует витрину и явный повтор', async t => {
+  const { page, posts, requests, errors } = await fixture(t, { loseFirstResponse: 'broken-json', sections: ['requests', 'stock', 'suppliercatalog'] });
+  const menu = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
+  const work = page.locator('#page');
+  const showcase = work.getByRole('heading', { name: 'Категории номенклатуры' });
+  await page.evaluate(row => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify({ rows: [row], pending: null })),
+    { ...stock[2], qty: 6 });
+  await menu.click();
+  await btn(work, 'Корзина (1)').click();
+  await btn(work, 'Создать заявки').click();
+  await work.getByText('Сервер не подтвердил сохранение.', { exact: true }).waitFor();
+  await menu.click();
+  await showcase.waitFor();
+  assert.equal(posts.length, 1);
+  assert.equal(requests.size, 1);
+  await btn(work, 'Проверить отправку (1)').click();
+  assert.ok(await quantity(work, stock[2]).isDisabled());
+  await btn(work, 'Повторить отправку').click();
+  await page.waitForURL(/#requests(?:\?|$)/);
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[1], posts[0]);
+  assert.equal(requests.size, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('C303 вход в каталог: недоступное хранилище оставляет пакет старого формата доступным для просмотра', async t => {
+  const { page, posts, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'] });
+  const key = 'dc-requestcart:c280-user';
+  const legacy = { rows: [{ ...stock[2], qty: 6 }], pending: {
+    clientUid: 'ab000000-0000-4000-8000-000000000003', items: [{ materialId: stock[2].materialId, qty: 6 }],
+  } };
+  await page.evaluate(({ key, legacy }) => {
+    localStorage.setItem(key, JSON.stringify(legacy));
+    const original = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (id, value) {
+      if (id.startsWith(key + ':send:')) throw new DOMException('Quota exceeded', 'QuotaExceededError');
+      return original.call(this, id, value);
+    };
+  }, { key, legacy });
+  const menu = page.getByRole('link', { name: 'Каталог номенклатуры', exact: true });
+  const work = page.locator('#page');
+  const showcase = work.getByRole('heading', { name: 'Категории номенклатуры' });
+  await menu.click();
+  await showcase.waitFor();
+  assert.equal(await btn(work, 'Корзина (1)').count(), 0);
+  await btn(work, 'Проверить отправку (1)').click();
+  await btn(work, 'Повторить отправку').waitFor();
+  assert.ok(await quantity(work, stock[2]).isDisabled());
+  assert.equal(await quantity(work, stock[2]).inputValue(), '6');
+  await btn(work, 'К каталогу').click();
+  await showcase.waitFor();
+  assert.equal(await btn(work, 'Повторить отправку').count(), 0);
+  await work.getByRole('button', { name: /^Балки/ }).click();
+  await quantity(work, stock[0]).fill('5');
+  await quantity(work, stock[0]).press('Enter');
+  await work.getByText(/^Не удалось сохранить отправку в браузере/).waitFor();
+  assert.equal(await btn(work, 'Корзина (1)').count(), 0);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), key), JSON.stringify(legacy));
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
+test('C303 вход в каталог: при ошибке чтения витрины корзина доступна', async t => {
+  const { page, posts, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'] });
+  await page.route('**/api/stock/lookup?*', route => {
+    const url = new URL(route.request().url());
+    return url.searchParams.get('catalog') === '1' ? route.fulfill({ status: 503, json: { message: 'Учебный сбой каталога' } })
+      : route.fallback();
+  });
+  await page.evaluate(row => localStorage.setItem('dc-requestcart:c280-user', JSON.stringify({ rows: [row], pending: null })),
+    { ...stock[2], qty: 6 });
+  await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+  const work = page.locator('#page');
+  await work.getByText('Каталог не загрузился', { exact: true }).waitFor();
+  await btn(work, 'Корзина (1)').click();
+  assert.equal(await quantity(work, stock[2]).inputValue(), '6');
+  assert.deepEqual(posts, []);
+  assert.deepEqual(errors, []);
+});
+
 for (const requestCartCreate of [true, false]) test('C309: входы в каталог и старый прайс · ' + requestCartCreate, async t => {
   const item = material(3, 'Винт М6', 'шт', '00006', 'Крепёж');
   const offer = { id: 'existing-price', name: 'Винт М6 (прайс)', supplierId: 'vendor', supplierName: 'Поставщик', unit: 'шт', materialId: null };
@@ -3941,21 +4168,30 @@ for (const requestCartCreate of [true, false]) test('C309: входы в кат�
   await work.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
   await page.waitForURL(/#suppliercatalog$/);
   if (requestCartCreate) {
+    const categories = work.getByRole('heading', { name: 'Категории номенклатуры' });
+    const cart = btn(work, 'Корзина (1)');
     await work.getByRole('link', { name: 'К подбору в каталог' }).waitFor();
     await page.goBack();
-    await work.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    await categories.waitFor();
+    await cart.waitFor();
     await page.goForward();
     await work.getByRole('link', { name: 'К подбору в каталог' }).click();
-    await work.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    await categories.waitFor();
+    await cart.waitFor();
     await page.reload();
+    await categories.waitFor();
+    await cart.click();
     await work.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    assert.equal(await quantity(work, item).inputValue(), '1');
     await page.getByRole('link', { name: 'Заявки', exact: true }).click();
     const picker = await enter(page);
     await picker.getByRole('heading', { name: 'Корзина · 1 позиция' }).waitFor();
+    assert.equal(await quantity(picker, item).inputValue(), '1');
     assert.equal(await page.getByRole('dialog').count(), 1);
     await btn(picker, 'Отмена').click();
     await primary.click();
-    await btn(work, 'Добавить позицию').click();
+    await categories.waitFor();
+    await cart.waitFor();
     await work.getByRole('link', { name: 'Прайсы поставщиков', exact: true }).click();
   }
   if (requestCartCreate) {
