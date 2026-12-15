@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
+import { COMMANDS, SCHEDULE } from '../catalog.mjs';
 import { createPult, todoTarget } from '../server.mjs';
 import { areaStatusFixture } from './area-status-git.fixture.mjs';
 
@@ -273,4 +274,50 @@ test('поручение разбора открывает текущий лок
   assert.equal(todoTarget('#document-intake', 'outside.example:47899'), null);
   assert.equal(todoTarget('#unknown', '127.0.0.1:47899'), null);
   assert.equal(todoTarget('https://kppdf-crm.ru/db/app/', '127.0.0.1:47899'), 'https://kppdf-crm.ru/db/app/');
+});
+
+test('старое расписание восстановления Sportin игнорируется, другие задания работают', async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'pult-c333-drill-'));
+  const drill = COMMANDS.find((c) => c.id === 'sportin-drill');
+  assert.equal(drill.risk, 'prod-write');
+  const drillRule = SCHEDULE.filter((r) => r.id === drill.id);
+  assert.deepEqual(drillRule, []);
+  fs.writeFileSync(path.join(temp, 'schedule.json'), JSON.stringify({
+    [drill.id]: { enabled: true, kind: 'monthly', day: 1, time: '12:00' },
+  }));
+  const probe = 'c333-safe-fixture';
+  const panel = createPult({
+    logDir: temp, stateDir: path.join(temp, 'state'), machine,
+    statusFn: async () => ({ fake: true }),
+    now: () => new Date(2026, 11, 15, 13),
+    catalog: { ...fake,
+      COMMANDS: [{ ...drill, run: say("process.exitCode=91") },
+        { id: probe, section: 's', title: 'Учебная команда', risk: 'local', run: say("console.log('fixture')") }],
+      SCHEDULE: [...drillRule, { id: probe, kind: 'daily', time: '12:00', enabled: true }],
+    },
+  });
+  try {
+    const port = await panel.listen(0);
+    const origin = 'http://127.0.0.1:' + port;
+    const headers = { 'X-Pult-Token': panel.token, 'Content-Type': 'application/json' };
+    const normal = await fetch(origin + '/api/schedule', { headers });
+    assert.deepEqual((await normal.json()).items.map((r) => r.id), [probe]);
+    const old = await fetch(origin + '/api/schedule', { method: 'POST', headers,
+      body: JSON.stringify({ id: drill.id, enabled: true }) });
+    assert.equal(old.status, 400);
+    const manual = await fetch(origin + '/api/run', { method: 'POST', headers,
+      body: JSON.stringify({ id: drill.id, confirmed: true }) });
+    assert.equal(manual.status, 409);
+    assert.equal(panel.jobs.size, 0);
+    assert.equal(panel.tickAuto()?.cmdId, probe);
+    assert.equal(panel.jobs.size, 1);
+    const deadline = Date.now() + 5000;
+    while ([...panel.jobs.values()].some((j) => j.state === 'running') && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.equal([...panel.jobs.values()][0].state, 'ok');
+  } finally {
+    await panel.close();
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

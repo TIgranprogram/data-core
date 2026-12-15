@@ -59,7 +59,6 @@ export const SCHEDULE = [
   { id: 'prod-doctor', kind: 'weekly', day: 1, time: '09:30', enabled: true },
   { id: 'day-data', kind: 'weekly', day: 1, time: '10:00', enabled: true },
   { id: 'code-check', kind: 'daily', time: '09:10', enabled: true },
-  { id: 'sportin-drill', kind: 'monthly', day: 1, time: '12:00', enabled: true },
   { id: 'pc-clean', kind: 'daily', time: '13:00', enabled: true },
 ];
 
@@ -98,7 +97,7 @@ export const COMMANDS = [
     hint: 'Через 1–2 часа после выкладки. Новые ошибки сайта на этой версии.' },
 
   { id: 'prod-doctor', section: 'day', extra: true, sub: 'Раз в неделю', title: 'Полный осмотр сайта', risk: 'read', time: '1 мин', needs: ['bash'], run: { bash: ['deploy/synology/doctor.sh'], soft: true }, every: 7, why: 'Раз в неделю: полный осмотр сайта',
-    hint: 'Диск, копии, целостность, скорость. Итог ✓ / ⚠ / ✗. Раз в неделю и после выкладки.' },
+    hint: 'Диск, копии, целостность и скорость по API публичного сайта. Кэш Docker и журнал учебного восстановления берутся с Дома по прежнему маршруту. Эти два пункта не подтверждают состояние Sportin.' },
 
   // ---------- Тесты ----------
   { id: 'laptop-run', section: 'laptop', title: 'Тестировать проект на ноутбуке', risk: 'local', time: 'несколько секунд на запуск', run: { node: ['tools/laptop-lab.mjs', 'run'] },
@@ -130,20 +129,19 @@ export const COMMANDS = [
     hint: 'Раз в месяц. Доказывает, что домашняя копия восстанавливается.' },
 
   // ---------- Sportin ----------
-  { id: 'sportin-version', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'sportin', title: 'Обновить версию (код + база + фото)', risk: 'local', time: '15–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh', '--code'] },
+  { id: 'sportin-version', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'sportin', title: 'Обновить версию (код + база + фото)', risk: 'prod-write', time: '15–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh', '--code'] },
     confirm: 'Sportin получит код с этого ПК и свежую копию базы Дома. Изменения на Sportin пропадут. Дом не меняется.',
-    hint: 'Главная кнопка обновления второго сервера. Нужен включённый домашний ПК и свежая копия базы.' },
-  { id: 'sportin-copy', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'sportin', extra: true, title: 'Обновить только базу и фото', risk: 'local', time: '10–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh'] },
+    hint: 'Старый сценарий обновлял Sportin из Дома до смены ролей.' },
+  { id: 'sportin-copy', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'sportin', extra: true, title: 'Обновить только базу и фото', risk: 'prod-write', time: '10–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh'] },
     confirm: 'База на Sportin заменится копией Дома. Изменения на Sportin пропадут. Дом не меняется.',
-    hint: 'Без кода. Так же каждый день в 11:00 делает задача Windows (раздел «Автозапуск»).' },
-  { id: 'sportin-backup', section: 'sportin', extra: true, title: 'Сделать бэкап сейчас', risk: 'local', time: '1–5 мин', needs: ['bash'], run: { bash: ['SRV-ERP/backup-now.sh'] },
+    hint: 'Старый перенос данных из Дома. Задача Windows на 11:00 отключена.' },
+  { id: 'sportin-backup', unavailable: 'Ручной бэкап Sportin закрыт до приёмки маршрута и прав доступа к архиву.', section: 'sportin', extra: true, title: 'Сделать бэкап сейчас', risk: 'prod-write', time: '1–5 мин', needs: ['bash'], confirm: 'Будет создан архив на главном Sportin.', run: { bash: ['SRV-ERP/backup-now.sh'] },
     hint: 'Копия базы и фото на Sportin, не дожидаясь ночи.' },
-  { id: 'sportin-drill', section: 'sportin', extra: true, title: 'Учебное восстановление', risk: 'local', time: '1–3 мин', needs: ['bash'], run: { bash: ['SRV-ERP/restore-drill-erp.sh'] }, every: 30,
-    why: 'Раз в месяц: проверка, что копия Sportin восстанавливается',
-    hint: 'Разворачивает последнюю копию во временную базу и удаляет её. Рабочая база не меняется.' },
-  { id: 'sportin-smb', section: 'sportin', extra: true, title: 'Включить ночной бэкап и копии на NAS', risk: 'local', time: '1–3 мин', needs: ['bash'], run: { bash: ['SRV-ERP/push-smb.sh'] },
-    confirm: 'На втором сервере появится ночной бэкап и отправка копий на NAS. Рабочий сайт Дома не меняется.',
-    hint: 'Разово после обновления версии. Повтор ничего не дублирует.' },
+  { id: 'sportin-drill', unavailable: 'Действие закрыто: сценарий создаёт и удаляет учебную базу в рабочей MongoDB Sportin.', section: 'sportin', extra: true, title: 'Учебное восстановление', risk: 'prod-write', time: '1–3 мин', needs: ['bash'], confirm: 'Сценарий пишет и удаляет учебную базу в рабочей MongoDB Sportin.', run: { bash: ['SRV-ERP/restore-drill-erp.sh'] },
+    hint: 'Сценарий пишет во временную базу на рабочем экземпляре MongoDB Sportin и удаляет эту базу.' },
+  { id: 'sportin-smb', unavailable: 'Настройка SMB на Sportin закрыта. Прежние задания отправки приостановлены.', section: 'sportin', extra: true, title: 'Включить ночной бэкап и копии на NAS', risk: 'prod-write', time: '1–3 мин', needs: ['bash'], run: { bash: ['SRV-ERP/push-smb.sh'] },
+    confirm: 'Сценарий устанавливает файлы и задания отправки копий на рабочем Sportin.',
+    hint: 'Сценарий изменяет конфигурацию резервирования на Sportin.' },
 
   // ---------- Стенды (скрытые — карточки SWITCHES) ----------
   { id: 'stand-up', section: 'stand', hidden: true, title: 'Локальный сайт: запустить', risk: 'local', time: '2–5 мин', needs: ['docker'], run: { docker: ['compose', 'up', '-d', '--build'] },
@@ -173,8 +171,8 @@ export const COMMANDS = [
     hint: 'Создаёт задачу Windows на 23:30. Только если проверка ПК зелёная.' },
   { id: 'setup-pull-task', unavailable: 'Задание Windows использует домашний формат копий. Настройка для Sportin пока не принята.', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Копия базы на ПК в 10:00', risk: 'local', time: '5 с', run: { powershell: ['deploy/backup-pull/register-task.ps1'] },
     hint: 'Один раз. В 10:00 скачивает свежую копию базы на этот ПК.' },
-  { id: 'setup-refresh-task', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Sportin: автообновление в 11:00', risk: 'local', time: '5 с', run: { powershell: ['SRV-ERP/register-refresh-task.ps1'] },
-    hint: 'Один раз. В 11:00 переносит базу Дома на Sportin (без кода).' },
+  { id: 'setup-refresh-task', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Sportin: автообновление в 11:00', risk: 'prod-write', time: '5 с', confirm: 'Регистрация задачи приведёт к перезаписи Sportin копией Дома.', run: { powershell: ['SRV-ERP/register-refresh-task.ps1'] },
+    hint: 'Прежняя задача на 11:00 отключена после переноса главной роли на Sportin.' },
 
   // ---------- Настройка ПК ----------
   { id: 'setup-check', section: 'setup', extra: true, sub: 'Один раз на ПК', title: 'Проверить этот ПК', risk: 'read', time: '10 с', run: { cmd: ['tools\\setup.cmd'] },

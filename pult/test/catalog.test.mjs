@@ -145,3 +145,16 @@ test('подсказка к реальному отказу ворот', () => {
   assert.equal(said.length, 1);
   assert.match(said[0], /ИИ закоммитить|коммит/);
 });
+
+test('прежние изменяющие команды Sportin закрыты, вне автозапуска и с честным риском', async () => {
+  const { SCHEDULE } = await import('../catalog.mjs');
+  const ids = ['sportin-version', 'sportin-copy', 'sportin-backup', 'sportin-drill', 'sportin-smb', 'setup-refresh-task'];
+  for (const id of ids) {
+    const command = COMMANDS.find((c) => c.id === id);
+    assert.equal(command.risk, 'prod-write', id);
+    assert.match(missingNeeds(command, work)[0], /Sportin/, id);
+    assert.ok(!SCHEDULE.some((rule) => rule.id === id), id);
+  }
+  const doctor = COMMANDS.find((c) => c.id === 'prod-doctor');
+  assert.match(doctor.hint, /API публичного сайта.*Кэш Docker и журнал.*Дома.*Sportin/);
+});
