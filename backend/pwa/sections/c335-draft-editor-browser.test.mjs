@@ -25,7 +25,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function open(t, { theme, count, canMoney = true, responseLost = false, partial = false }) {
+async function open(t, { theme, count, canMoney = true, responseLost = false, partial = false, filteredBoard = false }) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, serviceWorkers: 'block' });
   t.after(() => page.close());
   page.setDefaultTimeout(7500);
@@ -38,7 +38,7 @@ async function open(t, { theme, count, canMoney = true, responseLost = false, pa
     localStorage.setItem('dca_refresh', 'local-fixture');
     localStorage.setItem('dc-theme', theme);
   }, { user, theme });
-  const writes = [], errors = [], basketReads = [];
+  const writes = [], errors = [], basketReads = [], invoiceReads = [];
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), pathname = url.pathname;
@@ -51,7 +51,10 @@ async function open(t, { theme, count, canMoney = true, responseLost = false, pa
       try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream', body: await readFile(new URL(file, assets)) }); }
       catch (error) { if (error.code !== 'ENOENT') throw error; return route.fulfill({ status: 404 }); }
     }
-    if (pathname === path) return route.fulfill({ json: invoice });
+    if (pathname === path) {
+      invoiceReads.push(pathname);
+      return route.fulfill({ json: invoice });
+    }
     if (pathname === path + '/draft-composition' && req.method() === 'PATCH') {
       const body = req.postDataJSON();
       writes.push(body);
@@ -68,15 +71,21 @@ async function open(t, { theme, count, canMoney = true, responseLost = false, pa
     }
     if (pathname.startsWith('/api/supply/baskets/')) basketReads.push(pathname);
     if (pathname === '/api/auth/me') return route.fulfill({ json: user });
+    if (filteredBoard && pathname === '/api/supply/requests') {
+      const visible = { ...invoice.requests[1], invoiceStatus: 'draft', invoiceCanAttach: true };
+      const status = url.searchParams.get('status');
+      return route.fulfill({ json: !status || status.split(',').includes(visible.status) ? { ...empty, items: [visible], total: 1 } : empty });
+    }
     return route.fulfill({ json: empty });
   });
-  const href = origin + '/app/#requests?view=board&of=requestcart&open=invoice-draft%3A' + id + '&fill=edit';
+  const href = origin + '/app/#requests?view=board' +
+    (filteredBoard ? '' : '&of=requestcart&open=invoice-draft%3A' + id + '&fill=edit');
   await page.goto(href);
   const panel = page.getByRole('dialog');
   const table = panel.getByRole('table', { name: 'Корзина', exact: true });
   const save = panel.getByRole('button', { name: 'Сохранить корзину', exact: true });
   const amount = index => panel.getByLabel(new RegExp('^Количество: №' + (1166 + index) + ' ·'));
-  return { page, panel, table, save, amount, invoice, writes, errors, basketReads };
+  return { page, panel, table, save, amount, invoice, writes, errors, basketReads, invoiceReads };
 }
 
 for (const [theme, count] of [['light', 1], ['soft', 6], ['dark', 6]]) {
@@ -143,5 +152,30 @@ test('C335 · закрытие с несохранённым количеств�
   await f.page.getByRole('button', { name: 'Выйти', exact: true }).click();
   await f.panel.waitFor({ state: 'hidden' });
   assert.equal(f.invoice.requests[0].qty, 10);
+  assert.deepEqual(f.writes, []);
+});
+
+test('C335 · карандаш открывает полный состав, когда на доске видна одна строка корзины', async t => {
+  const f = await open(t, { theme: 'soft', count: 6, filteredBoard: true });
+  const head = f.page.getByRole('region', { name: 'Заказать', exact: true })
+    .locator('[data-ordered-invoice="' + id + '"] > .k-headbar');
+  await head.getByRole('button', { name: 'Открыть в редакторе корзины', exact: true }).click();
+  await f.amount(0).waitFor();
+  const query = new URL(f.page.url()).hash.split('?')[1];
+  assert.equal(new URLSearchParams(query).get('open'), 'invoice-draft:' + id);
+  assert.equal(await f.table.locator('tbody tr').count(), 6);
+  assert.deepEqual(f.basketReads, []);
+  assert.ok(f.invoiceReads.length >= 1);
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(f.errors, []);
+});
+
+test('C335 · карандаш не открывает запись, если права на часть счёта изменились после загрузки доски', async t => {
+  const f = await open(t, { theme: 'light', count: 6, filteredBoard: true, partial: true });
+  await f.page.getByRole('region', { name: 'Заказать', exact: true })
+    .getByRole('button', { name: 'Открыть в редакторе корзины', exact: true }).click();
+  await f.page.getByText('Состав черновика больше недоступен для правки').waitFor();
+  assert.equal(await f.panel.count(), 0);
+  assert.deepEqual(f.basketReads, []);
   assert.deepEqual(f.writes, []);
 });

@@ -1,8 +1,11 @@
-import { session } from '../core/api.js';
+import { captureRequestSession, session } from '../core/api.js';
 import { patch } from '../core/router.js';
 import { orderedBasketRoute } from './request-ordered-basket.js';
 import { supplyKey } from '../ui/kit/badges.js';
-import { requestInvoiceOperation, takeInvoiceOperation } from './invoice-workspace-state.js';
+import { busyBtn } from '../ui/kit/busy.js';
+import { toast, toastError } from '../ui/kit/index.js';
+import { getInvoice } from './invoice-workspace-api.js';
+import { permissions, requestInvoiceOperation, takeInvoiceOperation } from './invoice-workspace-state.js';
 
 export function invoiceBasketAction(rows) {
   const id = rows[0]?.invoiceId;
@@ -10,16 +13,25 @@ export function invoiceBasketAction(rows) {
     && row.invoiceStatus === 'draft' && row.invoiceCanAttach === true && !row.invoicePartial
     && !String(row.invoiceNo ?? '').trim() && !row.invoiceRequiresPaymentDate && !row.invoicePaymentState
     && !row.paid && !row.paidAt && !(Number(row.receivedQty) > 0) && !(Number(row.receiptOrderedQty) > 0))) return null;
-  const source = rows[0].basketOrder;
-  const sameBasket = source?.id && source.operationId && rows.every(row =>
-    row.basketOrder?.id === source.id && row.basketOrder.operationId === source.operationId);
   return { label: 'Открыть в редакторе корзины',
-    run: () => {
-      takeInvoiceOperation(id);
-      const target = sameBasket
-        ? orderedBasketRoute({ basketId: source.id, operationId: source.operationId }, id)
-        : { of: 'requestcart', open: 'invoice-draft:' + id, fill: 'edit', draftLines: undefined, new: undefined };
-      patch(target, { replace: false });
+    run: async event => {
+      const locationBefore = location.hash;
+      const request = captureRequestSession();
+      const done = busyBtn(event.currentTarget, null, { delay: 250 });
+      try {
+        const invoice = await getInvoice(id, { fresh: true, signal: request.signal });
+        request.check();
+        if (location.hash !== locationBefore) return false;
+        if (invoice?.id !== id || !permissions(invoice, session).basketEditable) {
+          toast('Состав черновика больше недоступен для правки', { tone: 'warn' });
+          return false;
+        }
+        // На доске могут быть загружены только строки исходной корзины.
+        takeInvoiceOperation(id);
+        patch(orderedBasketRoute(invoice.basketContext, id), { replace: false });
+      } catch (error) {
+        if (!error.sessionCancelled) toastError(error, 'открыть состав черновика');
+      } finally { done(); }
       return false;
     } };
 }
