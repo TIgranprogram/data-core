@@ -3,6 +3,7 @@ import { newKey } from '../core/write-retry.js';
 import { supplyKey } from '../ui/kit/badges.js';
 import { draggable } from '../ui/kit/drag.js';
 import { field, enhanceSelect, modal, select, toast, toastError } from '../ui/kit/index.js';
+import { requestDragFrame } from './request-drag-frame.js';
 
 const path = '/supply/baskets';
 const NEW_BASKET = 'new';
@@ -128,6 +129,7 @@ export function bindBasketRequestDrag(el, rows, source, onOrder, handleSel, invo
   const formationTargets = [...(canMoveToBasket ? [basketDropSelector] : []), ...(canMove ? ['.col[data-key="requested"]'] : [])];
   const orderTarget = onOrder ? ['.col[data-key="ordered"]'] : [];
   draggable(el, {
+    frame: requestDragFrame(el),
     targetSel: [...formationTargets, ...orderTarget, ...(onOrder ? ['[data-ordered-invoice]'] : [])].join(', '), handleSel,
     scroller: () => el.closest('.board'), scrollAxis: 'x',
     canDrop: target => {

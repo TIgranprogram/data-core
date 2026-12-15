@@ -45,7 +45,7 @@ async function selection({ admin = false, edit = true, requestsAllowed = true, c
   };
   const root = new SourceTextModule(await readFile(new URL('./request-bulk.js', import.meta.url), 'utf8'));
   await root.link(async (key) => {
-    if (key === './request-basket-moves.js') {
+    if (key === './request-basket-moves.js' || key === './request-drag-frame.js') {
       return new SourceTextModule(await readFile(new URL(key, import.meta.url), 'utf8'));
     }
     const names = exports[key];

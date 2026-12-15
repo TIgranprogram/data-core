@@ -10,6 +10,7 @@ import { basketLineFacts, basketLineLabel } from './basket-line-facts.js';
 import { requestPositionBody } from './request-position-card.js';
 import { pipeOrder } from './request-cart-pipe-input.js';
 import { basketGroups } from './request-supplier-groups.js';
+import { requestDragCaption } from './request-drag-frame.js';
 
 let overflowSequence = 0;
 const foldedGroups = new Set();
@@ -135,6 +136,7 @@ export function renderBasketLines(basket, {
           facts.number ? link({ label: facts.number, href: requestHref(row) }) : null,
           facts.number ? ' · ' : null, nameLink);
         const line = body(title);
+        line.dataset.dragCaption = requestDragCaption(facts.number ? 'Заявка ' + facts.number + ' · ' + facts.name : facts.name, 1);
         line.classList.add('request-basket-position-head');
         const command = row.linked ? { linked: [row] } : { catalog: row };
         if (stageDrag) stageDrag(line, [row]);
@@ -217,7 +219,7 @@ export function renderBasketLines(basket, {
       });
     });
     const groupHandle = compactBoard ? 'summary' : '.form-sec-t';
-    if (stageDrag && compactBoard && foldGroups === 'ordered') summary.dataset.dragCaption = 'Перенос · ' + group.rows.length;
+    if (compactBoard) summary.dataset.dragCaption = requestDragCaption(group.label, group.rows.length);
     if (stageDrag) stageDrag(summary, group.rows, groupHandle);
     else bind(summary, linked.length === group.rows.length ? linked : [],
       onOrder ? () => onOrder({ group }) : undefined, groupHandle, { group });

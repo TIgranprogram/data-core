@@ -13,6 +13,7 @@ import { basketCode } from './request-basket-moves.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
 import { invoiceActions, invoiceBasketAction } from './request-invoice-actions.js';
 import { invoiceMergeGroup, registerMergeTarget } from './request-invoice-merge.js';
+import { requestDragCaption, requestDragFrame } from './request-drag-frame.js';
 
 function needsInvoice(row) {
   if (typeof row.invoiceCanAttach === 'boolean') return row.invoiceCanAttach;
@@ -126,6 +127,7 @@ function bindStageDrag(el, routes, handleSel) {
   if (!keys.length) return;
   el.dataset.basketDrag = '1';
   draggable(el, {
+    frame: requestDragFrame(el),
     handleSel, targetSel: targetSelectors.join(', '),
     scroller: () => el.closest('.board'), scrollAxis: 'x',
     canDrop: target => el.closest('.design-board-area')?.contains(target),
@@ -209,12 +211,13 @@ function sharedDraftLines(invoice, rows, origins, column, changed, columnRows) {
           const label = 'Вернуть исходную корзину ' + number + ' в «Формировать», позиций: ' + origin.requestCount;
           whole = h('span', { class: 'muted small nowrap', role: 'group', 'aria-label': label,
             title: label + '. Видимые здесь заявки: ' + requestNumbers.join(', '),
-            'data-drag-caption': 'Возврат · ' + origin.requestCount }, '↩ ' + origin.requestCount);
+            'data-drag-caption': requestDragCaption('Возврат корзины ' + number, origin.requestCount) }, '↩ ' + origin.requestCount);
           bindStageDrag(whole, { requested: run });
         }
       }
       const count = whole && origin.requestCount === members.length ? '' : ' · ' + members.length + ' поз.';
-      const label = h('span', { class: 'muted small', title, 'data-drag-caption': 'Перенос · ' + members.length },
+      const label = h('span', { class: 'muted small', title,
+        'data-drag-caption': requestDragCaption(number + suffix, members.length) },
         number + count + suffix);
       if (groups.length > 1) merges.get(key)?.bind(label, members);
       return [whole ? h('div', null, label, ' ', whole) : label];
@@ -247,7 +250,10 @@ export function orderedInvoiceGroup(row) {
         const { notice, run } = isAnchor ? returnParts(origin, members, changed) : {};
         const shell = basketShell(heading, { column: column.key, entries: members, count: members.length, total: origin.requestCount, foldScope: first.invoiceId,
           metaDetail: notice, body: stack(run ? hint('Перетащите исходную корзину, чтобы вернуть всю операцию.') : null, lines) });
-        if (run) bindStageDrag(shell, { requested: run }, basketDragHandle);
+        if (run) {
+          shell.dataset.dragCaption = requestDragCaption('Корзина №' + basketCode(origin), origin.requestCount);
+          bindStageDrag(shell, { requested: run }, basketDragHandle);
+        }
         shell.dataset.basketOrder = origin.operationId;
         return shell;
       });
@@ -262,6 +268,7 @@ export function orderedInvoiceGroup(row) {
         ...(sharedDraft ? { foldedDescription: withSupplier } : { description: withSupplier }),
         headAction: side, body: stack(body, ...blocks) });
       shell.dataset.orderedInvoice = first.invoiceId;
+      shell.dataset.dragCaption = requestDragCaption([title, first.supplierName].filter(Boolean).join(' · '), rows.length);
       if (column.key === 'ordered') registerMergeTarget(shell, rows, changed);
       bindStageDrag(shell, invoiceRoutes(rows, column.key), '[data-ordered-invoice] > .k-headbar, [data-ordered-invoice] > .t-meta');
       return shell;
@@ -289,6 +296,7 @@ export function basketOrderGroup(row, rowFoot) {
           rowFoot: item => stack(rowProduct(item, heading), !item.invoiceId && session.canEdit ? rowFoot(item, { changed }) : null),
         }),
       });
+      shell.dataset.dragCaption = requestDragCaption('Корзина №' + basketCode(origin), returnAction ? origin.requestCount : rows.length);
       bindStageDrag(shell, {
         ...(rows.length === origin.requestCount ? invoiceRoutes(rows, column.key) : {}),
         ...(returnAction ? { requested: returnAction } : {}),

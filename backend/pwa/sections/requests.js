@@ -35,6 +35,7 @@ import { supplierGroup } from './request-supplier-groups.js';
 import { canMoveBasketRequests, chooseRequestBasket, collectBasketAction } from './request-basket-moves.js';
 import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
 import { basketOrderGroup, orderedInvoiceGroup } from './request-basket-order-card.js';
+import { requestDragCaption } from './request-drag-frame.js';
 import { requestBoardExtraDrag } from './request-invoice-merge.js'; import { formationActions, formationOrderAction } from './request-board-actions.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
@@ -370,6 +371,7 @@ export const requests = {
       cardMenu: (r) => canMoveBasketRequests([r])
         ? [formationOrderAction(r, patchStatus), { label: 'Поместить в корзину', run: () => chooseRequestBasket([r]) }] : null,
       extraDrag: requestBoardExtraDrag,
+      dragCaption: (rows, group) => requestDragCaption(group ? supplierGroup(rows[0]).label : 'Заявка ' + heading(rows[0]), rows.length),
       groupTotal: (r) => r.invoiceAmount, // нет цен у позиций — сумма из записи счёта
       colOf: (r) => supplyKey(r), // колонка доски по записи — для точечного обновления после смены статуса
       cls: 'board-pics',

@@ -214,7 +214,7 @@ describe('C335 · самостоятельные черновики без ут�
       await page.mouse.move(x1, y1);
       await page.mouse.down();
       await page.mouse.move(x2, y2, { steps: 14 });
-      await to.locator('xpath=self::*[contains(concat(" ", normalize-space(@class), " "), " drop ")]').waitFor();
+      await to.locator('xpath=self::*[@data-drag-frame-target]').waitFor();
       if (process.env.C335_FREE_EVIDENCE) {
         await mkdir(process.env.C335_FREE_EVIDENCE, { recursive: true });
         await page.screenshot({ path: resolve(process.env.C335_FREE_EVIDENCE, 'drop-' + theme + '.png') });

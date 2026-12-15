@@ -7,6 +7,7 @@ import { basketEntries, keepBasketScroll, renderBasketLines } from './request-ba
 import { formationInvoiceDrop } from './request-invoice-merge.js';
 import { basketPath, basketsPath, editBasketMetadata, productLabel, saveBasketForProduct } from './request-basket-product.js';
 import { bulkLines } from './request-cart-output.js';
+import { requestDragCaption } from './request-drag-frame.js';
 
 export { basketsPath, basketPath };
 export const basketTitle = basket => basket?.name || 'Корзина';
@@ -307,7 +308,8 @@ export function mountSharedBaskets() {
           body: basketLines(basket, 2, ctx, Number, false), headAction });
         position.dataset.supplyBasket = basket.id;
         position.dataset.basketRevision = basket.revision;
-        if (!pending && canOrderBasket() && basketEntries(basket).length) {
+        if (!pending && canOrderBasket() && entries.length) {
+          position.dataset.dragCaption = requestDragCaption('Корзина №' + basketCode(basket), entries.length);
           bindBasketRequestDrag(position, [], basket, () => orderBasket(basket, ctx, Number), basketDragHandle);
         }
         return position;

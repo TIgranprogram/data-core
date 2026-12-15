@@ -2427,12 +2427,12 @@ for (const theme of ['light', 'soft', 'dark']) test('C335: группа → че
   await page.locator('.toasts .toast').first().waitFor({ state: 'hidden' });
   await dragBetween(page, handle, shell('target').locator(':scope > .k-headbar'), { cancel: true, during: async point => {
     const ghost = page.locator('.drag-ghost.k-drag-caption');
-    assert.equal(await ghost.textContent(), 'Перенос · 1');
+    assert.equal(await ghost.textContent(), '1 поз. · Все инструменты.ру');
     const detail = await ghost.evaluate((el, point) => {
       const rect = el.getBoundingClientRect(), style = getComputedStyle(el);
       const target = document.elementFromPoint(point.x, point.y)?.closest('[data-ordered-invoice]');
       return { clear: point.y >= rect.bottom, transparent: style.pointerEvents === 'none', opacity: style.opacity,
-        background: style.backgroundColor, target: target?.dataset.orderedInvoice, drop: target?.classList.contains('drop') };
+        background: style.backgroundColor, target: target?.dataset.orderedInvoice, drop: target?.hasAttribute('data-drag-frame-target') };
     }, point);
     assert.ok(detail.clear && detail.transparent && detail.opacity === '1' && detail.background !== 'rgba(0, 0, 0, 0)');
     assert.equal(detail.target, 'target');

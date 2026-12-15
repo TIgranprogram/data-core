@@ -4,6 +4,7 @@ import { supplyKey } from '../ui/kit/badges.js';
 import { draggable } from '../ui/kit/drag.js';
 import { toastError } from '../ui/kit/index.js';
 import { bulkOrder } from './request-step.js';
+import { requestDragFrame } from './request-drag-frame.js';
 import { basketCommandId, basketDropNotice, basketDropSelector, basketDropTarget, canMoveBasketRequests, moveBasketRequests } from './request-basket-moves.js';
 
 export const mergeInvoiceTarget = '[data-ordered-invoice]';
@@ -222,6 +223,7 @@ export function invoiceMergeGroup(members, invoiceRows, columnRows, changed) {
       element.dataset.basketDrag = '1';
       const area = () => element.closest('.design-board-area');
       draggable(element, {
+        frame: requestDragFrame(element),
         targetSel: [mergeInvoiceTarget, basketDropSelector, formation].join(', '),
         handleSel, canStart: () => !busy,
         scroller: () => element.closest('.col-body'),
