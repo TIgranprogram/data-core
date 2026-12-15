@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { ConflictException } from '@nestjs/common';
 import request from 'supertest';
 import { Types } from 'mongoose';
+import { SupplyBasketLinksService } from '../../src/modules/supply/supply-basket-links.service';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
@@ -108,7 +110,18 @@ describe('C335: каталожные строки в существующий ч
     await move({ source: end(recovered), target: end(await get(target.id)), requestIds: [], rowIndexes: [1] }).expect(200);
     const generic = await get(target.id);
     const named = await get(source.id);
-    await move({ source: end(generic), target: end(named), requestIds: [free[0].id] }).expect(200);
+    const linkedMove = { source: end(generic), target: end(named), requestIds: [free[0].id] };
+    const links = ctx!.app.get(SupplyBasketLinksService);
+    const abort = jest.spyOn(links, 'transfer').mockRejectedValueOnce(new ConflictException('Учебный откат переноса'));
+    try {
+      await move(linkedMove).expect(409);
+    } finally {
+      abort.mockRestore();
+    }
+    expect(await get(target.id)).toEqual(generic);
+    expect(await get(source.id)).toEqual(named);
+    expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(free[0].id) }))).not.toHaveProperty('purchaseProductId');
+    await move(linkedMove).expect(200);
     expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(free[0].id) }))?.purchaseProductId).toBeNull();
     await move({ source: end(await get(source.id)), target: end(await get(target.id)), requestIds: [free[0].id] }).expect(200);
     expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(free[0].id) }))?.purchaseProductId).toBeNull();

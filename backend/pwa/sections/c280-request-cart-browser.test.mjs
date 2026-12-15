@@ -4043,8 +4043,9 @@ test('C309: раскрытие остальных позиций поставщ�
   assert.equal((await less.boundingBox()).y, top);
   assert.ok(await less.evaluate(element => element === document.activeElement));
   assert.equal(await shown(mixed).count(), 3);
-  await mixed.getByRole('link', { name: '№883 · Позиция из заявки' }).waitFor();
-  await mixed.getByText('17 шт', { exact: true }).waitFor();
+  const linkedPosition = mixed.locator('.request-basket-position-head').filter({ has: page.getByRole('link', { name: '№883', exact: true }) });
+  await linkedPosition.getByText('Позиция из заявки', { exact: true }).waitFor();
+  await linkedPosition.getByText('17 шт', { exact: true }).waitFor();
   await page.keyboard.press('Space');
   assert.equal(await more.getAttribute('aria-expanded'), 'false');
   assert.ok(await more.evaluate(element => element === document.activeElement));
@@ -4505,7 +4506,7 @@ for (const role of ['user', 'manager']) test('C309: правка состава 
 
 test('C309: «Заказать» группирует счета, а просмотр показывает общую операцию без записей', async t => {
   const operation = { id: 'basket-shared-901234', operationId: c307Op.active, name: 'Комплект площадки', requestCount: 3,
-    productSku: 'И-100', productName: 'Качели', canReturn: true };
+    productId: '5f0000000000000000009012', productSku: 'И-100', productName: 'Качели', canReturn: true };
   const alpha = { ...purchasedRow(771, 2, 'ordered', 0, operation, 'А-771'), invoiceStatus: 'issued', priceHint: 200 };
   const beta = { ...purchasedRow(772, 3, 'ordered', 1, operation, 'Б-772'), invoiceStatus: 'issued', priceHint: 300 };
   const free = { ...purchasedRow(773, 1, 'ordered', 1, operation), priceHint: 0 };
@@ -4534,7 +4535,7 @@ test('C309: «Заказать» группирует счета, а просм�
   await betaCard.waitFor();
   await independentCard.waitFor();
   for (const [view, row, other] of [[alphaCard, alpha, beta], [betaCard, beta, alpha]]) {
-    await view.getByText('Комплект площадки', { exact: true }).waitFor();
+    await view.getByText('Комплект площадки · ' + row.supplierName, { exact: true }).waitFor();
     await view.getByText(/И-100 — Качели/).waitFor();
     await view.getByRole('link', { name: '№' + row.num, exact: true }).waitFor();
     assert.equal(await view.getByRole('link', { name: '№' + other.num, exact: true }).count(), 0);
@@ -4592,10 +4593,10 @@ test('C309: один поставщик в двух корзинах, непол
   const col = page.getByRole('region', { name: 'Заказать', exact: true });
   const firstCard = col.locator('[data-ordered-invoice="' + a.invoiceId + '"]');
   const secondCard = col.locator('[data-ordered-invoice="' + b.invoiceId + '"]');
-  await firstCard.getByText('Первая корзина', { exact: true }).waitFor();
-  await secondCard.getByText('Вторая корзина', { exact: true }).waitFor();
-  assert.equal(await firstCard.getByText('Вторая корзина', { exact: true }).count(), 0);
-  assert.equal(await secondCard.getByText('Первая корзина', { exact: true }).count(), 0);
+  await firstCard.getByText('Первая корзина · Альфа', { exact: true }).waitFor();
+  await secondCard.getByText('Вторая корзина · Альфа', { exact: true }).waitFor();
+  assert.equal(await firstCard.getByText('Вторая корзина · Альфа', { exact: true }).count(), 0);
+  assert.equal(await secondCard.getByText('Первая корзина · Альфа', { exact: true }).count(), 0);
   assert.equal(await firstCard.locator('[data-basket-drag]').count(), 0);
   for (const command of ['Добавить оплату', 'Принять', 'Привязать счёт', 'Изменить позиции']) {
     assert.equal(await btn(firstCard, command).count(), 0);

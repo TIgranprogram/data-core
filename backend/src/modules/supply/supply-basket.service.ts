@@ -372,7 +372,7 @@ export class SupplyBasketService implements OnModuleInit {
           const purchaseProductId = target || newBasketId ? source.productId ?? null : null;
           await this.connection.db!.collection('supplyrequests').updateMany(
             { _id: { $in: ids }, purchaseProductId: { $exists: false } },
-            { $set: { purchaseProductId }, session });
+            { $set: { purchaseProductId } }, { session });
         }
         await this.links.transfer(ids, source?._id, target?._id ?? newBasketId, session);
       }
