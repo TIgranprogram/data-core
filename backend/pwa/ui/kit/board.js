@@ -7,6 +7,7 @@ import { failBlock } from './busy.js';
 import { paintOrder } from '../../core/order-color.js';
 import { toastError } from './toast.js';
 import { boardDrag } from './board-drag.js';
+import { boardCheckbox, paintBoardGroups } from './board-partition.js';
 import { openPopMenu } from './pop-menu.js';
 import { link, iconButton, button, actions } from './index.js';
 import { getPref, setPref } from '../../core/prefs.js';
@@ -25,6 +26,7 @@ import { selectionActions } from './selection-actions.js';
  *   externalDrop?(columnElement) → bool — принадлежит ли цель связанной доске; такой перенос обновляет данные через onChanged
  *   card(row, column) → ещё { body — свои узлы карточки вместо заголовка/мета, cls }; add(ключ колонки) + addLabel — «+ Добавить» в колонке;
  *   columns[].before — постоянный блок перед карточками в общей прокрутке колонки
+ *   columns[].partition — { label, includes(rows) }: отдельная прокручиваемая зона для отмеченных карточек групп
  *   columns[].emptyText — строка или функция: что написать в пустой колонке (по умолчанию «Пусто»)
  *   tableMore?(column) → параметры адреса таблицы для «ещё списком»; tableMoreKeys — параметры, сбрасываемые при возвращении на доску
  *   headCount — сумма по колонкам уходит в onTotal (счётчик в шапке)
@@ -33,6 +35,7 @@ import { selectionActions } from './selection-actions.js';
  *   columns[].multi = { actions, can?(row), hint?(rows) } — общие действия выбора, как у list.bulk.actions;
  *   group(row) → { key, label, sub?, date?, sortLast?, actions? } | null — позиции одной группы (счёт) собраны в карточку ▸/▾, как заказ на доске «Проектирование»; groupSum(row) — сумма группы
  *   groupActions?(rows) → [{ label, kind, title, run(rows) → true (доска перечитается) | иначе ничего }] — кнопки внизу карточки группы (клик не раскрывает группу); то же можно положить в group().actions
+ *   groupControls?(rows, column, refreshColumn) — тихие элементы управления в шапке обычной группы
 
  * density?: 'normal'|'compact'|'pics' — плотность карточек доски (kit)
  *   cardMenu?(row, column) → [{ label, run(row) → false|… , danger?, sep? }] — кнопка «⋯» на карточке (общее меню действий); после run доска перечитывается
@@ -192,26 +195,21 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     drag.row(card, row, c.key);
     return card;
   }
-  /**
-   * board.group(row) → { key, label, sub? } | null — карточки одной группы рядом под заголовком, свой цвет (как заказы на доске
-   * «Проектирование», core/order-color.js). Порядок групп — по первой карточке; без группы — внизу, без заголовка.
-   */
-  function groupEls(rows, c, col) {
+  function paintGrouped(col) {
+    const { c, rows } = col;
     col.gkeys = []; col.gpaints = [];
-    const by = new Map();
-    for (const row of rows) { const g = board.group(row); const k = g?.key || ''; if (!by.has(k)) by.set(k, { g, rows: [] }); by.get(k).rows.push(row); }
-    const groupOrder = ([key, { g }]) => (key ? Number(!!g.sortLast) : 2);
-    const list = [...by.entries()].sort((a, b) => groupOrder(a) - groupOrder(b));
-    return list.flatMap(([k, { g, rows: rs }]) => {
-      if (g?.render) return [g.render(rs, c, onChanged, rows)];
+    paintBoardGroups(col.body, c, rows, row => board.group(row), (k, g, rs) => {
+      if (g?.render) return [g.render(rs, c, onChanged, rows, () => load([col]))];
       // одна позиция — обычная карточка с цветной полосой счёта; внутри карточки счёта полосы нет (цвет уже у счёта)
       if (!k || (rs.length < 2 && !g?.open && !g?.alwaysGroup)) return rs.map((row) => { const el = cardEl(row, c); if (k) { paintOrder(el, k); el.classList.add('t-grouped'); } return el; });
-      col.gkeys.push(k);
-      return [groupCard(k, g, rs, () => rs.map((row) => cardEl(row, c)), col)];
+      const stateKey = g.stateKey?.(rs) || k;
+      if (!col.gkeys.includes(stateKey)) col.gkeys.push(stateKey);
+      return [groupCard(k, g, rs, () => rs.map((row) => cardEl(row, c)), col, stateKey)];
     });
+    syncTog(col);
   }
   /** Карточка группы (счёт): клик по корпусу ▸/▾ раскрывает позиции; № счёта — отдельный чип (открыть счёт), не ссылка в тексте. */
-  function groupCard(k, g, rs, cards, col) {
+  function groupCard(k, g, rs, cards, col, stateKey) {
     const ck = col.c.key;
     let sum = rs.reduce((a, r) => a + (Number(board.groupSum?.(r)) || 0), 0);
     if (!sum) sum = Math.max(0, ...rs.map((r) => Number(board.groupTotal?.(r)) || 0));
@@ -228,6 +226,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       return trigger;
     };
     const iconActions = acts.filter(action => action.icon).map(action => quiet(groupButton(action)));
+    const headControls = (board.groupControls?.(rs, col.c, () => load([col])) || []).filter(Boolean).map(quiet);
     const textActions = acts.filter(action => !action.icon).map(groupButton);
     // ▸/▾ — настоящая кнопка: карточка не role=button, иначе кнопки внутри — «вложенные» (axe nested-interactive, обход 15.11)
     const chev = h('button', { type: 'button', class: 'db-chev' }, '▸');
@@ -243,7 +242,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     },
       h('div', { class: 'db-oh' },
         h('div', { class: 'db-oh-main' }, invChip),
-        ...iconActions, chev),
+        ...iconActions, ...headControls, chev),
       g.sub || g.date ? h('div', { class: 'db-gsub' }, g.sub ? h('span', { class: 'db-cust' }, g.sub) : null, g.date ? h('span', { class: 'db-cust' }, g.date) : null) : null,
       h('div', { class: 'db-ocnt' },
         h('span', { class: 'db-cnt' }, 'позиций ' + rs.length),
@@ -252,7 +251,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       g.details || null,
       body), k);
     const paint = () => {
-      const open = isOpen(ck, k);
+      const open = isOpen(ck, stateKey);
       card.classList.toggle('open', open);
       chev.setAttribute('aria-expanded', String(open));
       chev.setAttribute('aria-label', `${open ? 'Скрыть' : 'Показать'} позиции: ${g.label}`);
@@ -260,7 +259,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       body.hidden = !open;
       body.replaceChildren(...(open ? cards() : []));
     };
-    const toggle = () => { setOpen(ck, k, !isOpen(ck, k)); paint(); syncTog(col); };
+    const toggle = () => { setOpen(ck, stateKey, !isOpen(ck, stateKey)); paint(); syncTog(col); };
     col.gpaints.push(paint);
     paint();
     drag.group(card, rs, ck);
@@ -287,7 +286,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     return node;
   }
   function pickEl(row) {
-    const cb = h('input', { type: 'checkbox', 'aria-label': 'Выбрать заявку', dataset: { id: row.id }, checked: sel.has(row.id), disabled: selection.busy });
+    const cb = boardCheckbox({ label: 'Выбрать заявку', dataset: { id: row.id }, checked: sel.has(row.id), disabled: selection.busy });
     cb.addEventListener('change', () => { if (cb.checked) sel.set(row.id, row); else sel.delete(row.id); cb.closest('.tcard')?.classList.toggle('selected', cb.checked); paintBar(); });
     return quiet(h('label', { class: 't-pick', title: 'Выбрать' }, cb));
   }
@@ -303,7 +302,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       col.all.textContent = eligible.length && eligible.every(row => sel.has(row.id)) ? 'Снять все' : 'Выбрать все';
       col.all.disabled = selection.busy || !eligible.length;
     }
-    if (board.group && col.rows.length) { body.replaceChildren(...groupEls(col.rows, c, col)); syncTog(col); } // группы (счёт) — колонка целиком, порция встаёт в свою группу
+    if (board.group && col.rows.length) paintGrouped(col);
     else {
       const cards = r.items.map((row) => cardEl(row, c));
       if (!append) body.replaceChildren(...(cards.length ? cards : [h('div', { class: 'col-more muted' }, typeof c.emptyText === 'function' ? c.emptyText() : c.emptyText || 'Пусто')]));
@@ -336,7 +335,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     return load(list, !!config()?.actions);
   }
   const reload = () => load(undefined, cols.some(col => col.c.multi?.actions));
-  async function load(only, keepSelection = false) {
+  async function load(only, keepSelection = false, resetPage = false) {
     if (destroyed) return;
     if (!only) seq++;
     const my = seq;
@@ -352,7 +351,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       const current = () => !destroyed && my === seq && !pending.signal.aborted;
       try {
         const previous = keepSelection && c.multi?.actions ? col.rows : [];
-        const depth = previous.length && c.portion ? col.page : 1;
+        const depth = c.portion && !resetPage && (previous.length || c.partition) ? col.page : 1;
         let page = 1;
         const r = await fetchCol(c, 1, my, pending.signal);
         while (current() && page < depth && r.items.length < r.total) {
@@ -393,5 +392,5 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     clearTimeout(navTimer); unsub(); dropBar();
   }
   load();
-  return { el, reload, reloadFor, setQuery: (q) => { query = q; load(); }, destroy };
+  return { el, reload, reloadFor, setQuery: (q) => { query = q; load(undefined, false, true); }, destroy };
 }
