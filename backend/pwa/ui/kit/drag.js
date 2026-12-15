@@ -43,7 +43,11 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   el.addEventListener('click', clickGuard, true);
 
   const moveGhost = (d, x, y) => {
-    d.ghost.style.transform = `translate(${x - d.dx - d.left}px, ${y - d.dy - d.top}px) rotate(var(--drag-rotation, 2deg))`;
+    if (d.caption) {
+      const left = Math.max(0, Math.min(x + 16, window.innerWidth - d.captionWidth - 8));
+      const top = y > d.captionHeight + 10 ? y - d.captionHeight - 8 : y + 12;
+      d.ghost.style.transform = 'translate(' + left + 'px, ' + top + 'px)';
+    } else d.ghost.style.transform = `translate(${x - d.dx - d.left}px, ${y - d.dy - d.top}px) rotate(var(--drag-rotation, 2deg))`;
     let t = document.elementFromPoint(x, y)?.closest?.(targetSel) || null;
     d.rejected = t && !canDrop(t) ? t : null;
     if (d.rejected) t = null;
@@ -59,10 +63,16 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   const start = (d, e) => {
     const r = el.getBoundingClientRect();
     d.dx = d.x0 - r.left; d.dy = d.y0 - r.top; d.left = r.left; d.top = r.top;
-    d.ghost = el.cloneNode(true);
+    d.caption = el.dataset.dragCaption;
+    d.ghost = d.caption ? document.createElement('span') : el.cloneNode(true);
     d.ghost.classList.add('drag-ghost');
-    Object.assign(d.ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
+    if (d.caption) {
+      d.ghost.classList.add('k-drag-caption');
+      d.ghost.textContent = d.caption;
+      d.ghost.setAttribute('aria-hidden', 'true');
+    } else Object.assign(d.ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
     document.body.append(d.ghost);
+    if (d.caption) { d.captionWidth = d.ghost.offsetWidth; d.captionHeight = d.ghost.offsetHeight; }
     el.classList.add(sourceClass);
     document.body.classList.add('dragging');
     d.started = true;
@@ -83,10 +93,13 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     document.body.classList.remove('dragging');
     d.over?.classList.remove('drop');
     const target = commit ? d.over : null;
-    if (target) {
+    if (target || d.caption) {
       d.ghost.remove();
       el.classList.remove(sourceClass);
-      try { onDrop(target, el); } finally { flushDeferred(); }
+      try {
+        if (target) onDrop(target, el);
+        else if (commit && d.rejected) onReject?.(d.rejected);
+      } finally { flushDeferred(); }
     } else {
       const r = el.getBoundingClientRect();
       d.ghost.style.transition = 'transform .16s ease';

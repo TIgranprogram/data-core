@@ -28,10 +28,11 @@
 /* текст карточки доски не сжимается в столбик */
 .tcard > * { min-width: 0; overflow-wrap: anywhere; }
 .tcard.compact .t-title, .tcard.compact .t-meta { flex: 1 1 0; min-width: 0; }
-/* кнопка «⋯» на карточке доски */
-.k-menu-btn { position: absolute; top: 2px; right: 2px; z-index: 2; width: 32px; height: 32px; padding: 0; font-size: 18px; line-height: 1; }
-.tcard:has(.k-menu-btn) .t-title { padding-right: 30px; }
-.tcard:has(.t-pick) .k-menu-btn { top: auto; bottom: 2px; } /* галочка сверху справа, меню — снизу справа */
+/* Общие кнопки доски занимают собственную строку в шапке. */
+.t-card-tools { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: var(--s1); }
+.tcard.compact:has(> .t-card-tools) { flex-wrap: wrap; }
+.tcard.compact > .t-card-tools { flex: 0 0 100%; }
+.t-card-tools > .k-menu-btn { width: var(--control-height); height: var(--control-height); padding: 0; line-height: 1; }
 /* segmented: переключатель на 2–4 варианта */
 .k-seg { display: flex; height: var(--control-height); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface); }
 .k-seg-btn { --tone: var(--primary); flex: 1; min-width: 0; height: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; padding: 0 8px; font: inherit; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; white-space: nowrap; transition: background .12s, color .12s; }
@@ -252,8 +253,6 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 .request-basket-shell > .k-headbar { flex-wrap: nowrap; align-items: center; }
 .request-basket-shell > .k-headbar > :first-child { flex-basis: auto; min-width: 0; overflow-wrap: anywhere; }
 .request-basket-shell > .k-headbar > .request-basket-head-controls.k-actions { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; }
-[data-ordered-invoice].request-basket-shell > .k-headbar { flex-wrap: wrap; }
-[data-ordered-invoice].request-basket-shell > .k-headbar > :first-child { flex-basis: min(9rem, 100%); }
 [data-ordered-invoice].request-basket-shell > .k-headbar > .request-basket-head-controls { margin-inline-start: auto; }
 .request-basket-shell:has(.request-basket-fold) > :is(.k-headbar, .t-meta) { cursor: pointer; }
 .request-basket-fold .form-sec-chev { margin-left: 0; transform: none; }
@@ -548,7 +547,7 @@ table.k-stack-always td.num { justify-content: flex-start; }
 .invoice-attach .invoice-attach-head { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 .invoice-attach-head > .field { grid-column: span 2; }
 .invoice-attach-head > .field:nth-child(-n+2) { grid-column: span 3; }
-.invoice-attach-lines input { width: 10ch; text-align: right; background: var(--surface); color: var(--heading); border-color: var(--border-strong); }
+.invoice-attach-lines input { width: 100%; min-width: 0; text-align: right; border-color: var(--border-strong); }
 .invoice-attach-lines input:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
 .invoice-attach-lines input[aria-invalid="true"] { border-color: var(--danger); }
 .invoice-attach-lines tfoot .invoice-attach-total td { background: var(--primary-soft); color: var(--heading); font-weight: 650; }
@@ -562,8 +561,8 @@ table.k-stack-always td.num { justify-content: flex-start; }
   .invoice-attach-fields { gap: var(--s4); }
   .invoice-attach table.invoice-attach-lines { table-layout: fixed; }
   .invoice-attach-lines thead th:first-child { width: 68px; }
-  .invoice-attach-lines thead th:nth-child(3) { width: 9em; }
-  .invoice-attach-lines thead th:last-child { width: 12em; }
+  .invoice-attach-lines thead th:nth-child(n+3) { width: 13ch; }
+  .invoice-attach-lines thead th:is(:nth-child(3), :last-child) { width: 16ch; }
   .invoice-attach table.list td.k-col-wrap { width: auto; min-width: 0; max-width: none; }
   .invoice-attach .invoice-attach-head {
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -576,13 +575,30 @@ table.k-stack-always td.num { justify-content: flex-start; }
 @media (min-width: 1000px) {
   .invoice-attach-options:not(:has(details[open])) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.invoice-attach .k-table-wrap { border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
-.invoice-attach-lines thead th { background: var(--surface-3); }
+.invoice-attach .k-table-wrap { container-type: inline-size; border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); }
+.invoice-attach-lines thead th { background: var(--surface-3); white-space: normal; overflow-wrap: anywhere; }
 .invoice-attach-lines tbody td { background: var(--surface); }
 .invoice-attach-lines tbody .k-col-wrap { font-weight: 500; white-space: normal; overflow-wrap: anywhere; color: var(--text); }
 .invoice-attach-lines .k-col-pic .pic { width: 44px; height: 44px; object-fit: contain; }
 .invoice-attach-no-photo { display: grid; width: 44px; height: 44px; place-items: center; color: var(--muted); }
-.invoice-attach-lines input { width: 13ch; color: var(--text); font-variant-numeric: tabular-nums; background: var(--surface-2); }
+.invoice-attach-lines input { color: var(--text); font-variant-numeric: tabular-nums; background: var(--surface-2); }
+.invoice-attach-lines input[readonly] { border-color: transparent; background: transparent; }
+.invoice-attach-unit, .invoice-attach-cell-label { color: var(--muted); font-size: var(--fs-sm); }
+.invoice-attach-quantity { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--s1); }
+.invoice-attach-quantity .invoice-attach-cell-label { grid-column: 1 / -1; margin: 0; }
+.invoice-attach-cell-label { display: none; }
+@container (max-width: 600px) {
+  .invoice-attach-lines, .invoice-attach-lines :is(tbody, tfoot) { display: block; }
+  .invoice-attach-lines thead { position: absolute; clip-path: inset(50%); }
+  .invoice-attach-lines tbody tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: var(--s1); }
+  .invoice-attach-lines tbody td { min-width: 0; padding: var(--s1); border-bottom: 0; }
+  .invoice-attach-lines tbody tr + tr { border-top: 1px solid var(--border); }
+  .invoice-attach-lines tbody td:nth-child(2) { grid-column: span 2; align-self: center; }
+  .invoice-attach-lines tbody td:nth-child(n+3) { align-self: start; text-align: start; }
+  .invoice-attach-lines tfoot tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(10ch, auto); }
+  .invoice-attach-lines tfoot td[colspan='5'] { grid-column: 1 / -1; }
+  .invoice-attach-cell-label { display: block; margin-bottom: var(--s1); }
+}
 .invoice-attach-lines tfoot tr:not(.invoice-attach-total) td { background: var(--surface-2); }
 .invoice-attach-add-delivery:has(button[hidden]) { display: none; }
 .invoice-attach-lines .invoice-attach-total .num { font-size: var(--fs-h2); white-space: nowrap; }
@@ -668,7 +684,8 @@ table.k-stack-always td.num { justify-content: flex-start; }
 .btn.sum-item { height: auto; align-items: flex-start; justify-content: flex-start; border-radius: 0; font-weight: inherit; white-space: normal; }
 @media (max-width: 720px) {
   .q-link { display: inline-flex; align-items: center; justify-content: flex-end; min-width: var(--tap); min-height: var(--tap); }
-  .t-pick input { width: var(--tap); height: var(--tap); }
+  .t-pick input,
+  .t-card-tools > :is(.t-pick, .k-menu-btn) { width: var(--tap); height: var(--tap); }
 }
 
 /* Окно просмотра PDF (КП-2): pdf-preview.js */

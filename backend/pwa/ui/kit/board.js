@@ -174,18 +174,20 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
   function cardEl(row, c) {
     const v = board.card(row, c, { changed: onChanged });
     const multi = canSelect(c) && (!c.multi.can || c.multi.can(row));
+    const items = board.cardMenu?.(row, c);
+    const menu = items?.some(item => item && !item.sep) ? menuBtn(items, row) : null;
+    const extra = v.headActions?.filter(Boolean) || [];
+    const tools = multi || menu || extra.length ? quiet(h('div', { class: 't-card-tools' },
+      ...extra, multi ? pickEl(row) : null, menu)) : null;
     const card = h('article', { class: 'tcard' + (canMove ? ' movable' : '') + (c.compact || board.density === 'compact' ? ' compact' : '') + (v.cls ? ' ' + v.cls : ''), tabindex: '0', role: 'group', 'aria-label': 'Открыть: ' + (v.title || ''), // group, не button: внутри «⋯» и галочка (axe nested-interactive, обход 15.11)
       onclick: () => onOpen(row), onkeydown: (e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(row); } } },
-    multi ? pickEl(row) : null,
+    tools,
     ...(v.body ? [].concat(v.body) : [
       v.pic ? h('img', { class: 't-pic', src: PREFIX + (v.pic.thumb || v.pic.url), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', onerror: (e) => e.target.remove() }) : null,
       h('div', { class: 't-title', title: v.title }, v.title),
       h('div', { class: 't-meta' }, v.meta, v.side ? h('span', { class: 'num' }, v.side) : null)]),
     v.foot ? quiet(v.foot) : null);
     if (multi && sel.has(row.id)) card.classList.add('selected');
-    // с галочкой (multi) меню «⋯» уходит в нижний угол карточки (kit.css) — действия карточки не теряются (дизайнер 2026-11-06)
-    const items = board.cardMenu ? board.cardMenu(row, c) : null;
-    if (items && items.some((i) => i && !i.sep)) card.append(menuBtn(items, row));
     if (v.orderKey) { paintOrder(card, v.orderKey); card.classList.add('t-grouped'); } // цветная полоса заказа (карточка → {orderKey})
     drag.row(card, row, c.key);
     return card;
@@ -215,6 +217,18 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     if (!sum) sum = Math.max(0, ...rs.map((r) => Number(board.groupTotal?.(r)) || 0));
     const body = h('div', { class: 'db-lines b-glines' });
     const acts = (g.actions || board.groupActions?.(rs) || []).filter(Boolean);
+    const groupButton = action => {
+      const onClick = async () => {
+        trigger.disabled = true; trigger.classList.add('is-busy');
+        try { if ((await action.run(rs)) === true) onChanged(); } catch (error) { toastError(error); }
+        finally { trigger.disabled = false; trigger.classList.remove('is-busy'); }
+      };
+      const options = { label: action.label, size: 'S', title: action.title, onClick };
+      const trigger = action.icon ? iconButton({ ...options, icon: action.icon }) : button({ ...options, kind: action.kind || 'secondary' });
+      return trigger;
+    };
+    const iconActions = acts.filter(action => action.icon).map(action => quiet(groupButton(action)));
+    const textActions = acts.filter(action => !action.icon).map(groupButton);
     // ▸/▾ — настоящая кнопка: карточка не role=button, иначе кнопки внутри — «вложенные» (axe nested-interactive, обход 15.11)
     const chev = h('button', { type: 'button', class: 'db-chev' }, '▸');
     const invChip = g.open
@@ -229,18 +243,12 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
     },
       h('div', { class: 'db-oh' },
         h('div', { class: 'db-oh-main' }, invChip),
-        chev),
+        ...iconActions, chev),
       g.sub || g.date ? h('div', { class: 'db-gsub' }, g.sub ? h('span', { class: 'db-cust' }, g.sub) : null, g.date ? h('span', { class: 'db-cust' }, g.date) : null) : null,
       h('div', { class: 'db-ocnt' },
         h('span', { class: 'db-cnt' }, 'позиций ' + rs.length),
         sum && session.canMoney ? h('span', { class: 'db-gsum num' }, money(sum)) : null),
-      acts.length ? quiet(actions(...acts.map((a) => {
-        const b = button({ label: a.label, kind: a.kind || 'secondary', size: 'S', title: a.title, onClick: async () => {
-          b.disabled = true; b.classList.add('is-busy');
-          try { if ((await a.run(rs)) === true) onChanged(); } catch (ex) { toastError(ex); } finally { b.disabled = false; b.classList.remove('is-busy'); }
-        } });
-        return b;
-      }))) : null,
+      textActions.length ? quiet(actions(...textActions)) : null,
       g.details || null,
       body), k);
     const paint = () => {
