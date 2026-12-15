@@ -216,6 +216,8 @@ export const COMMANDS = [
   // ---------- Локальный ИИ (C019) ----------
   { id: 'max-invoices', section: 'day', sub: 'Открыть', title: 'Забрать счета из MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-invoices.mjs'] },
     hint: 'В отдельном окне Edge войдите в MAX. Помощник скачает PDF и Excel из двух групп счетов во «Входящие».' },
+  { id: 'max-invoices-files', section: 'day', sub: 'Открыть', extra: true, title: 'Повторить сверку списка файлов MAX', risk: 'local', time: 'по объёму списка', run: { node: ['tools/document-intake/max-invoices.mjs','--files-only'] },
+    hint: 'После завершения загрузки проверит только непрочитанные вкладки «Файлы». Обновит отчёт, сохранит очередь повторов и границы истории. Вложения не скачивает.' },
   { id: 'max-invoices-retry', section: 'day', sub: 'Открыть', extra: true, title: 'Повторить пропущенные файлы MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-invoices.mjs','--retry-only'] },
     hint: 'Проверяет историю обеих групп, повторяет вложения из журнала ошибок и обновляет отчёты.' },
   { id: 'lai-inbox', section: 'localai', title: 'Входящие документы', risk: 'read', time: 'сразу', run: { folder: 'tools/local-ai-order/inbox' },

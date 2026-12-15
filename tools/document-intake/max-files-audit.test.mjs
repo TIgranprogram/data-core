@@ -85,3 +85,33 @@ test('Два одинаковых имени сверяются по отдел�
   assert.equal(merged.verifiedCount,2);
   assert.equal(merged.rows[0].state,'сверено по отдельным скачиваниям');
 });
+
+test('Вкладка не прочитана — количество неизвестно, повтор отдельно от очереди и истории', async t=>{
+  const {pendingInventories}=await import('./max-invoices.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'dc-files-only-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const store=await openRoot(root,{localized:true}), group='СПОРТСТРОЙЮГ счета 2026';
+  const id=sha256(group).slice(0,12), file=part=>path.join(root,'.intake','max-'+part+id+'.json');
+  const journal=JSON.stringify({head:'old',coveredThrough:'2026-10-12',issues:Array.from({length:36},(_,i)=>['test'+i+'.pdf','повтор'])});
+  await fs.writeFile(file(''),journal);
+  await fs.writeFile(file('audit-'),JSON.stringify({group,readable:true,remoteCount:543}));
+  assert.deepEqual(await pendingInventories(store),[]);
+  const failed=await auditMaxFiles({page:{},group,store});
+  assert.equal(failed.readable,false);
+  assert.equal(failed.remoteCount,null);
+  assert.equal(failed.status,'требуется сверка');
+  assert.match(await fs.readFile(failed.reportPath,'utf8'),/количество неизвестно/);
+  assert.deepEqual(await pendingInventories(store),[group]);
+  assert.equal(JSON.parse(await fs.readFile(file('previous-'),'utf8')).remoteCount,543);
+  assert.equal((await refreshMaxFiles({store,group})).readable,false);
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  t.after(()=>browser.close());
+  const page=await browser.newPage();
+  await page.setContent('<button>'+group+'</button><button aria-controls="files">Файлы</button><div id="files" style="height:130px;overflow:auto">Нет файлов</div>');
+  const next=await auditMaxFiles({page,group,store});
+  assert.equal(next.readable,true);
+  assert.equal(next.remoteCount,0);
+  assert.equal(next.status,'требуется сверка');
+  assert.deepEqual(await pendingInventories(store),[]);
+  assert.equal(await fs.readFile(file(''),'utf8'),journal);
+});

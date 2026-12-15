@@ -44,7 +44,7 @@ async function readPanel(page, group, inspect) {
         for (const [index, card] of cards.entries()) {
           const name = card.querySelector('.title').textContent.trim();
           const info = card.querySelector('.info').textContent.trim();
-          const ext = /^(PDF|XLSX?)\s*[•·]/iu.exec(info);
+          const ext = /^(PDF|XLSX?)(?=\s|[•·,]|$)/iu.exec(info);
           if (!ext || !name) continue;
           const y = card.getBoundingClientRect().top - origin;
           if (y < -10 || y > el.clientHeight + 10) continue;
@@ -70,7 +70,7 @@ async function readPanel(page, group, inspect) {
         if (inspect && Number.isInteger(row.index)) await inspect(row,scroll);
       }
       if (state.top + state.viewport >= state.height - 2) end++; else end=0;
-      if (end >= 4) return { names:[...documents.values()], readable:documents.size > 0 || state.empty };
+      if (end >= (documents.size || state.empty ? 4 : 12)) return { names:[...documents.values()], readable:documents.size > 0 || state.empty };
       await scroll.evaluate(el=>el.scrollBy(0,Math.max(1,el.clientHeight * 0.75)));
       await page.waitForTimeout(end ? 600 : 180);
     }
@@ -127,13 +127,13 @@ export function reconcileMaxFiles(names, verified, retry, readable) {
     else state = 'сверено';
     rows.push({name,count,state,hashes:scoped.map(x=>x.hash)});
   }
-  for (const [key,matches] of verified) {
+  if (readable) for (const [key,matches] of verified) {
     const scoped = matches.filter(m=>m.owned);
     if (scoped.length && !counts.has(key)) rows.push({name:key,count:0,state:'локальный файл не найден в просмотренной части MAX',hashes:scoped.map(m=>m.hash)});
   }
   const verifiedCount = rows.filter(r=>r.state === 'сверено').length;
   return {status:readable && verifiedCount === names.length && rows.length === verifiedCount && retry.length === 0 ? 'сверено по списку' : 'требуется сверка',
-    remoteCount:names.length, verifiedCount, rows, retry};
+    remoteCount:readable ? names.length : null, verifiedCount, rows, retry};
 }
 
 export async function auditMaxFiles({page,group,store}) {
@@ -156,7 +156,7 @@ export async function refreshMaxFiles({store,group}) {
 async function writeReport(store,group,inventory,listedAt) {
   if (!allowed.includes(group)) throw Error('Проверка доступна только для выбранных групп счетов.');
   const limitations = ['Сверка охватывает PDF, XLS и XLSX, видимые во вкладке «Файлы». Совпадение имени проверяется в пределах группы; целостность локального файла — по SHA-256.'];
-  if (!inventory.readable) limitations.push('Полнота просмотра списка не подтверждена.');
+  if (!inventory.readable) limitations.push('Полнота просмотра списка не подтверждена. Повторите только сверку вкладки «Файлы» после завершения загрузки MAX.');
   const id = sha256(group).slice(0,12);
   const retry = (await readJson(path.join(store.root,'.intake','max-' + id + '.json')))?.issues || [];
   const locals=await localFiles(store,group);
@@ -187,13 +187,18 @@ async function writeReport(store,group,inventory,listedAt) {
   result.checkedAt = new Date().toISOString();
   result.limitations = limitations;
   result.reportPath = path.join(store.root, 'Сверка файлов MAX — ' + group + '.txt');
-  const text = [group, result.status, 'Список MAX получен ' + listedAt, 'Локальные файлы проверены ' + result.checkedAt,
-    'В списке MAX: ' + result.remoteCount + '. Сверено с оригиналом: ' + result.verifiedCount + '. В очереди повтора: ' + retry.length + '.',
+  const text = [group, result.status, (result.readable ? 'Список MAX получен ' : 'Список MAX не прочитан, попытка ') + listedAt, 'Локальные файлы проверены ' + result.checkedAt,
+    'В списке MAX: ' + (result.remoteCount ?? 'количество неизвестно') + '. Сверено с оригиналом: ' + result.verifiedCount + '. В очереди повтора: ' + retry.length + '.',
     ...limitations, '', ...result.rows.map(r=>r.state+' · '+r.name+' ('+r.count+')'), '', ...retry.map(([name,reason])=>'Повтор · '+name+' · '+reason)].join('\r\n');
   const temp = path.join(store.root,'.intake',uid()+'.tmp');
   await fs.writeFile(temp, '\uFEFF'+text,'utf8');
   await fs.rename(temp,result.reportPath);
-  await jsonAtomic(path.join(store.root,'.intake','max-audit-'+id+'.json'),result);
+  const current = path.join(store.root,'.intake','max-audit-'+id+'.json');
+  if (!result.readable) {
+    const prior = await readJson(current);
+    if (prior?.readable && prior.group === group) await jsonAtomic(path.join(store.root,'.intake','max-previous-'+id+'.json'),prior);
+  }
+  await jsonAtomic(current,result);
   return result;
 }
 

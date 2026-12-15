@@ -12,7 +12,6 @@ import { collectNotes } from './max-context.mjs';
 
 const groups = ['СПОРТСТРОЙЮГ счета 2026', 'СПОРТИН-ЮГ счета 2026'];
 const formats = /\.(pdf|xlsx?)$/iu;
-const normalize = text => text.trim().replace(/\s+/gu, ' ').toLowerCase();
 function queueMissing(audit, retry) {
   const recoverable = new Set(['отсутствует локальная квитанция','группа не подтверждена','оригинал отсутствует или изменился']);
   for (const row of audit.rows) if (recoverable.has(row.state)) retry.set(row.name,row.state);
@@ -290,13 +289,38 @@ export async function scanGroup(page, group, save, collect = () => {}, failure =
   }
 }
 
+// Отдельный повтор не обходит сообщения, не скачивает вложения и не двигает границу истории.
+export async function pendingInventories(store) {
+  const pending = [];
+  for (const group of groups) {
+    const audit = await readJson(path.join(store.root,'.intake','max-audit-'+sha256(group).slice(0,12)+'.json'));
+    if (audit?.group === group && audit.readable === false) pending.push(group);
+  }
+  return pending;
+}
+// MAX сначала рисует «Все», папки и нужная группа появляются позже.
+export async function openInvoiceGroup(page, group) {
+  if (!groups.includes(group)) throw Error('Неизвестная группа счетов.');
+  const chats = page.getByText(group, { exact: true }).filter({ visible: true });
+  const folder = page.getByText('работ', { exact: true }).filter({ visible: true }).first();
+  const chat = chats.first();
+  await chat.or(folder).first().waitFor({ timeout: 300000 });
+  if (!await chat.isVisible()) await folder.click({ timeout: 15000 });
+  await chat.click({ timeout: 30000 });
+  await chats.nth(1).waitFor({ timeout: 20000 });
+}
+
 async function main() {
+  const filesOnly = process.argv.includes('--files-only');
+  if (filesOnly && process.argv.slice(2).length !== 1) throw Error('Запускайте сверку списка отдельно.');
   const { chromium } = await import('../design-checks/node_modules/playwright-core/index.mjs');
   const stateDir = fileURLToPath(new URL('../../pult/.state/', import.meta.url));
   const settings = await readJson(path.join(stateDir, 'document-intake.json'));
   const data = path.join(process.env.LOCALAPPDATA || homedir(), 'DataCore');
   const store = await openRoot(settings?.root || path.join(data, 'Разбор документов'), { localized: true });
-  const browser = await chromium.launchPersistentContext(path.join(data,'MAX-счета'), { channel: 'msedge', chromiumSandbox: true, headless: false, acceptDownloads: true, viewport: null });
+  const targets = filesOnly ? await pendingInventories(store) : groups;
+  if (!targets.length) { console.log('Нет отчётов с непрочитанным списком файлов.'); return; }
+  const browser = await chromium.launchPersistentContext(path.join(data,'MAX-счета'), { channel: 'msedge', chromiumSandbox: true, headless: false, acceptDownloads: !filesOnly, viewport: null });
   try {
     const page = browser.pages()[0] || await browser.newPage();
     await page.goto('https://web.max.ru/');
@@ -304,13 +328,14 @@ async function main() {
     let incomplete = false;
     async function sync(group) {
       if (group !== groups[0]) await page.goto('https://web.max.ru/');
-      const chat = page.getByText(group, { exact: true }).first();
-      const folder = page.getByText('работ', {exact:true}).first();
-      if (!await chat.isVisible() && await folder.isVisible()) await folder.click();
-      await chat.waitFor({ timeout: 300000 });
-      await chat.click();
-      await page.waitForFunction(name => [...document.querySelectorAll('*')].filter(el => el.childElementCount === 0 &&
-        el.textContent.trim().toLowerCase() === name && el.getBoundingClientRect().width > 0).length >= 2, normalize(group), {timeout: 20000});
+      await openInvoiceGroup(page, group);
+      if (filesOnly) {
+        const audit = await auditMaxFiles({page,group,store});
+        console.log(group + (audit.readable ? ' — файлов ' + audit.remoteCount + ', сверено ' + audit.verifiedCount : ' — список «Файлы» не прочитан') +
+          ', в очереди ' + audit.retry.length + '. ' + audit.status + '.');
+        incomplete ||= !audit.readable || audit.status !== 'сверено по списку';
+        return;
+      }
       const journal = path.join(store.root, '.intake', 'max-' + sha256(group).slice(0,12) + '.json');
       const journalState = await readJson(journal) || {};
       const startedAt = new Date().toISOString();
@@ -323,7 +348,7 @@ async function main() {
         const initial = await auditMaxFiles({page,group,store});
         queueMissing(initial,retry);
         await checkpoint();
-        console.log(group + ': перед повтором во вкладке «Файлы» ' + initial.remoteCount + ', в очереди ' + retry.size + '.');
+        console.log(group + ': перед повтором во вкладке «Файлы» ' + (initial.remoteCount ?? 'список не прочитан') + ', в очереди ' + retry.size + '.');
         await page.goto(historyUrl);
         await page.getByText(group,{exact:true}).last().waitFor();
       }
@@ -386,7 +411,7 @@ async function main() {
         const audit = await auditMaxFiles({page,group,store});
         queueMissing(audit,retry);
         const verified = audit.status === 'сверено по списку';
-        console.log(group + ': во вкладке «Файлы» ' + audit.remoteCount + ', сверено ' + audit.verifiedCount + '.');
+        console.log(group + ': во вкладке «Файлы» ' + (audit.remoteCount ?? 'список не прочитан') + ', сверено ' + audit.verifiedCount + '.');
         journalState.lastRun = {startedAt, at:new Date().toISOString(), ending:options.ending, retryOnly, ...summary};
         if (verified && !retry.size && options.head && (options.ending === 'top' || options.ending === 'checkpoint')) {
           journalState.head = options.head || null;
@@ -400,17 +425,22 @@ async function main() {
         await flush();
       }
     }
-    for (const group of groups) {
+    for (const group of targets) {
       try {
         await sync(group);
       } catch (error) {
         incomplete = true;
+        if (filesOnly) { console.log(group + ' — список не проверен.'); continue; }
         const journal = path.join(store.root, '.intake', 'max-' + sha256(group).slice(0,12) + '.json');
         const previous = await readJson(journal) || {};
         await jsonAtomic(journal, {...previous, group, interruptedAt:new Date().toISOString()});
         console.log(group + ': обход прерван. ' + error.message);
         if (page.isClosed()) break;
       }
+    }
+    if (filesOnly) {
+      if (incomplete) throw Error('Сверка не завершена. Очередь и история не изменены.');
+      return;
     }
     const register = fileURLToPath(new URL('./max-register.py', import.meta.url));
     const { stdout } = await promisify(execFile)('python', [register, '--root', store.root], { windowsHide:true });

@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '../design-checks/node_modules/playwright-core/index.mjs';
 import { openRoot } from './store.mjs';
-import { keepDownload, scanGroup } from './max-invoices.mjs';
+import { keepDownload, scanGroup, openInvoiceGroup } from './max-invoices.mjs';
 
 test('Загрузка через карточку, повтор после разбора и отказ при прерванной загрузке', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dc-max-'));
@@ -73,4 +73,30 @@ test('Пустая очередь повторов сохраняет сообщ
   assert.equal(result.found,0);
   assert.equal(options.ending,'top');
   assert.ok(rows.some(row=>row.text==='Аванс на объект' && row.files.includes('Счёт.pdf')));
+});
+
+test('Переход между группами MAX дожидается папки работ, при видимом чате не переключает папку', async t => {
+  const browser = await chromium.launch({channel:'msedge', headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const group = 'СПОРТИН-ЮГ счета 2026';
+  for (const direct of [false, true]) {
+    await page.setContent('<button id="other">Другой чат</button><button id="folder" hidden>работ</button><button id="chat" hidden></button><header></header>');
+    await page.evaluate(({group, direct}) => {
+      const chat = document.querySelector('#chat'), folder = document.querySelector('#folder');
+      chat.textContent = group;
+      document.querySelector('#other').onclick = () => document.body.dataset.other = '1';
+      folder.onclick = () => {
+        folder.dataset.clicked = '1';
+        setTimeout(() => { chat.hidden = false; }, 70);
+      };
+      chat.onclick = () => { document.querySelector('header').textContent = group; };
+      setTimeout(() => { folder.hidden = false; chat.hidden = !direct; }, 180);
+    }, {group,direct});
+    await openInvoiceGroup(page,group);
+    assert.equal(await page.locator('#folder').getAttribute('data-clicked'),direct ? null : '1');
+    assert.equal(await page.locator('body').getAttribute('data-other'),null);
+    assert.equal(await page.locator('header').textContent(),group);
+  }
+  await assert.rejects(openInvoiceGroup(page,'Другой чат'),/Неизвестная группа/);
 });
