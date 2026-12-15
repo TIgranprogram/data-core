@@ -158,10 +158,27 @@ take_operation_lock() {
 watch_release_idle() {
   [[ ! -e "$1/request" && ! -L "$1/request" && ! -e "$1/current" && ! -L "$1/current" ]]
 }
+# Эти маркеры принадлежат другим фазам HA: при обнаружении сохраняем операцию для сверки.
+peer_stage_markers_clear() {
+  [[ ! -e "$1/watch-busy" && ! -L "$1/watch-busy" &&
+     ! -e "$1/switch-ready" && ! -L "$1/switch-ready" ]]
+}
+peer_stage_owns_gate() {
+  [[ -d "$1" && ! -L "$1" && -f "$1/owner" && ! -L "$1/owner" &&
+     "$(cat "$1/owner" 2>/dev/null)" == "$2" ]]
+}
+# Для подготовки кода на Дом проверяем очередь и свой маркер вместе с открытым inode.
+watch_peer_stage_idle() {
+  local sw=$1 gate=$2 owner=$3
+  watch_release_idle "$sw" && peer_stage_owns_gate "$gate" "$owner" &&
+    peer_stage_markers_clear "$gate" &&
+    [[ ! -L "$sw" && -f "$sw/.lock" && ! -L "$sw/.lock" && /proc/self/fd/9 -ef "$sw/.lock" &&
+       ! -e "$sw/pending-terminal" && ! -L "$sw/pending-terminal" ]]
+}
 # Keeper наследует уже захваченный fd. Он сохраняет замок при потере SSH до снятия owner.
 hold_watch_lock() (
   local dc=$1 switch_dir=$2 owner=$3 mode=${4:-immediate}
-  local gate="$1/.ha-operation" keeper='' created=0 i rc
+  local gate="$1/.ha-operation" keeper='' created=0 i rc start deadline held
   [[ "$switch_dir" == /* && -d "$switch_dir" && ! -L "$switch_dir" && ! -L "$switch_dir/.lock" ]] || return 1
   case "$mode" in
     release)
@@ -176,6 +193,36 @@ hold_watch_lock() (
       done
       [[ ! -L "$switch_dir/.lock" && /proc/self/fd/9 -ef "$switch_dir/.lock" ]] || return 1
       watch_release_idle "$switch_dir" || return 1
+      ;;
+    peer-stage)
+      [[ "$owner" =~ ^peer-[a-f0-9]{6,32}$ && -f "$switch_dir/.lock" ]] || return 1
+      exec 9<"$switch_dir/.lock" || return 1
+      start=$SECONDS
+      deadline=$((start + 20))
+      while :; do
+        if ! watch_peer_stage_idle "$switch_dir" "$gate" "$owner" ||
+            [[ -e "$gate/watch-held" || -L "$gate/watch-held" ]]; then
+          printf 'HA-STAGE-LOCK result=changed seconds=%s\n' "$((SECONDS - start))" >&2
+          return 1
+        fi
+        if (( SECONDS >= deadline )); then
+          printf 'HA-STAGE-LOCK result=busy seconds=%s\n' "$((SECONDS - start))" >&2
+          return 1
+        fi
+        if flock -n -E 75 9; then
+          if (( SECONDS < deadline )); then break; fi
+          printf 'HA-STAGE-LOCK result=busy seconds=%s\n' "$((SECONDS - start))" >&2
+          return 1
+        else
+          rc=$?
+        fi
+        if [[ "$rc" != 75 ]]; then
+          printf 'HA-STAGE-LOCK result=error seconds=%s\n' "$((SECONDS - start))" >&2
+          return 1
+        fi
+        /bin/sleep 0.1 || return 1
+      done
+      watch_peer_stage_idle "$switch_dir" "$gate" "$owner" || return 1
       ;;
     immediate)
       [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
@@ -200,17 +247,37 @@ hold_watch_lock() (
     cd -- "$1" || exit 1
     expected=$2
     [[ "$(cat owner 2>/dev/null)" == "$expected" ]] || exit 1
-    trap '\''rm -f -- watch-held'\'' EXIT
     trap '\''exit 1'\'' HUP INT TERM
-    touch watch-held || exit 1
+    if [[ "$3" == peer-stage ]]; then
+      [[ ! -L watch-held && ! -e watch-held ]] || exit 1
+      set -o noclobber
+      exec 8>watch-held || exit 1
+      set +o noclobber
+      trap '\''if [[ ! -L watch-held && /proc/self/fd/8 -ef watch-held ]]; then rm -f -- watch-held; fi'\'' EXIT
+      printf "%s\n" "$$" >&8 || exit 1
+    else
+      trap '\''rm -f -- watch-held'\'' EXIT
+      touch watch-held || exit 1
+    fi
     while [[ "$(cat owner 2>/dev/null)" == "$expected" ]]; do /bin/sleep 1 9>&-; done
-  ' hold-watch "$gate" "$owner" </dev/null >/dev/null 2>&1 &
+  ' hold-watch "$gate" "$owner" "$mode" </dev/null >/dev/null 2>&1 &
   keeper=$!
   for i in {1..50}; do
     kill -0 "$keeper" 2>/dev/null || return 1
     if [[ -f "$gate/watch-held" ]]; then
+      if [[ "$mode" == peer-stage ]]; then
+        [[ ! -L "$gate/watch-held" ]] || return 1
+        held="$(cat "$gate/watch-held" 2>/dev/null)" || return 1
+        # Между созданием маркера и записью PID он может быть пустым.
+        if [[ -z "$held" ]]; then /bin/sleep 0.1; continue; fi
+        [[ "$held" == "$keeper" ]] || return 1
+      fi
       [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
       if [[ "$mode" == release ]]; then watch_release_idle "$switch_dir" || return 1; fi
+      if [[ "$mode" == peer-stage ]]; then
+        watch_peer_stage_idle "$switch_dir" "$gate" "$owner" || return 1
+        printf 'HA-STAGE-LOCK result=acquired seconds=%s\n' "$((SECONDS - start))" >&2
+      fi
       trap - EXIT HUP INT TERM
       return 0
     fi
@@ -219,13 +286,17 @@ hold_watch_lock() (
   return 1
 )
 release_operation_lock() {
-  local gate="$1/.ha-operation" owner="$2" i
-  [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
+  local gate="$1/.ha-operation" owner="$2" mode=${3:-normal} i
+  if [[ "$mode" == peer-stage ]]; then
+    peer_stage_owns_gate "$gate" "$owner" && peer_stage_markers_clear "$gate" || return 1
+  else
+    [[ "$(cat "$gate/owner" 2>/dev/null)" == "$owner" ]] || return 1
+  fi
   rm -f "$gate/owner" || return 1
   for i in {1..50}; do
     [[ -e "$gate/watch-held" ]] || break
     /bin/sleep 0.1
   done
-  rm -f "$gate/watch-busy" "$gate/switch-ready"
+  if [[ "$mode" != peer-stage ]]; then rm -f "$gate/watch-busy" "$gate/switch-ready"; fi
   rmdir "$gate"
 }
