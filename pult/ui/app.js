@@ -169,7 +169,9 @@ function card(c) {
   box.dataset.color = colorOf(c.section);
   const meta = el('div', 'meta');
   updateCardMeta(meta, c);
-  box.append(el('h3', '', c.title), el('p', '', c.hint), meta);
+  box.append(el('h3', '', c.title));
+  if (!c.unavailable) box.append(el('p', '', c.hint));
+  box.append(meta);
   for (const p of c.params) {
     const label = el('label', 'param', p.label);
     const sel = el('select');

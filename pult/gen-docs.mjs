@@ -38,7 +38,7 @@ export function renderDoc() {
     out.push(`## ${s.title}`, '', s.hint, '', '| Кнопка | Когда нажимать | Отметка | Время | Ритм | Что запускает |', '|--|--|--|--|--|--|');
     for (const c of COMMANDS.filter((x) => x.section === s.id)) {
       const word = c.word ? ` (слово ${c.word})` : '';
-      out.push(`| ${cell(c.title)} | ${cell(c.unavailable ? [c.unavailable, c.hint].filter(Boolean).join(" ") : c.hint)} | ${RISKS[c.risk].label}${word} | ${c.time} | ${c.every ? `${c.every} дн.` : '—'} | \`${cell(runText(c.run))}\` |`);
+      out.push(`| ${cell(c.title)} | ${cell(c.unavailable || c.hint)} | ${RISKS[c.risk].label}${word} | ${c.time} | ${c.every ? `${c.every} дн.` : '—'} | \`${cell(runText(c.run))}\` |`);
     }
     out.push('');
   }

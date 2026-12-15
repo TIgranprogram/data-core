@@ -16,16 +16,6 @@ const CHECKS = ['code-check', 'check-full', 'site-audit', 'day-start', 'day-erro
 const cut = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 
-/**
- * Копия базы на ПК отстала: на сервере копия делается каждую ночь в 03:00 (backup.sh).
- * После 04:30 копия на ПК должна быть сегодняшней; до 04:30 — вчерашней. Нет копии вовсе — тоже отстала.
- */
-export function copyStale(localAt, now = Date.now()) {
-  const d = new Date(now);
-  const day = now >= new Date(d.getFullYear(), d.getMonth(), d.getDate(), 4, 30).getTime() ? d.getDate() : d.getDate() - 1;
-  return !localAt || localAt < new Date(d.getFullYear(), d.getMonth(), day, 3, 0).getTime();
-}
-
 /** Ключ запуска: команда, а с полями (например, скрипт) — «команда?значения». */
 export const runKey = (cmd, params) => (params && Object.keys(params).length ? `${cmd}?${Object.keys(params).sort().map((k) => `${k}=${params[k]}`).join('&')}` : cmd);
 
@@ -56,7 +46,8 @@ export function latestCheck(runs, ids = CHECKS) {
 /** s — состояние из readStatus, runs — { id команды: { at, code, last, bad, commit } }, todo — поручения. */
 export function advise(s, runs, commands, now = Date.now(), todo = []) {
   const items = [];
-  const add = (level, cmd, why) => { if (!items.some((x) => x.cmd === cmd)) items.push({ level, cmd, why }); };
+  const blocked = new Set(commands.filter((c) => c.unavailable || c.blocked?.length).map((c) => c.id));
+  const add = (level, cmd, why) => { if (!blocked.has(cmd) && !items.some((x) => x.cmd === cmd)) items.push({ level, cmd, why }); };
   const gateFiles = s.gateFiles || [];
 
   if (s.site === false) add('urgent', 'prod-doctor', 'Сайт не отвечает. Осмотр покажет причину.');
@@ -70,9 +61,9 @@ export function advise(s, runs, commands, now = Date.now(), todo = []) {
 
   const open = todo.filter((t) => !todoDone(t, runs, s));
   for (const t of open) {
-    if (t.after && open.some((x) => x.id === t.after)) continue; // сначала предыдущий шаг
+    if (blocked.has(t.cmd) || (t.after && open.some((x) => x.id === t.after))) continue; // сначала предыдущий шаг
     // next — сколько шагов цепочки (after) ждут за этим пунктом: для кнопки «Выполнить все по очереди»
-    let next = 0; for (let cur = t.id, n; (n = open.find((x) => x.after === cur)); cur = n.id) next++;
+    let next = 0; for (let cur = t.id, n; (n = open.find((x) => x.after === cur)); cur = n.id) { if (blocked.has(n.cmd)) break; next++; }
     items.push({ level: 'you', cmd: t.cmd, why: t.why, title: t.title, todo: t.id, link: !!t.link, ...(t.params ? { params: t.params } : {}), ...(next ? { next } : {}) }); // params — значения полей команды (скрипт и т. п.)
   }
 
@@ -89,11 +80,6 @@ export function advise(s, runs, commands, now = Date.now(), todo = []) {
     if (!doctor || doctor.at < release.at) add('today', 'prod-doctor', 'После выкладки нужен осмотр сайта.');
   }
 
-  if ('localCopyAt' in s && copyStale(s.localCopyAt, now)) {
-    add('today', 'setup-backup', s.localCopyAt
-      ? `Копия базы на этом ПК от ${new Date(s.localCopyAt).toLocaleDateString('ru-RU')} — на сервере есть новее. Обновите: скачается свежая (база и фото), старые удалятся сами`
-      : 'На этом ПК нет копии базы. Скачайте: из неё сайт можно поднять на новом сервере');
-  }
   // Стенды не советуем: ими управляют тестировщик, Старожил и Claude; лишнее убирает «Уборка ПК».
   for (const c of commands) {
     // служебное (extra) делают расписание пульта и Claude — человеку его не показываем; нужно ему — поручение в todo.json
@@ -107,7 +93,7 @@ export function advise(s, runs, commands, now = Date.now(), todo = []) {
   }
 
   const check = latestCheck(runs);
-  if (check && (check.code !== 0 || check.bad.length)) {
+  if (check && !blocked.has(check.cmd) && (check.code !== 0 || check.bad.length)) {
     const level = check.code !== 0 ? 'urgent' : 'today';
     const why = check.code !== 0
       ? `Проверка не прошла: ${cut(check.last || 'смотрите журнал справа', 130)}`

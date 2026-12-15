@@ -16,7 +16,6 @@ import { advise, LEVELS, runKey, todoDone } from './advisor.mjs';
 import { auditCatalog, auditProblems } from './audit.mjs';
 import { terminateProcess } from './process.mjs';
 import { assertRun, dockerEndpointProbe, localDockerEndpoint } from '../tools/night-owner.mjs';
-import { STAND_BACKUP_DIR } from '../tools/night.mjs';
 import { readAreaGate } from '../tools/area-gate.mjs';
 import { aiLive, aiStopAll } from './ai-live.mjs';
 import { createDocumentIntake } from './document-intake.mjs';
@@ -148,15 +147,6 @@ export function canAutoPull(status, activeJobs, elapsedMs) {
 /** Команды, что пишут в тестовую БД: вместе не запускаются (иначе ложные красные e2e). */
 const TEST_GROUP = new Set(['check-full', 'code-check', 'code-e2e', 'night-run', 'site-audit']);
 
-/** Самая свежая копия базы на этом ПК: имя datacore-ГГГГ-ММ-ДД_ЧЧММСС.tgz (deploy/backup-pull/pull-backup.ps1). Нет — null. */
-export function localCopyAt(dir = STAND_BACKUP_DIR) {
-  try {
-    const ts = fs.readdirSync(dir).map((f) => /^datacore-(\d{4})-(\d{2})-(\d{2})_(\d{2})(\d{2})(\d{2})\.tgz$/.exec(f)).filter(Boolean)
-      .map((m) => new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime());
-    return ts.length ? Math.max(...ts) : null;
-  } catch { return null; }
-}
-
 /** Полоса состояния вверху окна: только локальное чтение, без production transport. */
 export async function readStatus(machine, runs = {}, { shFn = sh, dockerEnv = process.env, standFn = () => {
   try { const run = JSON.parse(fs.readFileSync(path.join(ROOT, 'tools', '.night', 'current-stand.json'), 'utf8')); return assertRun(run); } catch { return null; }
@@ -195,7 +185,6 @@ export async function readStatus(machine, runs = {}, { shFn = sh, dockerEnv = pr
     legacyNightStand: /^dcnight/m.test(docker.out),
     localSite: /^datacore-backend$/m.test(docker.out),
     localBackendRunning: docker.ok ? lines(docker.out).some((name) => /^(?:datacore-backend|dcnight-backend|dc-[a-f0-9]{24}-night-backend)$/.test(name.trim())) : null,
-    localCopyAt: localCopyAt(),
     admin: !!admin.ok,
     route: machine.route ? ROUTE_LABEL[machine.route] : null,
     undeployed,
@@ -625,7 +614,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
         pulledAt = Date.now();
         execFile('git', ['pull', '--ff-only', '--quiet'], { cwd: root, windowsHide: true }, () => {});
       }
-      return json(res, 200, { ...status, activeJobs: running().length, documentIntakeBusy: intake.busy(), tester: testerState(root, runs, [...jobs.values()]), runs: brief, advice: advise(status, runs, catalog.COMMANDS, Date.now(), readTodo()), restarting: !!restartAt, pult });
+      return json(res, 200, { ...status, activeJobs: running().length, documentIntakeBusy: intake.busy(), tester: testerState(root, runs, [...jobs.values()]), runs: brief, advice: advise(status, runs, catalog.COMMANDS.map((c) => ({ ...c, blocked: missingNeeds(c, machine) })), Date.now(), readTodo()), restarting: !!restartAt, pult });
     }
     if (req.method === 'GET' && url.pathname === '/api/jobs') return json(res, 200, { items: [...jobs.values()].map((j) => ({ ...summary(j), lines: j.lines })) });
     if (req.method === 'GET' && url.pathname === '/api/schedule') return json(res, 200, scheduleView());

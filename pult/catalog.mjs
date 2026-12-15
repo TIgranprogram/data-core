@@ -123,8 +123,8 @@ export const COMMANDS = [
     hint: 'Короткая сводка и путь к отчёту большой проверки.' },
 
   // ---------- Копии ----------
-  { id: 'setup-backup', unavailable: 'Загрузчик рассчитан на домашний формат копий. Для Sportin нужен проверенный загрузчик.', section: 'backups', extra: true, sub: 'Копии базы', title: 'Скачать копию базы на этот ПК', risk: 'local', time: '5–15 мин', needs: ['vm'], run: { powershell: ['deploy/backup-pull/pull-backup.ps1'], linux: ['deploy/backup-pull/pull-backup.sh'], vmEnv: true },
-    hint: 'Кладёт свежий бэкап в папку копий (Windows — D:\\datacore-backups, Ubuntu — ~/datacore-backups). Нужен стенду на копии. В архиве рабочие данные — никому не передавайте.' },
+  { id: 'setup-backup', unavailable: 'Пульт не проверяет наличие свежей копии Sportin на ПК. На рабочем ПК смотрите последний результат DataCore Sportin backup pull в Планировщике Windows. Успешный приём подтверждает получение файла. Источник и восстановление проверяются отдельно.', section: 'backups', extra: true, sub: 'Копии базы', title: 'Скачать копию базы на этот ПК', risk: 'local', time: '5–15 мин', needs: ['vm'], run: { powershell: ['deploy/backup-pull/pull-backup.ps1'], linux: ['deploy/backup-pull/pull-backup.sh'], vmEnv: true },
+    hint: 'Прежний загрузчик домашнего формата.' },
   { id: 'prod-drill', section: 'backups', extra: true, sub: 'Копии базы', title: 'Учебное восстановление (дом)', risk: 'prod-write', time: '5–15 мин', needs: ['bash', 'vm'], run: { vm: 'cd /opt/data-core && bash deploy/synology/restore-drill.sh' }, every: 30, why: 'Раз в месяц: проверка, что копия дома восстанавливается',
     confirm: 'Последняя копия развернётся во временную базу, числа сверятся, база удалится. Рабочая база не меняется.',
     hint: 'Раз в месяц. Доказывает, что домашняя копия восстанавливается.' },

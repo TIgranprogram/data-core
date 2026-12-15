@@ -9,7 +9,9 @@ const NOW = new Date(2026, 9, 31, 12, 0).getTime();
 const DAY = 86400000;
 const calm = { site: true, gateFiles: [], ahead: 0, behind: 0, undeployed: 0, route: 'через VPS' };
 const allFresh = Object.fromEntries(COMMANDS.filter((c) => c.every).map((c) => [c.id, { at: NOW - 1000, code: 0 }]));
-const plan = (s, runs) => advise({ ...calm, ...s }, runs, COMMANDS, NOW).items;
+// Учебный каталог до эксплуатационных блокировок для проверок общих правил.
+const availableCommands = COMMANDS.map(({ unavailable, ...cmd }) => cmd);
+const plan = (s, runs) => advise({ ...calm, ...s }, runs, availableCommands, NOW).items;
 const find = (items, cmd) => items.find((x) => x.cmd === cmd);
 
 test('всё сделано — дел нет', () => {
@@ -60,7 +62,7 @@ test('поручение выложить уходит само, когда ко
     { id: 'deploy-admin-audit', added: '2026-10-31T19:10:00', title: 'Выложить', why: 'w', cmd: 'deploy-release' },
     { id: 'next', added: '2026-11-01', after: 'deploy-admin-audit', title: 'Склады', why: 'w', cmd: 'day-data' },
   ];
-  const you = (s) => advise({ ...calm, ...s }, allFresh, COMMANDS, NOW, todo).items.filter((x) => x.level === 'you');
+  const you = (s) => advise({ ...calm, ...s }, allFresh, availableCommands, NOW, todo).items.filter((x) => x.level === 'you');
   assert.deepEqual(you({ undeployed: 3, version: 'old' }).map((x) => x.todo), ['deploy-admin-audit']);
   assert.deepEqual(you({ undeployed: 0, version: 'bc9f98fe' }).map((x) => x.todo), ['next']);
   assert.deepEqual(you({ undeployed: 0 }).map((x) => x.todo), ['deploy-admin-audit'], 'без version.json не закрывать');
@@ -93,7 +95,7 @@ test('одна команда — один пункт, самый важный',
 });
 
 test('сделанное сегодня попадает в итог', () => {
-  const { done } = advise(calm, { 'day-status': { at: NOW - 1000, code: 0 }, 'git-pull': { at: NOW - 2 * DAY, code: 0 } }, COMMANDS, NOW);
+  const { done } = advise(calm, { 'day-status': { at: NOW - 1000, code: 0 }, 'git-pull': { at: NOW - 2 * DAY, code: 0 } }, availableCommands, NOW);
   assert.deepEqual(done.map((d) => d.cmd), ['day-status']);
 });
 
@@ -102,7 +104,7 @@ test('поручение с кнопкой уходит после успешн�
     { id: 'a', added: '2026-10-31', title: 'Скачать', why: 'w', cmd: 'setup-backup' },
     { id: 'b', added: '2026-10-31', after: 'a', title: 'Стенд', why: 'w', cmd: 'night-up' },
   ];
-  const you = (runs) => advise(calm, runs, COMMANDS, NOW, todo).items.filter((x) => x.level === 'you').map((x) => x.todo);
+  const you = (runs) => advise(calm, runs, availableCommands, NOW, todo).items.filter((x) => x.level === 'you').map((x) => x.todo);
   assert.deepEqual(you(allFresh), ['a']);
   assert.deepEqual(you({ ...allFresh, 'setup-backup': { at: new Date('2026-10-20').getTime(), code: 0 } }), ['a'], 'старый запуск не считается');
   assert.deepEqual(you({ ...allFresh, 'setup-backup': { at: NOW, code: 1 } }), ['a'], 'сбой не считается');
@@ -113,7 +115,7 @@ test('ручное поручение закрывается кнопкой «С
   const t = { id: 'm', added: '2026-10-31', title: 'Снять', why: 'w', link: 'https://x' };
   assert.equal(todoDone(t, {}), false);
   assert.equal(todoDone(t, { 'todo:m': { at: NOW, code: 0 } }), true);
-  const [item] = advise(calm, allFresh, COMMANDS, NOW, [t]).items;
+  const [item] = advise(calm, allFresh, availableCommands, NOW, [t]).items;
   assert.equal(item.cmd, undefined);
   assert.equal(item.link, true);
 });
@@ -147,7 +149,7 @@ test('release checklist: готовность → ворота → отдель�
   assert.equal(flow[2].cmd, 'deploy-release');
 
   const now = Date.parse('2026-11-03T08:03:00+03:00');
-  const visible = (runs) => advise(calm, runs, COMMANDS, now, flow).items.filter((x) => x.level === 'you').map((x) => x.todo);
+  const visible = (runs) => advise(calm, runs, availableCommands, now, flow).items.filter((x) => x.level === 'you').map((x) => x.todo);
   assert.deepEqual(visible(allFresh), [flow[0].id]);
   const ready = { ...allFresh, [`todo:${flow[0].id}`]: { at: now, code: 0 } };
   assert.deepEqual(visible(ready), [flow[1].id]);
@@ -160,19 +162,19 @@ test('последняя проверка с замечанием просит �
   const x = find(plan({}, runs), 'code-check');
   assert.equal(x.level, 'today');
   assert.match(x.why, /ОТСТАЛ/);
-  assert.equal(advise(calm, runs, COMMANDS, NOW).check.cmd, 'code-check');
+  assert.equal(advise(calm, runs, availableCommands, NOW).check.cmd, 'code-check');
 });
 
 test('упавшая проверка становится первым делом', () => {
   const runs = { ...allFresh, 'check-full': { at: NOW - 500, code: 1, last: 'e2e: 3 failed' }, 'code-check': { at: NOW - 5000, code: 0 } };
   assert.equal(find(plan({}, runs), 'check-full').level, 'urgent');
-  assert.equal(advise(calm, runs, COMMANDS, NOW).check.cmd, 'check-full');
+  assert.equal(advise(calm, runs, availableCommands, NOW).check.cmd, 'check-full');
 });
 
 test('зелёная проверка не добавляет дело и остаётся в итоге', () => {
   const runs = { ...allFresh, 'code-check': { at: NOW - 1000, code: 0, bad: [], last: 'ОК' } };
   assert.ok(!find(plan({}, runs), 'code-check'));
-  assert.equal(advise(calm, runs, COMMANDS, NOW).check.code, 0);
+  assert.equal(advise(calm, runs, availableCommands, NOW).check.code, 0);
 });
 
 test('стенды человеку не советуем: ими управляют тестировщик, Старожил и Claude', () => {
@@ -185,14 +187,24 @@ test('у команд с ритмом есть причина', () => {
   for (const c of COMMANDS.filter((x) => x.every)) assert.ok(c.why, c.id);
 });
 
-test('копия на ПК: отстала — строка «Обновить копию», свежая — тишина', async () => {
-  const { copyStale, advise } = await import('../advisor.mjs');
-  const at = (d, h, m = 0) => new Date(2026, 10, d, h, m).getTime();
-  assert.equal(copyStale(at(13, 5, 35), at(13, 23)), false); // сегодняшняя копия
-  assert.equal(copyStale(at(13, 5, 35), at(14, 2)), false);  // ночью до 04:30 вчерашняя ещё свежая
-  assert.equal(copyStale(at(13, 5, 35), at(14, 5)), true);   // после ночной копии сервера — отстала
-  assert.equal(copyStale(null, at(14, 5)), true);            // копии нет
-  const items = advise({ localCopyAt: at(12, 15) }, {}, [], at(14, 9)).items;
-  assert.ok(items.some((x) => x.cmd === 'setup-backup' && /от 12\.11\.2026/.test(x.why)));
-  assert.ok(!advise({ localCopyAt: at(14, 10) }, {}, [], at(14, 11)).items.some((x) => x.cmd === 'setup-backup'));
+test('старые метаданные копии не служат основанием для совета', () => {
+  for (const localCopyAt of [null, NOW - 48 * 3600000, NOW]) {
+    const { items } = advise({ localCopyAt }, {}, COMMANDS, NOW);
+    assert.ok(!items.some((x) => x.cmd === 'setup-backup'));
+  }
+});
+
+test('недоступная команда не предлагается и не открывает следующие шаги', () => {
+  const commands = [
+    { id: 'deploy-release', unavailable: 'Ожидает подтверждения' },
+    { id: 'day-errors', blocked: ['Нет Git Bash'], every: 1 },
+  ];
+  const runs = { 'deploy-release': { at: NOW, code: 1 }, 'day-errors': { at: NOW, code: 1 } };
+  const todo = [
+    { id: 'release', cmd: 'deploy-release' },
+    { id: 'after', after: 'release', manual: true },
+    { id: 'manual', manual: true },
+  ];
+  const { items } = advise({ undeployed: 1, version: 'abc' }, runs, commands, NOW, todo);
+  assert.deepEqual(items.map((item) => item.todo), ['manual']);
 });
