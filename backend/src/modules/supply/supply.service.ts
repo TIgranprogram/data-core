@@ -2,6 +2,8 @@ import { allowsMaterialAppearance, materialPhotoIds } from '../../common/catalog
 import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { productUrl } from './product-url';
 import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
+import type { OrderInWorkDto } from './order-in-work.dto';
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import type { CreateSupplyRequestDto } from './dto';
 import { claimStockLinks, withOrderWrite } from '../../common/order-archive/write';
 import type { DirectReceiptTarget } from './cost-center';
@@ -237,11 +239,11 @@ export class SupplyService {
 
   /** Реквизиты счёта для доски — одна выборка по всем счетам страницы. */
   private async invoiceInfo(ids: unknown[]) {
-    type Header = { amount?: number; note?: string; deliveryDate?: Date; status?: string; receiptBoundaryAt?: Date; paidAmount?: number; undatedPaymentEvidence?: { state?: string } };
+    type Header = { orderInWork?: boolean; amount?: number; note?: string; deliveryDate?: Date; status?: string; receiptBoundaryAt?: Date; paidAmount?: number; undatedPaymentEvidence?: { state?: string } };
     const oids = [...new Set(ids.filter(Boolean).map(String))].filter((i) => Types.ObjectId.isValid(i)).map((i) => new Types.ObjectId(i));
     if (!oids.length) return new Map<string, Header>();
     const docs = await this.connection.db!.collection<Header>('supplyinvoices').find({ _id: { $in: oids }, deletedAt: null },
-      { projection: { amount: 1, note: 1, deliveryDate: 1, status: 1, receiptBoundaryAt: 1, paidAmount: 1, 'undatedPaymentEvidence.state': 1 } }).toArray();
+      { projection: { orderInWork: 1, amount: 1, note: 1, deliveryDate: 1, status: 1, receiptBoundaryAt: 1, paidAmount: 1, 'undatedPaymentEvidence.state': 1 } }).toArray();
     return new Map(docs.map((d) => [String(d._id), d]));
   }
 
@@ -326,6 +328,8 @@ export class SupplyService {
         invoicePaymentState: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required'
           : inv.get(String(d.invoiceId))?.status === 'issued' && Number(inv.get(String(d.invoiceId))?.paidAmount) > 0 ? 'partial' : undefined,
         invoiceStatus: inv.get(String(d.invoiceId))?.status,
+        orderInWork: d.deletedAt == null && d.status === 'ordered' && !d.paid &&
+          (d.invoiceId ? !hiddenInvoices.has(String(d.invoiceId)) && inv.get(String(d.invoiceId))?.orderInWork === true : d.orderInWork === true),
         invoiceNote: inv.get(String(d.invoiceId))?.note ?? null,
         invoiceDeliveryDate: inv.get(String(d.invoiceId))?.deliveryDate ?? null,
         ...(boardReceipt && d.invoiceId ? { ...(hiddenInvoices.has(String(d.invoiceId)) ? { invoicePartial: true } : {}),
@@ -497,6 +501,78 @@ export class SupplyService {
     const docs = await this.model.find({ invoiceId, deletedAt: null }).sort({ num: 1, _id: 1 }).lean().exec();
     const rows = await this.present(docs as Array<Record<string, unknown>>);
     return rows.map((row, i) => ({ ...row, purchaseProductId: docs[i].purchaseProductId }));
+  }
+
+  async setOrderInWork(dto: OrderInWorkDto, scope: StockScope | null, actor?: AuthenticatedUser) {
+    const { invoiceId, requestIds, orderInWork } = dto;
+    if ((invoiceId === undefined) === (requestIds === undefined)) {
+      throw new BadRequestException('Укажите либо счёт, либо список заявок');
+    }
+    const ids = requestIds?.map(value => oid(value, 'заявки')) ?? [];
+    if (new Set(ids.map(String)).size !== ids.length) {
+      throw new BadRequestException('В списке есть повторяющиеся заявки');
+    }
+    await this.assertRequestApi();
+    const invoice = invoiceId === undefined ? null : oid(invoiceId, 'счёта');
+    const invoices = this.connection.db!.collection('supplyinvoices');
+    const session = await this.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const criteria = invoice ? { invoiceId: invoice } : { _id: { $in: ids } };
+        const active = { ...criteria, deletedAt: null };
+        const rows = await this.model.find(active, { status: 1, paid: 1, invoiceId: 1, orderInWork: 1 }).session(session).lean().exec();
+        if (!rows.length || (!invoice && rows.length !== ids.length)) {
+          throw new NotFoundException('Заявки для отметки не найдены');
+        }
+        const scoped = scope ? await docScopeMatch(this.connection, scope, session) : null;
+        if (scoped) {
+          if (await this.model.exists({ ...active, $nor: [scoped] }).session(session)) {
+            throw new ForbiddenException('Нет доступа ко всем заявкам карточки');
+          }
+        }
+        const eligible = rows.filter(row => row.status === 'ordered' && !row.paid);
+        if (invoice ? !eligible.length : eligible.length !== rows.length || rows.some(row => row.invoiceId != null)) {
+          throw new ConflictException('Карточка изменилась или вышла из колонки «Заказать»');
+        }
+
+        let headerStatus: string | undefined;
+        let changed = rows.filter(row => (row.orderInWork === true) !== orderInWork).map(row => row._id);
+        if (invoice) {
+          const header = await invoices.findOne({ _id: invoice, deletedAt: null }, { projection: { status: 1, orderInWork: 1 }, session });
+          if (!header) throw new NotFoundException('Счёт для отметки не найден');
+          if (!['draft', 'issued'].includes(header.status)) {
+            throw new ConflictException('Счёт вышел из колонки «Заказать»');
+          }
+          headerStatus = header.status;
+          changed = (header.orderInWork === true) === orderInWork ? [] : [invoice];
+        }
+        if (!changed.length) return;
+
+        if (invoice) {
+          // Штатные пути смены состава, этапа и области строки также пишут шапку.
+          const written = await invoices.updateOne({ _id: invoice, deletedAt: null, status: headerStatus },
+            { $set: { orderInWork } }, { session });
+          if (!written.matchedCount) throw new ConflictException('Счёт изменился — обновите список заявок');
+        } else {
+          // Техническая отметка не меняет updatedAt, по которому соседние операции отслеживают правку заявки.
+          const written = await this.connection.db!.collection('supplyrequests').updateMany({
+            _id: { $in: ids }, deletedAt: null, invoiceId: null, status: 'ordered', paid: { $ne: true },
+            ...(scoped ? { $and: [scoped] } : {}),
+          }, { $set: { orderInWork } }, { session });
+          if (written.matchedCount !== ids.length) {
+            throw new ConflictException('Карточка изменилась — обновите список заявок');
+          }
+        }
+        await this.connection.db!.collection('auditlogs').insertMany(changed.map(entityId => ({
+          action: 'supply.order-in-work.updated', entityType: invoice ? 'SupplyInvoice' : 'SupplyRequest',
+          entityId, createdAt: new Date(), userId: actor?.id && Types.ObjectId.isValid(actor.id) ? new Types.ObjectId(actor.id) : undefined,
+          userName: actor?.username, details: { partial: true, before: { orderInWork: !orderInWork }, after: { orderInWork } },
+        })), { session });
+      });
+    } finally {
+      await session.endSession();
+    }
+    return { orderInWork };
   }
 
   /** Склады (WZ): заявка должна быть доступной позиции / категории, иначе 403 (запись и чтение по id). Корзина тоже. */
@@ -1129,14 +1205,14 @@ export class SupplyService {
     const auditFields = isAdminActor(actor) ? (['qty', 'priceHint'] as const).filter(field => field in fields) : [];
     const write = async (session?: ClientSession) => {
       await this.claimRequest(id, session!, fields);
-      const row = session && guardedSourceWrite
-        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1 }).session(session).lean().exec()
+      const row = session && (guardedSourceWrite || 'materialId' in fields)
+        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1, materialId: 1 }).session(session).lean().exec()
         : null;
-      if (row?.invoiceId) {
+      if (row?.invoiceId && (guardedSourceWrite || String(fields.materialId ?? '') !== String(row.materialId ?? ''))) {
         if (financial) throw new BadRequestException('Финансовые поля позиции уже относятся к счёту — откройте счёт');
         const rollback = row.status === 'received' && fields.status === 'ordered' && !!fields.paid === !!row.paid;
         if (dto.statusLabel !== undefined && !rollback && ((fields.status !== undefined && fields.status !== row.status) || (fields.paid !== undefined && !!fields.paid !== !!row.paid))) throw new ConflictException('Статус позиции уже ведёт счёт — обновите карточку');
-        const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' } }, { $inc: { version: 1 } }, { session });
+        const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, ...(guardedSourceWrite ? { 'undatedPaymentEvidence.state': { $ne: 'pending' } } : {}) }, { $inc: { version: 1 } }, { session });
         if (!touched.matchedCount) throw new ConflictException('Счёт изменился или оплата подтверждена без даты — перечитайте карточку');
       }
       if (photoIds) set.photoIds = photoIds;

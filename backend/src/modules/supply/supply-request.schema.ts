@@ -30,6 +30,8 @@ export type SupplyRequestDocument = HydratedDocument<SupplyRequest>;
  */
 @Schema({ collection: 'supplyrequests', timestamps: true })
 export class SupplyRequest {
+  @Prop({ type: Boolean }) orderInWork?: boolean;
+
   /** Свободное наименование — обязательно, когда нет materialId. */
   @Prop({ trim: true })
   title?: string;

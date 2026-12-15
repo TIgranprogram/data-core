@@ -11,7 +11,7 @@ import type { Response } from 'express';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
-  ApiBadRequestResponse, ApiBearerAuth, ApiConflictResponse, ApiConsumes, ApiForbiddenResponse, ApiHeader,
+  ApiBadRequestResponse, ApiBearerAuth, ApiBody, ApiConflictResponse, ApiConsumes, ApiForbiddenResponse, ApiHeader,
   ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse, getSchemaPath,
 } from '@nestjs/swagger';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
@@ -23,6 +23,7 @@ import { StockScoped } from '../../common/decorators/stock-scoped.decorator';
 import type { StockScope } from '../../common/stock-scope';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { CreateSupplyRequestDto, PatchSupplyRequestDto, RestoreSupplyRequestDeliveryNoteDto, RestoreSupplyRequestNoteDto, SupplyBulkDto, SupplyPhotoDto, SupplyReceiveDto } from './dto';
+import { OrderInWorkDto, OrderInWorkResultDto } from './order-in-work.dto';
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
@@ -540,6 +541,7 @@ export class SupplyController {
   // Список: заявки, остатки и телефонный склад (stock-mobile.js: received / ordered,paid). Метод перекрывает класс.
   @AppSection('requests', 'stock', 'stock-mobile')
   @Get('requests')
+  @ApiOkResponse({ description: 'Список заявок. У строк в «Заказать» orderInWork — логическая отметка работы по карточке.' })
   @ApiQuery({ name: 'articleId', required: false, description: 'Статья с потомками; none — без статьи' })
   @Roles('admin', 'director', 'manager', 'user')
   @ApiQuery({ name: 'page', required: false }) @ApiQuery({ name: 'limit', required: false, description: '≤1000, по умолчанию 1000' })
@@ -636,6 +638,28 @@ export class SupplyController {
     if (dto.payerCompanyId !== undefined) throw new BadRequestException('payerCompanyId относится к строке документа');
     await this.supply.assertNew(dto, scope);
     return this.supply.create(dto, user?.id, scope);
+  }
+
+  @Patch('requests/order-in-work')
+  @ApiBearerAuth()
+  @Roles('admin', 'manager')
+  @ApiOperation({ summary: 'Установить отметку «В работе» в колонке «Заказать»' })
+  @ApiBody({ schema: { oneOf: [
+    { type: 'object', additionalProperties: false, required: ['invoiceId', 'orderInWork'], properties: {
+      invoiceId: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' }, orderInWork: { type: 'boolean' },
+    } },
+    { type: 'object', additionalProperties: false, required: ['requestIds', 'orderInWork'], properties: {
+      requestIds: { type: 'array', minItems: 1, uniqueItems: true, items: { type: 'string', pattern: '^[a-fA-F0-9]{24}$' } },
+      orderInWork: { type: 'boolean' },
+    } },
+  ] } })
+  @ApiOkResponse({ type: OrderInWorkResultDto })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto })
+  @ApiNotFoundResponse({ type: HttpErrorResponseDto })
+  @ApiConflictResponse({ type: HttpErrorResponseDto })
+  orderInWork(@Body() dto: OrderInWorkDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.supply.setOrderInWork(dto, scope, user);
   }
 
   /** C262: правка карточки. Флаг выключен — 409. Приход этим маршрутом не ставится. */
