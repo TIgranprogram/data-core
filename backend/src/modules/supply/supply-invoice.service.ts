@@ -366,7 +366,8 @@ export class SupplyInvoiceService {
       const origin = origins?.get(String(r._id ?? r.id));
       const basketOrder = origin && { id: origin.id, name: origin.name, operationId: origin.operationId,
         ...(origin.productId ? { productId: origin.productId, productName: origin.productName, productSku: origin.productSku } : {}) };
-      return { ...r, ...(basketOrder ? { basketOrder } : {}), ...(partial ? { invoiceAmount: null } : {}), orderedQty: planQty, unitPrice: planQty ? Math.round((lineAmount / planQty) * 100) / 100 : null, lineAmount,
+      const { purchaseProductId: _purchaseProductId, ...visible } = r;
+      return { ...visible, ...(basketOrder ? { basketOrder } : {}), ...(partial ? { invoiceAmount: null } : {}), orderedQty: planQty, unitPrice: planQty ? Math.round((lineAmount / planQty) * 100) / 100 : null, lineAmount,
         orderNo: o?.orderNo ?? null, productionNo: o?.productionNo ?? null, contractNo: o?.contractNo ?? null, hasOrder: Boolean(o) };
     });
     const chain = new Map<string, { productionNo: string | null; contracts: string[] }>();

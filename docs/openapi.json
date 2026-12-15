@@ -25949,6 +25949,10 @@
       "BasketRowDto": {
         "type": "object",
         "properties": {
+          "rowId": {
+            "type": "string",
+            "description": "Ключ ранее сохранённой строки корзины"
+          },
           "materialId": {
             "type": "string"
           },

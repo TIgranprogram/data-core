@@ -2664,6 +2664,98 @@ test('C335: каталожная строка и смешанная группа
   assert.deepEqual(errors, []);
 });
 
+for (const theme of ['light', 'dark']) test('C335: свёрнутая группа в шапку соседней корзины · ' + theme, async t => {
+  const part = { ...boardOrderRow(stock[0], 0), qty: 17, note: 'Исполнение 6108' };
+  const sibling = { ...boardOrderRow(stock[1], 1), supplierName: 'СТИЛМАН' };
+  const source = { ...boardBasket([part, sibling], 'basket-DE0DB4'), name: 'Метизы',
+    productId: 'product-6108', productSku: '6108', productName: 'Геометрия', linkedRequests: [] };
+  const oldLines = [1196, 1197, 1198].map(num => purchasedRow(num, 1, 'requested', 0));
+  const destination = { ...boardBasket([boardOrderRow(stock[2], 0)], 'basket-F229CA'), linkedRequests: oldLines };
+  const shared = new Map([[destination.id, destination], [source.id, source]]);
+  const commands = [];
+  const { page, errors, basketPatches } = await fixture(t, { theme, shared, initialRequests: oldLines, canMoney: true, invoiceMerge: {
+    match: path => path === '/api/supply/baskets/request-move',
+    run: ({ route, req }) => {
+      const body = req.postDataJSON();
+      commands.push(body);
+      const from = shared.get(body.source.id), to = shared.get(body.target.id);
+      if (body.source.revision !== from.revision || body.target.revision !== to.revision) {
+        return route.fulfill({ status: 409, json: { message: 'Устаревшая корзина' } });
+      }
+      const raw = from.rows.filter((_, n) => body.rowIndexes.includes(n)).map(row => row.rowId ? row
+        : { ...row, rowId: '000000000000000000001245' });
+      shared.set(from.id, { ...from, revision: from.revision + 1, rows: from.rows.filter((_, n) => !body.rowIndexes.includes(n)) });
+      shared.set(to.id, { ...to, revision: to.revision + 1, rows: [...to.rows, ...raw] });
+      return route.fulfill({ json: { requestIds: body.requestIds, rowIndexes: body.rowIndexes } });
+    },
+  } });
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  const locate = basket => page.locator('[data-supply-basket="' + basket.id + '"]');
+  const group = basket => locate(basket).locator('.request-basket-group > summary').filter({ hasText: 'Альфа' });
+  await group(destination).click();
+  await group(source).click();
+  assert.equal(await group(source).evaluate(el => el.parentElement.open), false);
+  assert.equal(await group(destination).evaluate(el => el.parentElement.open), false);
+  await dragBetween(page, group(source), locate(destination).locator(':scope > .k-headbar'));
+  await locate(destination).getByText(/Позиций: 5/).waitFor();
+  await locate(source).getByText(/Позиций: 1/).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(commands[0].rowIndexes, [0]);
+  assert.deepEqual(commands[0].requestIds, []);
+  assert.deepEqual(shared.get(source.id).rows, [sibling]);
+  await shot(page, 'C335-product-transfer-' + theme);
+  assert.equal(shared.get(source.id).productId, source.productId);
+  assert.deepEqual(shared.get(destination.id).linkedRequests, oldLines);
+  await page.reload();
+  await locate(destination).getByText(/Позиций: 5/).waitFor();
+  const editor = await openSharedBasket(page, destination);
+  await btn(editor, 'Редактировать').click();
+  const materialRow = editor.locator('tr').filter({ hasText: stock[0].name }).first();
+  await materialRow.getByRole('button', { name: /увеличить/i }).click();
+  await btn(editor, 'Сохранить корзину').click();
+  assert.ok(basketPatches.some(patch => patch.rows?.some(row => row.rowId === '000000000000000000001245' &&
+    row.note === 'Исполнение 6108' && row.qty === 18)));
+  await editor.getByRole('button', { name: 'Закрыть', exact: true }).click();
+  await page.reload();
+  await locate(destination).getByText(/Позиций: 5/).waitFor();
+  if (!(await group(destination).evaluate(el => el.parentElement.open))) await group(destination).click();
+  const more = locate(destination).getByRole('button', { name: /^Показать ещё/ });
+  if (await more.isVisible()) await more.click();
+  const moved = locate(destination).getByText(/^18 *(м|шт)(?: · |$)/);
+  const reverseTarget = locate(source).locator('.request-basket-group > summary').filter({ hasText: 'СТИЛМАН' });
+  await reverseTarget.scrollIntoViewIfNeeded();
+  await moved.scrollIntoViewIfNeeded();
+  await dragBetween(page, moved, reverseTarget);
+  await page.waitForTimeout(350);
+  assert.equal(commands.length, 2);
+  await locate(source).getByText(/Позиций: 2/).waitFor();
+  assert.equal(commands[1].target.id, source.id);
+  assert.equal(shared.get(source.id).rows[1].rowId, '000000000000000000001245');
+  assert.equal(shared.get(destination.id).rows.length, 1);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+for (const theme of ['light', 'dark']) test('C335: изделие смешанного счёта видно у своей компактной строки · ' + theme, async t => {
+  const origin = { id: 'basket-DE0DB4', operationId: c307Op.active, name: 'Метизы', requestCount: 2,
+    productId: 'product-6108', productSku: '6108', productName: 'Геометрия', canReturn: true };
+  const withoutProduct = { ...origin, productId: undefined, productSku: undefined, productName: undefined };
+  const rows = [origin, withoutProduct].map((basketOrder, index) => ({
+    ...purchasedRow(1190 + index, index + 1, 'ordered', 0, basketOrder),
+    invoiceId: 'mixed-invoice', invoiceStatus: 'draft', invoiceCanAttach: true,
+  }));
+  const { page, errors } = await fixture(t, { theme, canMoney: true, initialRequests: rows });
+  const shell = page.locator('[data-ordered-invoice="mixed-invoice"] [data-basket-order="' + origin.operationId + '"]');
+  const heading = shell.locator(':scope > .k-headbar .t-title');
+  assert.match(await heading.innerText(), /Метизы · Альфа/);
+  assert.doesNotMatch(await shell.locator(':scope > .t-meta').innerText(), /6108|Геометрия/);
+  const position = num => shell.locator('.request-basket-group .tcard').filter({ has: page.getByRole('link', { name: '№' + num, exact: true }) });
+  await position(1190).getByText('6108 — Геометрия', { exact: true }).waitFor();
+  assert.equal(await position(1191).getByText('6108 — Геометрия', { exact: true }).count(), 0);
+  assert.equal(await shell.getByRole('button', { name: /Подробности/ }).count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('C335: свободные заявки двигаются в черновик и возвращаются без создания корзины', async t => {
   const basketOrder = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Основная корзина', requestCount: 1, canReturn: false };
   const target = { ...purchasedRow(1191, 3, 'ordered', 0, basketOrder), invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true };

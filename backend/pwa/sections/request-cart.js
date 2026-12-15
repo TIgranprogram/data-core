@@ -153,7 +153,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
           if (qty == null) { toast('Укажите положительное количество', { error: true }); (pair?.pieces || input).focus(); return; }
           const sourceRow = catalog.find(item => item.materialId === row.materialId) || row;
           const orderRow = { ...sourceRow, ...supplierFor(row), ...(pair?.lengthM() && pair.length ? { orderLengthM: pair.lengthM() } : {}) };
-          const same = draft.rows.find(item => orderLineKey(item) === orderLineKey(orderRow) && (item.supplierId || null) === (orderRow.supplierId || null));
+          const same = draft.rows.find(item => !item.rowId && orderLineKey(item) === orderLineKey(orderRow) && (item.supplierId || null) === (orderRow.supplierId || null));
           if (!same && draft.rows.length >= CAP) { toast('В корзине может быть не больше 200 позиций', { error: true }); return; }
           if (same) {
             const previous = numberOf(same.qty);

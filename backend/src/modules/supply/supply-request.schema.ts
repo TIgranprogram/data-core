@@ -198,6 +198,9 @@ export class SupplyRequest {
   salesOrderId?: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId })
+  purchaseProductId?: Types.ObjectId | null;
+
+  @Prop({ type: Types.ObjectId })
   salesOrderLineId?: Types.ObjectId;
 
   /** Направление затрат (cost-center.ts): workshop | office | smr | order — поле data-core. */

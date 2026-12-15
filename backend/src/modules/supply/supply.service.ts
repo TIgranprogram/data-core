@@ -307,6 +307,7 @@ export class SupplyService {
       delete d.receiveUid;
       delete d.privateReceiveReplay;
       delete d.basketPlacementVersion;
+      delete d.purchaseProductId;
       const freeDraftOrigin = Boolean(d.invoiceId && String(d.invoiceId) === String(d.freeDraftOriginInvoiceId));
       delete d.freeDraftOriginInvoiceId;
       return {
@@ -494,7 +495,8 @@ export class SupplyService {
   /** Строки счёта — заявки с invoiceId, в виде для клиента. */
   async byInvoice(invoiceId: Types.ObjectId) {
     const docs = await this.model.find({ invoiceId, deletedAt: null }).sort({ num: 1, _id: 1 }).lean().exec();
-    return this.present(docs as Array<Record<string, unknown>>);
+    const rows = await this.present(docs as Array<Record<string, unknown>>);
+    return rows.map((row, i) => ({ ...row, purchaseProductId: docs[i].purchaseProductId }));
   }
 
   /** Склады (WZ): заявка должна быть доступной позиции / категории, иначе 403 (запись и чтение по id). Корзина тоже. */

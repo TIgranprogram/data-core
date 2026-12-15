@@ -2,6 +2,8 @@ import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Schema as MongoSchema, Types } from 'mongoose';
 import type { BasketRowDto, OrderBasketResultDto } from './dto-baskets';
 
+export type StoredBasketRow = BasketRowDto & { purchaseProductId?: string | null };
+
 export interface BasketReceiptLine {
   id: string;
   num: number;
@@ -39,7 +41,7 @@ export interface BasketReturnReceipt {
 export class SupplyBasket {
   @Prop({ required: true }) revision!: number;
   @Prop({ required: true, enum: ['draft', 'submitted', 'removed'] }) state!: 'draft' | 'submitted' | 'removed';
-  @Prop({ type: [MongoSchema.Types.Mixed], default: [] }) rows!: BasketRowDto[];
+  @Prop({ type: [MongoSchema.Types.Mixed], default: [] }) rows!: StoredBasketRow[];
   @Prop({ type: [Types.ObjectId], default: [] }) materialIds!: Types.ObjectId[];
   @Prop({ type: Types.ObjectId, required: true }) createdBy!: Types.ObjectId;
   @Prop({ type: Types.ObjectId, required: true }) updatedBy!: Types.ObjectId;

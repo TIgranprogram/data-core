@@ -9,6 +9,7 @@ import { SupplyInvoiceService } from './supply-invoice.service';
 import { SupplyService } from './supply.service';
 import type { BasketOrderPacket } from './basket-order-origin';
 import type { BasketRowDto, OrderBasketDto, ReturnBasketDetachInvoiceDto } from './dto-baskets';
+import type { StoredBasketRow } from './supply-basket.schema';
 
 export type BasketRequestPlan = Awaited<ReturnType<SupplyService['planBasketRequests']>>;
 export type BasketSalesContext = { salesOrderId: Types.ObjectId; salesOrderLineId: Types.ObjectId };
@@ -20,6 +21,29 @@ export class SupplyBasketOrderWriter {
     private readonly supply: SupplyService,
     private readonly invoices: SupplyInvoiceService,
   ) {}
+
+  async plan(items: Parameters<SupplyService['planBasketRequests']>[0], rows: StoredBasketRow[],
+    product: Types.ObjectId | null | undefined, scope: StockScope | null, actor: string) {
+    const products = new Map<string, string | null>();
+    const explicit = new Map(rows.filter(row => row.rowId).map(row => [row.materialId, row]));
+    for (const row of rows) {
+      const current = row.rowId ? row.purchaseProductId ?? null : product ? String(product) : null;
+      if (products.has(row.materialId) && (products.get(row.materialId) !== current || explicit.has(row.materialId))) {
+        throw new ConflictException('Закажите перемещённую строку этого материала отдельно, чтобы сохранить исполнение и изделие');
+      }
+      products.set(row.materialId, current);
+    }
+    const plan = await this.supply.planBasketRequests(items, scope, actor);
+    return plan.map(line => {
+      const key = String(line.materialId);
+      const productId = products.get(key);
+      const saved = explicit.get(key);
+      const notes = [...new Set([line.notes, saved?.note?.trim()].filter(Boolean))].join(' · ');
+      return { ...line, ...(productId ? { purchaseProductId: oid(productId, 'изделия') }
+        : saved ? { purchaseProductId: null } : {}),
+        ...(saved?.article ? { article: saved.article } : {}), ...(saved?.note ? { notes } : {}) };
+    });
+  }
 
   async write(plan: BasketRequestPlan, linked: LinkedRequest[], actor: string, scope: StockScope | null, session: ClientSession, salesContext?: BasketSalesContext) {
     const withSupplier = linked.filter(row => row.supplierId);

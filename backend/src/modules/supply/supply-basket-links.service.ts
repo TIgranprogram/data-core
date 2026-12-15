@@ -28,6 +28,7 @@ export interface LinkedRequest {
   supplierId?: Types.ObjectId | string | null;
   supplierName?: string;
   priceHint?: number;
+  purchaseProductId?: Types.ObjectId | null;
   status?: string;
   invoiceId?: Types.ObjectId | string | null;
   notes?: string;
@@ -58,7 +59,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     if (!ids.length) return [];
     const db = this.connection.db!;
     const requests = await db.collection<LinkedRequest>('supplyrequests').find({ _id: { $in: ids }, ...ACTIVE_BASKET_REQUEST }, {
-      session, projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, categoryId: 1, supplierId: 1, supplierName: 1, priceHint: 1, notes: 1, article: 1, color: 1, photoIds: 1 },
+      session, projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, categoryId: 1, supplierId: 1, supplierName: 1, priceHint: 1, notes: 1, article: 1, color: 1, photoIds: 1, purchaseProductId: 1 },
     }).toArray();
     const refs = requests.map(request => `SupplyRequest:${String(request._id)}`);
     if (!refs.length) return requests;
@@ -146,7 +147,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     const requests = await db.collection<LinkedRequest>('supplyrequests').find({
       _id: { $in: ids }, deletedAt: null, status: { $in: ['ordered', 'received'] },
     }, { session, projection: { num: 1, title: 1, qty: 1, unit: 1, materialId: 1, supplierId: 1, supplierName: 1,
-      priceHint: 1, notes: 1, status: 1, invoiceId: 1, article: 1, color: 1, photoIds: 1 } }).toArray();
+      priceHint: 1, notes: 1, status: 1, invoiceId: 1, article: 1, color: 1, photoIds: 1, purchaseProductId: 1 } }).toArray();
     const linked = await this.links.exists({ _id: { $in: ids } }).session(session ?? null);
     if (linked || requests.length !== ids.length || requests.some(row => row.invoiceId && !packet.invoiceIds.includes(String(row.invoiceId)))) {
       throw new NotFoundException('Партия заказа больше не действует');
@@ -179,11 +180,18 @@ export class SupplyBasketLinksService implements OnModuleInit {
     });
     if (!isSource) throw new NotFoundException('Партия заказа не найдена');
     await this.assertOrderScope(packet, rows, scope);
-    const [requests, products] = await Promise.all([this.present(rows, money), showProduct ? this.productSummaries([basket], organizationId) : new Map()]);
-    const product = products.get(String(basket.productId));
+    const assignments = rows.map(row => ({ productId: row.purchaseProductId === undefined ? basket.productId : row.purchaseProductId }));
+    const distinct = new Set(assignments.map(row => String(row.productId ?? '')));
+    const [requests, products] = await Promise.all([this.present(rows, money), showProduct ? this.productSummaries(assignments, organizationId) : new Map()]);
+    const product = distinct.size === 1 ? products.get(distinct.values().next().value!) : undefined;
     return { id: String(basket._id), operationId, name: basket.name?.trim() || 'Корзина',
       productId: product ? String(product._id) : null, ...(product ? { productName: product.name, productSku: product.sku } : {}),
-      requests: requests.map((row, i) => ({ ...row, status: rows[i].status })) };
+      requests: requests.map((row, i) => {
+        const assignment = products.get(String(assignments[i].productId));
+        return { ...row, status: rows[i].status, ...(assignment ? { purchaseProduct: {
+          id: String(assignment._id), name: assignment.name, sku: assignment.sku,
+        } } : {}) };
+      }) };
   }
 
   async invoiceBasketDraft(
@@ -329,11 +337,17 @@ export class SupplyBasketLinksService implements OnModuleInit {
     if (targetBasketId && (target.basket.revision !== targetRevision || (!same && target.basket.state !== 'draft'))) {
       throw new ConflictException('Корзина назначения изменилась — обновите доску');
     }
-    if (!same && ['productId', 'salesOrderLineId'].some(key => {
-      const field = key as 'productId' | 'salesOrderLineId';
-      return String(target.basket[field] ?? '') !== String(source.basket[field] ?? '');
-    })) throw new ConflictException('Корзина назначения относится к другому изделию или заказу');
     const ids = chosen.map(id => oid(id, 'заявки'));
+    if (!same && String(target.basket.salesOrderLineId ?? '') !== String(source.basket.salesOrderLineId ?? '')) {
+      throw new ConflictException('Корзина назначения относится к другому заказу');
+    }
+    const targetProduct = String(target.basket.productId ?? '');
+    if (!same && targetProduct !== String(source.basket.productId ?? '')) {
+      const valid = !source.basket.salesOrderLineId && await this.connection.db!.collection('supplyrequests').countDocuments({
+        _id: { $in: ids }, purchaseProductId: target.basket.productId ?? { $exists: true },
+      }, { session }) === ids.length;
+      if (!valid) throw new ConflictException('У выбранных заявок другое назначение изделия');
+    }
     if ((await this.membership(ids, session)).length) throw new ConflictException('Заявки уже находятся в корзине — обновите доску');
     const previous = draftOrderChange(source.basket, source.operationId);
     const changes = (source.basket.orderDraftChanges ?? []).filter(entry => entry.operationId !== source.operationId);
@@ -382,7 +396,7 @@ export class SupplyBasketLinksService implements OnModuleInit {
     return { kind: 'order' as const, basketId: String(basket._id), operationId: packet.operationId };
   }
 
-  async orderOrigins(rows: Array<{ _id?: unknown; invoiceId?: unknown; supplierId?: unknown; status?: unknown; paid?: unknown }>,
+  async orderOrigins(rows: Array<{ _id?: unknown; invoiceId?: unknown; supplierId?: unknown; status?: unknown; paid?: unknown; purchaseProductId?: Types.ObjectId | null }>,
     scope: StockScope | null, organizationId?: string | null, allowReturn = false, showProduct = false) {
     const matching = new Map(rows.filter(row => row.status === 'ordered').map(row => [String(row._id), row]));
     const ids = [...matching.keys()];
@@ -421,7 +435,9 @@ export class SupplyBasketLinksService implements OnModuleInit {
       this.links.find({ _id: { $in: checkedIds.map(id => new Types.ObjectId(id)) } }, { _id: 1 }).lean().exec(),
       this.orderOriginsByRequest(checkedIds),
     ]) : [null, [], null];
-    const products = showProduct ? await this.productSummaries(visible.map(({ basket }) => basket), organizationId) : new Map();
+    const products = showProduct ? await this.productSummaries([
+      ...visible.map(({ basket }) => basket), ...rows.map(row => ({ productId: row.purchaseProductId })),
+    ], organizationId) : new Map();
     const knownLinks = new Set(linked.map(link => String(link._id)));
     const byRequest = new Map<string, typeof visible>();
     for (const entry of visible) for (const id of entry.matches) {
@@ -450,7 +466,8 @@ export class SupplyBasketLinksService implements OnModuleInit {
         allowed.set(key, { canReturn, ...(returnWithDetach ? { returnWithDetach } : {}),
           ...(returnBlockedReason ? { returnBlockedReason } : {}) });
       }
-      const product = products.get(String(basket.productId));
+      const productId = row?.purchaseProductId === undefined ? basket.productId : row.purchaseProductId;
+      const product = products.get(String(productId));
       output.set(id, { id: String(basket._id), operationId: packet.operationId,
         name: typeof basket.name === 'string' && basket.name.trim() ? basket.name.trim() : 'Корзина',
         ...(product ? { productId: String(product._id), productName: product.name, productSku: product.sku } : {}),

@@ -7,7 +7,7 @@ import { loadBasketLineDetails, type BasketLineDetails } from '../../common/cata
 import { scopeMatch, type StockScope } from '../../common/stock-scope';
 import { MAX_BASKET_QTY, type BasketRequestMoveDto, type BasketRowDto, type CreateBasketDto, type OrderBasketDto, type OrderBasketResultDto, type ReturnBasketDetachInvoiceDto, type SubmitBasketDto, type UpdateBasketDto } from './dto-baskets';
 import { basketOrganizationFilter, type BasketDocument as Basket, type LinkedRequest, SupplyBasketLinksService } from './supply-basket-links.service';
-import { SupplyBasket } from './supply-basket.schema';
+import { SupplyBasket, type StoredBasketRow } from './supply-basket.schema';
 import { ProductService } from '../product';
 import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
 import { basketOrderPackets, draftOrderChange, DRAFT_BASKET_RETURN_BLOCK } from './basket-order-origin';
@@ -42,6 +42,25 @@ function basketOrder(rows: BasketRowDto[]) {
     result.set(row.materialId, { qty, supplierId });
   }
   return result;
+}
+
+function preserveRowProducts(rows: BasketRowDto[], previous: StoredBasketRow[]): StoredBasketRow[] {
+  const saved = new Map(previous.flatMap(row => row.rowId ? [[row.rowId, row] as const] : []));
+  const keptIds = new Set(rows.flatMap(row => row.rowId ? [row.rowId.toLowerCase()] : []));
+  const protectedMaterials = new Set([...saved.entries()].filter(([id]) => !keptIds.has(id)).map(([, row]) => row.materialId));
+  const used = new Set<string>();
+  const normalized = normalizedRows(rows);
+  return normalized.map((row, i) => {
+    const key = rows[i].rowId?.toLowerCase();
+    if (!key) {
+      if (protectedMaterials.has(row.materialId)) throw new ConflictException('Обновите корзину, чтобы сохранить назначение изделия');
+      return row;
+    }
+    const from = saved.get(key);
+    if (!from || used.has(key) || from.materialId !== row.materialId) throw conflict();
+    used.add(key);
+    return { ...row, rowId: key, purchaseProductId: from.purchaseProductId };
+  });
 }
 
 function basketMaterialIds(rows: BasketRowDto[]) {
@@ -81,12 +100,12 @@ export class SupplyBasketService implements OnModuleInit {
   private present(basket: Basket, details?: Map<string, BasketLineDetails>, linkedRequests: Awaited<ReturnType<SupplyBasketLinksService['present']>> = [],
     product?: { _id: Types.ObjectId; name?: string; sku?: string }) {
     const { _id, state, rows, revision, createdAt, updatedAt, createdBy, updatedBy, name, templateId, templateRevision, templateQty, templateScale, salesOrderLineId } = basket;
-    return { id: String(_id), state, rows: details ? rows.map(row => {
-      const material = details.get(String(row.materialId).toLowerCase());
+    return { id: String(_id), state, rows: rows.map(({ purchaseProductId: _purchaseProductId, ...row }) => {
+      const material = details?.get(String(row.materialId).toLowerCase());
       return { ...(material?.color ? { color: material.color } : {}), ...row,
         ...(!(typeof row.article === 'string' && row.article.trim()) && material?.article ? { article: material.article } : {}),
         photo: material?.photo ?? null, ...(material?.photos ? { photos: material.photos } : {}) };
-    }) : rows,
+    }),
       revision, createdAt, updatedAt, createdBy, updatedBy, linkedRequests, name: name ?? null, productId: product ? String(product._id) : null,
       productName: product?.name, productSku: product?.sku, templateId, templateRevision, templateQty, templateScale, salesOrderLineId };
   }
@@ -121,8 +140,8 @@ export class SupplyBasketService implements OnModuleInit {
     }
   }
 
-  private async data(input: BasketRowDto[], scope: StockScope | null) {
-    const rows = normalizedRows(input);
+  private async data(input: BasketRowDto[], scope: StockScope | null, previous: StoredBasketRow[] = []) {
+    const rows = preserveRowProducts(input, previous);
     basketOrder(rows);
     const materialIds = basketMaterialIds(rows);
     await this.assertMaterials(materialIds, scope, true);
@@ -209,7 +228,7 @@ export class SupplyBasketService implements OnModuleInit {
       await this.supply.assertBasketReturnAllowed();
       const resolved = await this.connection.transaction(async session => {
         const { basket, linked } = await this.draft(id, scope, organizationId, dto.revision, session);
-        const data = dto.rows === undefined ? {} : await this.data(dto.rows, scope);
+        const data = dto.rows === undefined ? {} : await this.data(dto.rows, scope, basket.rows);
         const metadata = await this.metadata(dto, organizationId, basket.organizationId);
         const next = await this.model.findOneAndUpdate({ _id: basket._id, revision: dto.revision, state: 'draft' }, {
           $set: { ...data, ...metadata, updatedBy: oid(actor, 'сотрудника') }, $inc: { revision: 1 },
@@ -233,8 +252,8 @@ export class SupplyBasketService implements OnModuleInit {
       this.supply.invalidateBasketReturn();
       return this.presentOne(resolved.next, resolved.current, money, organizationId, showProduct);
     }
-    const { basket: { _id, organizationId: owner }, linked } = await this.draft(id, scope, organizationId, dto.revision);
-    const [data, metadata] = await Promise.all([dto.rows === undefined ? {} : this.data(dto.rows, scope), this.metadata(dto, organizationId, owner)]);
+    const { basket: { _id, organizationId: owner, rows: previousRows }, linked } = await this.draft(id, scope, organizationId, dto.revision);
+    const [data, metadata] = await Promise.all([dto.rows === undefined ? {} : this.data(dto.rows, scope, previousRows), this.metadata(dto, organizationId, owner)]);
     const basket = await this.model.findOneAndUpdate({ _id, revision: dto.revision, state: 'draft' }, {
       $set: { ...data, ...metadata, updatedBy: oid(actor, 'сотрудника') }, $inc: { revision: 1 },
     }, { new: true }).lean().exec();
@@ -320,12 +339,15 @@ export class SupplyBasketService implements OnModuleInit {
           throw new ConflictException('Состав группы изменился — обновите корзину');
         }
       }
-      if (hasRaw && source && target && (String(source.productId ?? '') !== String(target.productId ?? '')
-        || String(source.salesOrderLineId ?? '') !== String(target.salesOrderLineId ?? ''))) {
-        throw new ConflictException('Корзина назначения относится к другому изделию или заказу');
+      if (hasRaw && source && target && (String(source.salesOrderLineId ?? '') !== String(target.salesOrderLineId ?? '')
+        || (source.salesOrderLineId && String(source.productId ?? '') !== String(target.productId ?? '')))) {
+        throw new ConflictException('Корзина назначения относится к другому заказу');
       }
       const sourceRows = source?.rows.filter((_, index) => !selected.has(index)) ?? [];
-      const targetRows = [...(target?.rows ?? []), ...movedRows];
+      const changingProduct = source && target && String(source.productId ?? '') !== String(target.productId ?? '');
+      const targetRows = [...(target?.rows ?? []), ...movedRows.map(row => changingProduct && !row.rowId
+        ? { ...row, rowId: String(new Types.ObjectId()), purchaseProductId: source.productId ? String(source.productId) : null }
+        : row)];
       if (hasRaw) {
         if (targetRows.length > 200) throw new ConflictException('В корзине допускается до 200 позиций каталога');
         basketOrder(targetRows);
@@ -345,6 +367,11 @@ export class SupplyBasketService implements OnModuleInit {
       }
       if (ids.length) {
         await this.links.claimActiveMoveRows(ids, session);
+        if (String(source?.productId ?? '') !== String(target?.productId ?? '')) {
+          await this.connection.db!.collection('supplyrequests').updateMany(
+            { _id: { $in: ids }, purchaseProductId: { $exists: false } },
+            { $set: { purchaseProductId: source?.productId ?? null } }, { session });
+        }
         await this.links.transfer(ids, source?._id, target?._id ?? newBasketId, session);
       }
       return result;
@@ -372,7 +399,7 @@ export class SupplyBasketService implements OnModuleInit {
 
     assertOrderItems(basket.rows, items);
 
-    const planned = await this.supply.planBasketRequests(items, scope, actor);
+    const planned = await this.orderWriter.plan(items, basket.rows, basket.productId, scope, actor);
     const outcome = await this.connection.transaction(async session => {
       await this.assertBasket(basket, scope, session);
       // Захват корзины, создание заявок и сохранение квитанции — один commit.
@@ -471,7 +498,7 @@ export class SupplyBasketService implements OnModuleInit {
     const rows = basket.rows.filter((row, index) => !matchRow(row, index));
     const orderedMaterialIds = basketMaterialIds(selected);
     // Закрытая корзина сохраняет складскую область для запоздалого повтора сохранения.
-    const planned = await this.supply.planBasketRequests(items, scope, actor);
+    const planned = await this.orderWriter.plan(items, selected, basket.productId, scope, actor);
     return this.connection.transaction(async session => {
       const claimed = await this.model.updateOne({ _id: basket._id, revision, state: 'draft' }, {
         $set: { updatedBy: oid(actor, 'сотрудника') },

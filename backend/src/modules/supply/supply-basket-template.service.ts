@@ -134,6 +134,12 @@ export class SupplyBasketTemplateService implements OnModuleInit {
       const snapshot = await this.connection.transaction(async session => {
         const { basket, linked } = await this.baskets.templateSource(sourceId, dto.revision, scope, user.organizationId, session);
         if (!basket.productId) throw new BadRequestException('Сначала выберите изделие для корзины');
+        const productId = String(basket.productId);
+        // Свободные заявки можно скопировать в шаблон без изменения их собственного назначения.
+        if (basket.rows.some(row => row.rowId && String(row.purchaseProductId) !== productId)
+          || linked.some(row => row.purchaseProductId && String(row.purchaseProductId) !== productId)) {
+          throw new ConflictException('Для шаблона оставьте в корзине только позиции выбранного изделия');
+        }
         const product = await this.product(basket.productId, user, session);
         const originals = linked.flatMap(row => {
           if (!row.materialId) throw new BadRequestException(`Заявка №${row.num ?? '—'} не связана с номенклатурой`);

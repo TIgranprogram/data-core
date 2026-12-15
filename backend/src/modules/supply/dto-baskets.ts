@@ -11,6 +11,7 @@ class BasketPipeDto {
 }
 
 export class BasketRowDto {
+  @ApiPropertyOptional({ description: 'Ключ ранее сохранённой строки корзины' }) @IsOptional() @IsMongoId() rowId?: string;
   @ApiProperty() @IsMongoId() materialId!: string;
   @ApiProperty() @IsNumber() @Min(0.000001) @Max(MAX_BASKET_QTY) qty!: number;
   @ApiPropertyOptional({ nullable: true }) @IsOptional() @IsString() @Length(0, 500) name?: string | null;

@@ -137,6 +137,17 @@ function invoiceRoutes(rows, stage) {
 }
 
 const originKey = (origin) => origin?.id && origin.operationId ? origin.id + ':' + origin.operationId : '';
+function productHeader(origin, rows) {
+  if (rows.every(row => (row.basketOrder?.productId || null) === (origin.productId || null))) return origin;
+  return { ...origin, productId: undefined, productName: undefined, productSku: undefined };
+}
+
+function rowProduct(row, header) {
+  const product = row.basketOrder;
+  const label = [product?.productSku, product?.productName].filter(Boolean).join(' — ');
+  return !header.productId && label ? hint(label) : null;
+}
+
 const boardReturn = () => session.canEdit && session.sees('requests') && canUseRequestCart();
 
 /** Один видимый якорь возврата на исходную операцию. Сервер проверяет операцию целиком. */
@@ -168,7 +179,9 @@ export function orderedInvoiceGroup(row) {
       const blocks = [...groups].map(([key, members]) => {
         const origin = members[0].basketOrder;
         const merge = column.key === 'ordered' ? invoiceMergeGroup(members, rows, columnRows, changed) : null;
-        const lines = renderBasketLines(origin || invoice, {
+        const heading = origin ? productHeader(origin, members) : invoice;
+        const lines = renderBasketLines(heading, {
+          rowFoot: item => rowProduct(item, heading),
           entries: members.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false,
           compactBoard: true, foldGroups: column.key,
           ...(merge ? {
@@ -178,7 +191,7 @@ export function orderedInvoiceGroup(row) {
         if (!key) return lines;
         const isAnchor = boardReturn() && !members.some(row => row.invoicePartial) && returnAnchor(origin, columnRows) === first.invoiceId;
         const { notice, run } = isAnchor ? returnParts(origin, members, changed) : {};
-        const shell = basketShell(origin, { column: column.key, entries: members, count: members.length, total: origin.requestCount, foldScope: first.invoiceId,
+        const shell = basketShell(heading, { column: column.key, entries: members, count: members.length, total: origin.requestCount, foldScope: first.invoiceId,
           metaDetail: notice, body: stack(run ? hint('Перетащите исходную корзину, чтобы вернуть всю операцию.') : null, lines) });
         if (run) bindStageDrag(shell, { requested: run }, basketDragHandle);
         shell.dataset.basketOrder = origin.operationId;
@@ -212,12 +225,13 @@ export function basketOrderGroup(row, rowFoot) {
       const detachable = canMoveBack && !returnable ? origin.returnWithDetach : null;
       const notice = canMoveBack && !returnable ? returnNotice(rows, detachable, origin.returnBlockedReason) : null;
       const returnAction = returnable || detachable ? returnControl(origin, changed, detachable) : null;
-      const shell = basketShell(origin, { column: column.key, entries: rows, count: rows.length, total: origin.requestCount, metaDetail: notice,
+      const heading = productHeader(origin, rows);
+      const shell = basketShell(heading, { column: column.key, entries: rows, count: rows.length, total: origin.requestCount, metaDetail: notice,
         body: renderBasketLines(origin, {
           entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, compactBoard: true,
           groupInvoice: group => supplierInvoices(group, changed),
           stageDrag: (element, entries, handleSel) => bindStageDrag(element, invoiceRoutes(entries, column.key), handleSel),
-          rowFoot: item => !item.invoiceId && session.canEdit ? rowFoot(item, { changed }) : null,
+          rowFoot: item => stack(rowProduct(item, heading), !item.invoiceId && session.canEdit ? rowFoot(item, { changed }) : null),
         }),
       });
       bindStageDrag(shell, {

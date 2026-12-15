@@ -93,8 +93,8 @@ export const editBasket = basket => patch({ of: 'requestcart', open: basket.id, 
 export const viewBasket = basket => patch({ of: 'requestcart', open: basket.id, new: undefined, fill: undefined }, { replace: false });
 
 export function serializeBasket(rows, numberOf) {
-  return rows.map(({ materialId, name, qty, article, unit, category, type, grade, supplierId, supplierName, orderLengthM, pipe }) => ({
-    materialId, name, qty: numberOf(qty), article, unit, category, type, grade, supplierId, supplierName, orderLengthM,
+  return rows.map(({ rowId, materialId, name, qty, article, unit, category, type, grade, supplierId, supplierName, orderLengthM, pipe, note }) => ({
+    ...(rowId ? { rowId } : {}), materialId, name, qty: numberOf(qty), article, unit, category, type, grade, supplierId, supplierName, orderLengthM, note,
     ...(pipe ? { pipe: { unitMode: pipe.unitMode, lengthM: pipe.lengthM, material: pipe.material } } : {}),
   }));
 }

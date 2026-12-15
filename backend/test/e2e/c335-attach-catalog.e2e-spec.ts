@@ -62,6 +62,117 @@ describe('C335: каталожные строки в существующий ч
     expect(await db.collection('supplyrequests').countDocuments()).toBe(count);
   });
 
+  it('сохраняет изделие только перемещённой каталожной строки при редактировании, заказе и возврате', async () => {
+    const db = ctx!.connection.db!;
+    const create = (path: string, value: object) => http().post(path).set(auth).send(value).expect(201).then(r => r.body);
+    const supplierId = String((await db.collection('organizations').insertOne({ name: 'Инструменты C335', inn: '9900033596' })).insertedId);
+    const otherSupplier = String((await db.collection('organizations').insertOne({ name: 'СТИЛМАН C335', inn: '9900033597' })).insertedId);
+    const product = await create('/api/products', { sku: '6108-C335', name: 'Геометрия', kind: 'good', unit: 'шт' });
+    const catalog = [];
+    for (const name of ['Бита', 'Сосед', 'Скоба']) catalog.push(await create('/api/stock/items', {
+      name: name + ' C335 перенос изделия', categoryName: 'Учебное изделие C335', unit: 'шт',
+    }));
+    const [a, b, c] = catalog;
+    const part = { materialId: a.id, qty: 5, article: '001245', note: 'Исполнение C335', supplierId };
+    const source = await create(base, { name: 'Метизы', productId: product.id,
+      rows: [part, { materialId: b.id, qty: 1, supplierId: otherSupplier }] });
+    const target = await create(base, { rows: [{ materialId: c.id, qty: 1, supplierId }] });
+    const free = [];
+    for (let i = 0; i < 3; i++) free.push(await create('/api/supply/requests', {
+      title: 'Отдельная C335 ' + i, materialId: c.id, qty: 1, unit: 'шт', supplierId,
+    }));
+    const end = ({ id, revision }: { id: string; revision: number }) => ({ id, revision });
+    const move = (body: object) => http().post(base + '/request-move').set(auth).send(body);
+    await move({ requestIds: free.map(row => row.id), target: end(target) }).expect(200);
+    const get = (id: string) => read(base + '/' + id);
+    const command = { source: end(source), target: end(await get(target.id)), requestIds: [], rowIndexes: [0], supplierId };
+    const first = (await move(command).expect(200)).body;
+    expect((await move(command).expect(200)).body).toEqual(first);
+    const left = await get(source.id), right = await get(target.id);
+    expect(left).toMatchObject({ productId: product.id, rows: [{ supplierId: otherSupplier }] });
+    expect(right.linkedRequests).toHaveLength(3);
+    expect(right.rows).toHaveLength(2);
+    expect(right.rows[1]).toMatchObject({ ...part, rowId: expect.any(String) });
+    expect(right.rows[1]).not.toHaveProperty('purchaseProductId');
+    const edit = (value: object) => http().patch(base + '/' + target.id).set(auth).send(value);
+    const protectedRow = { ...part, qty: 7, rowId: right.rows[1].rowId };
+    await edit({ revision: right.revision, rows: [{ ...part, qty: 7 }] }).expect(409);
+    await edit({ revision: right.revision, rows: [{ ...protectedRow, purchaseProductId: product.id }] }).expect(400);
+    await edit({ revision: right.revision, rows: [{ materialId: c.id, qty: 1, supplierId }, protectedRow] }).expect(200);
+    const edited = await get(target.id);
+    const back = { source: end(edited), target: end(left), requestIds: [], rowIndexes: [1] };
+    await move({ ...back, source: end(right) }).expect(409);
+    await move(back).expect(200);
+    const recovered = await get(source.id);
+    expect(recovered.rows[1]).toMatchObject(protectedRow);
+    await move({ source: end(recovered), target: end(await get(target.id)), requestIds: [], rowIndexes: [1] }).expect(200);
+    const generic = await get(target.id);
+    const named = await get(source.id);
+    await move({ source: end(generic), target: end(named), requestIds: [free[0].id] }).expect(200);
+    expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(free[0].id) }))?.purchaseProductId).toBeNull();
+    await move({ source: end(await get(source.id)), target: end(await get(target.id)), requestIds: [free[0].id] }).expect(200);
+    const unassigned = await create('/api/supply/requests', { title: 'Свободная туда и обратно', materialId: c.id, qty: 1, unit: 'шт', supplierId });
+    await move({ requestIds: [unassigned.id], target: end(await get(source.id)) }).expect(200);
+    await move({ requestIds: [unassigned.id], source: end(await get(source.id)) }).expect(200);
+    expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(unassigned.id) }))?.purchaseProductId).toBeNull();
+    await move({ requestIds: [], rowIndexes: [0], source: end(await get(target.id)), target: end(await get(source.id)) }).expect(200);
+    const foreign = await get(source.id);
+    await http().post(base + '/' + source.id + '/save-template').set(auth)
+      .send({ revision: foreign.revision, baseQty: 1 }).expect(409);
+    await move({ requestIds: [], rowIndexes: [1], source: end(foreign), target: end(await get(target.id)) }).expect(200);
+    const candidate = await get(target.id);
+    const plainRow = { materialId: c.id, qty: 1, supplierId };
+    const plainPersisted = { ...plainRow, rowId: candidate.rows.find((row: { materialId: string }) => row.materialId === c.id).rowId };
+    await edit({ revision: candidate.revision, rows: [plainPersisted, protectedRow, { ...part, qty: 1 }] }).expect(200);
+    const duplicate = await get(target.id);
+    await order(target.id, { revision: duplicate.revision, operationId: randomUUID(), selection: 'supplier', supplierId,
+      requestIds: free.map(row => row.id), items: [{ ...plainRow }, { materialId: a.id, qty: 8, supplierId }] }).expect(409);
+    await edit({ revision: duplicate.revision, rows: [plainPersisted, protectedRow] }).expect(200);
+    const beforeOrder = await get(target.id);
+    const operationId = randomUUID();
+    const cmd = {
+      revision: beforeOrder.revision, operationId, selection: 'supplier', supplierId, requestIds: free.map(row => row.id),
+      items: [{ materialId: c.id, qty: 1, supplierId }, { materialId: a.id, qty: 7, supplierId }],
+    };
+    const ordered = (await order(target.id, cmd).expect(200)).body;
+    expect((await order(target.id, cmd).expect(200)).body).toEqual(ordered);
+    const view = await read(base + '/' + target.id + '/orders/' + operationId);
+    expect(view.productId).toBeNull();
+    expect(view.requests.find((row: { materialId: string }) => row.materialId === a.id).purchaseProduct.id).toBe(product.id);
+    const role = await create('/api/roles', { label: 'Без изделий C335', baseRole: 'manager', money: true, appSections: ['requests'] });
+    const user = { username: 'test-c335-no-products', password: 'synthetic-only-c335' };
+    await create('/api/admin/users', { ...user, role: role.name });
+    const scoped = authHeader((await http().post('/api/auth/login').send(user).expect(200)).body.access);
+    const concealed = (await http().get(base + '/' + target.id + '/orders/' + operationId).set(scoped).expect(200)).body;
+    expect(concealed.requests.every((row: object) => !('purchaseProduct' in row))).toBe(true);
+    const detail = await read(invoices + '/' + ordered.invoiceIds[0]);
+    expect(detail.requests.find((row: { materialId: string }) => row.materialId === a.id)).toMatchObject({
+      qty: 7, article: part.article, notes: part.note, basketOrder: { id: target.id, productId: product.id },
+    });
+    for (const row of detail.requests.filter((row: { materialId: string }) => row.materialId === c.id)) {
+      expect(row.basketOrder).not.toHaveProperty('productId');
+      expect(row).not.toHaveProperty('purchaseProductId');
+    }
+    await http().post(base + '/' + target.id + '/return-order').set(auth).send({ operationId }).expect(200);
+    const returned = await get(target.id);
+    expect(returned.linkedRequests).toHaveLength(5);
+    expect((await db.collection('supplyrequests').findOne({ invoiceId: null, materialId: new Types.ObjectId(a.id), qty: 7 }))?.purchaseProductId)
+      .toEqual(new Types.ObjectId(product.id));
+    const assignment = returned.linkedRequests.find((row: { materialId: string }) => row.materialId === a.id);
+    const reordered = (await order(target.id, { revision: returned.revision, operationId: randomUUID(),
+      selection: 'requests', requestIds: [assignment.id], items: [] }).expect(200)).body;
+    const invoicePath = invoices + '/' + reordered.invoiceIds[0];
+    const currentInvoice = await read(invoicePath);
+    const sourceNow = await get(source.id);
+    const returnOne = { sourceVersion: currentInvoice.version, operationId: randomUUID(),
+      sourceRequestIds: [assignment.id], moveRequestIds: [assignment.id], targetBasketId: source.id, targetRevision: sourceNow.revision,
+      sourceBasketId: target.id, sourceOperationId: reordered.operationId };
+    expect((await http().post(invoicePath + '/return-basket-lines').set(auth).send(returnOne).expect(200)).body.basketId).toBe(source.id);
+    const completed = await get(source.id);
+    expect(completed.rows).toMatchObject([{ supplierId: otherSupplier }]);
+    expect(completed.linkedRequests).toMatchObject([{ id: assignment.id, qty: 7, article: part.article }]);
+  });
+
   it('в гонке свободная заявка достаётся либо счёту, либо корзине без двойной привязки', async () => {
     const db = ctx!.connection.db!;
     const supplier = await db.collection('organizations').insertOne({ name: 'Поставщик гонки C335', inn: '9900033595' });
