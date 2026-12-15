@@ -47,7 +47,7 @@ export const SECTIONS = [
   { id: 'document-intake', group: 'tools', title: 'Разбор документов', icon: '📂', hint: 'Локальная сверка счетов, договоров и заказов по оригиналу' },
   { id: 'localai', group: 'tools', extra: true, title: 'Excel заказа (ИИ)', icon: '📄', hint: 'Старый путь: документы → Excel. Обычно — «Разбор документов»' },
   { id: 'backups', group: 'copies', title: 'Копии базы и сервер', icon: '💾', hint: 'Копия базы на этот ПК, учебное восстановление, место на сервере', subs: ['Копии базы', 'Место на сервере'] },
-  { id: 'sportin', group: 'copies', title: 'Sportin', icon: '🖥', hint: 'Второй сервер: обновить, бэкап, проверка копии' },
+  { id: 'sportin', group: 'copies', title: 'Sportin', icon: '🖥', hint: 'Офисный сервер: резервные копии и учебное восстановление' },
   { id: 'setup', group: 'pc', title: 'Настройка ПК', icon: '⚙', hint: 'GitHub, установка пульта, разовая подготовка компьютера', subs: ['GitHub', 'Один раз на ПК', 'Папки и ссылки'] },
   { id: 'stand', group: 'pc', title: 'Стенды и Docker', icon: '🧰', hint: 'Сайт на этом ПК для проверок. Стендом управляют тестировщик и Claude', extra: true },
   { id: 'auto', group: 'pc', title: 'Автозапуск', icon: '⏰', hint: 'Что пульт запускает сам, пока открыт', extra: true },
@@ -91,9 +91,9 @@ export const COMMANDS = [
     hint: 'Можно ли выкладывать: всё закоммичено, в GitHub, тесты зелёные. Сайт не меняет.' },
   { id: 'deploy-link', section: 'deploy', extra: true, sub: 'Если не выкладывается', title: 'Проверить связь с сервером', risk: 'read', time: '30 с', needs: ['bash', 'vm'], run: { bash: ['remote-access/check.sh'] },
     hint: 'Цепочка до домашнего сервера. Нажмите, если выкладка не может зайти.' },
-  { id: 'deploy-release', section: 'day', sub: 'Выложить обновление', title: 'Выложить на сайт', risk: 'prod-write', time: '5–10 мин', needs: ['bash', 'vm'], run: { deploy: [] },
+  { id: 'deploy-release', unavailable: 'Выпуск из Пульта приостановлен до проверки маршрута Sportin и серверной копии.', section: 'day', sub: 'Выложить обновление', title: 'Выложить на сайт', risk: 'prod-write', time: '5–10 мин', needs: ['bash', 'vm'], run: { deploy: [] },
     confirm: 'Новая версия уйдёт на рабочий сайт. Порядок: ворота, копия базы, замена файлов, сборка, перезапуск, проверка.',
-    hint: 'Обычная выкладка после готовности кода. Сначала ворота. Копия базы делается сама.' },
+    hint: 'Прежний маршрут ведёт на Дом. Выпуск с этого компьютера возобновится после приёмки маршрута Sportin.' },
   { id: 'deploy-post', section: 'day', sub: 'Выложить обновление', title: 'Проверка после выкладки', risk: 'read', time: '15 с', needs: ['bash'], run: { bash: ['deploy/synology/post-check.sh'] },
     hint: 'Через 1–2 часа после выкладки. Новые ошибки сайта на этой версии.' },
 
@@ -123,21 +123,21 @@ export const COMMANDS = [
     hint: 'Короткая сводка и путь к отчёту большой проверки.' },
 
   // ---------- Копии ----------
-  { id: 'setup-backup', section: 'backups', extra: true, sub: 'Копии базы', title: 'Скачать копию базы на этот ПК', risk: 'local', time: '5–15 мин', needs: ['vm'], run: { powershell: ['deploy/backup-pull/pull-backup.ps1'], linux: ['deploy/backup-pull/pull-backup.sh'], vmEnv: true },
+  { id: 'setup-backup', unavailable: 'Загрузчик рассчитан на домашний формат копий. Для Sportin нужен проверенный загрузчик.', section: 'backups', extra: true, sub: 'Копии базы', title: 'Скачать копию базы на этот ПК', risk: 'local', time: '5–15 мин', needs: ['vm'], run: { powershell: ['deploy/backup-pull/pull-backup.ps1'], linux: ['deploy/backup-pull/pull-backup.sh'], vmEnv: true },
     hint: 'Кладёт свежий бэкап в папку копий (Windows — D:\\datacore-backups, Ubuntu — ~/datacore-backups). Нужен стенду на копии. В архиве рабочие данные — никому не передавайте.' },
   { id: 'prod-drill', section: 'backups', extra: true, sub: 'Копии базы', title: 'Учебное восстановление (дом)', risk: 'prod-write', time: '5–15 мин', needs: ['bash', 'vm'], run: { vm: 'cd /opt/data-core && bash deploy/synology/restore-drill.sh' }, every: 30, why: 'Раз в месяц: проверка, что копия дома восстанавливается',
     confirm: 'Последняя копия развернётся во временную базу, числа сверятся, база удалится. Рабочая база не меняется.',
     hint: 'Раз в месяц. Доказывает, что домашняя копия восстанавливается.' },
 
   // ---------- Sportin ----------
-  { id: 'sportin-version', section: 'sportin', title: 'Обновить версию (код + база + фото)', risk: 'local', time: '15–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh', '--code'] },
+  { id: 'sportin-version', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'sportin', title: 'Обновить версию (код + база + фото)', risk: 'local', time: '15–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh', '--code'] },
     confirm: 'Sportin получит код с этого ПК и свежую копию базы Дома. Изменения на Sportin пропадут. Дом не меняется.',
     hint: 'Главная кнопка обновления второго сервера. Нужен включённый домашний ПК и свежая копия базы.' },
-  { id: 'sportin-copy', section: 'sportin', extra: true, title: 'Обновить только базу и фото', risk: 'local', time: '10–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh'] },
+  { id: 'sportin-copy', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'sportin', extra: true, title: 'Обновить только базу и фото', risk: 'local', time: '10–40 мин', needs: ['bash'], run: { bash: ['SRV-ERP/refresh-copy.sh'] },
     confirm: 'База на Sportin заменится копией Дома. Изменения на Sportin пропадут. Дом не меняется.',
     hint: 'Без кода. Так же каждый день в 11:00 делает задача Windows (раздел «Автозапуск»).' },
   { id: 'sportin-backup', section: 'sportin', extra: true, title: 'Сделать бэкап сейчас', risk: 'local', time: '1–5 мин', needs: ['bash'], run: { bash: ['SRV-ERP/backup-now.sh'] },
-    hint: 'Копия базы и фото на втором сервере, не дожидаясь ночи.' },
+    hint: 'Копия базы и фото на Sportin, не дожидаясь ночи.' },
   { id: 'sportin-drill', section: 'sportin', extra: true, title: 'Учебное восстановление', risk: 'local', time: '1–3 мин', needs: ['bash'], run: { bash: ['SRV-ERP/restore-drill-erp.sh'] }, every: 30,
     why: 'Раз в месяц: проверка, что копия Sportin восстанавливается',
     hint: 'Разворачивает последнюю копию во временную базу и удаляет её. Рабочая база не меняется.' },
@@ -171,9 +171,9 @@ export const COMMANDS = [
   // ---------- Автозапуск / задачи Windows ----------
   { id: 'setup-task', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Ночной прогон в 23:30', risk: 'local', time: '10 с', run: { cmd: ['tools\\setup.cmd', 'task'] },
     hint: 'Создаёт задачу Windows на 23:30. Только если проверка ПК зелёная.' },
-  { id: 'setup-pull-task', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Копия базы на ПК в 10:00', risk: 'local', time: '5 с', run: { powershell: ['deploy/backup-pull/register-task.ps1'] },
+  { id: 'setup-pull-task', unavailable: 'Задание Windows использует домашний формат копий. Настройка для Sportin пока не принята.', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Копия базы на ПК в 10:00', risk: 'local', time: '5 с', run: { powershell: ['deploy/backup-pull/register-task.ps1'] },
     hint: 'Один раз. В 10:00 скачивает свежую копию базы на этот ПК.' },
-  { id: 'setup-refresh-task', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Sportin: автообновление в 11:00', risk: 'local', time: '5 с', run: { powershell: ['SRV-ERP/register-refresh-task.ps1'] },
+  { id: 'setup-refresh-task', unavailable: 'Sportin теперь главный. Старый сценарий перезаписывает офис копией Дома.', section: 'auto', extra: true, sub: 'Задачи Windows (работают и при закрытом пульте)', title: 'Sportin: автообновление в 11:00', risk: 'local', time: '5 с', run: { powershell: ['SRV-ERP/register-refresh-task.ps1'] },
     hint: 'Один раз. В 11:00 переносит базу Дома на Sportin (без кода).' },
 
   // ---------- Настройка ПК ----------
@@ -192,8 +192,8 @@ export const COMMANDS = [
     hint: 'Забирает готовые обновления. Дождитесь сохранения работы агентом; после получения кода снова запустите разработку.' },
   { id: 'git-push', section: 'day', sub: 'Между компьютерами', title: 'Отправить в GitHub', risk: 'local', time: '10 с', run: { git: ['push'] },
     hint: 'Отправляет уже сохранённые коммиты. Незавершённое в отдельную ветку оформляет агент; рабочий сайт эта кнопка не обновляет.' },
-  { id: 'setup-shortcut', section: 'setup', sub: 'Один раз на ПК', title: 'Установить пульт в Windows', risk: 'local', time: '2 с', run: { powershell: ['pult/shortcut.ps1', '-Name', 'Пульт DataCore', '-Where', 'all'] },
-    hint: 'Один раз на ПК: ярлык на рабочем столе, пункт в меню «Пуск» и запуск пульта вместе с Windows. Пульт обновляется сам — из папки проекта.' },
+  { id: 'setup-shortcut', section: 'setup', sub: 'Один раз на ПК', title: 'Установить пульт в Windows', risk: 'local', time: '2 с', run: { powershell: ['pult/shortcut.ps1', '-Name', 'Пульт DataCore', '-Where', 'desktop'] },
+    hint: 'Обновляет ярлык на рабочем столе. Пульт открывается с обычными правами из папки проекта.' },
   { id: 'setup-autostart-off', section: 'setup', extra: true, sub: 'Один раз на ПК', title: 'Не запускать пульт с Windows', risk: 'local', time: '2 с', run: { powershell: ['pult/shortcut.ps1', '-Name', 'Пульт DataCore', '-Where', 'startup', '-Remove'] },
     hint: 'Убирает только автозапуск. Ярлык на столе и в «Пуске» остаются.' },
 

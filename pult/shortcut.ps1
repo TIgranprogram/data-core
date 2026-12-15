@@ -1,5 +1,5 @@
 # Creates shortcuts for the DataCore control panel. ASCII only.
-#   -Where desktop   desktop shortcut (asks for admin rights itself)
+#   -Where desktop   desktop shortcut (normal rights)
 #   -Where startmenu Start menu entry
 #   -Where startup   open the panel when Windows starts (normal rights, no UAC prompt at every logon)
 #   -Where all       all three (default)
@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $shell = New-Object -ComObject WScript.Shell
 $places = @{
-  desktop   = @{ Dir = [Environment]::GetFolderPath('Desktop');  Args = '' }
+  desktop   = @{ Dir = [Environment]::GetFolderPath('Desktop');  Args = '--no-admin' }
   startmenu = @{ Dir = [Environment]::GetFolderPath('Programs'); Args = '' }
   startup   = @{ Dir = [Environment]::GetFolderPath('Startup');  Args = '--no-admin' }
 }

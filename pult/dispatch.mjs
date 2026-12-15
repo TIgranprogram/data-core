@@ -44,7 +44,7 @@ export const ROUTE_LABEL = { work: 'через VPS', home: 'по домашне�
 
 /** Какие требования команды не выполнены на этом ПК: [] — кнопка работает. */
 export function missingNeeds(cmd, m) {
-  const out = [];
+  const out = cmd.unavailable ? [cmd.unavailable] : [];
   for (const n of cmd.needs || []) {
     if (n === 'bash' && !m.bash) out.push('Нет Git Bash: поставьте Git для Windows');
     if (n === 'docker' && !m.docker) out.push('Нет Docker: поставьте Docker Desktop');

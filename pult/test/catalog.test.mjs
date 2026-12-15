@@ -111,9 +111,12 @@ test('вход на сервер по способу этого ПК', () => {
 });
 
 test('нет нужного на ПК — кнопка объясняет почему', () => {
-  const cmd = COMMANDS.find((c) => c.id === 'deploy-release');
-  assert.deepEqual(missingNeeds(cmd, work), []);
-  assert.equal(missingNeeds(cmd, { ...work, bash: null, route: null }).length, 2);
+  for (const id of ['deploy-release', 'setup-backup', 'setup-pull-task', 'sportin-version', 'sportin-copy', 'setup-refresh-task']) {
+    const cmd = COMMANDS.find((c) => c.id === id);
+    assert.match(missingNeeds(cmd, work)[0], /Sportin/);
+    assert.match(missingNeeds(cmd, { ...work, route: 'home' })[0], /Sportin/);
+    assert.match(missingNeeds(cmd, { ...work, route: null })[0], /Sportin/);
+  }
 });
 
 test('Git Bash раньше System32 в PATH', () => {
