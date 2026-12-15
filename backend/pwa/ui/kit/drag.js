@@ -34,7 +34,7 @@ export const justDragged = () => Date.now() - lastEnd < 60;
 export function afterDrag(fn, { pending = false } = {}) { if (isDragging() || (pending && active)) queue.push(fn); else fn(); }
 const flushDeferred = () => queue.splice(0).forEach((fn) => fn());
 
-export function draggable(el, { canStart = () => true, canDrop = () => true, onDrop, targetSel, handleSel, scroller, scrollAxis, sourceClass = 'placeholder' }) {
+export function draggable(el, { canStart = () => true, canDrop = () => true, onDrop, onReject, targetSel, handleSel, scroller, scrollAxis, sourceClass = 'placeholder' }) {
   const clickGuard = (e) => {
     if (lastSource !== el || !justDragged() || e.target.closest?.('button, a, input, select, textarea')) return;
     e.stopImmediatePropagation();
@@ -45,7 +45,8 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   const moveGhost = (d, x, y) => {
     d.ghost.style.transform = `translate(${x - d.dx - d.left}px, ${y - d.dy - d.top}px) rotate(var(--drag-rotation, 2deg))`;
     let t = document.elementFromPoint(x, y)?.closest?.(targetSel) || null;
-    if (t && !canDrop(t)) t = null;
+    d.rejected = t && !canDrop(t) ? t : null;
+    if (d.rejected) t = null;
     if (d.over !== t) { d.over?.classList.remove('drop'); t?.classList.add('drop'); d.over = t; }
     const scrollNode = typeof scroller === 'function' ? scroller() : scroller;
     if (scrollNode) {
@@ -91,6 +92,7 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
       d.ghost.style.transition = 'transform .16s ease';
       d.ghost.style.transform = `translate(${r.left - d.left}px, ${r.top - d.top}px)`;
       setTimeout(() => { d.ghost.remove(); el.classList.remove(sourceClass); flushDeferred(); }, 160);
+      if (commit && d.rejected) onReject?.(d.rejected);
     }
   };
   function onMove(e) {

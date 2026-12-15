@@ -276,7 +276,8 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 }
 .board .col-rows { flex: none; display: flex; flex-direction: column; gap: var(--card-gap); }
 .request-board-baskets:not([hidden]):has([data-supply-basket]) + .col-rows > .col-more.muted:only-child { display: none; }
-.request-board-baskets [data-supply-basket].drop {
+.request-board-baskets [data-supply-basket].drop,
+.design-board-area [data-ordered-invoice].drop {
   background: var(--gold-soft);
   box-shadow: inset 0 0 0 2px var(--gold);
 }
@@ -2023,6 +2024,8 @@ tr.k-pos-more .k-readonly { border: 0; background: transparent; padding: 0; }
 }
 .list-panel > .board-bar { position: static; flex: none; margin: 0; max-width: none; border-radius: 0; border-inline: 0; box-shadow: none; }
 body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s2)); bottom: auto; }
+.toasts:has(> [data-pointer-through]) { pointer-events: none; }
+.toasts:has(> [data-pointer-through]) > :not([data-pointer-through]) { pointer-events: auto; }
 .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding: var(--s2) var(--s3); background: var(--gold-soft, var(--surface-2)); border-bottom: 1px solid var(--border); }
 
 /* C269: рабочие pg-сетки только native pipe/sheet, остальные таблицы прежние. */

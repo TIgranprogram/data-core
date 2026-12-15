@@ -9,9 +9,9 @@ import { reportError } from '../../core/errors.js';
  * Всплывающее сообщение — тот же вид, что строка в колокольчике (DESIGN §4 «Уведомление»).
  * undo — кнопка «Отменить» (CANON §2 «Удаление»), 10 секунд. tone: 'success' | 'error' | 'warn' | 'info'
  * (по умолчанию: error → «ошибка», с actions → «сообщение», иначе «успех»); sub — вторая строка (причина);
- * notice: false — не записывать в историю (по умолчанию пишется всё, кроме «Готовлю…» — текст на «…»).
+ * notice: false — не записывать в историю; passThrough — пропустить указатель для сообщений без действий.
  */
-export function toast(text, { error = false, undo, ms, actions, tone, sub, notice } = {}) {
+export function toast(text, { error = false, undo, ms, actions, tone, sub, notice, passThrough } = {}) {
   let box = document.querySelector('.toasts');
   if (!box) { box = h('div', { class: 'toasts', 'aria-live': 'polite' }); document.body.append(box); }
   const tn = tone || (error ? 'error' : actions ? 'info' : 'success');
@@ -23,6 +23,7 @@ export function toast(text, { error = false, undo, ms, actions, tone, sub, notic
   // actions — кнопки-предложения (SK-7b: «Посмотреть» / «Не сейчас»), закрывают сообщение
   for (const a of actions || []) acts.push({ label: a.label, run: async () => { close(); await a.run?.(); } });
   const t = mark(noticeCard({ tone: tn, title, sub: reason, actions: acts, cls: 'toast' }), 'toast');
+  if (passThrough && !acts.length) t.dataset.pointerThrough = '';
   box.append(t);
   try { liftOverFoot(box); } catch { /* нет окна (тесты) — место из CSS */ }
   setTimeout(close, ms ?? (actions ? 20000 : undo ? 10000 : tn === 'error' ? 6000 : 3500));
