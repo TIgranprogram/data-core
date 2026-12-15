@@ -338,6 +338,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       draft.pending ? hint('Отправка ожидает подтверждения. Повторите её или уберите из списка.') : null,
       cartReview([...draft.rows, ...linkedRows.values()], {
         canEditLinked: session.canEdit && session.sees('requests'),
+        showNotes: basket?.fullDraft === true,
         pending: draft.pending, numberOf, persist: () => { persist(); paintBar(); }, repaint: paint,
         suppliers: basket && !basket.orderedEditor ? suppliers : undefined, catalogItems: items,
         assignSupplier: (rows, supplier) => {

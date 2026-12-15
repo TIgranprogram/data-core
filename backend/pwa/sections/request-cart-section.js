@@ -84,7 +84,7 @@ export function linkedBasketDraft(basket, numberOf) {
 export function requestCartSection(makeForm, numberOf, storageKey) {
   const loadCatalog = async () => (await lookupRequestCatalog()).items || [];
   const editableBasket = basket => !!basket && (basket.orderedEditor ? basket.orderedEditable : !hasPendingBasketOrder(basket));
-  const subtitle = basket => basketSubtitle(basket.orderedEditor ? { ...basket, id: basket.basketId } : basket);
+  const subtitle = basket => basket.fullDraft ? basket.supplierName : basketSubtitle(basket.orderedEditor ? { ...basket, id: basket.basketId } : basket);
   return {
     id: 'requestcart', title: 'Корзина', newTitle: 'Корзина', noun: 'заявки',
     kind: basket => basket?.orderedEditor ? 'Корзина' : '',

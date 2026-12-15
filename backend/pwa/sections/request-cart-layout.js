@@ -54,7 +54,7 @@ export function cartPosition(row, selected, title, details = basketLineFacts(row
   return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary), row);
 }
 
-export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, canEditLinked = false }) {
+export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, canEditLinked = false, showNotes = false }) {
   if (!rows.length) return empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' });
   const removable = pending ? [] : rows.filter(row => !row.linked || canEditLinked);
   const selection = removable.length && removeMany ? reviewSelection(removable, removeMany) : null;
@@ -143,6 +143,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
       removeButton?.setAttribute('aria-label', 'Убрать: ' + label);
       const details = basketLineFacts(row, materials.get(String(row.materialId || '')));
       const title = supplier?.position(row, details) || disclosure.control(row, details, {
+        note: showNotes ? row.notes : undefined,
         extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],
       });
       const note = row.cuttingLocked ? h('small', { class: 'muted' }, 'Количество задано раскроем в заявке') : null;

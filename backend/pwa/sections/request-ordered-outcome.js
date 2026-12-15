@@ -3,6 +3,8 @@ const identity = ['materialId', 'article', 'num', 'unit', 'title', 'notes', 'sta
   'salesOrderLineId', 'supplierId', 'color'];
 const neighbor = ['orderedQty', 'receivedQty', 'receiptOrderedQty', 'priceHint', 'unitPrice', 'lineAmount', 'paid', 'paidAt'];
 const equalFields = (left, right, fields) => left && right && fields.every(key => left[key] === right[key]);
+const sameOrigin = (left, right) => left.basketOrder?.id === right.basketOrder?.id &&
+  left.basketOrder?.operationId === right.basketOrder?.operationId;
 export const validRevision = version => Number.isSafeInteger(version) && version >= 0;
 
 export function orderedRows(rows) {
@@ -32,6 +34,7 @@ export function confirmsOrderedWrite(base, original, saved, body) {
     if (removed.has(id)) { if (next) return false; continue; }
     const edit = edits.get(id);
     if (!next || next.qty !== (edit?.qty ?? row.qty) || !equalFields(row, next, identity)) return false;
+    if (base.fullDraft && !sameOrigin(row, next)) return false;
   }
   const tuple = ({ materialId, qty, notes }) => JSON.stringify([materialId, qty, notes?.trim() || '']);
   const added = [...after].filter(([id]) => !before.has(id)).map(([, row]) => row);
@@ -64,6 +67,7 @@ export function orderedOutcome(base, sent) {
       current?.size === original.size && [...original].every(([id, previous]) => {
         const row = current.get(id);
         return equalFields(previous, row, identity) && row.cuttingLocked === previous.cuttingLocked &&
+          (!base.fullDraft || sameOrigin(previous, row)) &&
           (byId.has(id) || (row.qty === previous.qty && equalFields(previous, row, neighbor)));
       });
     if (!consistent) return { facts };

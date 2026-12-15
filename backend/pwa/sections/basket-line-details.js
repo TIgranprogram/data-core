@@ -31,7 +31,7 @@ export function basketLinePicture(details, label, row) {
 }
 
 export function basketDetailsBody(row, details, options) {
-  const facts = readonlyGroup({ rows: [['Артикул', details.article], ['Цвет', details.color]] });
+  const facts = readonlyGroup({ rows: [['Артикул', details.article], ['Цвет', details.color], ['Примечание', options?.note]] });
   const photos = positionPhotos(row, details.photos);
   const image = photos.length ? posPic(photos[0], 'lg', { fallback: photos.slice(1) }) : null;
   const history = stack(hint('Загрузка…'));

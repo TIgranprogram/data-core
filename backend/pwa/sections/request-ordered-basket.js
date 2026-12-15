@@ -6,6 +6,7 @@ import { confirmsOrderedWrite, orderedOutcome, orderedRows, validRevision } from
 import { bulkLines } from './request-cart-output.js';
 
 const prefix = 'order';
+const draftPrefix = 'invoice-draft:';
 const unresolved = new WeakMap();
 const invoiceRows = new WeakMap();
 const canWriteOrdered = (rights = session) => rights.sees('requests') && rights.canEdit && rights.canMoney;
@@ -13,6 +14,7 @@ const actorScope = user => JSON.stringify([user?.organizationId ?? null, user?.b
   ...['warehouseIds', 'stockCategoryIds', 'sections'].map(key => Array.isArray(user?.[key]) ? [...user[key]].sort() : null)]);
 const invoicePath = ref => '/supply/invoices/' + encodeURIComponent(ref.invoiceId);
 const orderPath = ref => '/supply/baskets/' + encodeURIComponent(ref.basketId) + '/orders/' + encodeURIComponent(ref.operationId);
+const fullDraftSource = { name: 'Состав черновика' };
 
 function orderedWriteScope() {
   const request = captureRequestSession('PATCH');
@@ -32,6 +34,11 @@ export function orderedBasketKey(source, invoiceId) {
 }
 
 export function orderedBasketRef(key) {
+  if (String(key || '').startsWith(draftPrefix)) {
+    const invoiceId = key.slice(draftPrefix.length);
+    if (!/^[a-f0-9]{24}$/i.test(invoiceId)) throw new Error('Некорректная ссылка на черновик счёта');
+    return { invoiceId: invoiceId.toLowerCase(), fullDraft: true };
+  }
   if (!String(key || '').startsWith(prefix + ':')) return null;
   const [, basketId, operationId, invoiceId, extra] = key.split(':');
   if (!basketId || !operationId || !invoiceId || extra !== undefined) throw new Error('Некорректная ссылка на заказанную корзину');
@@ -39,10 +46,19 @@ export function orderedBasketRef(key) {
 }
 
 export function orderedBasketRoute(source, invoiceId) {
-  return { of: 'requestcart', open: orderedBasketKey(source, invoiceId), fill: 'edit', draftLines: undefined, new: undefined };
+  const open = source?.basketId && source.operationId ? orderedBasketKey(source, invoiceId) : draftPrefix + invoiceId;
+  return { of: 'requestcart', open, fill: 'edit', draftLines: undefined, new: undefined };
 }
 
 function checkSource(invoice, ref) {
+  if (ref.fullDraft) {
+    const lines = orderedRows(invoice?.requests);
+    if (invoice?.id !== ref.invoiceId || invoice.partial || !validRevision(invoice.version) || !lines?.size ||
+      [...lines.values()].some(row => row.invoiceId !== ref.invoiceId)) {
+      throw new Error('Полный состав черновика недоступен. Откройте счёт с доски заново.');
+    }
+    return;
+  }
   const source = invoice?.basketContext;
   if (invoice?.id !== ref.invoiceId || source?.kind !== 'order' || String(source.basketId) !== ref.basketId || source.operationId !== ref.operationId) {
     throw new Error('Состав счёта изменился. Откройте корзину с доски заново.');
@@ -57,7 +73,7 @@ function fromInvoice(key, invoice, source, ref, rights = session) {
   const financeSupported = (!invoice.currency || invoice.currency === 'RUB') && !invoice.vatMode &&
     !Object.keys(invoice.financialLines || {}).length;
   const basket = {
-    ...source, ...supplier, id: key, basketId: ref.basketId, operationId: ref.operationId,
+    ...source, ...supplier, id: key, basketId: ref.basketId, operationId: ref.operationId, fullDraft: ref.fullDraft,
     invoiceId: ref.invoiceId, revision: invoice.version, orderedEditor: true,
     orderedEditable: canWriteOrdered(rights) && permissions(invoice, rights).basketEditable && !!supplier.supplierId && financeSupported,
     orderedCanAdd: canUseRequestCart() && !lines.some(row => row.salesOrderId || row.salesOrderLineId),
@@ -72,7 +88,7 @@ export async function readOrderedBasket(key, ref = orderedBasketRef(key)) {
   const invoice = await getInvoice(ref.invoiceId);
   scope.check();
   checkSource(invoice, ref);
-  const source = await getInvoiceBasketOrder(invoice);
+  const source = ref.fullDraft ? fullDraftSource : await getInvoiceBasketOrder(invoice);
   scope.check();
   return fromInvoice(key, invoice, source, ref);
 }
@@ -89,6 +105,13 @@ async function readFreshOrder(key, scope) {
   const invoice = await api(invoicePath(ref), options);
   scope.check();
   checkSource(invoice, ref);
+  if (ref.fullDraft) {
+    const result = fromInvoice(key, invoice, fullDraftSource, ref, rights);
+    result.orderProof = [...orderedRows(invoice.requests).values()].every(row =>
+      row.status === 'ordered' && row.supplierId === invoice.supplierId);
+    result.orderedEditable &&= actor.canMoney === true && actorScope(actor) === scope.actorScope;
+    return result;
+  }
   const source = await api(orderPath(ref), options);
   scope.check();
   const lines = orderedRows(invoice.requests), members = orderedRows(source?.requests);
@@ -149,8 +172,9 @@ export async function saveOrderedBasket(base, body) {
   }
   let saved;
   try {
-    saved = await api(invoicePath(ref) + '/draft-basket', {
-      method: 'PATCH', noWait: true, signal: scope.signal, body: { basketId: ref.basketId, operationId: ref.operationId, ...body },
+    saved = await api(invoicePath(ref) + (ref.fullDraft ? '/draft-composition' : '/draft-basket'), {
+      method: 'PATCH', noWait: true, signal: scope.signal,
+      body: ref.fullDraft ? body : { basketId: ref.basketId, operationId: ref.operationId, ...body },
     });
     scope.check();
   } catch (error) {
