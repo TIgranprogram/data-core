@@ -1,5 +1,7 @@
 # deploy/synology — деплой data-core на VM
 
+> После [переноса C330](../../docs/crew/C330-office-primary/OPERATIONS.md) домен обслуживает офис. Перед выпуском обязателен [выбор главного по фактической роли](../../docs/crew/C330-office-primary/RELEASE-TARGET.md) и проверка [C332](../../docs/crew/C332-office-release-backups/TZ.md). Прежний профиль Дома ведёт на резерв. Примеры с ним ниже применимы только к прежней конфигурации.
+
 > Для ИИ-агента. Сверено с кодом скриптов 2026-10-18. Порядок действий и правила безопасности — skill `datacore-deploy`.
 > Реальные хост/пароли — только в gitignored `config.env` и `CREDENTIALS.md` (шаблоны: `config.env.example`, `CREDENTIALS.example.md`). Значения не выводить в чат и не коммитить.
 
