@@ -562,7 +562,7 @@ for (const theme of ['light', 'dark']) {
       const host = table ? scope.getByRole('row').filter({ hasText: label }).first()
         : row.locator('xpath=ancestor::article[1]');
       const image = host.locator('img').first();
-      await image.scrollIntoViewIfNeeded();
+      await image.evaluate(img => img.scrollIntoView({ block: 'nearest' }));
       await page.waitForFunction(({ label, file }) => [...document.querySelectorAll('img')].some((img) =>
         img.currentSrc.endsWith('/db/uploads/' + file + '.svg') && img.complete && img.naturalWidth === 32
         && (img.closest('tr,article')?.textContent || '').includes(label)), { label, file });
@@ -593,13 +593,19 @@ for (const theme of ['light', 'dark']) {
     assert.ok(images.includes('/db/uploads/missing-thumb.svg'));
     assert.ok(!images.some(path => path.includes('/db/db/')));
     await shot(page, 'c316-photos-board-' + theme);
+    const tableWith = label => page.getByRole('table').filter({
+      has: page.getByRole('row').filter({ hasText: label }),
+    });
     await page.goto(app + '#requests?view=table&status=received');
-    await decoded('Винт М10×40', 'screw40');
-    await decoded('Винт М10×50', 'screw50');
+    const received = tableWith('Винт М10×40');
+    await decoded('Винт М10×40', 'screw40', received);
+    await decoded('Винт М10×50', 'screw50', received);
     await page.goto(app + '#requests?view=table&status=paid');
-    await decoded('Оплаченная позиция', 'paid');
-    const without = page.getByRole('row').filter({ hasText: 'Позиция без снимка' });
-    await without.scrollIntoViewIfNeeded();
+    const paid = tableWith('Оплаченная позиция');
+    await decoded('Оплаченная позиция', 'paid', paid);
+    const without = paid.getByRole('row').filter({ hasText: 'Позиция без снимка' });
+    await without.waitFor();
+    await without.evaluate(row => row.scrollIntoView({ block: 'nearest' }));
     await without.locator('img').waitFor({ state: 'detached' });
     await shot(page, 'c316-photos-table-' + theme);
     await page.goto(app + '#requests?of=invoicecard&open=' + auditRows[2].invoiceId);
