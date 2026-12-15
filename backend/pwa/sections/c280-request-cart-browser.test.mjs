@@ -2499,6 +2499,7 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
       run: ({ route, req, path, requests }) => {
         const body = req.postDataJSON();
         posted.push(body);
+        if (!Array.isArray(body.items)) return route.fulfill({ status: 400, json: { message: 'items must be an array' } });
         const basket = path.includes(sourceBasket.id) ? sourceBasket : singleBasket;
         const toMove = basket.linkedRequests.filter(row => body.requestIds.includes(row.id));
         const ordered = toMove.map(row => ({ ...row, status: 'ordered', invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true,
@@ -2553,6 +2554,8 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
   assert.deepEqual(await scrollPair(), beforeScroll);
   assert.equal(posted[0].selection, 'supplier');
   assert.deepEqual(posted[0].requestIds, incoming.map(row => row.id));
+  assert.deepEqual(posted[0].items, []);
+  assert.equal(posted[0].rowIndexes, undefined);
   assert.deepEqual(posted[0].targetRequestIds, target.map(row => row.id));
   assert.equal(requests.get(neighbor.id), neighbor);
   startTime = performance.now();
@@ -2561,6 +2564,8 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
   await destination.getByRole('link', { name: '№1184', includeHidden: true }).waitFor({ state: 'attached' });
   assert.equal(posted[1].selection, 'requests');
   assert.deepEqual(posted[1].requestIds, [single.id]);
+  assert.deepEqual(posted[1].items, []);
+  assert.equal(posted[1].rowIndex, undefined);
   assert.equal(posted[1].targetVersion, 8);
   t.diagnostic('Учебный API, одна позиция: ' + Math.round(performance.now() - startTime) + ' мс, ' + (apiCalls.length - callStart) + ' HTTP запросов до обновления строки счёта.');
   await page.locator('.col[data-key="requested"] .col-head .n').getByText('0', { exact: true }).waitFor();

@@ -136,10 +136,10 @@ export function formationInvoiceDrop(basket, command, makeItems) {
         if (items.length !== catalog.length) throw new Error('Проверьте количество в каждой позиции корзины.');
         const body = {
           mode: 'attachToDraft', revision: basket.revision, operationId: basketCommandId(), selection: command.linked ? 'requests' : command.catalog ? 'catalog' : 'supplier',
-          supplierId, targetInvoiceId: target.id, targetVersion: fresh.version, targetRequestIds: active.map(row => row.id),
+          supplierId, targetInvoiceId: target.id, targetVersion: fresh.version, targetRequestIds: active.map(row => row.id), items,
           ...(requestIds.length ? { requestIds } : {}),
-          ...(catalog.length ? { items, ...(command.catalog ? { rowIndex: catalog[0].basketRowIndex }
-            : { rowIndexes: catalog.map(row => row.basketRowIndex) }) } : {}),
+          ...(command.catalog ? { rowIndex: catalog[0].basketRowIndex }
+            : catalog.length ? { rowIndexes: catalog.map(row => row.basketRowIndex) } : {}),
         };
         await postExact(basketPath(basket.id) + '/order', body, response =>
           response?.operationId === body.operationId && matches(response.invoiceIds, [target.id]) &&
