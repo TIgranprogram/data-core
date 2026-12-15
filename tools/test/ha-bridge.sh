@@ -84,7 +84,14 @@ set -eu
 case "$*" in
   'exec -i datacore-backend node '*) shift 3; exec "$@" ;;
   'ps --format {{.Names}}') echo datacore-backend ;;
-  *'mongodump '*) [[ "$*" == *' --excludeCollection backuptargets '* ]]; cat "$LAB/source-counts" ;;
+  *'mongodump '*)
+    [[ "$*" == *' --excludeCollection backuptargets '* ]]
+    case "$(cat "$LAB/dump-fault" 2>/dev/null || true)" in
+      source) echo private-dump-error >&2; exit 7 ;;
+      empty) gzip -c </dev/null ;;
+      invalid) printf 'not gzip' ;;
+      *) gzip -c "$LAB/source-counts" ;;
+    esac ;;
   *'backuptargets.updateMany'*) echo 2 ;;
   *'cs.map('*) exec fixture-counts ;;
   *) echo "НЕОЖИДАННЫЙ docker: $*" >&2; exit 90 ;;
@@ -123,7 +130,13 @@ if [[ -f "$LAB/source-409" && "$body" == '{"id":"peer"}' ]] && grep -Fxq phase=t
 fi
 if [[ "$body" == *'"role":"standby"'* ]]; then echo standby > "$LAB/role"; fi
 if [[ "$body" == *'"role":"main"'* ]]; then echo main > "$LAB/role"; fi
-printf '{"ok":true,"role":"%s","mode":"normal","job":{"id":"%s"}}' "$(cat "$LAB/role")" "$(cat "$LAB/id")" > "$file"
+if [[ "$body" == *'"mode":"readonly"'* ]]; then echo readonly > "$LAB/mode"; fi
+if [[ "$body" == *'"mode":"normal"'* ]]; then echo normal > "$LAB/mode"; fi
+if [[ "$body" == *'"state":"failed"'* && "$(cat "$LAB/role")" == main ]]; then
+  cat "$LAB/mode" > "$LAB/mode-before-failed"
+  echo normal > "$LAB/mode"
+fi
+printf '{"ok":true,"role":"%s","mode":"%s","job":{"id":"%s"}}' "$(cat "$LAB/role")" "$(cat "$LAB/mode")" "$(cat "$LAB/id")" > "$file"
 echo -n 200
 STUB
 cat > "$HOME/bin/ssh" <<'STUB'
@@ -226,18 +239,38 @@ case "$cmd" in
   *'command -v rsync'*) : ;;
   *'df --output=avail'*) echo 9999999 ;;
   *'incoming.archive.gz'*)
-    cat > "$LAB/copied-dump"
+    case "$(cat "$LAB/dump-fault" 2>/dev/null || true)" in
+      receiver|timeout)
+        cat >/dev/null
+        echo private-receiver-error >&2
+        [[ "$(cat "$LAB/dump-fault")" != timeout ]] || exit 124
+        exit 255 ;;
+      quiet) cat >/dev/null; exit 0 ;;
+      duplicate-receipt)
+        cat >/dev/null
+        printf 'HA-DUMP-V1 %s 1\nHA-DUMP-V1 %s 1\n' "$(cat "$LAB/id")" "$(cat "$LAB/id")"
+        exit 0 ;;
+    esac
+    stage="$HA_PEER_DC_DIR/.ha-stage-$(cat "$LAB/id")"
+    mkdir -p "$stage"
+    sh -c "$cmd" || exit $?
+    gzip -dc "$stage/incoming.archive.gz" > "$LAB/copied-dump"
     if [[ "${C330_TEST_RSYNC_WRITE:-0}" == 1 ]]; then
       printf late > "$DATA_DIR/uploads/shared/late"
       touch -t 200403040506 "$DATA_DIR/uploads/shared/late" "$DATA_DIR/uploads/shared"
     fi
     if [[ -f "$LAB/disappear" ]]; then echo unknown > "$LAB/domain"; fi ;;
+  *'mkdir .ha-stage-'*|*'mkdir '*/.ha-stage-*)
+    if [[ "$(cat "$LAB/dump-fault" 2>/dev/null || true)" == mkdir ]]; then
+      echo private-mkdir-error >&2; exit 73
+    fi ;;
   *'mkdir '*|'test -w '*) : ;;
   *) echo "НЕОЖИДАННАЯ КОМАНДА ssh: $cmd" >&2; exit 91 ;;
 esac
 STUB
 chmod +x "$HOME/bin/"*
 echo abc001 > "$lab/id"; echo main > "$lab/role"; echo standby > "$lab/peer-role"; : > "$lab/actions"
+echo normal > "$lab/mode"
 export HA_SELF=home
 run_bridge() { bash "$base/deploy/ha/switch/switch-watch.sh"; }
 queue() {
@@ -279,9 +312,10 @@ echo 'PASS — смена отметки источника при переда�
 
 reset_receipt_case() {
   echo home > "$lab/domain"; echo main > "$lab/role"; echo standby > "$lab/peer-role"
+  echo normal > "$lab/mode"
   cp "$lab/stale-counts" "$lab/peer-counts"
   echo prior-refresh > "$lab/published-last-refresh"
-  rm -f -- "$lab/prepared" "$lab/apply-fault" "$lab/stage-fault" "$lab/copied-dump"
+  rm -f -- "$lab/prepared" "$lab/apply-fault" "$lab/stage-fault" "$lab/copied-dump" "$lab/dump-fault"
   : > "$lab/actions"; : > "$lab/reports"; : > "$lab/peer-reports"
 }
 assert_no_success() {
@@ -301,6 +335,32 @@ assert_no_success
 assert_report '"step":"code","state":"failed"'
 [[ ! -e "$lab/copied-dump" && ! -e "$lab/prepared" ]]
 echo 'PASS — stage с нулевым кодом без квитанции останавливает refresh до дампа'
+
+dump_number=120
+for fault in source receiver timeout empty invalid quiet duplicate-receipt mkdir; do
+  reset_receipt_case
+  echo "$fault" > "$lab/dump-fault"
+  queue "abc$dump_number" refresh 'code=0'
+  if run_bridge; then exit 1; fi
+  assert_no_success
+  assert_report '"mode":"readonly"'
+  assert_report '"step":"dump","state":"failed"'
+  [[ "$(cat "$lab/mode-before-failed")" == readonly && "$(cat "$lab/mode")" == normal ]]
+  if grep -Fxq restore "$lab/actions"; then exit 1; fi
+  log="$HA_SWITCH_DIR_HOST/switch.log"
+  case "$fault" in
+    source) grep -Fq "дамп abc$dump_number: source_rc=7 " "$log" ;;
+    receiver) grep -Eq "дамп abc$dump_number: source_rc=0 receiver_rc=255 .*validation=unconfirmed" "$log" ;;
+    timeout) grep -Eq "дамп abc$dump_number: source_rc=0 receiver_rc=124 .*timeout=receiver" "$log" ;;
+    empty) grep -Eq "дамп abc$dump_number: source_rc=0 receiver_rc=65 .*validation=empty_gzip" "$log" ;;
+    invalid) grep -Eq "дамп abc$dump_number: source_rc=0 receiver_rc=66 .*validation=invalid_gzip" "$log" ;;
+    quiet|duplicate-receipt) grep -Eq "дамп abc$dump_number: source_rc=0 receiver_rc=0 .*validation=missing_or_invalid_receipt" "$log" ;;
+    mkdir) grep -Eq "дамп abc$dump_number: receiver_mkdir_rc=73 .*validation=not_started" "$log" ;;
+  esac
+  if grep -Eq 'private-(dump|receiver|mkdir)-error|not gzip' "$log"; then exit 1; fi
+  dump_number=$((dump_number + 1))
+  echo "PASS — отказ дампа до восстановления: $fault"
+done
 
 fault_number=101
 for fault in quiet wrong duplicate stderr status stale; do

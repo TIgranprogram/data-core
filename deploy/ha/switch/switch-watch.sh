@@ -349,9 +349,56 @@ prepare_code() {
     verify_pin && peer_pipeline stage both normal '' "$T_CODE" && verify_pin
 }
 transfer_dump() {
-  local target; target="$(printf '%q' "$PEER_DC")/.ha-stage-$ID"
-  if [[ "$1" == data ]]; then peer "$T_SSH" "umask 077; mkdir $target" || return 1; fi
-  dump_local | peer "$(cap "$T_DUMP")" "umask 077; cat > $target/incoming.archive.gz"
+  local target receiver limit started verdict result receipt line status timeout_side=unconfirmed decoded_bytes=unknown
+  target="$(printf '%q' "$PEER_DC")/.ha-stage-$ID"
+  started=$SECONDS
+  if [[ "$1" == data ]]; then
+    peer "$T_SSH" "umask 077; mkdir $target" >/dev/null 2>&1 || {
+      local mkdir_rc=$?
+      [[ "$mkdir_rc" != 124 ]] || timeout_side=receiver_mkdir
+      L "дамп $ID: receiver_mkdir_rc=$mkdir_rc elapsed_s=$((SECONDS - started)) timeout=$timeout_side validation=not_started"
+      return 1
+    }
+  fi
+  # Проверка gzip входит в прежний лимит приёмника; декодированный поток не сохраняется.
+  receiver='umask 077
+cat > "$1" || exit 74
+bytes=$(gzip -dc -- "$1" | wc -c) || exit 66
+(( bytes > 0 )) || exit 65
+printf "HA-DUMP-V1 %s %d\n" "$2" "$bytes"'
+  limit="$(cap "$T_DUMP")"
+  result="$(
+    local -a codes
+    if dump_local 2>/dev/null |
+        peer "$limit" "bash -o pipefail -c $(peer_shell_quote "$receiver") -- $target/incoming.archive.gz $ID" 2>/dev/null; then
+      codes=("${PIPESTATUS[@]}")
+    else
+      codes=("${PIPESTATUS[@]}")
+    fi
+    printf '\n%s:%s' "${codes[@]}"
+  )"
+  status="${result##*$'\n'}"
+  receipt="${result%$'\n'*}"
+  line="${receipt%$'\n'}"
+  case "${status#*:}" in
+    0)
+      verdict=missing_or_invalid_receipt
+      if [[ "$receipt" == "$line"$'\n' && "$line" =~ ^HA-DUMP-V1\ $ID\ [1-9][0-9]*$ ]]; then
+        verdict=valid_gzip
+        decoded_bytes="${line##* }"
+      fi ;;
+    65) verdict=empty_gzip ;;
+    66) verdict=invalid_gzip ;;
+    74) verdict=receive_write_failed ;;
+    *) verdict=unconfirmed ;;
+  esac
+  if [[ "$status" == 0:0 ]]; then timeout_side=none
+  elif [[ "$status" == 124:124 ]]; then timeout_side=both
+  elif [[ "${status%:*}" == 124 ]]; then timeout_side=source
+  elif [[ "${status#*:}" == 124 ]]; then timeout_side=receiver
+  fi
+  L "дамп $ID: source_rc=${status%:*} receiver_rc=${status#*:} elapsed_s=$((SECONDS - started)) receiver_limit_s=$limit timeout=$timeout_side validation=$verdict decoded_bytes=$decoded_bytes"
+  [[ "$status" == 0:0 && "$verdict" == valid_gzip ]]
 }
 apply_standby() {
   local scope=$1 mode=$2 before=$3 limit=$4

@@ -11,20 +11,27 @@ MONGO_CONTAINER="${MONGO_CONTAINER:-datacore-mongo}"
 MONGO_DB="${MONGO_DB:-datacore}"
 [[ -f "$APP_DIR/.env" ]] && { set -a; . "$APP_DIR/.env"; set +a; }
 
+umask 077
 STAMP="$(date +%Y%m%d-%H%M)"
 OUT="$BACKUP_DIR/${BACKUP_PREFIX}-${STAMP}.tgz"
-TMP="$BACKUP_DIR/.tmp-${STAMP}"
-mkdir -p "$BACKUP_DIR"; rm -rf "$TMP"; mkdir -p "$TMP"
-trap 'rm -rf "$TMP"' EXIT
+mkdir -p "$BACKUP_DIR"
+WORK="$(mktemp -d "$BACKUP_DIR/.tmp-${STAMP}-XXXXXXXX")"
+trap 'rm -rf -- "$WORK"' EXIT
+TMP="$WORK/data"
+mkdir "$TMP"
 
 echo "== Бэкап $(date)"
 # логин и пароль берутся из переменных самого контейнера, в командной строке их нет
 docker exec "$MONGO_CONTAINER" sh -c "mongodump --quiet -u \"\$MONGO_INITDB_ROOT_USERNAME\" -p \"\$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --db $MONGO_DB --gzip --archive" > "$TMP/mongo.archive.gz"
 [[ -s "$TMP/mongo.archive.gz" ]] || { echo "СТОП: пустой дамп Mongo" >&2; exit 2; }
 if [[ -d "$DATA_DIR/uploads" ]]; then tar -C "$DATA_DIR" -czf "$TMP/uploads.tgz" uploads; fi
-tar -C "$TMP" -czf "$OUT.part" .
-gzip -t "$OUT.part"
-mv "$OUT.part" "$OUT"
+PART="$(mktemp "$WORK/archive.XXXXXXXX")"
+tar -C "$TMP" -czf "$PART" .
+gzip -t "$PART"
+chmod 600 -- "$PART"
+[[ "$(stat -c %a -- "$PART")" == 600 ]]
+# Публикация на том же диске. Повтор в ту же минуту не перезаписывает готовый архив.
+ln -T -- "$PART" "$OUT"
 echo "готово: $OUT ($(du -h "$OUT" | cut -f1))"
 
 # локально хранить KEEP_LOCAL последних
