@@ -3,10 +3,12 @@ import { toastError } from './toast.js';
 
 /** Перетаскивание отдельной карточки и, при наличии маршрута, группы целиком. */
 export function boardDrag(board, el, canMove, dropTo) {
+  const frame = (rows, group) => board.dragCaption ? { caption: board.dragCaption(rows, group) } : undefined;
   function row(card, entry, from) {
     const extra = canMove && board.extraDrag?.([entry], from, false);
     const isExtra = (target) => extra && target.matches(extra.selector);
     draggable(card, {
+      frame: frame([entry], false),
       canStart: () => canMove,
       targetSel: extra ? `.col, ${extra.selector}` : '.col',
       scroller: el, scrollAxis: 'x',
@@ -22,6 +24,7 @@ export function boardDrag(board, el, canMove, dropTo) {
     const extra = canMove && board.extraDrag?.(rows, from, true);
     if (!extra) return;
     draggable(card, {
+      frame: frame(rows, true),
       handleSel: '.db-oh-main', targetSel: extra.selector, scroller: el, scrollAxis: 'x',
       canDrop: (target) => el.contains(target) && extra.canDrop(target),
       onReject: (target) => extra.onReject?.(target),

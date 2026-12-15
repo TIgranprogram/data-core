@@ -10,6 +10,7 @@
  *  canDrop — можно ли бросить на эту цель (по умолчанию да; доска не принимает бросок в ту же колонку).
  *  scrollAxis — 'x' только горизонтальная автопрокрутка у краёв scroller (по умолчанию и по вертикали).
  *  sourceClass — что повесить на исходную карточку, пока тащат (по умолчанию `placeholder` — пунктир; для позиций слева `is-lifted` — приглушена).
+ *  frame — компактная метка с рамками вместо копии карточки, { caption, source? }. source возвращает выделяемый узел.
  * Общие классы `drag-ghost`, `placeholder`, `drop`, `body.dragging` — правила в screens.css.
  */
 export const MOUSE_PX = 6, TOUCH_PX = 8, HOLD_MS = 350;
@@ -34,7 +35,11 @@ export const justDragged = () => Date.now() - lastEnd < 60;
 export function afterDrag(fn, { pending = false } = {}) { if (isDragging() || (pending && active)) queue.push(fn); else fn(); }
 const flushDeferred = () => queue.splice(0).forEach((fn) => fn());
 
-export function draggable(el, { canStart = () => true, canDrop = () => true, onDrop, onReject, targetSel, handleSel, scroller, scrollAxis, sourceClass = 'placeholder' }) {
+export function draggable(el, { canStart = () => true, canDrop = () => true, onDrop, onReject, targetSel, handleSel, scroller, scrollAxis, sourceClass = 'placeholder', frame }) {
+  const setTarget = (node, marked) => {
+    if (frame) node?.toggleAttribute('data-drag-frame-target', marked);
+    else node?.classList.toggle('drop', marked);
+  };
   const clickGuard = (e) => {
     if (lastSource !== el || !justDragged() || e.target.closest?.('button, a:not([data-drag-link]), input, select, textarea')) return;
     e.stopImmediatePropagation();
@@ -44,14 +49,16 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
 
   const moveGhost = (d, x, y) => {
     if (d.caption) {
-      const left = Math.max(0, Math.min(x + 16, window.innerWidth - d.captionWidth - 8));
-      const top = y > d.captionHeight + 10 ? y - d.captionHeight - 8 : y + 12;
+      const { clientWidth, clientHeight } = document.documentElement;
+      const left = Math.max(0, Math.min(x + 16, clientWidth - d.captionWidth - 8));
+      const above = y > d.captionHeight + 10 ? y - d.captionHeight - 8 : y + 12;
+      const top = Math.max(0, Math.min(above, clientHeight - d.captionHeight - 8));
       d.ghost.style.transform = 'translate(' + left + 'px, ' + top + 'px)';
     } else d.ghost.style.transform = `translate(${x - d.dx - d.left}px, ${y - d.dy - d.top}px) rotate(var(--drag-rotation, 2deg))`;
     let t = document.elementFromPoint(x, y)?.closest?.(targetSel) || null;
     d.rejected = t && !canDrop(t) ? t : null;
     if (d.rejected) t = null;
-    if (d.over !== t) { d.over?.classList.remove('drop'); t?.classList.add('drop'); d.over = t; }
+    if (d.over !== t) { setTarget(d.over, false); setTarget(t, true); d.over = t; }
     const scrollNode = typeof scroller === 'function' ? scroller() : scroller;
     if (scrollNode) {
       const b = scrollNode.getBoundingClientRect();
@@ -63,7 +70,7 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   const start = (d, e) => {
     const r = el.getBoundingClientRect();
     d.dx = d.x0 - r.left; d.dy = d.y0 - r.top; d.left = r.left; d.top = r.top;
-    d.caption = el.dataset.dragCaption;
+    d.caption = frame?.caption || el.dataset.dragCaption;
     d.ghost = d.caption ? document.createElement('span') : el.cloneNode(true);
     d.ghost.classList.add('drag-ghost');
     if (d.caption) {
@@ -71,9 +78,13 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
       d.ghost.textContent = d.caption;
       d.ghost.setAttribute('aria-hidden', 'true');
     } else Object.assign(d.ghost.style, { width: r.width + 'px', left: r.left + 'px', top: r.top + 'px' });
+    if (frame) d.ghost.setAttribute('data-drag-frame-preview', '');
     document.body.append(d.ghost);
     if (d.caption) { d.captionWidth = d.ghost.offsetWidth; d.captionHeight = d.ghost.offsetHeight; }
-    el.classList.add(sourceClass);
+    if (frame) {
+      d.source = frame.source?.() || el;
+      d.source.setAttribute('data-drag-frame-source', '');
+    } else el.classList.add(sourceClass);
     document.body.classList.add('dragging');
     d.started = true;
     if (navigator.vibrate && d.touch) navigator.vibrate(15);
@@ -87,15 +98,20 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     document.removeEventListener('pointerup', onUp);
     document.removeEventListener('pointercancel', onCancel);
     document.removeEventListener('keydown', onEsc, true);
+    if (frame) {
+      document.removeEventListener('pointerout', onExit, true);
+      window.removeEventListener('blur', onCancel);
+    }
     if (!d.started) { flushDeferred(); return; }
     lastEnd = Date.now();
     lastSource = el;
     document.body.classList.remove('dragging');
-    d.over?.classList.remove('drop');
+    setTarget(d.over, false);
     const target = commit ? d.over : null;
-    if (target || d.caption) {
+    if (target || d.caption || frame) {
       d.ghost.remove();
-      el.classList.remove(sourceClass);
+      if (frame) d.source.removeAttribute('data-drag-frame-source');
+      else el.classList.remove(sourceClass);
       try {
         if (target) onDrop(target, el);
         else if (commit && d.rejected) onReject?.(d.rejected);
@@ -111,6 +127,7 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   function onMove(e) {
     const d = active;
     if (!d || e.pointerId !== d.pointerId) return;
+    if (frame && (!insideViewport(e) || (!d.touch && e.buttons === 0))) { finish(false); return; }
     const dist = Math.hypot(e.clientX - d.x0, e.clientY - d.y0);
     const step = dragStep({ touch: d.touch, started: d.started, dist });
     if (step === 'cancel') { finish(false); return; }
@@ -119,13 +136,19 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     e.preventDefault();
     moveGhost(d, e.clientX, e.clientY);
   }
-  const onUp = (e) => { if (active && e.pointerId === active.pointerId) finish(true); };
+  const insideViewport = (e) => e.clientX >= 0 && e.clientY >= 0 &&
+    e.clientX < document.documentElement.clientWidth && e.clientY < document.documentElement.clientHeight;
+  const onUp = (e) => { if (active && e.pointerId === active.pointerId) finish(!frame || insideViewport(e)); };
   const onCancel = () => finish(false);
+  const onExit = (e) => {
+    if (e.pointerId === active?.pointerId && !e.relatedTarget) finish(false);
+  };
   const onEsc = (e) => { if (e.key === 'Escape' && active?.started) { e.stopPropagation(); finish(false); } };
 
   const down = (e) => {
     e.stopPropagation(); // вложенные перетаскиваемые (позиция внутри карточки заказа) не мешают друг другу
     if (active || !canStart() || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (frame && lastSource === el) lastSource = null;
     if (handleSel && !e.target.closest?.(handleSel)) return;
     if (e.target.closest?.('button, a:not([data-drag-link]), input, select, textarea')) return;
     if (!handleSel && e.target.closest?.('summary')) return; // summary перетаскивается только через явную ручку
@@ -136,6 +159,10 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onCancel);
     document.addEventListener('keydown', onEsc, true);
+    if (frame) {
+      document.addEventListener('pointerout', onExit, true);
+      window.addEventListener('blur', onCancel);
+    }
   };
   const touchMove = (e) => { if (active?.started) e.preventDefault(); };
   const ctx = (e) => { if (active) e.preventDefault(); };

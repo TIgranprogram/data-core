@@ -165,3 +165,20 @@ body > .drag-ghost.k-drag-caption {
   font-size: var(--fs-sm);
   white-space: nowrap;
 }
+
+body > .drag-ghost[data-drag-frame-preview] {
+  max-inline-size: min(34ch, calc(100% - var(--s6)));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border: 2px solid var(--primary);
+}
+body.dragging [data-drag-frame-source] {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px var(--primary-soft);
+}
+body.dragging [data-drag-frame-target] {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: -2px;
+  box-shadow: inset 0 0 0 4px var(--gold-soft);
+}

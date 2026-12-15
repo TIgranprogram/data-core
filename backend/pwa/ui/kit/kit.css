@@ -275,11 +275,6 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 }
 .board .col-rows { flex: none; display: flex; flex-direction: column; gap: var(--card-gap); }
 .request-board-baskets:not([hidden]):has([data-supply-basket]) + .col-rows > .col-more.muted:only-child { display: none; }
-.request-board-baskets [data-supply-basket].drop,
-.design-board-area [data-ordered-invoice].drop {
-  background: var(--gold-soft);
-  box-shadow: inset 0 0 0 2px var(--gold);
-}
 .request-basket-group .tcard { gap: var(--s1); padding: var(--s2); border: 2px solid var(--border-strong); }
 .request-basket-group .tcard > .t-title:empty { display: none; }
 .request-basket-shell.tcard:active:not(:has(> :is(.k-headbar, .t-meta):active)) {
