@@ -11,17 +11,19 @@ const bash=process.platform==='win32'?'C:/Program Files/Git/bin/bash.exe':'bash'
 function run(mode='ok', route='direct'){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'dc-release-flow-'));
  const write=(rel,text)=>{const f=path.join(root,rel);fs.mkdirSync(path.dirname(f),{recursive:true});fs.writeFileSync(f,text);};
- for(const f of ['release.sh','rollback.sh','receive-reserve.sh'])write('deploy/synology/'+f,fs.readFileSync(path.join(here,f),'utf8'));
+ for(const f of ['release.sh','rollback.sh','receive-reserve.sh','backup.sh'])write('deploy/synology/'+f,fs.readFileSync(path.join(here,f),'utf8'));
  write('deploy/ha/switch/release-artifact.sh',fs.readFileSync(path.join(here,'../ha/switch/release-artifact.sh'),'utf8'));
  write('deploy/synology/preflight.sh','#!/usr/bin/env bash\nif [[ "$FAIL_MODE" == gate ]]; then echo "ВОРОТА: СТОП"; exit 1; fi\necho "ВОРОТА: ОК"\n');
  write('remote-access/deploy.sh',fs.readFileSync(path.join(here,'../../remote-access/deploy.sh'),'utf8'));
  write('route profile','Host fake-test-host\n');
  write('key file','fixture only\n');
- write('remote/switch/bridge.env','HA_SELF=office\nHA_VPS_SSH=vps-fixture\nHA_VPS_KEY=fixture\n');
+ const target=mode.startsWith('home')?'home':'office';
+ write('remote/switch/bridge.env','HA_SELF='+target+'\nHA_VPS_SSH=vps-fixture\nHA_VPS_KEY=fixture\n');
  write('bin/role.cjs',`const state = process.argv[2]; const record = state === 'unknown' ? null :
  {role:(state === 'standby' || state === 'manualStandby') ? 'standby' : 'main', mode:state === 'readonly' ? 'readonly' : 'normal',
  job:state === 'running' || state === 'failed' ? {state} : state === 'promoteDone' || state === 'dryDone' ? {state:'done',step:state === 'dryDone' ? 'finish' : 'promote'} : null};
  new Function('db','print',process.argv[3])({app_control_state:{findOne:()=>record}},console.log);`);
+ write('remote/deploy/synology/backup.sh','OLD SERVER BACKUP\n');
  write('apps/pdm-loader/DataCore.PdmLoader.csproj','<Project/>');
  write('backend/scripts/devlog-import.js','console.log("история: test stub")');
  write('bin/git',`#!/usr/bin/env bash
@@ -50,7 +52,7 @@ if [[ "$wire" == status ]]; then
   case "$FAIL_MODE" in
     noVps) exit 255 ;;
     incompleteVps) echo 'domain=office port=4203'; exit 0 ;;
-    wrongVps) printf 'domain=home port=4201\\nhome=up\\noffice=up\\n'; exit 0 ;;
+    homeRoute|homeBackupOnly|wrongVps) printf 'domain=home port=4201\\nhome=up\\noffice=up\\n'; exit 0 ;;
     roleChange) if [[ -f .ha-operation/owner ]]; then printf 'domain=home port=4201\\nhome=up\\noffice=up\\n'; exit 0; fi ;;
   esac
   printf 'domain=office port=4203\\nhome=up\\noffice=%s\\n' "$(case "$FAIL_MODE" in down|manualDown) echo down;; *) echo up;; esac)"
@@ -70,7 +72,7 @@ if [[ "$wire" =~ release-stdin[[:space:]]([a-f0-9]{64}) ]]; then
  docker() {
    case "$*" in
      *'.Mounts'*) echo "$PWD/switch" ;;
-     *'.Config.Env'*) echo office ;;
+     *'.Config.Env'*) echo "$TARGET_SITE" ;;
      *'datacore-mongo'*) node ../bin/role.cjs "$FAIL_MODE" "\${!#}" ;;
      *) return 93 ;;
    esac
@@ -99,6 +101,15 @@ if [[ "$wire" =~ release-stdin[[:space:]]([a-f0-9]{64}) ]]; then
      command bash -s -- "$@" <<<"$body"
      return
    fi
+ if [[ "$cmd" == 'bash -s -- --office-release /opt/data-core' ]]; then
+   [[ "$body" == *'office_release_backup()'* && "$(cat remote/deploy/synology/backup.sh)" == 'OLD SERVER BACKUP' ]] || return 92
+   echo 'office backup attempted' >> trace.log
+   [[ "$FAIL_MODE" != officeBackupFail ]] || return 1
+   echo 'office backup verified' >> trace.log
+   [[ "$FAIL_MODE" != officeNoReceipt ]] || return 0
+   printf 'DC-OFFICE-BACKUP snapshot-2026-12-15_010203-ABCD1234 %064d\\n' 0
+   return 0
+ fi
  if [[ "$body" == *'prepare_receive_reserve "$@"'* ]]; then [[ "$FAIL_MODE" != protectedRemote ]] || return 1; fi
  if [[ "$body" == *'build backend >/tmp/dc-build.log'* && ( "$FAIL_MODE" == build || "$FAIL_MODE" == rollbackfail || "$FAIL_MODE" == protectedAuto ) ]]; then return 1; fi
  if [[ "$body" == *'publish_artifact /opt/data-core'* ]]; then
@@ -139,6 +150,7 @@ if [[ "$wire" =~ release-stdin[[:space:]]([a-f0-9]{64}) ]]; then
    disconnect) [[ "$body" != *'А2 (2026-10-26)'* ]] || { printf '%s\\n' "$result" | head -n 1; exit 255; } ;;
    acquireDisconnect) [[ "$cmd" != 'bash -s -- acquire-release '* ]] || exit 255 ;;
    versionDisconnect) [[ "$body" != *'curl --max-time 10 -fsS'* ]] || { printf '%s\\n' "$result" | head -n 1; exit 0; } ;;
+   officeBackupDisconnect) [[ "$cmd" != 'bash -s -- --office-release /opt/data-core' ]] || exit 255 ;;
    reserveDisconnect) [[ "$body" != *'docker tag "$IMAGE" datacore-backend:prev'* ]] || exit 255 ;;
    malformedReceipt) if [[ "$body" == *'А2 (2026-10-26)'* ]]; then sed '$s/ 0$/ invalid 0/' <<<"$result"; exit 0; fi ;;
  esac
@@ -157,7 +169,7 @@ elif [[ "$cmd" == *'df -Pk'* ]]; then echo 999999999
 fi
 `);
  for(const f of ['git','ssh','scp'])fs.chmodSync(path.join(root,'bin',f),0o755);
- const r=spawnSync(bash,['-c','umask 022; if command -v cygpath >/dev/null; then export PATH="$(cygpath -u "$FIXTURE")/bin:$PATH"; else export PATH="$FIXTURE/bin:$PATH"; fi; if [[ "$ROUTE_CASE" == wrapper ]]; then bash remote-access/deploy.sh --full; elif [[ "$ROUTE_CASE" == partial ]]; then unset KEY; bash remote-access/deploy.sh --full; elif [[ "$ROUTE_CASE" == profileOnly ]]; then unset VM KEY; bash remote-access/deploy.sh --full; elif [[ "$ROUTE_CASE" == relativeProfile ]]; then DC_RELEASE_SSH_CONFIG="route profile" bash remote-access/deploy.sh --full; elif [[ "$FAIL_MODE" == dryDone ]]; then bash deploy/synology/release.sh --dry-run; elif [[ "$FAIL_MODE" == fast ]]; then bash deploy/synology/release.sh; elif [[ "$FAIL_MODE" == manualDry ]]; then bash deploy/synology/release.sh --rollback --dry-run; elif [[ "$FAIL_MODE" == manual* ]]; then bash deploy/synology/release.sh --rollback; elif [[ "$FAIL_MODE" == protectedMissing ]]; then bash deploy/synology/release.sh --full; elif [[ "$FAIL_MODE" == protectedStale ]]; then bash deploy/synology/release.sh --full --receive-reserve=27151bb90883488cf58dd75b26dc9bc9fa1be603@sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68; elif [[ "$FAIL_MODE" == protectedWrong ]]; then bash deploy/synology/release.sh --full --receive-reserve=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5; elif [[ "$FAIL_MODE" == protected* ]]; then bash deploy/synology/release.sh --full --receive-reserve=cec3eb1bcfdd2584a43e124169fb09ad1fd4c0a5@sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5; else bash deploy/synology/release.sh --full; fi'],{cwd:root,env:{...process.env,FIXTURE:root,FAIL_MODE:mode,DC_RELEASE_LOGGED:'1',ROUTE_CASE:route,VM:'fake-test-host',KEY:path.join(root,'key file').replaceAll('\\','/'),DC_RELEASE_SSH_CONFIG:route==='direct'?'':path.join(root,'route profile').replaceAll('\\','/')},encoding:'utf8',timeout:15000});
+ const r=spawnSync(bash,['-c','umask 022; if command -v cygpath >/dev/null; then export PATH="$(cygpath -u "$FIXTURE")/bin:$PATH"; else export PATH="$FIXTURE/bin:$PATH"; fi; if [[ "$ROUTE_CASE" == wrapper ]]; then bash remote-access/deploy.sh --full; elif [[ "$ROUTE_CASE" == partial ]]; then unset KEY; bash remote-access/deploy.sh --full; elif [[ "$ROUTE_CASE" == profileOnly ]]; then unset VM KEY; bash remote-access/deploy.sh --full; elif [[ "$ROUTE_CASE" == relativeProfile ]]; then DC_RELEASE_SSH_CONFIG="route profile" bash remote-access/deploy.sh --full; elif [[ "$FAIL_MODE" == backupOnly || "$FAIL_MODE" == homeBackupOnly ]]; then bash deploy/synology/release.sh --backup-only; elif [[ "$FAIL_MODE" == dryDone ]]; then bash deploy/synology/release.sh --dry-run; elif [[ "$FAIL_MODE" == fast ]]; then bash deploy/synology/release.sh; elif [[ "$FAIL_MODE" == manualDry ]]; then bash deploy/synology/release.sh --rollback --dry-run; elif [[ "$FAIL_MODE" == manual* ]]; then bash deploy/synology/release.sh --rollback; elif [[ "$FAIL_MODE" == protectedMissing ]]; then bash deploy/synology/release.sh --full; elif [[ "$FAIL_MODE" == protectedStale ]]; then bash deploy/synology/release.sh --full --receive-reserve=27151bb90883488cf58dd75b26dc9bc9fa1be603@sha256:5cd7e95ee7640227b68505df7e185e2a48d0a6204d0d8a93d53967cc3a14ce68; elif [[ "$FAIL_MODE" == protectedWrong ]]; then bash deploy/synology/release.sh --full --receive-reserve=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb@sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5; elif [[ "$FAIL_MODE" == protected* ]]; then bash deploy/synology/release.sh --full --receive-reserve=cec3eb1bcfdd2584a43e124169fb09ad1fd4c0a5@sha256:83ea80b3268eae200bd3b445fd35d704fd02fdc873f47062d7e2039ea6e59ef5; else bash deploy/synology/release.sh --full; fi'],{cwd:root,env:{...process.env,FIXTURE:root,FAIL_MODE:mode,TARGET_SITE:target,DC_RELEASE_LOGGED:'1',ROUTE_CASE:route,VM:'fake-test-host',KEY:path.join(root,'key file').replaceAll('\\','/'),DC_RELEASE_SSH_CONFIG:route==='direct'?'':path.join(root,'route profile').replaceAll('\\','/')},encoding:'utf8',timeout:15000});
  const locked=fs.existsSync(path.join(root,'remote/.ha-operation/owner'));
  const trace=fs.existsSync(path.join(root,'trace.log'))?fs.readFileSync(path.join(root,'trace.log'),'utf8'):'';
  const manifestPath=path.join(root,'remote/.ha-releases','a'.repeat(40),'manifest');
@@ -281,4 +293,34 @@ test('ручной откат на standby закрыт до замка и за�
  assert.match(r.stdout,/не подтверждены роль главного/);
  assert.doesNotMatch(r.trace,/^ssh bash -s -- acquire-release |^ssh bash -s -- release-rollback-|^scp /m);
  assert.equal(r.locked,false);
+});
+test('офисный выпуск подтверждает новый сценарий копирования до передачи релиза',()=>{
+  const r=run(); assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.match(r.trace,/^office backup verified$/m);
+  assert.ok(r.trace.indexOf('office backup verified') < r.trace.indexOf('\nscp '));
+  assert.doesNotMatch(r.trace,/^cd .*then tail -1 \/tmp\/dc-backup\.log/m);
+});
+test('отдельная офисная копия завершается без архива выпуска и освобождает замок',()=>{
+  const r=run('backupOnly'); assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.match(r.trace,/^office backup verified$/m);
+  assert.doesNotMatch(r.trace,/^scp |^swap executed$|^git push /m);
+  assert.equal(r.locked,false);
+});
+for (const mode of ['officeBackupFail','officeBackupDisconnect','officeNoReceipt']) {
+ test('неподтверждённая офисная копия останавливает выпуск: '+mode,()=>{
+   const r=run(mode); assert.notEqual(r.status,0);
+   assert.match(r.trace,/^office backup attempted$/m);
+   assert.doesNotMatch(r.trace,/^scp |^swap executed$|^git push /m);
+   assert.equal(r.locked,mode!=='officeBackupFail');
+ });
+}
+
+test('домашний выпуск сохраняет прежний вызов установленного backup.sh',()=>{
+  const r=run('homeRoute'); assert.equal(r.status,0,r.stdout+r.stderr);
+  assert.match(r.trace,/^cd .*then tail -1 \/tmp\/dc-backup\.log/m);
+  assert.doesNotMatch(r.trace,/^office backup attempted$/m);
+});
+test('офисный снимок не может запуститься на Доме',()=>{
+  const r=run('homeBackupOnly'); assert.notEqual(r.status,0);
+  assert.doesNotMatch(r.trace,/^ssh bash -s -- acquire-release |^office backup attempted$/m);
 });

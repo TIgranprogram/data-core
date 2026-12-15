@@ -8,6 +8,7 @@
 #     полный  — всё остальное (бэкап → архив HEAD → замена backend/ deploy/ → build → up → проверка);
 #   --dry-run       — только показать, какой путь будет выбран, и выйти (ничего не меняет);
 #   --full          — всегда полный путь;
+#   --backup-only   — только защищённая офисная копия под штатным замком;
 #   --receive-reserve=<SHA>@sha256:<ID> — проверенный резерв для первого безопасного перехода с v2.203;
 #   --data          — плюс загрузка Excel-заказов с фото и привязка заказов «Спортсет» (повторно безопасно, ничего не задваивает);
 #   --drop-archive  — после бэкапа: архивные таблицы прежнего приложения (app_supply_*, app_warehouse_*) выгружаются
@@ -44,7 +45,7 @@ if [[ -n "${DC_RELEASE_SSH_CONFIG:-}" ]]; then
   SSH_OPTS+=(-F "$DC_RELEASE_SSH_CONFIG")
 fi
 SSH=(ssh "${SSH_OPTS[@]}" "$VM")
-DATA=0; DROP=0; URGENT=""; DRY=0; FORCE_FULL=0; RESERVE=""; PROTECTED=0; WRITER=0
+DATA=0; DROP=0; URGENT=""; DRY=0; FORCE_FULL=0; BACKUP_ONLY=0; RESERVE=""; PROTECTED=0; WRITER=0
 for a in "$@"; do
   case "$a" in
     --data) DATA=1 ;;
@@ -52,6 +53,7 @@ for a in "$@"; do
     --force-urgent) URGENT=--force-urgent ;;
     --dry-run) DRY=1 ;;
     --full) FORCE_FULL=1 ;;
+    --backup-only) BACKUP_ONLY=1 ;;
     --receive-reserve=*) [[ -z "$RESERVE" ]] || { echo "СТОП: резерв указан повторно"; exit 1; }; RESERVE="$a" ;;
     --rollback) ;;
     *) echo "СТОП: неизвестный аргумент"; exit 1 ;;
@@ -162,6 +164,38 @@ if [[ " $* " == *" --rollback "* ]]; then
   ACTION=rollback
   [[ $# == 1 ]] || { echo "СТОП: --rollback запускается отдельно от флагов выпуска"; exit 1; }
 fi
+if [[ "$BACKUP_ONLY" == 1 && $# != 1 ]]; then
+  echo "СТОП: --backup-only запускается отдельно"; exit 1
+fi
+
+check_release_space() {
+  echo "== 0. Место на диске VM"
+  "${SSH[@]}" 'df -h /var/lib/datacore | tail -1'
+  local free_kb
+  free_kb=$("${SSH[@]}" 'df -Pk /var/lib/datacore | tail -1 | awk "{print \$4}"')
+  if [[ -z "$free_kb" || "$free_kb" -lt 2097152 ]]; then
+    echo "СТОП: на VM свободно меньше 2 ГБ (${free_kb:-?} КБ) — проверьте доступное место и повторите"; exit 1
+  fi
+}
+
+office_backup() {
+  local log receipt rc=0
+  local pattern='^DC-OFFICE-BACKUP snapshot-20[0-9]{2}-[0-9]{2}-[0-9]{2}_[0-9]{6}-[a-zA-Z0-9]{8} [a-f0-9]{64}$'
+  log="$(mktemp)" || return 1
+  remote_script "bash -s -- --office-release /opt/data-core" \
+    '[[ "$(cat /opt/data-core/.ha-operation/owner)" == "'$1'" && -f /opt/data-core/.ha-operation/watch-held ]] || exit 1' \
+    < deploy/synology/backup.sh >"$log" || rc=$?
+  receipt="$(grep '^DC-OFFICE-BACKUP ' "$log" || true)"
+  rm -f -- "$log"
+  if (( rc != 0 )); then return "$rc"; fi
+  if [[ ! "$receipt" =~ $pattern ]]; then
+    UNCERTAIN=1
+    echo "СТОП: нет однозначной квитанции публикации офисной копии" >&2
+    return 1
+  fi
+  echo "БЭКАП: $receipt"
+}
+
 SITE="$(server_gate verify "$ACTION")" && [[ "$SITE" =~ ^(home|office)$ ]] ||
   { echo "СТОП: не подтверждены роль главного, обычный режим или маршрут VPS"; exit 1; }
 echo "== Цель: $SITE, роль и маршрут VPS подтверждены"
@@ -182,6 +216,21 @@ ROLLBACK
     exit 1
   fi
   exit 0
+fi
+
+if [[ "$BACKUP_ONLY" == 1 ]]; then
+  [[ "$SITE" == office ]] || { echo "СТОП: отдельная защищённая копия предназначена для офиса"; exit 1; }
+  check_release_space
+  TOKEN="release-backup-$(date +%s)-$RANDOM-$RANDOM"
+  server_gate acquire-release "$TOKEN" "$SITE" "$ACTION"
+  LOCKED=1; UNCERTAIN=0; RESULT=0
+  office_backup "$TOKEN" || RESULT=$?
+  if [[ "$UNCERTAIN" == 1 ]]; then
+    echo "СТОП: исход копии неизвестен, блокировка сохранена"
+    exit 1
+  fi
+  server_gate release "$TOKEN" || exit 1
+  exit "$RESULT"
 fi
 
 # Выбор пути (быстрый / полный). Любое сомнение — полный. Пометка версии сервера — /opt/data-core/.release-commit,
@@ -240,13 +289,7 @@ echo "== Ворота"
 bash deploy/synology/preflight.sh $URGENT || exit 1
 echo "== Версия: $(git log --oneline -1)"
 
-# Место на диске VM (TASKS ДИ.3): показать и остановиться, если свободно < 2 ГБ (бэкап + сборка образа его съедят)
-echo "== 0. Место на диске VM"
-"${SSH[@]}" 'df -h /var/lib/datacore | tail -1'
-FREE_KB=$("${SSH[@]}" 'df -Pk /var/lib/datacore | tail -1 | awk "{print \$4}"')
-if [[ -z "$FREE_KB" || "$FREE_KB" -lt 2097152 ]]; then
-  echo "СТОП: на VM свободно меньше 2 ГБ (${FREE_KB:-?} КБ) — освободите место (старые бэкапы, docker image prune) и повторите"; exit 1
-fi
+check_release_space
 
 # с этого момента версия сервера «неизвестна», пока проверка не пройдёт
 TS="$(date +%Y%m%d%H%M%S)"   # имя копии backend.prev-$TS — откату передаётся точно
@@ -282,6 +325,10 @@ server_gate acquire-release "$LOCK_ID" "$SITE" "$ACTION" || exit 1
 LOCKED=1
 PINNED_PREV="$("${SSH[@]}" 'cd /opt/data-core && { if test -f .release-commit; then cat .release-commit; elif test -f .receive-replay-recovery; then cat .receive-replay-recovery; fi; }')"
 [[ "$PINNED_PREV" == "$PREV" ]] || { echo "СТОП: пока шли проверки, сервер сменил выпуск"; exit 1; }
+if [[ "$SITE" == office ]]; then
+  office_backup "$LOCK_ID" || { echo "СТОП: защищённая офисная копия не подтверждена"; exit 1; }
+  check_release_space
+fi
 # версия приложения — последний коммит, менявший backend/pwa (выкладка без правок приложения не просит «Обновить»)
 # n — номер версии: число коммитов, менявших приложение (растёт с каждым обновлением; показ «v1.n»)
 PWA_N="$(git rev-list --count "$COMMIT" -- backend/pwa)"
@@ -329,10 +376,12 @@ EOS
 fi
 
 if [[ $MODE == fast ]]; then
+  if [[ "$SITE" == home ]]; then
   echo "== 1. Бэкап: копия базы моложе суток — пропуск, иначе бэкап"
   remote_script "bash -s" <<'BACKUP'
 cd /opt/data-core && if find /var/lib/datacore/backups -maxdepth 1 -name "mongo-*" -mmin -1440 2>/dev/null | grep -q .; then echo "свежая копия базы есть — без бэкапа"; elif bash deploy/synology/backup.sh >/tmp/dc-backup.log 2>&1; then tail -1 /tmp/dc-backup.log; else echo "СТОП: бэкап не прошёл:"; tail -5 /tmp/dc-backup.log; exit 1; fi
 BACKUP
+  fi
   echo "== 2. Экраны: архив pwa+admin → обновление на месте в примонтированных папках (без сборки и перезапуска)"
   # sync-dir.sh едет в том же архиве (на VM нет rsync; своя копия скрипта — независимо от версии deploy/ на сервере)
   MUTATED=1
@@ -352,10 +401,12 @@ cp $R/backend/pwa/version.json backend/pwa/version.json
 rm -rf $R; echo "экраны заменены, откат: deploy/synology/rollback.sh backend.prev-$TS --screens-only"
 EOS
 else
-echo "== 1. Бэкап базы на VM"
+if [[ "$SITE" == home ]]; then
+  echo "== 1. Бэкап базы на VM"
 remote_script "bash -s" <<'BACKUP'
 cd /opt/data-core && if bash deploy/synology/backup.sh >/tmp/dc-backup.log 2>&1; then tail -1 /tmp/dc-backup.log; else echo "СТОП: бэкап не прошёл:"; tail -5 /tmp/dc-backup.log; exit 1; fi
 BACKUP
+fi
 
 echo "== 2. Архив и замена файлов (старые → *.prev-<время>)"
 MUTATED=1
