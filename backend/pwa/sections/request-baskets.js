@@ -10,6 +10,21 @@ import { bulkLines } from './request-cart-output.js';
 
 export { basketsPath, basketPath };
 export const basketTitle = basket => basket?.name || 'Корзина';
+function basketBoardTitle(basket, entries) {
+  const name = basket.name?.trim();
+  const keyOf = value => value.toLocaleLowerCase('ru').replace(/\s+/gu, ' ');
+  const customName = name && keyOf(name) !== 'корзина' ? name : '';
+  const suppliers = new Map();
+  for (const row of entries) {
+    const supplier = row.supplierName?.trim();
+    if (!supplier) continue;
+    const key = keyOf(supplier);
+    if (customName && key === keyOf(customName)) continue;
+    if (!suppliers.has(key)) suppliers.set(key, supplier);
+  }
+  return [customName, [...suppliers.values()].join(', ')].filter(Boolean).join(' · ') || basketTitle(basket);
+}
+
 export const basketSubtitle = basket => ['№' + basketCode(basket), productLabel(basket.productSku, basket.productName)].filter(Boolean).join(' · ');
 
 export const basketDragHandle = '.request-basket-shell > .k-headbar, .request-basket-shell > .t-meta';
@@ -27,7 +42,7 @@ function setBasketFolded(key, folded) {
   catch { /* Состояние остаётся до перезагрузки вкладки. */ }
 }
 
-export function basketShell(basket, { count, total = count, body, actions: actionItems = [], headAction, metaDetail, column = 'requested', title = basketTitle(basket), description = basketSubtitle(basket), foldLabel = 'корзину', foldScope = '' } = {}) {
+export function basketShell(basket, { count, total = count, body, actions: actionItems = [], headAction, metaDetail, column = 'requested', entries = [], title = basketBoardTitle(basket, entries), description = basketSubtitle(basket), foldLabel = 'корзину', foldScope = '' } = {}) {
   const positions = typeof count === 'number' ? 'Позиций: ' + count + (total > count ? ' из ' + total : '') : null;
   const hasBody = !!body || actionItems.some(Boolean);
   const preference = ['dc-basket-fold', session.user?.id || session.user?._id || 'local', column,
@@ -64,7 +79,9 @@ export function basketShell(basket, { count, total = count, body, actions: actio
     region.id = contentId;
     toggle.setAttribute('aria-controls', contentId);
     shell.addEventListener('click', event => {
-      if (event.target.closest('.request-basket-shell') !== shell || event.defaultPrevented || event.target.closest('button, a, summary, input, select, textarea, label, [role="button"]')) return;
+      const header = event.target.closest('.k-headbar, .t-meta');
+      if (header?.parentElement !== shell || event.defaultPrevented ||
+          event.target.closest('button, a, input, select, textarea, label, [role="button"]')) return;
       toggleBasket();
     });
     show();
@@ -199,6 +216,7 @@ export function basketLines(basket, limit, ctx, numberOf, details = true) {
   const movable = !hasPendingBasketOrder(basket);
   const canOrder = !!ctx && canOrderBasket() && movable;
   return renderBasketLines(basket, {
+    compactBoard: !details,
     limit, details, movable,
     onOrder: canOrder ? command => orderBasket(basket, ctx, numberOf, command) : undefined,
     onInvoiceDrop: canOrder && !details ? command => formationInvoiceDrop(basket, command, rows => rows.flatMap(row => basketItems([row], numberOf))) : undefined,
@@ -281,7 +299,8 @@ export function mountSharedBaskets() {
         const headAction = iconButton({ icon: edit ? '✎' : '›', size: 'S', cls: edit ? 'request-basket-edit' : undefined,
           label: pending ? retryLabel : edit ? 'Открыть и редактировать корзину' : 'Открыть корзину',
           onClick: () => edit ? editBasket(basket) : viewBasket(basket) });
-        const position = basketShell(basket, { count: basketEntries(basket).length,
+        const entries = basketEntries(basket);
+        const position = basketShell(basket, { entries, count: entries.length,
           body: basketLines(basket, 2, ctx, Number, false), headAction });
         position.dataset.supplyBasket = basket.id;
         position.dataset.basketRevision = basket.revision;

@@ -84,7 +84,7 @@ export function keepBasketScroll(header, toggle) {
 
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
-  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, directPositionLinks = false, onInvoiceDrop, foldGroups,
+  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, compactBoard = false, onInvoiceDrop, foldGroups,
 } = {}) {
   const groups = basketGroups(entries);
   const source = { id: basket.id, revision: basket.revision };
@@ -122,15 +122,22 @@ export function renderBasketLines(basket, {
       const body = title => stack(...requestPositionBody(row, {
         title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts,
       }));
-      if (directPositionLinks) {
+      if (compactBoard) {
+        const nameLink = row.materialId && session.sees('stock')
+          ? link({ label: facts.name, href: '#stock?open=' + encodeURIComponent(row.materialId) })
+          : h('strong', null, facts.name);
+        if (nameLink.matches('a')) {
+          nameLink.dataset.dragLink = '';
+          nameLink.draggable = false;
+        }
         const title = h('span', null,
           facts.number ? link({ label: facts.number, href: requestHref(row) }) : null,
-          facts.number ? ' · ' : null,
-          row.materialId && session.sees('stock')
-            ? link({ label: facts.name, href: '#stock?open=' + encodeURIComponent(row.materialId) })
-            : h('strong', null, facts.name));
+          facts.number ? ' · ' : null, nameLink);
         const line = body(title);
-        stageDrag?.(line, [row]);
+        line.classList.add('request-basket-position-head');
+        const command = row.linked ? { linked: [row] } : { catalog: row };
+        if (stageDrag) stageDrag(line, [row]);
+        else bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined, undefined, command);
         return card({ size: 'M', variant: 'table', body: [line], actions: rowFoot?.(row) });
       }
       const detail = stack();
@@ -207,9 +214,10 @@ export function renderBasketLines(basket, {
         if (groupKey) { if (panel.open) foldedGroups.delete(groupKey); else foldedGroups.add(groupKey); }
       });
     });
-    bind(summary, linked.length === group.rows.length ? linked : [],
-      onOrder ? () => onOrder({ group }) : undefined, '.form-sec-t', { group });
-    stageDrag?.(summary, group.rows, '.form-sec-t');
+    const groupHandle = compactBoard ? 'summary' : '.form-sec-t';
+    if (stageDrag) stageDrag(summary, group.rows, groupHandle);
+    else bind(summary, linked.length === group.rows.length ? linked : [],
+      onOrder ? () => onOrder({ group }) : undefined, groupHandle, { group });
     return paintOrder(panel, group.sortLast ? null : group.key);
   }));
 }

@@ -2866,8 +2866,8 @@ test('C307: партии не сливаются, в «Заказать» и «�
   const secondInvoice = ordered.locator('[data-ordered-invoice="inv-Б-702"]');
   const first = firstInvoice.locator('[data-basket-order="' + split.operationId + '"]');
   const second = paid.locator('[data-basket-order="' + split.operationId + '"]');
-  await first.getByText('Уличные опоры', { exact: true }).waitFor();
-  await second.getByRole('link', { name: '№703 · Позиция 703', exact: true }).waitFor();
+  await first.getByText('Уличные опоры · Альфа', { exact: true }).waitFor();
+  await second.getByRole('link', { name: '№703', exact: true }).waitFor();
   const draft = page.getByRole('region', { name: 'Формировать', exact: true }).locator('[data-supply-basket="' + split.id + '"]');
   await btn(draft, 'Открыть и редактировать корзину').waitFor();
   const metrics = await Promise.all([draft, first, second].map(shell => shell.evaluate(card => {
@@ -2904,7 +2904,7 @@ test('C307: партии не сливаются, в «Заказать» и «�
     await fold.click();
     await region.waitFor({ state: 'hidden' });
     assert.equal(await btn(shell, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
-    await shell.getByText('Уличные опоры', { exact: true }).waitFor();
+    await shell.getByText(shell === first ? 'Уличные опоры · Альфа' : 'Уличные опоры · Бета', { exact: true }).waitFor();
   }
   await page.reload();
   for (const shell of [first, second]) {
@@ -3027,8 +3027,8 @@ test('C307: после потери ответа возврат повторяе
   assert.deepEqual([...requests.values()].map(row => [row.num, row.status]), [[711, 'requested'], [712, 'requested']]);
   assert.deepEqual(posts, []);
   const basket = page.getByRole('region', { name: 'Формировать', exact: true }).locator('[data-supply-basket="' + origin.id + '"]');
-  await basket.getByRole('link', { name: '№711 · Позиция 711', exact: true }).waitFor();
-  await basket.getByRole('link', { name: '№712 · Позиция 712', exact: true }).waitFor();
+  await basket.getByRole('link', { name: '№711', exact: true }).waitFor();
+  await basket.getByRole('link', { name: '№712', exact: true }).waitFor();
   assert.equal(await btn(basket, 'Открыть').count(), 0);
   assert.equal(await btn(basket, 'Редактировать').count(), 0);
   const pencil = btn(basket, 'Открыть и редактировать корзину');
@@ -3044,11 +3044,11 @@ test('C307: после потери ответа возврат повторяе
   await shot(page, 'basket-returned-formation');
   await btn(basket, 'Свернуть корзину').click();
   assert.equal(await btn(basket, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
-  await basket.getByRole('link', { name: '№711 · Позиция 711', exact: true }).waitFor({ state: 'hidden' });
+  await basket.getByRole('link', { name: '№711', exact: true }).waitFor({ state: 'hidden' });
   await basket.getByText('№654321 · Позиций: 2', { exact: true }).waitFor();
   await shot(page, 'basket-collapsed-pencil');
   await basket.locator(':scope > .t-meta').click();
-  await basket.getByRole('link', { name: '№711 · Позиция 711', exact: true }).waitFor();
+  await basket.getByRole('link', { name: '№711', exact: true }).waitFor();
   await basket.locator(':scope > .k-headbar .t-title').click();
   assert.equal(await btn(basket, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
   await pencil.click();

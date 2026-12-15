@@ -170,7 +170,7 @@ export function orderedInvoiceGroup(row) {
         const merge = column.key === 'ordered' ? invoiceMergeGroup(members, rows, columnRows, changed) : null;
         const lines = renderBasketLines(origin || invoice, {
           entries: members.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false,
-          directPositionLinks: column.key === 'ordered', foldGroups: column.key,
+          compactBoard: true, foldGroups: column.key,
           ...(merge ? {
             stageDrag: (element, entries, handleSel) => merge.bind(element, entries, handleSel),
           } : {}),
@@ -178,7 +178,7 @@ export function orderedInvoiceGroup(row) {
         if (!key) return lines;
         const isAnchor = boardReturn() && !members.some(row => row.invoicePartial) && returnAnchor(origin, columnRows) === first.invoiceId;
         const { notice, run } = isAnchor ? returnParts(origin, members, changed) : {};
-        const shell = basketShell(origin, { column: column.key, count: members.length, total: origin.requestCount, foldScope: first.invoiceId,
+        const shell = basketShell(origin, { column: column.key, entries: members, count: members.length, total: origin.requestCount, foldScope: first.invoiceId,
           metaDetail: notice, body: stack(run ? hint('Перетащите исходную корзину, чтобы вернуть всю операцию.') : null, lines) });
         if (run) bindStageDrag(shell, { requested: run }, basketDragHandle);
         shell.dataset.basketOrder = origin.operationId;
@@ -212,9 +212,9 @@ export function basketOrderGroup(row, rowFoot) {
       const detachable = canMoveBack && !returnable ? origin.returnWithDetach : null;
       const notice = canMoveBack && !returnable ? returnNotice(rows, detachable, origin.returnBlockedReason) : null;
       const returnAction = returnable || detachable ? returnControl(origin, changed, detachable) : null;
-      const shell = basketShell(origin, { column: column.key, count: rows.length, total: origin.requestCount, metaDetail: notice,
+      const shell = basketShell(origin, { column: column.key, entries: rows, count: rows.length, total: origin.requestCount, metaDetail: notice,
         body: renderBasketLines(origin, {
-          entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, directPositionLinks: column.key === 'ordered',
+          entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, compactBoard: true,
           groupInvoice: group => supplierInvoices(group, changed),
           stageDrag: (element, entries, handleSel) => bindStageDrag(element, invoiceRoutes(entries, column.key), handleSel),
           rowFoot: item => !item.invoiceId && session.canEdit ? rowFoot(item, { changed }) : null,
