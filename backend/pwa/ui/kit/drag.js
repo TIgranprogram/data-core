@@ -36,7 +36,7 @@ const flushDeferred = () => queue.splice(0).forEach((fn) => fn());
 
 export function draggable(el, { canStart = () => true, canDrop = () => true, onDrop, onReject, targetSel, handleSel, scroller, scrollAxis, sourceClass = 'placeholder' }) {
   const clickGuard = (e) => {
-    if (lastSource !== el || !justDragged() || e.target.closest?.('button, a, input, select, textarea')) return;
+    if (lastSource !== el || !justDragged() || e.target.closest?.('button, a:not([data-drag-link]), input, select, textarea')) return;
     e.stopImmediatePropagation();
     e.preventDefault();
   };
@@ -114,7 +114,7 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     e.stopPropagation(); // вложенные перетаскиваемые (позиция внутри карточки заказа) не мешают друг другу
     if (active || !canStart() || (e.pointerType === 'mouse' && e.button !== 0)) return;
     if (handleSel && !e.target.closest?.(handleSel)) return;
-    if (e.target.closest?.('button, a, input, select, textarea')) return;
+    if (e.target.closest?.('button, a:not([data-drag-link]), input, select, textarea')) return;
     if (!handleSel && e.target.closest?.('summary')) return; // summary перетаскивается только через явную ручку
     const d = { over: null, started: false, x0: e.clientX, y0: e.clientY, pointerId: e.pointerId, touch: e.pointerType !== 'mouse', ghost: null };
     active = d;

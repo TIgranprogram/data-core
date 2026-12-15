@@ -250,7 +250,7 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
   border-inline-end: 2px solid var(--border-strong);
 }
 .request-basket-shell > .k-headbar { flex-wrap: nowrap; align-items: center; }
-.request-basket-shell > .k-headbar > :first-child { flex-basis: auto; }
+.request-basket-shell > .k-headbar > :first-child { flex-basis: auto; min-width: 0; overflow-wrap: anywhere; }
 .request-basket-shell > .k-headbar > .request-basket-head-controls.k-actions { flex: none; flex-direction: row; flex-wrap: nowrap; align-items: center; }
 [data-ordered-invoice].request-basket-shell > .k-headbar { flex-wrap: wrap; }
 [data-ordered-invoice].request-basket-shell > .k-headbar > :first-child { flex-basis: min(9rem, 100%); }
@@ -283,6 +283,12 @@ table.list tfoot td { font-weight: 600; border-top: 2px solid var(--border-stron
 }
 .request-basket-group .tcard { gap: var(--s1); padding: var(--s2); border: 2px solid var(--border-strong); }
 .request-basket-group .tcard > .t-title:empty { display: none; }
+.request-basket-shell.tcard:active:not(:has(> :is(.k-headbar, .t-meta):active)) {
+  transform: none;
+  filter: none;
+}
+.request-basket-group > summary:hover { background: var(--row-hover); }
+.request-basket-group .tcard:has(.request-basket-position-head) { cursor: default; }
 .request-basket-shell[data-basket-drag] > :is(.k-headbar, .t-meta),
 .request-basket-group [data-basket-drag] { cursor: grab; user-select: none; }
 .col-body .tcard .request-basket-invoice-actions { flex-direction: row; align-items: center; }
