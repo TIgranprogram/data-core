@@ -47,8 +47,21 @@ describe('C284 — отдельный реестр источников', () => 
     expect(views.review[0]).toMatchObject({ existingInvoiceId: id, linkable: false, retryable: false,
       vatAmount: 30475.41, existing: { amount: 169000, paidAmount: 169000, receivedQty: 260, remainingQty: 0,
         vatAmount: null, calculatedVatAmount: null } });
-    expect(views.review[0].reason).toMatch(/номенклатуры.*НДС/);
+    expect(views.review[0].reason).toMatch(/номенклатуры у позиций счёта: 1, 2, 3.*НДС.*строкам оригинала: 1, 2, 3/);
+    expect(views.review[0].reason).not.toContain('Позиции не совпадают');
     expect(JSON.stringify([header, rows])).toBe(before);
+  });
+
+  it('отделяет НДС одной строки от состава и не снимает блокировку при одинаковых позициях', () => {
+    const current = snapshot();
+    current.lines[1].vatRate = 10;
+    const reason = compareImport(source, current);
+    expect(reason).toBe('Расходится НДС по строкам оригинала: 2');
+    current.lines[1].title = current.lines[2].title;
+    const twins = { ...source, lines: [source.lines![0], source.lines![2], source.lines![2]] };
+    expect(compareImport(twins, current)).toBe('Расходится НДС по строкам оригинала: 3');
+    current.lines[0].quantity++;
+    expect(compareImport(twins, current)).toMatch(/Позиции.*НДС/);
   });
 
   it('конфликт снимка старой оплаты оставляет только сверку и журнал, приход недоступен', () => {

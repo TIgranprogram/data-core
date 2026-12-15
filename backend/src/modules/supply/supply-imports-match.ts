@@ -42,12 +42,13 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
   const totals = f && paymentTotals(inv, f, payments);
   if (totals?.reconciliationRequired) issues.add(totals.reconciliationReason || 'Старая оплата требует сверки');
   const rows = new Map(f?.requests.map(r => [r.id, r]));
+  const missingMaterials: number[] = [];
   const lines = requests.map((r, i) => {
     const id = String(r._id);
     const financial = rows.get(id);
     const material = materials.get(String(r.materialId));
     const quantity = ordered[i].qty;
-    if (!material || material.deletedAt) issues.add('Нет действующей номенклатуры');
+    if (!material || material.deletedAt) missingMaterials.push(i + 1);
     if (!quantity || !financial || financial.sourceLineAmount == null) issues.add('Проверьте количество и сумму позиции');
     if (r.supplierId && String(r.supplierId) !== String(inv.supplierId)) issues.add('Поставщик строки отличается от счёта');
     return {
@@ -60,11 +61,12 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
       updatedAt: r.updatedAt as Date | undefined,
     };
   });
+  if (missingMaterials.length) issues.add('Нет действующей номенклатуры у позиций счёта: ' + missingMaterials.join(', '));
   const receivedQty = lines.reduce((s, l) => s + l.receivedQty, 0);
   const remainingQty = lines.reduce((s, l) => s + Math.max(0, l.quantity - l.receivedQty), 0);
   if (!invoiceKey(inv) || !supplierName) issues.add('Проверьте реквизиты счёта и поставщика');
-  if (f?.calculatedVatAmount == null || (f.calculatedVatAmount && f.declaredVatAmount == null)
-      || f?.vatDifference) issues.add('НДС не указан или расходится с расчётом');
+  if (f?.calculatedVatAmount == null || (f.calculatedVatAmount && f.declaredVatAmount == null)) issues.add('В счёте не указан НДС');
+  else if (f.vatDifference) issues.add('НДС счёта расходится с расчётом');
   if (f?.sourceAmount == null || f.sourceAmount <= 0 || f.warnings.length
       || (f.currency === 'RUB' && f.sourceAmount !== inv.amount)) issues.add('Проверьте цены и итог счёта');
   const id = String(inv._id);
@@ -114,16 +116,38 @@ export function compareImport(d: SupplyImportRegisterDto, current: ImportInvoice
   const problems = new Set([inputIssue(d), current.reason]);
   if (current.status === 'cancelled') problems.add('Счёт отменён');
   if (current.currency !== d.currency || current.amount !== d.amount) problems.add('Расходится итог или валюта');
-  if (current.calculatedVatAmount !== (d.vatAmount ?? 0)) problems.add('Расходится НДС');
+  if (current.calculatedVatAmount == null) {
+    if (!current.reason?.includes('В счёте не указан НДС')) problems.add('В счёте не указан НДС');
+  } else if (current.calculatedVatAmount !== (d.vatAmount ?? 0)) problems.add('Расходится итоговый НДС');
+  type Original = NonNullable<SupplyImportRegisterDto['lines']>[number];
+  const sameItem = (r: ImportInvoice['lines'][number], l: Original) =>
+    clean(r.title) === clean(l.title) && clean(r.unit) === clean(l.unit)
+    && (!l.article || clean(r.article) === clean(l.article)) && r.quantity === l.quantity
+    && r.price === l.price && r.amount === l.amount;
   const left = [...current.lines];
-  for (const l of d.lines || []) {
-    const index = left.findIndex(r => clean(r.title) === clean(l.title) && clean(r.unit) === clean(l.unit)
-      && (!l.article || clean(r.article) === clean(l.article)) && r.quantity === l.quantity
-      && r.price === l.price && r.amount === l.amount && r.vatMode === d.vatMode
+  const unmatched: number[] = [];
+  const original = d.lines || [];
+  // Сначала исключаем полные совпадения. Одинаковые товары могут иметь разные данные НДС.
+  original.forEach((l, i) => {
+    const index = left.findIndex(r => sameItem(r, l) && r.vatMode === d.vatMode
       && (r.vatRate ?? 0) === (d.vatRate ?? 0) && (l.vat == null || l.vat === r.vat));
-    if (index < 0) problems.add('Позиции не совпадают с оригиналом');
+    if (index < 0) unmatched.push(i);
     else left.splice(index, 1);
+  });
+  const missing: number[] = [], different: number[] = [];
+  for (const i of unmatched) {
+    const index = left.findIndex(r => sameItem(r, original[i]));
+    if (index < 0) {
+      problems.add('Позиции не совпадают с оригиналом');
+      continue;
+    }
+    const [row] = left.splice(index, 1);
+    const absent = !row.vatMode || (row.vatMode !== 'none' && row.vatRate == null)
+      || (original[i].vat != null && row.vat == null);
+    (absent ? missing : different).push(i + 1);
   }
+  if (missing.length) problems.add('Не заполнен НДС по строкам оригинала: ' + missing.join(', '));
+  if (different.length) problems.add('Расходится НДС по строкам оригинала: ' + different.join(', '));
   if (left.length) problems.add('Позиции не совпадают с оригиналом');
   return [...problems].filter(Boolean).join('. ') || undefined;
 }

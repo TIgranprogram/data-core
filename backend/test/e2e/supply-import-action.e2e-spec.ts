@@ -74,6 +74,43 @@ describe('C284 — подтверждение набора импортиров�
     return reread(String(invoiceId));
   }
 
+  it('исторический счёт после оплаты и приёмки: НДС закрыт, привязка товара не проводит движения', async () => {
+    const inv = await seed();
+    const invoiceId = new Types.ObjectId(inv.id);
+    await db().collection('supplyinvoices').updateOne({ _id: invoiceId }, { $set: { status: 'paid' }, $unset: { vatMode: 1 } });
+    const requests = db().collection('supplyrequests');
+    const original = await requests.find({ invoiceId }).sort({ _id: 1 }).toArray();
+    for (const row of original) await requests.updateOne({ _id: row._id }, {
+      $set: { status: 'received', paid: true, receivedQty: row.qty }, $unset: { materialId: 1 },
+    });
+    await db().collection('supplyimports').updateOne({ invoiceId }, {
+      $unset: { invoiceId: 1 }, $set: { 'input.vatMode': 'included', 'input.vatRate': 22, 'input.vatAmount': 30475.41 },
+    });
+    const review = async () => {
+      const { body } = await http().get(url + '?view=review').set(authHeader(admin)).expect(200);
+      const item = body.items.find((r: { existingInvoiceId: string }) => r.existingInvoiceId === inv.id);
+      expect(item).toMatchObject({ linkable: false, paidAmount: 169000, receivedQty: 260, remainingQty: 0 });
+      expect(item.reason).toMatch(/НДС/);
+      expect(item.reason).not.toContain('Позиции не совпадают');
+      return item.reason;
+    };
+    expect(await review()).toContain('номенклатуры');
+    const facts = () => Promise.all(['stockmovements', 'supplyinvoicepayments'].map(c => db().collection(c).find().toArray()));
+    const before = await facts();
+    const tax = { vatMode: 'included', vatRate: 22, declaredVatAmount: 30475.41 };
+    const refusal = await http().patch('/api/supply/invoices/' + inv.id).set(authHeader(admin)).send(tax).expect(400);
+    expect(JSON.stringify(refusal.body)).toMatch(/приёмк/);
+    for (const row of original) {
+      await http().patch('/api/supply/requests/' + row._id).set(authHeader(admin))
+        .send({ materialId: String(row.materialId) }).expect(200);
+      expect(await requests.findOne({ _id: row._id })).toMatchObject({
+        materialId: row.materialId, qty: row.qty, paid: true, status: 'received', receivedQty: row.qty, invoiceId,
+      });
+    }
+    expect(await review()).not.toContain('номенклатуры');
+    expect(await facts()).toEqual(before);
+  });
+
   it('пилот 169000, смешанный выбор, два одновременных запуска и повтор оставляют один частичный платёж', async () => {
     const inv = await seed('30/11-02'), other = await seed();
     const body = { ...payment, items: [{ ...selected(inv), amount: 50000 }, { ...selected(other), amount: 170000 }] };
