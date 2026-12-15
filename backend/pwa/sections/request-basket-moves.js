@@ -12,6 +12,12 @@ const STALE_BASKET = Symbol('stale basket');
 
 export const basketDropSelector = '[data-supply-basket]';
 
+let closeDropNotice;
+export function basketDropNotice(text, options) {
+  closeDropNotice?.();
+  closeDropNotice = toast(text, { ...options, passThrough: true });
+}
+
 export function basketCommandId() {
   const key = newKey();
   // randomUUID недоступен по HTTP на сетевом адресе.
@@ -35,19 +41,30 @@ export function basketDropTarget(el) {
   return id && Number.isSafeInteger(revision) && revision > 0 ? { id, revision } : null;
 }
 
-export async function moveBasketRequests(rows, source, target, newBasketUid) {
-  if (!canMoveBasketRequests(rows) || (target && source?.id === target.id)) return false;
+export async function moveBasketRequests(rows, source, target, newBasketUid, { rowIndexes = [], supplierId } = {}) {
+  const rawOk = rowIndexes.length > 0 && !!source && !!target && session.canEdit && session.sees('requests');
+  if ((!canMoveBasketRequests(rows) && !(rawOk && !rows.length)) ||
+      (rowIndexes.length && !rawOk) || (target && source?.id === target.id)) return false;
   const requestIds = [...new Set(rows.map(row => row.id))];
   const revisionOf = ({ id, revision }) => ({ id, revision });
   try {
-    const result = await api(path + '/request-move', { method: 'POST', body: {
+    const body = {
       requestIds, ...(source ? { source: revisionOf(source) } : {}),
       ...(target ? { target: revisionOf(target) } : {}), ...(newBasketUid ? { newBasketUid } : {}),
-    } });
-    if (result?.requestIds?.length !== requestIds.length || !requestIds.every(id => result.requestIds.includes(id))) {
+      ...(rowIndexes.length ? { rowIndexes } : {}), ...(supplierId === undefined ? {} : { supplierId }),
+    };
+    const send = () => api(path + '/request-move', { method: 'POST', noWait: !!rowIndexes.length, body });
+    let result;
+    try { result = await send(); }
+    catch (error) {
+      if (!rowIndexes.length || error.sessionCancelled || (error.status > 0 && error.status < 500 && ![408, 429].includes(error.status))) throw error;
+      result = await send();
+    }
+    if (result?.requestIds?.length !== requestIds.length || !requestIds.every(id => result.requestIds.includes(id)) ||
+        (rowIndexes.length && (result.rowIndexes?.length !== rowIndexes.length || !rowIndexes.every(index => result.rowIndexes.includes(index))))) {
       throw new Error('Сервер не подтвердил перенос заявок');
     }
-    toast('Позиции перемещены');
+    basketDropNotice('Позиции перемещены');
     return { succeededIds: requestIds, failures: [] };
   } finally {
     window.dispatchEvent(new Event('data-changed'));
@@ -102,24 +119,35 @@ export async function chooseRequestBasket(rows, source, onStale, { collect = fal
   return result || false;
 }
 
-export function bindBasketRequestDrag(el, rows, source, onOrder, handleSel) {
+export function bindBasketRequestDrag(el, rows, source, onOrder, handleSel, invoiceDrop, formationSelection) {
   const canMove = canMoveBasketRequests(rows);
-  if (!canMove && !onOrder) return;
+  const canMoveToBasket = canMove || !!formationSelection;
+  if (!canMoveToBasket && !onOrder) return;
   // Группы и строки перехватывают свой жест и не запускают перенос внешней карточки.
   el.dataset.basketDrag = '1';
-  const formationTargets = canMove ? [basketDropSelector, '.col[data-key="requested"]'] : [];
+  const formationTargets = [...(canMoveToBasket ? [basketDropSelector] : []), ...(canMove ? ['.col[data-key="requested"]'] : [])];
   const orderTarget = onOrder ? ['.col[data-key="ordered"]'] : [];
   draggable(el, {
-    targetSel: [...formationTargets, ...orderTarget].join(', '), handleSel,
+    targetSel: [...formationTargets, ...orderTarget, ...(onOrder ? ['[data-ordered-invoice]'] : [])].join(', '), handleSel,
     scroller: () => el.closest('.board'), scrollAxis: 'x',
     canDrop: target => {
+      if (target.matches('[data-ordered-invoice]')) return invoiceDrop?.canDrop(target) === true;
       const basket = basketDropTarget(target);
-      return basket ? canMove && basket.id !== source.id
+      return basket ? canMoveToBasket && basket.id !== source.id
         : (canMove && target.dataset.key === FORMATION) || (!!onOrder && target.dataset.key === ORDER);
     },
     onDrop: target => {
-      const run = target.dataset.key === ORDER ? onOrder() : moveBasketRequests(rows, source, basketDropTarget(target));
+      if (target.matches('[data-ordered-invoice]')) return invoiceDrop.onDrop(target);
+      const basket = basketDropTarget(target);
+      const run = target.dataset.key === ORDER ? onOrder() : basket && formationSelection
+        ? moveBasketRequests(formationSelection.rows, source, basket, undefined, formationSelection)
+        : moveBasketRequests(rows, source, basket);
       Promise.resolve(run).catch(toastError);
+    },
+    onReject: target => {
+      if (invoiceDrop && target.matches('[data-ordered-invoice]')) {
+        basketDropNotice('Выберите открытый черновик того же поставщика.', { tone: 'warn', notice: false, ms: 1600 });
+      }
     },
   });
 }

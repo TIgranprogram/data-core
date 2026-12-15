@@ -1,4 +1,5 @@
-import { SupplyBasketLinksService } from './supply-basket-links.service';
+import { createHash } from 'node:crypto';
+import { ACTIVE_BASKET_REQUEST, SupplyBasketLinksService } from './supply-basket-links.service';
 import { supplyOrderedQty } from '../../common/supply-ordered-qty';
 import { prepareInvoiceExtras, visibleInvoiceExtras } from './invoice-extra-fields';
 import { attachmentFinancialLines, attachmentReceipt, checkAttachment } from './invoice-attachment';
@@ -25,17 +26,18 @@ import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MaterialPriceService } from '../material/material-price.service';
 import type { PriceSource } from '../material/material-price.schema';
-import { CorrectInvoiceSupplierDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto } from './dto-invoice';
+import { AttachFreeInvoiceDraftDto, CorrectInvoiceSupplierDto, MergeInvoicesDto, ReturnInvoiceBasketLinesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto } from './dto-invoice';
 import { ISSUED_GATE, ORDERED_GATE, missing, normInvoiceNo } from './supply-invoice-rules';
 import { guardLegacyInvoiceIdentity, INVOICE_IDENTITY_FIELDS, lockInvoiceIdentity } from './supply-invoice-identity';
 import { SupplyInvoice, SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyRequest, SupplyRequestDocument } from './supply-request.schema';
 import { SupplyService } from './supply.service';
 import { type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, basketReturnBlocker, readBasketReturnFacts } from './basket-order-origin';
-import type { ReturnBasketDetachInvoiceDto } from './dto-baskets';
+import type { OrderBasketDto, ReturnBasketDetachInvoiceDto } from './dto-baskets';
 import { hasStoredCutting } from './template-cutting';
 
 type Lean = Record<string, unknown>;
+type DraftMergeContext = { scope: StockScope | null; organizationId?: string | null; fieldScope?: string; actorId: string; showProduct?: boolean };
 export type DraftLineEdit = { version: number; scope: StockScope | null; fieldScope?: string };
 
 
@@ -346,7 +348,7 @@ export class SupplyInvoiceService {
   }
 
   /** Счёт + его заявки (с № заказа/договора), файлы с адресами, цепочка заказы → договоры. */
-  async get(id: string, scope: StockScope | null = null, fieldScope?: string, readOrigin?: { organizationId?: string | null }) {
+  async get(id: string, scope: StockScope | null = null, fieldScope?: string, readOrigin?: { organizationId?: string | null; showProduct?: boolean }) {
     const inv = await this.load(id);
     const [all, names, contracts] = await Promise.all([this.supply.byInvoice(inv._id as Types.ObjectId), this.orgNames([inv.payerCompanyId]), this.contractInfo([inv.contractId])]);
     const vis = await this.visibleRequests((all as Lean[]).map((x) => new Types.ObjectId(String(x._id ?? x.id))), scope);
@@ -355,11 +357,16 @@ export class SupplyInvoiceService {
     const partial = items.length < all.length;
     const contract = contracts.get(String(inv.contractId));
     const orders = await this.orderInfo(items as Lean[]);
+    const origins = readOrigin ? await this.basketLinks?.orderOrigins((items as Lean[]).map(row => ({ ...row, _id: row._id ?? row.id })),
+      scope, readOrigin.organizationId, false, readOrigin.showProduct === true) : undefined;
     const requests = (items as Lean[]).map((r) => {
       const o = r.salesOrderId ? orders.get(String(r.salesOrderId)) : undefined;
       const planQty = supplyOrderedQty(r);
       const lineAmount = Number(r.priceHint) || 0;
-      return { ...r, ...(partial ? { invoiceAmount: null } : {}), orderedQty: planQty, unitPrice: planQty ? Math.round((lineAmount / planQty) * 100) / 100 : null, lineAmount,
+      const origin = origins?.get(String(r._id ?? r.id));
+      const basketOrder = origin && { id: origin.id, name: origin.name, operationId: origin.operationId,
+        ...(origin.productId ? { productId: origin.productId, productName: origin.productName, productSku: origin.productSku } : {}) };
+      return { ...r, ...(basketOrder ? { basketOrder } : {}), ...(partial ? { invoiceAmount: null } : {}), orderedQty: planQty, unitPrice: planQty ? Math.round((lineAmount / planQty) * 100) / 100 : null, lineAmount,
         orderNo: o?.orderNo ?? null, productionNo: o?.productionNo ?? null, contractNo: o?.contractNo ?? null, hasOrder: Boolean(o) };
     });
     const chain = new Map<string, { productionNo: string | null; contracts: string[] }>();
@@ -410,6 +417,23 @@ export class SupplyInvoiceService {
       const currentOrigin = current.basketContext;
       if (currentOrigin?.kind !== 'order' || origin.basketId !== currentOrigin.basketId
         || origin.operationId !== currentOrigin.operationId) throw forbidden();
+    }
+  }
+
+  async assertBasketDraftMergeReplayVisible(id: string, context: DraftMergeContext, cached: Lean) {
+    const reply = cached.invoice as Lean | undefined;
+    if (cached.targetInvoiceId !== id || !reply) throw new ForbiddenException('Сохранённый счёт больше недоступен');
+    await this.assertDraftBasketReplayVisible(id, context.scope, context.fieldScope, context.organizationId, reply);
+    const current = await this.get(id, context.scope, context.fieldScope,
+      { organizationId: context.organizationId, showProduct: context.showProduct });
+    const orders = new Map((current.requests as Lean[]).map(row => [String(row.id ?? row._id), row.basketOrder as Lean | undefined]));
+    for (const previous of reply.requests as Lean[]) {
+      const old = previous.basketOrder as Lean | undefined;
+      if (!old) continue;
+      const live = orders.get(String(previous.id ?? previous._id));
+      if (old.id !== live?.id || old.operationId !== live?.operationId || (old.productId && old.productId !== live?.productId)) {
+        throw new ForbiddenException('Происхождение позиций больше недоступно');
+      }
     }
   }
 
@@ -988,15 +1012,27 @@ export class SupplyInvoiceService {
       }
     }
     const addedPaidAt = inv.status === 'paid' ? (inv.paidAt as Date | undefined) ?? new Date() : undefined;
+    const basketLinks = this.basketLinks;
+    const trackFreeOrigin = basketLinks && inv.status === 'draft' && inv.supplierId && !inv.no && !inv.date
+      && docs.every(row => row.status === 'requested' && !row.invoiceNo && !row.invoiceDate);
     const amount = await this.tx(async (session) => {
       await this.claimRequests({ $or: [{ invoiceId: inv._id }, { _id: { $in: ids } }] }, session);
+      if (trackFreeOrigin) {
+        await basketLinks.assertFreeInvoiceRequests(ids, session);
+        if (inv.payerCompanyId && docs.some(row => row.companyId && String(row.companyId) !== String(inv.payerCompanyId))) {
+          throw new ConflictException('Плательщик исходных заявок отличается от указанного в счёте');
+        }
+      }
       await this.touchLineEdit(inv, session, draft, ids);
       const attached = await this.requests.updateMany({ _id: { $in: ids }, deletedAt: null, invoiceId: null, paid: { $ne: true }, $or: docs.map(d => ({
         _id: d._id, qty: d.qty, status: d.status ?? null,
-        ...(draft ? { supplierId: d.supplierId ?? null, unit: d.unit ?? null } : {}),
+        ...(draft || trackFreeOrigin ? { supplierId: d.supplierId ?? null, unit: d.unit ?? null } : {}),
+        ...(trackFreeOrigin ? { invoiceNo: d.invoiceNo ?? null, invoiceDate: d.invoiceDate ?? null, companyId: d.companyId ?? null } : {}),
       })) },
         { $set: { invoiceId: inv._id, status: 'ordered', editedInApp: true,
           ...(inv.supplierId ? { supplierId: inv.supplierId } : {}),
+          ...(trackFreeOrigin ? { freeDraftOriginInvoiceId: inv._id,
+            ...(inv.payerCompanyId ? { companyId: inv.payerCompanyId } : {}) } : {}),
           ...(inv.status === 'paid' ? { paid: true, paidAt: addedPaidAt } : {}) } }, { session }).exec();
       if (attached.matchedCount !== ids.length) throw new ConflictException(draft
         ? 'Данные заявок изменились — обновите список'
@@ -1012,6 +1048,336 @@ export class SupplyInvoiceService {
     });
     const invoice = await this.getLineEditInvoice(id, draft);
     return draft ? invoice : { ...invoice, amount };
+  }
+
+  private async draftMergePlan(
+    id: string, dto: Pick<MergeInvoicesDto, 'targetId' | 'sourceBasketId' | 'sourceOperationId' | 'moveRequestIds'>,
+    context: DraftMergeContext, session?: ClientSession,
+  ) {
+    const basketLinks = this.basketLinks;
+    if (!basketLinks) throw new ConflictException('Доступ к исходной корзине недоступен');
+    const aId = oid(id, 'счёта'), bId = oid(dto.targetId, 'счёта');
+    if (aId.equals(bId)) throw new BadRequestException('Нельзя объединить счёт с самим собой');
+    if (!dto.sourceBasketId || !dto.sourceOperationId) throw new BadRequestException('Укажите исходную корзину и её операцию');
+    const read = async (invoiceId: Types.ObjectId) => {
+      const invoice = await this.model.findOne({ _id: invoiceId, deletedAt: null }).select('+attachmentReceipt +intakeUid +extraFields')
+        .session(session ?? null).lean().exec() as Lean | null;
+      if (!invoice) throw new NotFoundException('Счёт не найден');
+      const version = Number(invoice.version ?? 0);
+      this.assertBasketDraftFinance(invoice, { version, scope: context.scope });
+      if (invoice.date || (invoice.fileIds as unknown[] | undefined)?.length || invoice.intakeUid || invoice.attachmentReceipt
+        || (invoice.extraFields as unknown[] | undefined)?.length || invoice.deliveryAmount || invoice.deliveryDate) {
+        throw new ConflictException('Реквизиты или документы счёта требуют отдельного объединения');
+      }
+      const lines = await this.requests.find({ invoiceId, deletedAt: null }).session(session ?? null).lean().exec() as Lean[];
+      const requestIds = lines.map(row => String(row._id));
+      if (!lines.length || lines.some(row => row.status !== 'ordered' || String(row.supplierId) !== String(invoice.supplierId)
+        || row.invoiceNo || row.invoiceDate || !Number.isFinite(Number(row.priceHint ?? 0)))) {
+        throw new ConflictException('В счёте есть несовместимые позиции');
+      }
+      if (context.scope) {
+        const match = await docScopeMatch(this.connection, context.scope, session);
+        const count = await this.requests.countDocuments({ $and: [{ _id: { $in: lines.map(row => row._id) }, deletedAt: null }, match] })
+          .session(session ?? null).exec();
+        if (count !== lines.length) throw new ForbiddenException('Часть позиций счёта недоступна');
+      }
+      const origins = await basketLinks.basketMergeOrigins(String(invoiceId), lines.filter(row => !this.isFreeDraftLine(row, invoiceId))
+        .map(row => String(row._id)), context.scope, context.organizationId, session);
+      const amount = this.invoiceAmount(invoice, lines)!;
+      if (!Number.isFinite(amount)) throw new ConflictException('Сумма счёта выходит за допустимый диапазон');
+      return { invoice, lines, origins, summary: { id: String(invoiceId), version, requestIds, lines: lines.length, amount } };
+    };
+    const source = await read(aId), target = await read(bId);
+    if (String(source.invoice.supplierId) !== String(target.invoice.supplierId)) throw new ConflictException('Счета разных поставщиков не объединяются');
+    if (!(await this.connection.db!.collection('organizations').findOne({ _id: oid(String(source.invoice.supplierId), 'поставщика'), deletedAt: null }, { session, projection: { _id: 1 } }))) {
+      throw new ConflictException('Поставщик больше недоступен');
+    }
+    const chosen = dto.moveRequestIds?.map(value => value.toLowerCase()) ?? source.summary.requestIds;
+    const moveIds = new Set(chosen);
+    const moving = source.lines.filter(row => moveIds.has(String(row._id)));
+    if (!moving.length || moveIds.size !== chosen.length || moving.length !== chosen.length
+      || moving.some(row => this.isFreeDraftLine(row, aId))) {
+      throw new ConflictException('Исходные позиции изменились — обновите доску');
+    }
+    const movedOrigins = dto.moveRequestIds ? await basketLinks.basketMergeOrigins(String(aId), chosen, context.scope,
+      context.organizationId, session, false) : source.origins;
+    const [origin] = movedOrigins;
+    if (movedOrigins.length !== 1 || String(origin.basket._id) !== dto.sourceBasketId.toLowerCase()
+      || origin.operationId !== dto.sourceOperationId.toLowerCase()) throw new ConflictException('Исходная группа изменилась — обновите доску');
+    if (moving.length + target.lines.length > 200) throw new ConflictException('В счёте допускается до 200 позиций');
+    if (source.invoice.note || ['payerCompanyId', 'contractId'].some(key =>
+      source.invoice[key] && String(source.invoice[key]) !== String(target.invoice[key])) ||
+      (target.invoice.payerCompanyId && moving.some(row => row.companyId &&
+        String(row.companyId) !== String(target.invoice.payerCompanyId)))) {
+      throw new ConflictException('Примечание или реквизиты исходного счёта требуют отдельного объединения');
+    }
+    const packet = { invoiceIds: [String(aId), String(bId)], requestIds: [...source.summary.requestIds, ...target.summary.requestIds] };
+    const facts = await readBasketReturnFacts(this.connection.db!, [packet], session);
+    const blocker = basketDetachHistoryBlocker(packet, facts);
+    if (blocker) throw new ConflictException(blocker);
+    const amount = this.invoiceAmount(target.invoice, [...target.lines, ...moving]);
+    if (amount === null || !Number.isFinite(amount)) throw new ConflictException('Сумма счёта выходит за допустимый диапазон');
+    return { source, target, amount, origin, moving };
+  }
+
+  async attachFormationRequests(
+    dto: Pick<OrderBasketDto, 'targetInvoiceId' | 'targetVersion' | 'targetRequestIds' | 'supplierId'>,
+    requestIds: Types.ObjectId[], actor: string, scope: StockScope | null,
+    organizationId: string | null | undefined, sourceBasketId: string | undefined, session: ClientSession,
+  ) {
+    const basketLinks = this.basketLinks;
+    if (!basketLinks || !dto.targetInvoiceId || dto.targetVersion === undefined || !dto.targetRequestIds?.length) {
+      throw new BadRequestException('Укажите черновик, его версию и состав');
+    }
+    const invoiceId = oid(dto.targetInvoiceId, 'счёта');
+    const invoice = await this.model.findOne({ _id: invoiceId, deletedAt: null }).select('+attachmentReceipt +intakeUid +extraFields')
+      .session(session).lean().exec() as Lean | null;
+    if (!invoice) throw new NotFoundException('Счёт не найден');
+    const draft = { version: dto.targetVersion, scope };
+    this.assertBasketDraftFinance(invoice, draft);
+    if (invoice.date || (invoice.fileIds as unknown[] | undefined)?.length || invoice.intakeUid || invoice.attachmentReceipt
+      || (invoice.extraFields as unknown[] | undefined)?.length) throw new ConflictException('В счёте уже есть оформленный документ');
+    const supplier = dto.supplierId?.toLowerCase();
+    if (!supplier || String(invoice.supplierId) !== supplier) throw new ConflictException('Поставщик выбранной группы и счёта различается');
+    if (!(await this.connection.db!.collection('organizations').findOne({ _id: oid(supplier, 'поставщика'), deletedAt: null }, { session, projection: { _id: 1 } }))) {
+      throw new ConflictException('Поставщик больше недоступен');
+    }
+    const current = await this.requests.find({ invoiceId, deletedAt: null }).session(session).lean().exec() as Lean[];
+    const expected = new Set(dto.targetRequestIds.map(id => id.toLowerCase()));
+    if (!current.length || expected.size !== dto.targetRequestIds.length || current.length !== expected.size
+      || current.some(row => !expected.has(String(row._id)) || row.status !== 'ordered' || String(row.supplierId) !== supplier
+        || row.invoiceNo || row.invoiceDate)) {
+      throw new ConflictException('Состав черновика изменился — обновите карточку');
+    }
+    const incoming = await this.requests.find({ _id: { $in: requestIds }, ...ACTIVE_BASKET_REQUEST }).session(session).lean().exec() as Lean[];
+    if (!requestIds.length || incoming.length !== requestIds.length || incoming.some(row => String(row.supplierId).toLowerCase() !== supplier)) {
+      throw new ConflictException('Состав группы или поставщик изменился — обновите доску');
+    }
+    this.validateDraftRequests(incoming);
+    const payer = invoice.payerCompanyId;
+    if (payer && incoming.some(row => row.companyId && String(row.companyId) !== String(payer))) {
+      throw new ConflictException('Плательщик исходных заявок отличается от указанного в счёте');
+    }
+    if (current.length + incoming.length > 200 || [...current, ...incoming].some(row => !Number.isFinite(Number(row.priceHint ?? 0)))) {
+      throw new ConflictException('Количество позиций или сумма счёта выходит за допустимый диапазон');
+    }
+    const fromBasket = current.filter(row => !this.isFreeDraftLine(row, invoiceId)).map(row => String(row._id));
+    const origins = await basketLinks.basketMergeOrigins(String(invoiceId), fromBasket, scope, organizationId, session);
+    await this.claimRequests({ $or: [{ invoiceId }, { _id: { $in: requestIds } }] }, session);
+    await this.touchLineEdit(invoice, session, draft, requestIds);
+    const result = await this.requests.updateMany({ _id: { $in: requestIds }, ...ACTIVE_BASKET_REQUEST },
+      { $set: { status: 'ordered', invoiceId, editedInApp: true, ...(payer ? { companyId: payer } : {}),
+        ...(!sourceBasketId ? { freeDraftOriginInvoiceId: invoiceId } : {}) },
+        ...(sourceBasketId ? { $unset: { freeDraftOriginInvoiceId: '' } } : {}) }, { session }).exec();
+    if (result.matchedCount !== requestIds.length) throw new ConflictException('Состав группы изменился — обновите доску');
+    await basketLinks.markTargetBasketInvoiceMerge(origins, actor, session, sourceBasketId);
+    await this.recalcAmount(invoice, session);
+    return String(invoiceId);
+  }
+
+  private isFreeDraftLine(row: Lean, invoiceId: unknown) {
+    return Boolean(row.freeDraftOriginInvoiceId && String(row.freeDraftOriginInvoiceId) === String(invoiceId));
+  }
+
+  async attachFreeInvoiceDraft(id: string, dto: AttachFreeInvoiceDraftDto, context: DraftMergeContext) {
+    await this.supply.assertBasketReturnAllowed();
+    const basketLinks = this.basketLinks;
+    if (!basketLinks) throw new ConflictException('Проверка происхождения заявок недоступна');
+    const invoiceId = oid(id, 'счёта'), operationId = dto.operationId.toLowerCase();
+    const requestIds = dto.requestIds.map(value => value.toLowerCase()).sort();
+    const targetIds = dto.targetRequestIds.map(value => value.toLowerCase()).sort();
+    if (new Set(requestIds).size !== requestIds.length || !Number.isSafeInteger(dto.version)) {
+      throw new BadRequestException('Укажите уникальные позиции и текущую версию черновика');
+    }
+    const hash = createHash('sha256').update(JSON.stringify(['freeDraft', context.actorId, String(invoiceId),
+      operationId, dto.version, requestIds, targetIds])).digest('hex');
+    const ids = requestIds.map(value => oid(value, 'заявки'));
+    const version = await this.tx(async (session) => {
+      const invoice = await this.model.findOne({ _id: invoiceId, deletedAt: null }).select('+basketDraftTransfers').session(session).lean().exec();
+      if (!invoice) throw new NotFoundException('Счёт не найден');
+      const replay = invoice.basketDraftTransfers?.find(row => row.operationId === operationId);
+      if (replay) {
+        if (replay.hash !== hash || replay.resultVersion === undefined) throw new ConflictException('Команда уже применена к другому составу');
+        await this.assertFormationReplay(id, context.scope, session);
+        await basketLinks.assertScope(ids, context.scope, session);
+        return replay.resultVersion;
+      }
+      await basketLinks.assertFreeInvoiceRequests(ids, session);
+      await this.attachFormationRequests({ targetInvoiceId: id, targetVersion: dto.version, targetRequestIds: targetIds,
+        supplierId: String(invoice.supplierId ?? '') }, ids, context.actorId, context.scope, context.organizationId, undefined, session);
+      const current = await this.model.findOne({ _id: invoiceId }, { version: 1 }).session(session).lean().exec();
+      if (!current) throw new ConflictException('Счёт изменился — обновите карточку');
+      await this.model.updateOne({ _id: invoiceId }, {
+        $push: { basketDraftTransfers: { operationId, hash, moved: requestIds.length, amount: 0, requestIds, resultVersion: current.version } },
+      }, { session }).exec();
+      return current.version;
+    });
+    this.supply.invalidateBasketReturn();
+    return { targetInvoiceId: String(invoiceId), requestIds, version };
+  }
+
+  async assertFormationReplay(invoiceId: string, scope: StockScope | null, session?: ClientSession) {
+    const invoice = await this.model.findOne({ _id: oid(invoiceId, 'счёта'), deletedAt: null }).session(session ?? null).lean().exec();
+    if (!invoice) throw new NotFoundException('Счёт не найден');
+    if (!scope) return;
+    const filter = { invoiceId: invoice._id, deletedAt: null };
+    const count = await this.requests.countDocuments(filter).session(session ?? null).exec();
+    const match = await docScopeMatch(this.connection, scope, session);
+    const visible = await this.requests.countDocuments({ $and: [filter, match] }).session(session ?? null).exec();
+    if (!count || count !== visible) throw new ForbiddenException('Часть позиций счёта недоступна');
+  }
+
+  async basketDraftMergePreview(id: string, dto: Pick<MergeInvoicesDto, 'targetId' | 'sourceBasketId' | 'sourceOperationId' | 'moveRequestIds'>,
+    context: DraftMergeContext) {
+    await this.supply.assertBasketReturnAllowed();
+    const { source, target, amount } = await this.draftMergePlan(id, dto, context);
+    return { source: source.summary, target: target.summary, resultAmount: { append: amount } };
+  }
+
+  async mergeBasketDrafts(id: string, dto: MergeInvoicesDto, context: DraftMergeContext) {
+    await this.supply.assertBasketReturnAllowed();
+    const aId = oid(id, 'счёта'), bId = oid(dto.targetId, 'счёта');
+    const sourceIds = dto.sourceRequestIds?.map(row => row.toLowerCase()).sort();
+    const targetIds = dto.targetRequestIds?.map(row => row.toLowerCase()).sort();
+    if (aId.equals(bId) || !dto.operationId || !dto.sourceBasketId || !dto.sourceOperationId || !sourceIds?.length || !targetIds?.length
+      || !Number.isSafeInteger(dto.sourceVersion) || !Number.isSafeInteger(dto.targetVersion) || dto.strategy) {
+      throw new BadRequestException('Укажите разные счета, их версии, состав и операцию переноса');
+    }
+    const same = (ids: string[], current: string[]) => ids.length === current.length
+      && [...current].sort().every((id, i) => ids[i] === id);
+    const operationId = dto.operationId.toLowerCase();
+    const hash = createHash('sha256').update(JSON.stringify([String(aId), String(bId), context.actorId,
+      operationId, dto.sourceVersion, dto.targetVersion, sourceIds, targetIds, dto.moveRequestIds?.map(id => id.toLowerCase()).sort(),
+      dto.sourceBasketId?.toLowerCase(),
+      dto.sourceOperationId?.toLowerCase()])).digest('hex');
+    const basketLinks = this.basketLinks;
+    if (!basketLinks) throw new ConflictException('Доступ к исходной корзине недоступен');
+    const result = await this.tx(async (session) => {
+      const saved = await this.model.findOne({ _id: aId }, { deletedAt: 1, mergedInto: 1 })
+        .select('+basketDraftTransfers +basketMergeReceipt').setOptions({ includeSoftDeleted: true }).session(session).lean().exec();
+      const receipt = saved?.basketDraftTransfers?.find(row => row.operationId === operationId);
+      if (receipt && receipt.hash !== hash) throw new ConflictException('Команда уже применена к другому составу');
+      const legacyReceipt = saved?.deletedAt && String(saved.mergedInto) === String(bId) ? saved.basketMergeReceipt : undefined;
+      const original = receipt ?? (legacyReceipt?.hash === hash ? legacyReceipt : undefined);
+      if (original) {
+        const originalIds = [...new Set([...sourceIds, ...targetIds])].map(id => oid(id, 'заявки'));
+        await basketLinks.assertScope(originalIds, context.scope, session);
+        return { moved: original.moved, amount: original.amount };
+      }
+      if (saved?.deletedAt) {
+        throw new ConflictException('Исходный счёт уже изменился — обновите доску');
+      }
+      const { source, target, amount, origin, moving } = await this.draftMergePlan(id, dto, context, session);
+      if (source.summary.version !== dto.sourceVersion || target.summary.version !== dto.targetVersion
+        || !same(sourceIds, source.summary.requestIds) || !same(targetIds, target.summary.requestIds)) {
+        throw new ConflictException('Состав или версии счетов изменились — обновите доску');
+      }
+      await this.claimRequests({ invoiceId: { $in: [aId, bId] } }, session);
+      await this.touchLineEdit(source.invoice, session, { version: source.summary.version, scope: context.scope });
+      await this.touchLineEdit(target.invoice, session, { version: target.summary.version, scope: context.scope });
+      const payer = target.invoice.payerCompanyId;
+      const moved = moving.length;
+      const changed = await this.requests.updateMany({ _id: { $in: moving.map(row => row._id) },
+        invoiceId: aId, status: 'ordered', deletedAt: null }, { $set: { invoiceId: bId, ...(payer ? { companyId: payer } : {}) } }, { session }).exec();
+      if (changed.matchedCount !== moved) throw new ConflictException('Исходный состав изменился — обновите доску');
+      await basketLinks.markBasketInvoiceMerge(origin, target.origins, String(bId), context.actorId, session);
+      const at = new Date(), by = oid(context.actorId, 'сотрудника');
+      await this.model.updateOne({ _id: bId }, { $set: { amount },
+        $push: { mergeLog: { at, by, fromId: aId, strategy: 'basketDraft', moved, skipped: 0 } } }, { session }).exec();
+      const full = moved === source.lines.length;
+      const still = new Set(moving.map(row => String(row._id)));
+      const amountLeft = this.invoiceAmount(source.invoice, source.lines.filter(row => !still.has(String(row._id))));
+      await this.model.updateOne({ _id: aId }, {
+        $set: full ? { deletedAt: at, mergedInto: bId, status: 'cancelled' } : { amount: amountLeft },
+        $push: { basketDraftTransfers: { operationId, hash, moved, amount } },
+      }, { session }).exec();
+      return { moved, amount };
+    });
+    this.supply.invalidateBasketReturn();
+    await this.assertWhole(String(bId), context.scope, true);
+    const invoice = await this.get(String(bId), context.scope, context.fieldScope, { organizationId: context.organizationId, showProduct: context.showProduct });
+    if (invoice.partial) throw new ForbiddenException('Часть позиций счёта недоступна');
+    return { targetInvoiceId: String(bId), ...result, invoice };
+  }
+
+  async returnBasketLines(id: string, dto: ReturnInvoiceBasketLinesDto, context: DraftMergeContext) {
+    await this.supply.assertBasketReturnAllowed();
+    const basketLinks = this.basketLinks;
+    if (!basketLinks) throw new ConflictException('Доступ к исходной корзине недоступен');
+    if (Boolean(dto.targetBasketId) !== (dto.targetRevision !== undefined) || Boolean(dto.sourceBasketId) !== Boolean(dto.sourceOperationId)
+      || !Number.isSafeInteger(dto.sourceVersion)
+      || (dto.targetRevision !== undefined && !Number.isSafeInteger(dto.targetRevision))) {
+      throw new BadRequestException('Укажите ревизию выбранной корзины назначения');
+    }
+    const invoiceId = oid(id, 'счёта'), operationId = dto.operationId.toLowerCase();
+    const fullIds = dto.sourceRequestIds.map(id => id.toLowerCase()).sort(), requestIds = dto.moveRequestIds.map(id => id.toLowerCase()).sort();
+    if (new Set(requestIds).size !== requestIds.length) throw new BadRequestException('Позиция указана несколько раз');
+    const hash = createHash('sha256').update(JSON.stringify(['return', context.actorId, operationId, String(invoiceId), dto.sourceVersion, fullIds, requestIds,
+      dto.sourceBasketId?.toLowerCase(), dto.sourceOperationId?.toLowerCase(), dto.targetBasketId?.toLowerCase(), dto.targetRevision])).digest('hex');
+    const result = await this.tx(async (session) => {
+      const invoice = await this.model.findOne({ _id: invoiceId }).select('+basketDraftTransfers +attachmentReceipt +intakeUid +extraFields')
+        .setOptions({ includeSoftDeleted: true }).session(session).lean().exec();
+      if (!invoice) throw new NotFoundException('Счёт не найден');
+      const receipt = invoice.basketDraftTransfers?.find(row => row.operationId === operationId);
+      if (receipt) {
+        if (receipt.hash !== hash || receipt.basketId === undefined || receipt.revision === undefined || receipt.remaining === undefined) {
+          throw new ConflictException('Команда уже применена к другому составу');
+        }
+        if (receipt.basketId) await basketLinks.assertReturnedLinesVisible(receipt.basketId, requestIds, context.scope, context.organizationId, session);
+        else await basketLinks.assertScope(requestIds.map(value => oid(value, 'заявки')), context.scope, session);
+        return { basketId: receipt.basketId, revision: receipt.revision, remaining: receipt.remaining };
+      }
+      if (invoice.deletedAt) throw new ConflictException('Счёт уже удалён — обновите доску');
+      this.assertBasketDraftFinance(invoice as unknown as Lean, { version: dto.sourceVersion, scope: context.scope });
+      if (invoice.date || invoice.fileIds?.length || invoice.intakeUid || invoice.attachmentReceipt || invoice.extraFields?.length
+        || invoice.deliveryAmount || invoice.deliveryDate) throw new ConflictException('Счёт уже имеет реквизиты или оформленный документ');
+      const supplier = String(invoice.supplierId);
+      if (!(await this.connection.db!.collection('organizations').findOne({ _id: oid(supplier, 'поставщика'), deletedAt: null },
+        { session, projection: { _id: 1 } }))) throw new ConflictException('Поставщик больше недоступен');
+      const lines = await this.requests.find({ invoiceId, deletedAt: null }).session(session).lean().exec() as Lean[];
+      const actual = lines.map(row => String(row._id)).sort(), chosen = new Set(requestIds);
+      const selected = lines.filter(row => chosen.has(String(row._id)));
+      if (!selected.length || selected.length !== requestIds.length || fullIds.length !== actual.length ||
+        actual.some((value, i) => value !== fullIds[i]) || lines.some(row => row.status !== 'ordered' ||
+          String(row.supplierId) !== supplier || row.invoiceNo || row.invoiceDate)) {
+        throw new ConflictException('Состав черновика изменился — обновите доску');
+      }
+      if (invoice.payerCompanyId && selected.some(row => row.companyId && String(row.companyId) !== String(invoice.payerCompanyId))) {
+        throw new ConflictException('Плательщик заявок отличается от указанного в счёте');
+      }
+      const returningFree = selected.every(row => this.isFreeDraftLine(row, invoiceId));
+      if (returningFree ? Boolean(dto.sourceBasketId || dto.targetBasketId) : selected.some(row => this.isFreeDraftLine(row, invoiceId))) {
+        throw new ConflictException('Переносите свободные позиции отдельно от строк корзины');
+      }
+      const fromBasket = lines.filter(row => !this.isFreeDraftLine(row, invoiceId)).map(row => String(row._id));
+      await basketLinks.basketMergeOrigins(String(invoiceId), fromBasket, context.scope, context.organizationId, session);
+      const origins = returningFree ? [] : await basketLinks.basketMergeOrigins(String(invoiceId), requestIds, context.scope,
+        context.organizationId, session, false);
+      const [source] = origins;
+      if (!returningFree && (origins.length !== 1 || (dto.sourceBasketId && (String(source.basket._id) !== dto.sourceBasketId.toLowerCase()
+        || source.operationId !== dto.sourceOperationId?.toLowerCase())))) throw new ConflictException('Исходная группа изменилась');
+      if (returningFree) await basketLinks.assertFreeInvoiceRequests(selected.map(row => row._id as Types.ObjectId), session);
+      await this.claimRequests({ invoiceId }, session);
+      await this.touchLineEdit(invoice as unknown as Lean, session, { version: dto.sourceVersion, scope: context.scope });
+      const placed = returningFree ? { basketId: null, revision: null } : await basketLinks.placeReturnedInvoiceLines(source,
+        requestIds, context.actorId, context.scope, context.organizationId, session, dto.targetBasketId, dto.targetRevision);
+      const affected = await this.requests.updateMany({ _id: { $in: selected.map(row => row._id) }, invoiceId,
+        status: 'ordered', deletedAt: null }, { $set: { status: 'requested', editedInApp: true }, $unset: { invoiceId: '', freeDraftOriginInvoiceId: '' } }, { session }).exec();
+      if (affected.matchedCount !== selected.length) throw new ConflictException('Исходный состав изменился');
+      const leftover = lines.filter(row => !chosen.has(String(row._id)));
+      const amount = this.invoiceAmount(invoice as unknown as Lean, leftover);
+      if (amount === null || !Number.isFinite(amount)) throw new ConflictException('Сумма счёта выходит за допустимый диапазон');
+      await this.model.updateOne({ _id: invoiceId }, {
+        $set: leftover.length ? { amount } : { status: 'cancelled', deletedAt: new Date() },
+        $push: { basketDraftTransfers: { operationId, hash, moved: requestIds.length, amount, ...placed,
+          requestIds, remaining: leftover.length } },
+      }, { session }).exec();
+      await this.audit?.log({ action: 'supply.invoice.lines_returned', entityType: 'SupplyInvoice', entityId: String(invoiceId),
+        userId: context.actorId, details: { meta: { operationId, basketId: placed.basketId, requestIds } } }, session);
+      return { ...placed, remaining: leftover.length };
+    });
+    this.supply.invalidateBasketReturn();
+    return { sourceInvoiceId: String(invoiceId), operationId, ...result, requestIds };
   }
 
   /** Предпросмотр явного объединения: ничего не меняет, показывает строки, дубли и итоговые суммы. */

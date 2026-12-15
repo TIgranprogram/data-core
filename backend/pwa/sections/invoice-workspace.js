@@ -1,4 +1,4 @@
-import { invoiceCommandError, newRequestBar } from './invoice-workspace-add.js';
+import { wireInvoiceAddPicker, invoiceCommandError, newRequestBar } from './invoice-workspace-add.js';
 import { removeWholeInvoice } from './invoice-workspace-delete.js';
 import { deliveryBlock, invoiceFilesBlock, metaBlock } from './invoice-workspace-meta.js';
 import { h } from '../core/dom.js';
@@ -8,10 +8,10 @@ import { chooseDirectReceipt, directReceiptLabel, invoiceQuantity, lineOrder } f
 import { receiptReviewLink } from './request-receipt-stock.js';
 import { modal } from '../ui/kit/dialog.js';
 import { date, dateTime, money, qty } from '../core/format.js';
-import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError, attachCombo } from '../ui/kit/index.js';
-import { permissions, canStartInvoiceEdit, lineAmount, pendingLines, assertOperation, addBody, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
+import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError } from '../ui/kit/index.js';
+import { permissions, canStartInvoiceEdit, lineAmount, pendingLines, assertOperation, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { askReason } from './admin-override.js';
-import { getInvoice, getCandidates, getBusyRequests, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts, deleteInvoice } from './invoice-workspace-api.js';
+import { getInvoice, getCandidates, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
 import { CORRECT_SUPPLIER_LABEL, buildSupplierCorrection, draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
 import { screenCard } from '../ui/kit/screens/card.js';
@@ -108,69 +108,10 @@ async function command(invoice, ctx, operation, lineId, body = {}) {
   } catch (error) { await invoiceCommandError(invoice, ctx, error); }
 }
 
-/** Поле «+» → выпадающий список заявок; выбор сразу добавляет в счёт. */
 function addPicker(invoice, ctx) {
-  const p = permissions(invoice, session);
-  if (!p.add || (invoice._draftLines && !invoice.supplierId)) return null;
-  let cache = [];
   const input = h('input', { type: 'search', class: 'iw-add-inp', placeholder: 'Добавить позицию из заявок…', 'aria-label': 'Добавить в счёт позицию из заявок', autocomplete: 'off' });
   const wrap = h('div', { class: 'iw-add has-combo' }, h('span', { class: 'iw-add-plus', 'aria-hidden': 'true' }, '+'), input);
-  const fromName = (f) => `счёт ${f.no ? '№' + f.no : 'без номера'}${f.status && INVOICE_STATUS[f.status] ? ' · ' + INVOICE_STATUS[f.status].label.toLowerCase() : ''}`;
-  const load = async (q = '') => {
-    try {
-      const [r, busy] = await Promise.all([getCandidates(invoice, { page: 1, q, limit: 80 }), (invoice._draftLines ? Promise.resolve([]) : getBusyRequests(invoice, { q })).catch((e) => { toastError(e, 'заявки из других счетов'); return []; })]);
-      cache = [
-        ...(r.items || []).map((x) => ({
-          value: x.id,
-          label: lineTitle(x),
-          sub: [`${qty(x.qty)} ${x.unit || ''}`.trim(), SUPPLY_STATUS[x.status === 'ordered' && x.paid ? 'paid' : x.status]?.label].filter(Boolean).join(' · '),
-          ...(busy.length ? { group: 'Свободные заявки' } : {}),
-        })),
-        // заявки в другом счёте: выбор — перенос сюда (из оплаченного — нельзя, деньги уже ушли)
-        ...busy.map((x) => ({
-          value: x.id,
-          label: lineTitle(x),
-          sub: [`${qty(x.qty)} ${x.unit || ''}`.trim(), `сейчас в: ${fromName(x.from)}`, x.from.status === 'paid' ? 'оплачен — перенести нельзя' : 'выбрать — перенести сюда'].join(' · '),
-          group: 'В других счетах',
-          from: x.from,
-        })),
-      ];
-    } catch (e) { toastError(e, 'загрузить заявки'); cache = []; }
-    return cache;
-  };
-  attachCombo(input, {
-    options: () => cache,
-    empty: () => invoice._draftLines ? 'У поставщика нет свободных заявок' : 'Нет свободных заявок и заявок в других счетах — создайте новую ниже',
-    onPick: async (o) => {
-      input.value = '';
-      try {
-        assertOperation(invoice, session, 'add');
-        const body = addBody(invoice, [o.value]);
-        if (o.from) {
-          if (o.from.status === 'paid') { toastError(new Error(`Заявка в оплаченном счёте (${fromName(o.from)}) — перенести нельзя`)); return; }
-        }
-        // счёт-источник останется пустым — удалим его, чтобы не копились пустые черновики
-        const emptyAfter = !!o.from && Array.isArray(o.from.requests) && o.from.requests.filter((r) => !r.deletedAt && r.status !== 'cancelled' && String(r.id) !== String(o.value)).length === 0;
-        if (o.from && !(await confirmDlg('Перенести заявку в этот счёт?', `«${o.label}» уберётся из: ${fromName(o.from)} — и добавится сюда.${emptyAfter ? ' Тот счёт останется пустым — он удалится.' : ''}`, { okText: 'Перенести' }))) return;
-        const ok = await ctx.run(async () => {
-          if (o.from) await writeInvoice(o.from, session, 'remove', {}, o.value);
-          await writeInvoice(invoice, session, 'add', body);
-          let dropped = false;
-          if (emptyAfter) { try { await deleteInvoice(o.from.id); dropped = true; } catch { /* нет права или счёт занят — останется пустым */ } }
-          toast(o.from ? `Заявка перенесена из: ${fromName(o.from)}${dropped ? ' — пустой счёт удалён' : ''}` : 'Заявка добавлена в счёт');
-          ctx.changed();
-          await refreshInvoice(invoice, ctx);
-        });
-        if (!ok) return;
-      } catch (error) { await invoiceCommandError(invoice, ctx, error); }
-    },
-  });
-  // список открывается щелчком (или вводом) раньше, чем пришли заявки, — после загрузки перерисовать его
-  let redraw = false; const loadAndShow = (q) => load(q).then(() => { if (document.activeElement !== input) return; redraw = true; input.dispatchEvent(new Event('input')); redraw = false; });
-  input.addEventListener('focus', () => loadAndShow(input.value.trim()));
-  input.addEventListener('input', () => { if (redraw) return; const q = input.value.trim(); clearTimeout(input._t); input._t = setTimeout(() => loadAndShow(q), 220); });
-  load();
-  return h('div', { class: 'iw-add-row' }, wrap, h('p', { class: 'hint' }, invoice._draftLines ? 'Выберите свободную заявку этого поставщика.' : 'Позиция счёта — это заявка. Клик по полю — список заявок к заказу; выбор сразу добавляет позицию в счёт. Позицию из другого счёта — переносит сюда. Нет в списке (доставка, услуга) — «+ Новая позиция».'));
+  return wireInvoiceAddPicker(invoice, ctx, refreshInvoice, lineTitle, input, wrap);
 }
 
 /** Обе команды приёмки используют один набор отмеченных позиций счёта. */

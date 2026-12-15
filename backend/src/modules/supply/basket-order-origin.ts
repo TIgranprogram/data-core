@@ -52,7 +52,8 @@ export function currentBasketOrderPackets(source: BasketOriginSource): BasketOrd
     const requestIds = [...new Set([...packet.requestIds, ...change.added.map(line => line.requestId)])].filter(id => !removed.has(id));
     const materialIds = [...new Set([...packet.materialIds, ...change.added.map(line => line.materialId)].map(String))]
       .map(id => new Types.ObjectId(id));
-    return { ...packet, requestIds, materialIds };
+    const invoiceIds = [...new Set([...packet.invoiceIds, ...(normalizedIds(change.adoptedInvoiceIds) ?? [])])];
+    return { ...packet, requestIds, materialIds, invoiceIds };
   });
 }
 

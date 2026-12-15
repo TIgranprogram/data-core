@@ -5920,6 +5920,44 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "mode",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "basketDraft"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "sourceBasketId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sourceOperationId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "moveRequestIds",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
           }
         ],
         "responses": {
@@ -5935,6 +5973,7 @@
     "/api/supply/invoices/{id}/merge": {
       "post": {
         "operationId": "SupplyController_mergeInvoices",
+        "summary": "Объединить счета; basketDraft переносит одну группу доски между черновиками одного поставщика",
         "parameters": [
           {
             "name": "id",
@@ -5951,6 +5990,74 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/MergeInvoicesDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/invoices/{id}/attach-free-draft": {
+      "post": {
+        "operationId": "SupplyController_attachFreeInvoiceDraft",
+        "summary": "Добавить свободные заявки без корзины в черновик одного поставщика",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachFreeInvoiceDraftDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/invoices/{id}/return-basket-lines": {
+      "post": {
+        "operationId": "SupplyController_returnInvoiceBasketLines",
+        "summary": "Вернуть выбранные позиции черновика в исходную или совместимую корзину",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReturnInvoiceBasketLinesDto"
               }
             }
           }
@@ -25948,12 +26055,23 @@
         "type": "object",
         "properties": {
           "requestIds": {
-            "minItems": 1,
             "maxItems": 500,
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "rowIndexes": {
+            "description": "Точные индексы каталожных строк исходной корзины",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "supplierId": {
+            "type": "object",
+            "nullable": true,
+            "description": "Указать при переносе всей группы; null — без поставщика"
           },
           "source": {
             "$ref": "#/components/schemas/BasketMoveEndpointDto"
@@ -25983,6 +26101,12 @@
             "type": "array",
             "items": {
               "type": "string"
+            }
+          },
+          "rowIndexes": {
+            "type": "array",
+            "items": {
+              "type": "number"
             }
           }
         },
@@ -26152,6 +26276,31 @@
             "minimum": 0,
             "maximum": 199,
             "description": "Индекс сохранённой строки при selection=catalog"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "attachToDraft"
+            ]
+          },
+          "targetInvoiceId": {
+            "type": "string"
+          },
+          "targetVersion": {
+            "type": "number"
+          },
+          "targetRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rowIndexes": {
+            "description": "Точные индексы каталожных строк группы при добавлении в черновик",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
           }
         },
         "required": [
@@ -27338,8 +27487,117 @@
               "mergeSameRequest",
               "replaceLines"
             ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "basketDraft"
+            ]
+          },
+          "sourceVersion": {
+            "type": "number"
+          },
+          "targetVersion": {
+            "type": "number"
+          },
+          "sourceRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "moveRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceBasketId": {
+            "type": "string"
+          },
+          "sourceOperationId": {
+            "type": "string"
           }
         }
+      },
+      "AttachFreeInvoiceDraftDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "requestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "operationId",
+          "requestIds",
+          "targetRequestIds"
+        ]
+      },
+      "ReturnInvoiceBasketLinesDto": {
+        "type": "object",
+        "properties": {
+          "sourceBasketId": {
+            "type": "string"
+          },
+          "sourceOperationId": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "sourceVersion": {
+            "type": "number"
+          },
+          "sourceRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "moveRequestIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "targetBasketId": {
+            "type": "string"
+          },
+          "targetRevision": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "operationId",
+          "sourceVersion",
+          "sourceRequestIds",
+          "moveRequestIds"
+        ]
       },
       "ReceiveInvoiceDto": {
         "type": "object",

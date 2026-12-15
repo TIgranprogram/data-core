@@ -29,12 +29,13 @@ import { categoryMaterial, wireCategory, wireFill } from './request-fill.js';
 import { adminAction, isAdmin, withReason } from './admin-override.js';
 import { ordersLookup } from '../core/orders-lookup.js';
 import { needsRequestSupplier, pickRequestSupplier } from './request-supplier-pick.js';
-import { advance, bulkOrder, linkedInvoiceNext, missingFor, nextStep } from './request-step.js';
+import { advance, linkedInvoiceNext, missingFor, nextStep } from './request-step.js';
 import { requestBulk } from './request-bulk.js';
 import { supplierGroup } from './request-supplier-groups.js';
-import { basketDropSelector, basketDropTarget, canMoveBasketRequests, chooseRequestBasket, collectBasketAction, moveBasketRequests } from './request-basket-moves.js';
+import { canMoveBasketRequests, chooseRequestBasket, collectBasketAction } from './request-basket-moves.js';
 import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
 import { basketOrderGroup, orderedInvoiceGroup } from './request-basket-order-card.js';
+import { requestBoardExtraDrag } from './request-invoice-merge.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
 export const STATUS_ORDER = ['requested', 'ordered', 'paid', 'received', 'in_progress', 'cancelled'];
@@ -368,19 +369,7 @@ export const requests = {
       groupSum: (r) => r.priceHint,
       cardMenu: (r) => canMoveBasketRequests([r])
         ? [{ label: 'Поместить в корзину', run: () => chooseRequestBasket([r]) }] : null,
-      extraDrag: (rows, from, group) => {
-        if (from !== 'requested' || !canMoveBasketRequests(rows)) return null;
-        return {
-          selector: group ? basketDropSelector + ', .col[data-key="ordered"]' : basketDropSelector,
-          canDrop: (target) => target.dataset.key === 'ordered' || !!basketDropTarget(target),
-          run: async (target) => {
-            if (target.dataset.key !== 'ordered') return moveBasketRequests(rows, undefined, basketDropTarget(target));
-            const result = await bulkOrder(rows);
-            if (result?.succeededIds?.length) window.dispatchEvent(new Event('data-changed'));
-            return result;
-          },
-        };
-      }, // кнопки счёта (C067); сумма счёта на карточке группы
+      extraDrag: requestBoardExtraDrag,
       groupTotal: (r) => r.invoiceAmount, // нет цен у позиций — сумма из записи счёта
       colOf: (r) => supplyKey(r), // колонка доски по записи — для точечного обновления после смены статуса
       cls: 'board-pics',

@@ -26,9 +26,9 @@ import { CreateSupplyRequestDto, PatchSupplyRequestDto, RestoreSupplyRequestDeli
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
-import { AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
+import { AttachFreeInvoiceDraftDto, AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, ReturnInvoiceBasketLinesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
 import { SupplyInvoiceDraftBasketResult } from './dto-invoice-draft-basket-result';
-import { SupplyDraftBasketReplayGuard } from './supply-draft-basket-replay.guard';
+import { SupplyDraftBasketReplayGuard, SupplyDraftMergeReplayGuard } from './supply-draft-basket-replay.guard';
 import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
@@ -81,7 +81,7 @@ export class SupplyController {
   @Get('invoices/:id')
   @Roles('admin', 'director', 'manager', 'user')
   getInvoice(@Param('id') id: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
-    return this.invoices.get(id, scope, invoiceFieldScope(user), { organizationId: user?.organizationId });
+    return this.invoices.get(id, scope, invoiceFieldScope(user), { organizationId: user?.organizationId, showProduct: canReadBasketProduct(user) });
   }
 
   @Patch('invoices/:id')
@@ -187,8 +187,25 @@ export class SupplyController {
   /** Предпросмотр объединения двух счетов: ничего не меняет. */
   @Get('invoices/:id/merge-preview')
   @Roles('admin', 'manager')
-  async mergePreview(@Param('id') id: string, @Query('targetId') targetId: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  @ApiQuery({ name: 'mode', required: false, enum: ['basketDraft'] })
+  @ApiQuery({ name: 'sourceBasketId', required: false })
+  @ApiQuery({ name: 'sourceOperationId', required: false })
+  @ApiQuery({ name: 'moveRequestIds', type: [String], required: false })
+  async mergePreview(@Param('id') id: string, @Query('targetId') targetId: string, @StockScoped() scope: StockScope | null,
+    @CurrentUser() user?: AuthenticatedUser, @Query('mode') mode?: string, @Query('sourceBasketId') sourceBasketId?: string,
+    @Query('sourceOperationId') sourceOperationId?: string, @Query('moveRequestIds') moved?: string | string[]) {
     if (!targetId) throw new BadRequestException('Укажите targetId — счёт, с которым объединяем');
+    if (mode === 'basketDraft') {
+      if (!user?.id || !canSeeMoney(user)) throw new ForbiddenException('Для объединения черновиков нужен доступ к деньгам');
+      const rawMove = moved === undefined ? undefined : [moved].flat();
+      const moveRequestIds = rawMove?.every(value => typeof value === 'string') ? rawMove.flatMap(value => value.split(',')) : undefined;
+      if ((moved !== undefined && !moveRequestIds?.length) || moveRequestIds?.some(key => !/^[a-f0-9]{24}$/i.test(key))) throw new BadRequestException('Укажите ID переносимых заявок');
+      return this.invoices.basketDraftMergePreview(id, { targetId, sourceBasketId, sourceOperationId, moveRequestIds },
+        { scope, organizationId: user.organizationId, fieldScope: invoiceFieldScope(user), actorId: user.id });
+    }
+    if (mode !== undefined || sourceBasketId !== undefined || sourceOperationId !== undefined || moved !== undefined) {
+      throw new BadRequestException('Исходная корзина может быть указана только для черновика доски');
+    }
     await this.invoices.assertWhole(id, scope);
     await this.invoices.assertWhole(targetId, scope);
     return this.invoices.mergePreview(id, targetId, this.actorOf(user));
@@ -196,13 +213,48 @@ export class SupplyController {
 
   /** Явное объединение двух счетов (append / mergeSameRequest / replaceLines) с журналом и аудитом. */
   @Post('invoices/:id/merge')
+  @UseGuards(SupplyDraftMergeReplayGuard)
   @HttpCode(200)
   @Roles('admin', 'manager')
   @AuditAction({ action: 'supply.invoice.merged', entityType: 'SupplyInvoice', idParam: 'id' })
+  @ApiOperation({ summary: 'Объединить счета; basketDraft переносит одну группу доски между черновиками одного поставщика' })
   async mergeInvoices(@Param('id') id: string, @Body() dto: MergeInvoicesDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    if (dto.mode === 'basketDraft') {
+      if (!user?.id || !canSeeMoney(user)) throw new ForbiddenException('Для объединения черновиков нужен доступ к деньгам');
+      return this.invoices.mergeBasketDrafts(id, dto, { scope, organizationId: user.organizationId,
+        fieldScope: invoiceFieldScope(user), actorId: user.id, showProduct: canReadBasketProduct(user) });
+    }
+    if ([dto.sourceVersion, dto.targetVersion, dto.sourceRequestIds, dto.targetRequestIds, dto.operationId,
+      dto.sourceBasketId, dto.sourceOperationId, dto.moveRequestIds].some(value => value !== undefined)) {
+      throw new BadRequestException('Состав и версии корзин относятся только к объединению черновиков доски');
+    }
     await this.invoices.assertWhole(id, scope);
     await this.invoices.assertWhole(dto.targetId, scope);
     return this.invoices.merge(id, dto.targetId, dto.strategy ?? 'append', this.actorOf(user));
+  }
+
+  @Post('invoices/:id/attach-free-draft')
+  @HttpCode(200)
+  @Roles('admin', 'manager')
+  @OwnerIdempotency()
+  @ApiOperation({ summary: 'Добавить свободные заявки без корзины в черновик одного поставщика' })
+  async attachFreeInvoiceDraft(@Param('id') id: string, @Body() dto: AttachFreeInvoiceDraftDto,
+    @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    if (!user?.id || !canSeeMoney(user)) throw new ForbiddenException('Для изменения состава счёта нужен доступ к деньгам');
+    return this.invoices.attachFreeInvoiceDraft(id, dto, { scope, organizationId: user.organizationId,
+      fieldScope: invoiceFieldScope(user), actorId: user.id });
+  }
+
+  @Post('invoices/:id/return-basket-lines')
+  @HttpCode(200)
+  @Roles('admin', 'manager')
+  @OwnerIdempotency()
+  @ApiOperation({ summary: 'Вернуть выбранные позиции черновика в исходную или совместимую корзину' })
+  async returnInvoiceBasketLines(@Param('id') id: string, @Body() dto: ReturnInvoiceBasketLinesDto,
+    @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    if (!user?.id || !canSeeMoney(user)) throw new ForbiddenException('Для возврата позиций счёта нужен доступ к деньгам');
+    return this.invoices.returnBasketLines(id, dto, { scope, organizationId: user.organizationId,
+      fieldScope: invoiceFieldScope(user), actorId: user.id });
   }
 
   /** Принять счёт на склад или подтвердить прямую поставку отмеченных строк по выбранному назначению. */

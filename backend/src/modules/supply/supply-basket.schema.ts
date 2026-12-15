@@ -23,6 +23,7 @@ export interface BasketOrderDraftChange {
   operationId: string;
   added: Array<{ requestId: string; materialId: Types.ObjectId }>;
   removedRequestIds: string[];
+  adoptedInvoiceIds?: string[];
 }
 
 export interface BasketReturnReceipt {

@@ -10,6 +10,7 @@ import { renderBasketLines } from './request-basket-lines.js';
 import { basketDragHandle, basketPath, basketShell, toFormation } from './request-baskets.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
 import { invoiceActions, invoiceBasketAction } from './request-invoice-actions.js';
+import { invoiceMergeGroup, registerMergeTarget } from './request-invoice-merge.js';
 
 function needsInvoice(row) {
   if (typeof row.invoiceCanAttach === 'boolean') return row.invoiceCanAttach;
@@ -166,8 +167,13 @@ export function orderedInvoiceGroup(row) {
       }
       const blocks = [...groups].map(([key, members]) => {
         const origin = members[0].basketOrder;
+        const merge = column.key === 'ordered' ? invoiceMergeGroup(members, rows, columnRows, changed) : null;
         const lines = renderBasketLines(origin || invoice, {
-          entries: members.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, directPositionLinks: column.key === 'ordered',
+          entries: members.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false,
+          directPositionLinks: column.key === 'ordered', foldGroups: column.key,
+          ...(merge ? {
+            stageDrag: (element, entries, handleSel) => merge.bind(element, entries, handleSel),
+          } : {}),
         });
         if (!key) return lines;
         const isAnchor = boardReturn() && !members.some(row => row.invoicePartial) && returnAnchor(origin, columnRows) === first.invoiceId;
@@ -188,6 +194,7 @@ export function orderedInvoiceGroup(row) {
       const shell = basketShell(invoice, { title, description, foldLabel: 'счёт', foldScope: 'invoice', column: column.key, count: rows.length,
         headAction: side, body: stack(body, ...blocks) });
       shell.dataset.orderedInvoice = first.invoiceId;
+      if (column.key === 'ordered') registerMergeTarget(shell, rows, changed);
       bindStageDrag(shell, invoiceRoutes(rows, column.key), '[data-ordered-invoice] > .k-headbar, [data-ordered-invoice] > .t-meta');
       return shell;
     },

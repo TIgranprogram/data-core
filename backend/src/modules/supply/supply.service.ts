@@ -306,8 +306,11 @@ export class SupplyService {
       const d = { ...doc };
       delete d.receiveUid;
       delete d.privateReceiveReplay;
+      delete d.basketPlacementVersion;
+      const freeDraftOrigin = Boolean(d.invoiceId && String(d.invoiceId) === String(d.freeDraftOriginInvoiceId));
+      delete d.freeDraftOriginInvoiceId;
       return {
-        ...d,
+        ...d, ...(freeDraftOrigin ? { freeDraftOrigin: true } : {}),
         id: String(d._id), _id: String(d._id),
         supplierName: d.supplierId ? sup.get(String(d.supplierId)) ?? null : null,
         companyName: d.companyId ? sup.get(String(d.companyId)) ?? null : null,

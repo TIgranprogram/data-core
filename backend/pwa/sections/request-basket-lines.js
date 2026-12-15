@@ -12,6 +12,7 @@ import { pipeOrder } from './request-cart-pipe-input.js';
 import { basketGroups } from './request-supplier-groups.js';
 
 let overflowSequence = 0;
+const foldedGroups = new Set();
 
 export function basketEntries(basket) {
   const catalog = (basket.rows || []).map((row, basketRowIndex) => ({ ...row, basketRowIndex }));
@@ -83,16 +84,23 @@ export function keepBasketScroll(header, toggle) {
 
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
-  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, directPositionLinks = false,
+  supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, directPositionLinks = false, onInvoiceDrop, foldGroups,
 } = {}) {
   const groups = basketGroups(entries);
   const source = { id: basket.id, revision: basket.revision };
   const canMove = rows => movable && canMoveBasketRequests(rows);
-  function bind(el, rows, order, handleSel) {
+  function bind(el, rows, order, handleSel, command) {
     const canTransfer = canMove(rows);
-    if (!canTransfer && !(movable && order)) return;
+    const selected = command?.group?.rows || (command?.catalog ? [command.catalog] : rows);
+    const raw = selected.filter(row => !row.linked);
+    const linked = selected.filter(row => row.linked);
+    const formationSelection = movable && session.canEdit && session.sees('requests') && (raw.length || (command?.group && linked.length)) &&
+      raw.every(row => Number.isInteger(row.basketRowIndex) && row.basketRowIndex >= 0) &&
+      (!linked.length || canMove(linked)) ? { rows: linked, rowIndexes: raw.map(row => row.basketRowIndex),
+        ...(command.group ? { supplierId: command.group.rows[0].supplierId || null } : {}) } : undefined;
+    if (!canTransfer && !formationSelection && !(movable && order)) return;
     el.dataset.basketDrag = '1';
-    bindBasketRequestDrag(el, canTransfer ? rows : [], source, order, handleSel);
+    bindBasketRequestDrag(el, canTransfer ? rows : [], source, order, handleSel, order ? onInvoiceDrop?.(command) : null, formationSelection);
   }
   function move(rows, label) {
     return control('Переместить', 'Переместить: ' + label, async () => {
@@ -163,7 +171,7 @@ export function renderBasketLines(basket, {
         if (!event.target.closest('button,a,input,label,select,textarea')) toggle.click();
       });
       const command = row.linked ? { linked: [row] } : { catalog: row };
-      bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined);
+      bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined, undefined, command);
       stageDrag?.(line, [row]);
       return position;
     };
@@ -185,7 +193,8 @@ export function renderBasketLines(basket, {
       rows.push(actions(toggle), overflow);
     }
     const invoice = groupInvoice?.(group);
-    const panel = section({ title: group.label, cls: 'request-basket-group', tone: 'neutral', open: true, plain: true,
+    const groupKey = foldGroups && JSON.stringify([session.user?.id, foldGroups, basket.id, basket.operationId, group.key]);
+    const panel = section({ title: group.label, cls: 'request-basket-group', tone: 'neutral', open: !foldedGroups.has(groupKey), plain: true,
       side: invoice?.side || (orderGroup || moveGroup ? actions(orderGroup, moveGroup) : null),
       body: [invoice?.body, ...rows] });
     const summary = panel.querySelector('summary');
@@ -193,10 +202,13 @@ export function renderBasketLines(basket, {
       if (!summary.closest('.board .col-body') || event.defaultPrevented ||
           event.target.closest('button, a, input, select, textarea, label')) return;
       event.preventDefault();
-      keepBasketScroll(summary, () => { panel.open = !panel.open; });
+      keepBasketScroll(summary, () => {
+        panel.open = !panel.open;
+        if (groupKey) { if (panel.open) foldedGroups.delete(groupKey); else foldedGroups.add(groupKey); }
+      });
     });
     bind(summary, linked.length === group.rows.length ? linked : [],
-      onOrder ? () => onOrder({ group }) : undefined, '.form-sec-t');
+      onOrder ? () => onOrder({ group }) : undefined, '.form-sec-t', { group });
     stageDrag?.(summary, group.rows, '.form-sec-t');
     return paintOrder(panel, group.sortLast ? null : group.key);
   }));

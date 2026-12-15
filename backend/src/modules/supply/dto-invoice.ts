@@ -172,6 +172,39 @@ export class MergeInvoicesDto {
   @IsMongoId() targetId!: string;
   @ApiPropertyOptional({ description: 'append — добавить все строки; mergeSameRequest — убрать одинаковые заявки в корзину (при наличии дублей только администратор); replaceLines — заменить строки цели', enum: MERGE_STRATEGIES })
   @IsOptional() @IsIn(MERGE_STRATEGIES) strategy?: MergeStrategy;
+  @ApiPropertyOptional({ enum: ['basketDraft'] }) @IsOptional() @IsIn(['basketDraft']) mode?: 'basketDraft';
+  @ApiPropertyOptional() @ValidateIf(o => o.mode === 'basketDraft' || o.sourceVersion !== undefined)
+  @IsInt() @Min(0) sourceVersion?: number;
+  @ApiPropertyOptional() @ValidateIf(o => o.mode === 'basketDraft' || o.targetVersion !== undefined)
+  @IsInt() @Min(0) targetVersion?: number;
+  @ApiPropertyOptional({ type: [String] }) @ValidateIf(o => o.mode === 'basketDraft' || o.sourceRequestIds !== undefined)
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) sourceRequestIds?: string[];
+  @ApiPropertyOptional({ type: [String] }) @ValidateIf(o => o.mode === 'basketDraft' || o.targetRequestIds !== undefined)
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) targetRequestIds?: string[];
+  @ApiPropertyOptional() @ValidateIf(o => o.mode === 'basketDraft' || o.operationId !== undefined)
+  @IsUUID() operationId?: string;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200)
+  @IsMongoId({ each: true }) moveRequestIds?: string[];
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() sourceBasketId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsUUID() sourceOperationId?: string;
+}
+
+export class AttachFreeInvoiceDraftDto {
+  @ApiProperty() @IsInt() @Min(0) version!: number;
+  @ApiProperty() @IsUUID() operationId!: string;
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) requestIds!: string[];
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) targetRequestIds!: string[];
+}
+
+export class ReturnInvoiceBasketLinesDto {
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() sourceBasketId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsUUID() sourceOperationId?: string;
+  @ApiProperty() @IsUUID() operationId!: string;
+  @ApiProperty() @IsInt() @Min(0) sourceVersion!: number;
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) sourceRequestIds!: string[];
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) moveRequestIds!: string[];
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() targetBasketId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(1) targetRevision?: number;
 }
 
 /** Подтверждение полной оплаты без выдуманной даты. Сумма берётся из счёта. */

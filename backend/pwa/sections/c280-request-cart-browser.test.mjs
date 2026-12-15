@@ -34,7 +34,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), receiptMock, priceOffer, priceListMock, supplyContract, rejectStockCreate = false, testBrowser = browser } = {}) {
+async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 'light', loseFirstResponse = false, catalog = stock, shared = new Map(), userId = 'c280-user', loseSharedSubmit = false, loseOrderSelection, loseMoveResponse = false, suppliers = [], initialRequests = [], priceHistory = {}, sections = ['requests'], products = [], templates = new Map(), loseTemplateResponse = false, canMoney = false, loseReturnResponse = false, invoiceMocks = new Map(), invoiceMerge, receiptMock, priceOffer, priceListMock, supplyContract, rejectStockCreate = false, testBrowser = browser } = {}) {
   const page = await testBrowser.newPage({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(7000);
@@ -61,6 +61,7 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream', body: await readFile(new URL(file, assets)) }); }
       catch (error) { if (error.code !== 'ENOENT') throw error; return route.fulfill({ status: 404 }); }
     }
+    if (invoiceMerge?.match(path)) return invoiceMerge.run({ route, path, req, url, requests });
     const invoiceMatch = /^\/api\/supply\/invoices\/([^/]+)(.*)$/.exec(path);
     if (invoiceMatch && invoiceMocks.has(invoiceMatch[1])) {
       const [, id, command] = invoiceMatch;
@@ -1896,13 +1897,14 @@ test('C304: связанная позиция переносится в друг
 });
 
 
-async function dragBetween(page, from, to) {
+async function dragBetween(page, from, to, { cancel = false } = {}) {
   await from.waitFor();
   await to.waitFor();
   const [start, end] = await Promise.all([from.boundingBox(), to.boundingBox()]);
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
   await page.mouse.move(end.x + Math.min(end.width / 2, 60), end.y + Math.min(end.height / 2, 40), { steps: 12 });
+  if (cancel) await page.keyboard.press('Escape');
   await page.mouse.up();
 }
 
@@ -2359,6 +2361,491 @@ function purchasedRow(id, count, status, supplier, origin, suffix) {
     ...(suffix ? { invoiceId: 'inv-' + suffix, invoiceNo: suffix } : {}),
   };
 }
+
+for (const theme of ['light', 'dark']) test('C335: группа → черновик поставщика и исходные корзины · ' + theme, async t => {
+  const sourceBasket = { id: 'basket-DE0DB4', operationId: c307Op.split, name: 'Метизы', productSku: '6108', productName: 'Геометрия', requestCount: 1, canReturn: false };
+  const targetBasket = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Товар в корзине', requestCount: 1, canReturn: false };
+  const draft = (num, qty, invoiceId, basketOrder, supplier = 0) => ({
+    ...purchasedRow(num, qty, 'ordered', supplier, basketOrder), title: num === 1159 ? 'Винт М6' : 'Гайка М6',
+    invoiceId, invoiceStatus: 'draft', invoiceCanAttach: true, ...(supplier === 0 ? { supplierName: 'Все инструменты.ру' } : {}),
+  });
+  const source = draft(1159, 3, 'source', sourceBasket);
+  const target = draft(1160, 1, 'target', targetBasket);
+  const other = draft(1161, 2, 'other', { ...targetBasket, id: 'basket-111111' }, 1);
+  const forming = purchasedRow(1162, 6, 'requested', 0);
+  const posted = [], previews = [];
+  const targetInvoice = { id: 'target', status: 'draft', version: 2, requests: [target], supplierId: target.supplierId, basketContext: { kind: 'invoice' },
+    supplierName: target.supplierName, amount: 0 };
+  const moved = { ...source, invoiceId: 'target', basketOrder: { ...sourceBasket, canReturn: false } };
+  const path = '/api/supply/invoices/source/';
+  const history = '/api/supply/baskets/' + sourceBasket.id + '/orders/' + sourceBasket.operationId;
+  const { page, requests, errors } = await fixture(t, {
+    theme, canMoney: true, initialRequests: [target, source, other, forming],
+    invoiceMocks: new Map([['target', targetInvoice]]),
+    invoiceMerge: {
+      match: value => value.startsWith(path) || value === history,
+      run: ({ route, req, url, path: requestPath, requests }) => {
+        if (requestPath === history) return route.fulfill({ json: { ...sourceBasket, requests: [moved] } });
+        if (requestPath.endsWith('/merge-preview')) {
+          previews.push(Object.fromEntries(url.searchParams));
+          return route.fulfill({ json: { source: { id: 'source', version: 1, requestIds: [source.id], lines: 1, amount: 0 },
+            target: { id: 'target', version: 2, requestIds: [target.id], lines: 1, amount: 0 } } });
+        }
+        posted.push(req.postDataJSON());
+        if (posted.length === 1) return route.abort('failed');
+        requests.set(source.id, moved);
+        targetInvoice.requests.push(moved);
+        targetInvoice.version++;
+        return route.fulfill({ json: { targetInvoiceId: 'target', moved: 1, amount: 0, invoice: targetInvoice } });
+      },
+    },
+  });
+  const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
+  const shell = id => ordered.locator('[data-ordered-invoice="' + id + '"]');
+  const handle = shell('source').locator('.request-basket-group > summary .form-sec-t');
+  const dialog = page.getByRole('dialog');
+  await page.setViewportSize({ width: 1024, height: 1100 });
+  await shell('source').locator('.request-basket-group > summary[data-basket-drag]').waitFor();
+  const narrow = await handle.evaluate(el => [
+    el.textContent, el.offsetHeight,
+  ]);
+  assert.equal(narrow[0], 'Все инструменты.ру');
+  assert.ok(narrow[1] < 45, 'имя поставщика читается в штатной шапке');
+  await shot(page, 'C335-compact-' + theme);
+  await page.setViewportSize({ width: 1440, height: 1450 });
+  await dragBetween(page, handle, shell('other').locator('.t-meta').last());
+  await page.locator('.toasts').getByText('Выберите открытый черновик того же поставщика.').waitFor();
+  assert.equal(await dialog.count(), 0);
+  assert.deepEqual(previews, []);
+  assert.equal(await btn(shell('source'), 'Объединить со счётом…').count(), 0);
+  await dragBetween(page, handle, shell('target').locator('[data-basket-order] > .k-headbar'), { cancel: true });
+  await page.locator('.drag-ghost').first().waitFor({ state: 'hidden' });
+  await page.locator('.toasts .toast').first().waitFor({ state: 'hidden' });
+  await shot(page, 'C335-board-before-' + theme);
+  assert.deepEqual(posted, []);
+  const targetLine = shell('target').getByRole('link', { name: '№1160' });
+  await dragBetween(page, handle, targetLine);
+  await shell('source').waitFor({ state: 'hidden' });
+  assert.equal(await dialog.count(), 0);
+  await shell('target').getByRole('link', { name: '№1159' }).waitFor();
+  assert.equal(posted.length, 2);
+  assert.deepEqual(posted[0], posted[1]);
+  assert.deepEqual(previews[0], { mode: 'basketDraft', targetId: 'target', sourceBasketId: sourceBasket.id, sourceOperationId: sourceBasket.operationId });
+  assert.deepEqual(posted[0].sourceRequestIds, [source.id]);
+  assert.deepEqual(posted[0].targetRequestIds, [target.id]);
+  assert.equal(requests.get(forming.id), forming);
+  assert.equal(requests.get(other.id), other);
+  await page.reload();
+  await shell('target').getByRole('link', { name: '№1159' }).waitFor();
+  await btn(shell('target'), 'Изменить позиции счёта').click();
+  const panel = page.locator('[data-invoice-workspace="target"]');
+  await panel.getByText('№1159 · Винт М6').waitFor();
+  await panel.getByText('№1160 · Гайка М6').waitFor();
+  await page.locator('.toasts .toast').waitFor({ state: 'hidden' });
+  await shot(page, 'C335-merged-' + theme);
+  assert.deepEqual(errors, []);
+});
+
+for (const theme of ['light', 'dark']) test('C335: из Формировать в уже объединённый черновик · ' + theme, async t => {
+  const supplier = { ...orderSuppliers[0], supplierName: 'Все инструменты.ру' };
+  const targetBasket = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Стяжка', requestCount: 1, canReturn: false };
+  const previousBasket = { id: 'basket-DE0DB4', operationId: c307Op.split, name: 'Метизы', requestCount: 1, canReturn: false };
+  const incoming = [
+    { ...purchasedRow(1181, 1, 'requested', 0), ...supplier, title: 'Трещотка' },
+    { ...purchasedRow(1182, 5, 'requested', 0), ...supplier, title: 'Биты' },
+  ];
+  const neighbor = { ...purchasedRow(1183, 12, 'requested', 1), title: 'Прокладка другого поставщика' };
+  const single = { ...purchasedRow(1184, 2, 'requested', 0), ...supplier, title: 'Переходник' };
+  const sourceBasket = { ...boardBasket([], 'basket-654321'), name: 'Ожидают заказа', linkedRequests: [...incoming, neighbor] };
+  const singleBasket = { ...boardBasket([], 'basket-543210'), name: 'Одна строка', linkedRequests: [single] };
+  const shared = new Map([[sourceBasket.id, sourceBasket], [singleBasket.id, singleBasket]]);
+  for (let i = 0; i < 9; i++) {
+    const basket = boardBasket([boardOrderRow(stock[0], 1)], 'basket-extra-' + i);
+    shared.set(basket.id, basket);
+  }
+  const target = [
+    { ...purchasedRow(1185, 3, 'ordered', 0, targetBasket), ...supplier, title: 'Стяжка' },
+    { ...purchasedRow(1186, 8, 'ordered', 0, previousBasket), ...supplier, title: 'Шайба' },
+  ].map(row => ({ ...row, invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true }));
+  const invoice = { id: 'target', status: 'draft', version: 7, requests: [...target], basketContext: { kind: 'invoice' }, ...supplier };
+  const otherInvoices = Array.from({ length: 10 }, (_, i) => ({
+    ...purchasedRow(1190 + i, 1, 'ordered', 1, { ...previousBasket, id: 'extra-invoice-basket-' + i, name: 'Дополнительная корзина' }),
+    invoiceId: 'other-invoice-' + i, invoiceStatus: 'draft', invoiceCanAttach: true,
+  }));
+  const posted = [];
+  const { page, requests, errors } = await fixture(t, { canMoney: true, shared, theme,
+    initialRequests: [...target, ...incoming, neighbor, single, ...otherInvoices], invoiceMocks: new Map([['target', invoice]]),
+    invoiceMerge: {
+      match: path => [sourceBasket.id, singleBasket.id].some(id => path === '/api/supply/baskets/' + id + '/order'),
+      run: ({ route, req, path, requests }) => {
+        const body = req.postDataJSON();
+        posted.push(body);
+        const basket = path.includes(sourceBasket.id) ? sourceBasket : singleBasket;
+        const toMove = basket.linkedRequests.filter(row => body.requestIds.includes(row.id));
+        const ordered = toMove.map(row => ({ ...row, status: 'ordered', invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true,
+          basketOrder: { id: basket.id, name: basket.name, operationId: body.operationId, requestCount: toMove.length, canReturn: false } }));
+        for (const row of ordered) requests.set(row.id, row);
+        invoice.requests.push(...ordered);
+        invoice.version++;
+        const remaining = basket.linkedRequests.filter(row => !body.requestIds.includes(row.id));
+        if (remaining.length) shared.set(basket.id, { ...basket, linkedRequests: remaining, revision: 2 });
+        else shared.delete(basket.id);
+        return route.fulfill({ json: { operationId: body.operationId, revision: 2, remaining: remaining.length, requestIds: body.requestIds, invoiceIds: ['target'] } });
+      },
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 950 });
+  const source = page.locator('[data-supply-basket="' + sourceBasket.id + '"]');
+  const destination = page.locator('[data-ordered-invoice="target"]');
+  const summary = source.locator('.request-basket-group > summary').filter({ hasText: supplier.supplierName });
+  const sibling = source.locator('.request-basket-group').filter({ hasText: neighbor.supplierName });
+  const previous = destination.locator('[data-basket-order="' + previousBasket.operationId + '"] .request-basket-group');
+  const blade = page.locator('[data-supply-basket="' + singleBasket.id + '"]').getByText('2 шт', { exact: true });
+  const dialog = page.getByRole('dialog');
+  await sibling.locator('summary .form-sec-t').click();
+  await previous.locator('summary .form-sec-t').click();
+  assert.equal(await sibling.evaluate(node => node.open), false);
+  assert.equal(await previous.evaluate(node => node.open), false);
+  const requestedScroll = page.locator('.col[data-key="requested"] .col-body');
+  const orderedScroll = page.locator('.col[data-key="ordered"] .col-body');
+  await requestedScroll.evaluate(node => { node.scrollTop = 55; });
+  await orderedScroll.evaluate(node => { node.scrollTop = 60; });
+  const scrollPair = () => Promise.all([requestedScroll, orderedScroll].map(node => node.evaluate(el => el.scrollTop)));
+  assert.deepEqual(await scrollPair(), [55, 60], JSON.stringify(await Promise.all([requestedScroll, orderedScroll]
+    .map(node => node.evaluate(el => [el.clientHeight, el.scrollHeight, getComputedStyle(el).overflowY])))));
+  await dragBetween(page, summary.locator('.form-sec-t'), destination.getByRole('link', { name: '№1185' }), { cancel: true });
+  await page.locator('.drag-ghost').first().waitFor({ state: 'hidden' });
+  await shot(page, 'C335-formation-before-' + theme);
+  assert.deepEqual(posted, []);
+  const beforeScroll = await scrollPair();
+  assert.ok(beforeScroll.every(top => top > 0));
+  const apiCalls = [];
+  page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) apiCalls.push(request.method()); });
+  let startTime = performance.now(), callStart = apiCalls.length;
+  await dragBetween(page, summary.locator('.form-sec-t'), destination.getByRole('link', { name: '№1185' }));
+  await destination.getByRole('link', { name: '№1182' }).waitFor();
+  assert.equal(await dialog.count(), 0);
+  await source.getByText(/Позиций: 1$/).waitFor();
+  assert.equal(await sibling.evaluate(node => node.open), false);
+  assert.equal(await previous.evaluate(node => node.open), false);
+  assert.equal(await source.getByText(/Трещотка/).count(), 0);
+  t.diagnostic('Учебный API, две позиции: ' + Math.round(performance.now() - startTime) + ' мс, ' + (apiCalls.length - callStart) + ' HTTP запросов до обновления обеих колонок.');
+  assert.deepEqual(await scrollPair(), beforeScroll);
+  assert.equal(posted[0].selection, 'supplier');
+  assert.deepEqual(posted[0].requestIds, incoming.map(row => row.id));
+  assert.deepEqual(posted[0].targetRequestIds, target.map(row => row.id));
+  assert.equal(requests.get(neighbor.id), neighbor);
+  startTime = performance.now();
+  callStart = apiCalls.length;
+  await dragBetween(page, blade, destination.locator('[data-basket-order] > .k-headbar').first());
+  await destination.getByRole('link', { name: '№1184' }).waitFor();
+  assert.equal(posted[1].selection, 'requests');
+  assert.deepEqual(posted[1].requestIds, [single.id]);
+  assert.equal(posted[1].targetVersion, 8);
+  t.diagnostic('Учебный API, одна позиция: ' + Math.round(performance.now() - startTime) + ' мс, ' + (apiCalls.length - callStart) + ' HTTP запросов до обновления строки счёта.');
+  await page.locator('.col[data-key="requested"] .col-head .n').getByText('0', { exact: true }).waitFor();
+  await page.locator('.toasts').getByText(/^Добавлено в счёт:/).last().waitFor({ state: 'hidden' });
+  await shot(page, 'C335-formation-merged-' + theme);
+  assert.deepEqual(errors, []);
+});
+
+test('C335: частичная строка между черновиками и адресный возврат в Формировать', async t => {
+  const sourceBasket = { id: 'basket-DE0DB4', operationId: c307Op.split, name: 'Метизы', requestCount: 2, canReturn: false };
+  const targetBasket = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Стяжка', requestCount: 1, canReturn: false };
+  const row = (n, qty, invoiceId, basketOrder) => ({ ...purchasedRow(n, qty, 'ordered', 0, basketOrder),
+    invoiceId, invoiceStatus: 'draft', invoiceCanAttach: true });
+  const source = [row(1187, 3, 'source', sourceBasket), row(1188, 4, 'source', sourceBasket)];
+  const target = row(1189, 2, 'target', targetBasket);
+  const unknown = row(1199, 1, 'unknown');
+  const explicit = boardBasket([], 'basket-654321');
+  const shared = new Map([[explicit.id, explicit]]);
+  const invoices = new Map([
+    ['source', { id: 'source', status: 'draft', version: 3, requests: [...source] }],
+    ['target', { id: 'target', status: 'draft', version: 4, requests: [target] }],
+  ]);
+  const previewCalls = [], mergeCalls = [], returnCalls = [];
+  const { page, requests, errors } = await fixture(t, { canMoney: true, shared, invoiceMocks: invoices,
+    initialRequests: [...source, target, unknown], invoiceMerge: {
+      match: path => ['/merge-preview', '/merge', '/return-basket-lines'].some(suffix => path.endsWith(suffix)),
+      run: ({ route, req, url, path, requests }) => {
+        const id = path.split('/').at(-2);
+        const from = invoices.get(id);
+        if (path.endsWith('/merge-preview')) {
+          previewCalls.push(Object.fromEntries(url.searchParams));
+          const to = invoices.get('target');
+          return route.fulfill({ json: { source: { id, version: from.version, requestIds: from.requests.map(row => row.id) },
+            target: { id: 'target', version: to.version, requestIds: to.requests.map(row => row.id) } } });
+        }
+        const body = req.postDataJSON();
+        const moved = from.requests.filter(row => body.moveRequestIds.includes(row.id));
+        from.requests = from.requests.filter(row => !body.moveRequestIds.includes(row.id));
+        from.version++;
+        if (path.endsWith('/merge')) {
+          mergeCalls.push(body);
+          const to = invoices.get('target');
+          to.requests.push(...moved.map(row => ({ ...row, invoiceId: 'target' })));
+          to.version++;
+          for (const row of to.requests) requests.set(row.id, row);
+          return route.fulfill({ json: { targetInvoiceId: 'target', moved: moved.length } });
+        }
+        returnCalls.push(body);
+        const basketId = body.targetBasketId || body.sourceBasketId;
+        const basket = shared.get(basketId) || boardBasket([], basketId);
+        for (const row of moved) requests.set(row.id, { ...row, invoiceId: undefined, basketOrder: undefined, status: 'requested' });
+        const linkedRequests = [...(basket.linkedRequests || []), ...moved.map(row => requests.get(row.id))];
+        shared.set(basketId,{ ...basket, linkedRequests, revision: basket.revision + 1 });
+        return route.fulfill({ json: { sourceInvoiceId: id, operationId: body.operationId, requestIds: body.moveRequestIds,
+          basketId, revision: basket.revision + 1, remaining: linkedRequests.length } });
+      },
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const box = id => page.locator('[data-ordered-invoice="' + id + '"]');
+  const formation = page.locator('.col[data-key="requested"]');
+  await dragBetween(page, box('unknown').getByText('1 шт', { exact: true }), formation.locator('.col-head'));
+  assert.deepEqual(returnCalls, []);
+  await dragBetween(page, box('source').getByText('3 шт', { exact: true }), box('target').getByRole('link', { name: '№1189' }));
+  await box('target').getByRole('link', { name: '№1187' }).waitFor();
+  await box('source').getByRole('link', { name: '№1188' }).waitFor();
+  assert.deepEqual(mergeCalls[0].moveRequestIds, [source[0].id]);
+  assert.deepEqual(mergeCalls[0].sourceRequestIds, source.map(row => row.id));
+  assert.equal(previewCalls[0].moveRequestIds, source[0].id);
+  await dragBetween(page, box('target').getByText('3 шт', { exact: true }), page.locator('[data-supply-basket="' + explicit.id + '"] > .k-headbar'));
+  await page.locator('[data-supply-basket="' + explicit.id + '"]').getByText(/№1187/).waitFor();
+  assert.equal(returnCalls[0].targetBasketId, explicit.id);
+  assert.equal(returnCalls[0].targetRevision, explicit.revision);
+  assert.deepEqual(returnCalls[0].moveRequestIds, [source[0].id]);
+  await dragBetween(page, box('source').locator('.form-sec-t'), formation.locator('.col-head'));
+  await page.locator('[data-supply-basket="' + sourceBasket.id + '"]').getByText(/№1188/).waitFor();
+  assert.equal(returnCalls[1].targetBasketId, undefined);
+  assert.deepEqual(returnCalls[1].moveRequestIds, [source[1].id]);
+  await box('source').waitFor({ state: 'hidden' });
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('C335: каталожная строка и смешанная группа между корзинами Формировать', async t => {
+  const linked = { ...purchasedRow(1197, 5, 'requested', 0), title: 'Связанная позиция' };
+  const basket = { ...boardBasket([{ ...boardOrderRow(stock[0], 0), qty: 3 }, { ...boardOrderRow(stock[1], 0), qty: 6 }]),
+    linkedRequests: [linked] };
+  const destination = boardBasket([], 'basket-654321');
+  const shared = new Map([[basket.id, basket], [destination.id, destination]]);
+  const moves = [];
+  const { page, errors } = await fixture(t, { shared, initialRequests: [linked], canMoney: true, invoiceMerge: {
+    match: path => path === '/api/supply/baskets/request-move',
+    run: ({ route, req }) => {
+      const body = req.postDataJSON();
+      moves.push(body);
+      const source = shared.get(basket.id), target = shared.get(destination.id);
+      const raw = source.rows.filter((_, n) => body.rowIndexes.includes(n));
+      const linked = source.linkedRequests.filter(row => body.requestIds.includes(row.id));
+      shared.set(source.id, { ...source, revision: source.revision + 1, rows: source.rows.filter((_, n) => !body.rowIndexes.includes(n)),
+        linkedRequests: source.linkedRequests.filter(row => !body.requestIds.includes(row.id)) });
+      shared.set(target.id, { ...target, revision: target.revision + 1, rows: [...target.rows, ...raw], linkedRequests: [...(target.linkedRequests || []), ...linked] });
+      return route.fulfill({ json: { requestIds: body.requestIds, rowIndexes: body.rowIndexes } });
+    },
+  } });
+  await page.setViewportSize({ width: 1440, height: 1100 });
+  const box = id => page.locator('[data-supply-basket="' + id + '"]');
+  await dragBetween(page, box(basket.id).getByText(/^3 м/),
+    box(destination.id).locator(':scope > .k-headbar'));
+  await box(destination.id).getByText(/Балка 10/).waitFor();
+  assert.deepEqual(moves[0].rowIndexes, [0]);
+  assert.deepEqual(moves[0].requestIds, []);
+  assert.equal(moves[0].supplierId, undefined);
+  await dragBetween(page, box(basket.id).locator('.form-sec-t'), box(destination.id).locator(':scope > .k-headbar'));
+  await btn(box(destination.id), 'Показать ещё 1').click();
+  await box(destination.id).getByText(/Связанная позиция/).waitFor();
+  assert.deepEqual(moves[1].rowIndexes, [0]);
+  assert.deepEqual(moves[1].requestIds, [linked.id]);
+  assert.equal(moves[1].supplierId, orderSuppliers[0].supplierId);
+  assert.equal(moves[1].source.revision, 2);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('C335: свободные заявки двигаются в черновик и возвращаются без создания корзины', async t => {
+  const basketOrder = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Основная корзина', requestCount: 1, canReturn: false };
+  const target = { ...purchasedRow(1191, 3, 'ordered', 0, basketOrder), invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true };
+  const free = [purchasedRow(1192, 1, 'requested', 0), purchasedRow(1193, 5, 'requested', 0)];
+  const invoice = { id: 'target', status: 'draft', version: 3, requests: [target], ...orderSuppliers[0] };
+  const writes = [];
+  const { page, errors } = await fixture(t, { canMoney: true, invoiceMocks: new Map([['target', invoice]]),
+    initialRequests: [target, ...free], invoiceMerge: {
+      match: path => path.endsWith('/attach-free-draft') || path.endsWith('/return-basket-lines'),
+      run: ({ route, req, path, requests }) => {
+        const body = req.postDataJSON();
+        writes.push(body);
+        invoice.version++;
+        if (path.endsWith('/attach-free-draft')) {
+          for (const id of body.requestIds) {
+            const row = { ...requests.get(id), status: 'ordered', invoiceId: 'target', invoiceStatus: 'draft',
+              invoiceCanAttach: true, freeDraftOrigin: true };
+            invoice.requests.push(row);
+            requests.set(id, row);
+          }
+          return route.fulfill({ json: { targetInvoiceId: 'target', requestIds: body.requestIds, version: invoice.version } });
+        }
+        invoice.requests = invoice.requests.filter(row => !body.moveRequestIds.includes(row.id));
+        for (const id of body.moveRequestIds) requests.set(id, { ...requests.get(id), status: 'requested',
+          invoiceId: undefined, freeDraftOrigin: undefined });
+        return route.fulfill({ json: { sourceInvoiceId: 'target', operationId: body.operationId, requestIds: body.moveRequestIds,
+          basketId: null, revision: null, remaining: free.length } });
+      } } });
+  const formation = page.locator('.col[data-key="requested"]');
+  const ordered = page.locator('[data-ordered-invoice="target"]');
+  const name = formation.locator('.db-oh-main').getByText('Альфа');
+  await dragBetween(page, name, ordered.getByRole('link', { name: '№1191' }));
+  await ordered.getByRole('link', { name: '№1193' }).waitFor();
+  assert.deepEqual(writes[0].requestIds, free.map(row => row.id));
+  assert.deepEqual(writes[0].targetRequestIds, [target.id]);
+  assert.equal(writes[0].version, 3);
+  await dragBetween(page, ordered.getByText('5 шт', { exact: true }), formation.locator('.col-head'));
+  await formation.getByText(/№1193/).waitFor();
+  const result = page.locator('.toasts .toast[data-pointer-through]');
+  await result.getByText('Возвращено в «Формировать»: 1').waitFor();
+  assert.equal(await result.count(), 1);
+  assert.equal(await result.evaluate(node => {
+    const r = node.getBoundingClientRect();
+    return !!document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest('.toasts');
+  }), false);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1].moveRequestIds, [free[1].id]);
+  assert.equal(writes[1].sourceBasketId, undefined);
+  assert.equal(writes[1].targetBasketId, undefined);
+  await ordered.getByRole('link', { name: '№1192' }).waitFor();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('C335: подбор свободной заявки в счёт сохраняет перенос строки исходной корзины', async t => {
+  const basketOrder = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Основная корзина', requestCount: 1 };
+  const orderedRow = { ...purchasedRow(1194, 3, 'ordered', 0, basketOrder), invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true };
+  const free = { ...purchasedRow(1195, 1, 'requested', 0), title: 'Отдельная заявка для счёта' };
+  const linked = { ...purchasedRow(1196, 1, 'requested', 0), title: 'Заявка соседней корзины' };
+  const invoice = { id: 'target', status: 'draft', version: 3, requests: [orderedRow], ...orderSuppliers[0] };
+  const basket = { ...boardBasket([]), id: 'basket-123456', linkedRequests: [linked] };
+  const shared = new Map([[basket.id, basket]]);
+  const writes = [];
+  const { page, errors, invoiceWrites } = await fixture(t, { canMoney: true, invoiceMocks: new Map([['target', invoice]]),
+    shared, initialRequests: [orderedRow, free, linked], invoiceMerge: {
+      match: path => path.endsWith('/attach-free-draft') || path.endsWith('/return-basket-lines'),
+      run: ({ route, req, path, requests }) => {
+        const body = req.postDataJSON();
+        writes.push(body);
+        invoice.version++;
+        if (path.endsWith('/attach-free-draft')) {
+          const row = { ...free, status: 'ordered', invoiceId: invoice.id, invoiceStatus: 'draft', invoiceCanAttach: true, freeDraftOrigin: true };
+          invoice.requests.push(row);
+          requests.set(row.id, row);
+          return route.fulfill({ json: { targetInvoiceId: invoice.id, requestIds: [row.id], version: invoice.version } });
+        }
+        assert.deepEqual(new Set(body.sourceRequestIds), new Set([orderedRow.id, free.id]));
+        assert.deepEqual(body.moveRequestIds, [orderedRow.id]);
+        assert.equal(body.sourceBasketId, basketOrder.id);
+        assert.equal(body.sourceOperationId, basketOrder.operationId);
+        invoice.requests = invoice.requests.filter(row => row.id !== orderedRow.id);
+        const returned = { ...orderedRow, status: 'requested', invoiceId: undefined, basketOrder: undefined };
+        requests.set(orderedRow.id, returned);
+        shared.set(basketOrder.id, { ...boardBasket([], basketOrder.id), revision: 4, linkedRequests: [returned] });
+        return route.fulfill({ json: { sourceInvoiceId: invoice.id, operationId: body.operationId, requestIds: [orderedRow.id],
+          basketId: basketOrder.id, revision: 4, remaining: 1 } });
+      } } });
+  await page.goto(origin + '/app/#requests?of=invoicecard&open=target');
+  await page.getByLabel('Добавить в счёт позицию из заявок').click();
+  const option = page.getByRole('option', { name: /Отдельная заявка для счёта/ });
+  await option.waitFor();
+  assert.equal(await page.getByRole('option', { name: /Заявка соседней корзины/ }).count(), 0);
+  await option.click();
+  await page.getByRole('table', { name: 'Позиции счёта' }).getByText(/Отдельная заявка для счёта/).waitFor();
+  assert.deepEqual(writes[0].targetRequestIds, [orderedRow.id]);
+  assert.deepEqual(writes[0].requestIds, [free.id]);
+  assert.equal(invoiceWrites.some(write => write.command === '/requests'), false);
+  await page.goto(origin + '/app/#requests?view=board');
+  await page.reload();
+  const ordered = page.locator('[data-ordered-invoice="target"]');
+  const formation = page.locator('.col[data-key="requested"]');
+  await dragBetween(page, ordered.getByText('3 шт', { exact: true }), formation.locator('.col-head'));
+  await page.locator('.toasts .toast[data-pointer-through]').getByText('Возвращено в «Формировать»: 1').waitFor();
+  await ordered.getByRole('link', { name: '№1195' }).waitFor();
+  await ordered.getByRole('link', { name: '№1194' }).waitFor({ state: 'hidden' });
+  await formation.locator('[data-supply-basket="' + basketOrder.id + '"]').getByRole('link', { name: /№1194/ }).waitFor();
+  assert.equal(writes.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test('C335: поиск в счёте загружается по фокусу, исходный счёт читается только при выборе', async t => {
+  const basketOrder = { id: 'basket-search', operationId: c307Op.active, name: 'Учебная корзина', requestCount: 1 };
+  const supplier = orderSuppliers[0];
+  const existing = { ...purchasedRow(1219, 2, 'ordered', 0, { ...basketOrder, id: 'basket-search-target' }),
+    invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true };
+  const target = { id: 'target', status: 'draft', version: 2, requests: [existing], ...supplier };
+  const rows = Array.from({ length: 4 }, (_, n) => ({
+    ...purchasedRow(1220 + n, n + 1, 'ordered', 0, basketOrder), title: 'Винт учебный поиск ' + n,
+    invoiceId: 'lookup-source-' + n, invoiceStatus: 'draft', invoiceCanAttach: true,
+  }));
+  const invoiceMocks = new Map([['target', target], ...rows.map(row =>
+    [row.invoiceId, { id: row.invoiceId, status: 'draft', version: 1, requests: [row], ...supplier }])]);
+  const writes = [];
+  const { page, errors } = await fixture(t, { canMoney: true, initialRequests: [existing, ...rows], invoiceMocks, invoiceMerge: {
+    match: path => path.endsWith('/merge-preview') || path.endsWith('/merge'),
+    run: ({ route, req, path, requests }) => {
+      if (path.endsWith('/merge-preview')) {
+        return route.fulfill({ json: { source: { id: rows[0].invoiceId, version: 1, requestIds: [rows[0].id] },
+          target: { id: 'target', version: 2, requestIds: [existing.id] } } });
+      }
+      writes.push(req.postDataJSON());
+      const moved = { ...rows[0], invoiceId: 'target' };
+      target.requests.push(moved);
+      requests.set(moved.id, moved);
+      return route.fulfill({ json: { targetInvoiceId: 'target', moved: 1, invoice: target } });
+    } } });
+  const calls = [];
+  page.on('request', request => calls.push({ method: request.method(), url: new URL(request.url()) }));
+  await page.goto(origin + '/app/#requests?of=invoicecard&open=target');
+  const picker = page.getByLabel('Добавить в счёт позицию из заявок');
+  await picker.waitFor();
+  const searches = () => calls.filter(({ url }) => url.pathname === list && url.searchParams.get('limit') === '80');
+  const fullSources = () => calls.filter(({ url }) => /^\/api\/supply\/invoices\/lookup-source-\d+$/.test(url.pathname));
+  assert.deepEqual(searches(), []);
+  await picker.click();
+  await page.getByRole('option', { name: /Винт учебный поиск 0/ }).waitFor();
+  assert.equal(searches().length, 2);
+  assert.equal(searches().some(({ url }) => url.searchParams.has('basketOrigins')), false);
+  assert.equal(fullSources().length, 0);
+  let releaseOldSearch;
+  const oldSearch = new Promise(resolve => { releaseOldSearch = resolve; });
+  let signalOldSearch;
+  const oldStarted = new Promise(resolve => { signalOldSearch = resolve; });
+  await page.route('**/api/supply/requests?*', async route => {
+    const query = new URL(route.request().url()).searchParams;
+    if (query.get('search') !== 'старый поиск' || query.get('status') !== 'ordered') return route.fallback();
+    signalOldSearch();
+    await oldSearch;
+    await route.fulfill({ json: items([{ ...rows[0], title: 'Винт учебный поиск 0 устарел' }]) });
+  });
+  await picker.fill('старый поиск');
+  await oldStarted;
+  await picker.fill('Винт учебный поиск 0');
+  const newResult = page.getByRole('option', { name: /Винт учебный поиск 0/ });
+  await newResult.waitFor();
+  const staleResponse = page.waitForResponse(response => {
+    const query = new URL(response.url()).searchParams;
+    return query.get('search') === 'старый поиск' && query.get('status') === 'ordered';
+  });
+  releaseOldSearch();
+  await staleResponse;
+  assert.equal(await page.getByRole('option', { name: /устарел/ }).count(), 0);
+  await page.getByRole('option', { name: /Винт учебный поиск 0/ }).click();
+  await page.getByRole('table', { name: 'Позиции счёта' }).getByText(/Винт учебный поиск 0/).waitFor();
+  assert.equal(fullSources().length, 1);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].sourceRequestIds, [rows[0].id]);
+  assert.deepEqual(writes[0].targetRequestIds, [existing.id]);
+  assert.equal(calls.some(({ method }) => method === 'DELETE'), false);
+  t.diagnostic('Открытие поля: 2 списочных GET, 0 GET исходных счетов (старый код на этих четырёх источниках: ещё 4 GET). Выбор: 1 GET исходного счёта, 1 preview, 1 POST.');
+  assert.deepEqual(errors, []);
+});
 
 test('C307: партии не сливаются, в «Заказать» и «Оплачено» остаются свои позиции и действия счетов', async t => {
   const split = { id: 'basket-123456', operationId: c307Op.split, name: 'Уличные опоры', requestCount: 3, canReturn: false };

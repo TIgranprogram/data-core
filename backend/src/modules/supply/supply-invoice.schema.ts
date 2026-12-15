@@ -137,6 +137,14 @@ export class SupplyInvoice {
   @Prop({ type: Types.ObjectId })
   mergedInto?: Types.ObjectId;
 
+  /** Квитанция повтора объединения черновиков доски. Доступна только обработчику команды. */
+  @Prop({ type: Object, select: false })
+  basketMergeReceipt?: { hash: string; moved: number; amount: number };
+
+  /** Квитанции переносов из черновика сохраняются при частичном переносе и после архивирования. */
+  @Prop({ type: [Object], default: undefined, select: false })
+  basketDraftTransfers?: Array<{ operationId: string; hash: string; moved: number; amount: number; basketId?: string | null; revision?: number | null; requestIds?: string[]; remaining?: number; resultVersion?: number }>;
+
   /** Осознанный дубль номера: у поставщика уже есть счёт, но этот создан отдельно — с причиной. */
   @Prop({ type: Types.ObjectId })
   duplicateOf?: Types.ObjectId;

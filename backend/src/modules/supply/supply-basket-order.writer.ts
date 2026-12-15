@@ -8,7 +8,7 @@ import type { LinkedRequest } from './supply-basket-links.service';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { SupplyService } from './supply.service';
 import type { BasketOrderPacket } from './basket-order-origin';
-import type { ReturnBasketDetachInvoiceDto } from './dto-baskets';
+import type { BasketRowDto, OrderBasketDto, ReturnBasketDetachInvoiceDto } from './dto-baskets';
 
 export type BasketRequestPlan = Awaited<ReturnType<SupplyService['planBasketRequests']>>;
 export type BasketSalesContext = { salesOrderId: Types.ObjectId; salesOrderLineId: Types.ObjectId };
@@ -34,6 +34,24 @@ export class SupplyBasketOrderWriter {
     const invoiceRequests = [...withSupplier, ...requests.filter(doc => doc.supplierId)].map(doc => doc._id);
     const invoiceIds = invoiceRequests.length ? await this.invoices.createDraftsInSession(invoiceRequests, actor, session) : [];
     return { requestIds: [...linked, ...requests].map(doc => String(doc._id)), invoiceIds };
+  }
+
+  async attach(plan: BasketRequestPlan, selected: BasketRowDto[], linked: LinkedRequest[], dto: OrderBasketDto, actor: string,
+    scope: StockScope | null, organizationId: string | null | undefined, sourceBasketId: string, session: ClientSession) {
+    const created = await this.supply.insertBasketRequests(plan, scope, session);
+    const rows = new Map(selected.map(row => [row.materialId, row]));
+    const articles = created.flatMap(request => {
+      const article = rows.get(String(request.materialId))?.article?.trim();
+      return article ? [{ updateOne: { filter: { _id: request._id }, update: { $set: { article } } } }] : [];
+    });
+    if (articles.length) await this.connection.db!.collection('supplyrequests').bulkWrite(articles, { session });
+    const requests = [...linked, ...created].map(row => row._id);
+    const invoice = await this.invoices.attachFormationRequests(dto, requests, actor, scope, organizationId, sourceBasketId, session);
+    return { requestIds: requests.map(String), invoiceIds: [invoice] };
+  }
+
+  assertAttachReplay(invoiceId: string, scope: StockScope | null, session?: ClientSession) {
+    return this.invoices.assertFormationReplay(invoiceId, scope, session);
   }
 
   returnToDraft(packet: BasketOrderPacket, requestIds: Types.ObjectId[], session: ClientSession, detachInvoice?: ReturnBasketDetachInvoiceDto) {

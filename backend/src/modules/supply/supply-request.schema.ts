@@ -224,6 +224,10 @@ export class SupplyRequest {
   @Prop({ type: Types.ObjectId, index: true, sparse: true })
   invoiceId?: Types.ObjectId;
 
+  /** Этот черновик получил заявку напрямую из свободного «Формировать». */
+  @Prop({ type: Types.ObjectId })
+  freeDraftOriginInvoiceId?: Types.ObjectId;
+
   @Prop({ type: Date, default: null, index: true })
   deletedAt?: Date | null;
 

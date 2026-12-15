@@ -267,6 +267,13 @@ export class SupplyBasketService implements OnModuleInit {
       throw new BadRequestException('Укажите разные источник и назначение переноса');
     }
     const requestIds = dto.requestIds.map(id => id.toLowerCase());
+    const rowIndexes = (dto.rowIndexes ?? []).slice().sort((x, y) => x - y);
+    const hasRaw = rowIndexes.length > 0;
+    const wholeGroup = dto.supplierId !== undefined;
+    if ((!requestIds.length && !hasRaw) || (hasRaw && (!sourceId || !explicitTarget)) || (wholeGroup && !sourceId)
+      || new Set(rowIndexes).size !== rowIndexes.length) throw new BadRequestException('Укажите точные позиции и корзины переноса');
+    const selected = new Set(rowIndexes);
+    const supplierKey = (id: unknown) => id ? String(id).toLowerCase() : null;
     if (new Set(requestIds).size !== requestIds.length) throw new BadRequestException('В переносе повторяется заявка');
     const ids = requestIds.map(id => new Types.ObjectId(id));
     const actorId = oid(actor, 'сотрудника');
@@ -274,10 +281,12 @@ export class SupplyBasketService implements OnModuleInit {
     const newBasketId = uid ? new Types.ObjectId(hash(`C304:move:${actorId}:${uid}`).slice(0, 24)) : undefined;
     const targetId = explicitTarget ?? newBasketId?.toString();
     const moveHash = hash(JSON.stringify({ sourceId, sourceRevision: dto.source?.revision, targetId, targetRevision: dto.target?.revision,
-      requestIds: [...requestIds].sort() }));
-    const result = { ...(sourceId ? { sourceId } : {}), ...(targetId ? { targetId } : {}), requestIds };
+      requestIds: [...requestIds].sort(), ...(hasRaw ? { rowIndexes } : {}),
+      ...(wholeGroup ? { supplierId: supplierKey(dto.supplierId) } : {}) }));
+    const result = { ...(sourceId ? { sourceId } : {}), ...(targetId ? { targetId } : {}), requestIds, ...(hasRaw ? { rowIndexes } : {}) };
     const run = () => this.connection.transaction(async session => {
-      const source = sourceId ? (await this.draft(sourceId, scope, organizationId, undefined, session)).basket : undefined;
+      const sourceData = sourceId ? await this.draft(sourceId, scope, organizationId, undefined, session) : undefined;
+      const source = sourceData?.basket;
       const target = explicitTarget ? (await this.draft(explicitTarget, scope, organizationId, undefined, session)).basket
         : newBasketId ? await this.model.findOne({ _id: newBasketId, ...basketOrganizationFilter(organizationId) }).session(session).lean().exec() : undefined;
       if (newBasketId && target) {
@@ -291,18 +300,42 @@ export class SupplyBasketService implements OnModuleInit {
       const memberships = await this.links.membership(ids, session);
       const byId = new Map(memberships.map(link => [String(link._id), String(link.basketId)]));
       const receiptOwner = source ?? target;
-      if (requestIds.every(id => byId.get(id) === targetId)) {
+      if (hasRaw && receiptOwner?.moveHashes?.includes(moveHash)) return result;
+      if (!hasRaw && requestIds.every(id => byId.get(id) === targetId)) {
         if (newBasketId ? target?.moveHash === moveHash : receiptOwner?.moveHashes?.includes(moveHash)) return result;
         throw conflict();
       }
       if (newBasketId && target) throw conflict();
       if ((source && source.revision !== dto.source?.revision) || (target && target.revision !== dto.target?.revision)) throw conflict();
       if (!requestIds.every(id => byId.get(id) === sourceId)) throw new ConflictException('Позиции уже переместили — обновите доску');
+      const movedRows = source?.rows.filter((_, index) => selected.has(index)) ?? [];
+      if (movedRows.length !== rowIndexes.length) throw new ConflictException('Строки каталога изменились — обновите корзину');
+      if ((hasRaw || wholeGroup) && new Set([...movedRows, ...active].map(row => supplierKey(row.supplierId))).size !== 1) {
+        throw new ConflictException('Выберите позиции одного поставщика');
+      }
+      if (wholeGroup && sourceData) {
+        const key = supplierKey(dto.supplierId), wanted = new Set(requestIds);
+        if (sourceData.basket.rows.some((row, i) => (supplierKey(row.supplierId) === key) !== selected.has(i))
+          || sourceData.linked.some(row => (supplierKey(row.supplierId) === key) !== wanted.has(String(row._id)))) {
+          throw new ConflictException('Состав группы изменился — обновите корзину');
+        }
+      }
+      if (hasRaw && source && target && (String(source.productId ?? '') !== String(target.productId ?? '')
+        || String(source.salesOrderLineId ?? '') !== String(target.salesOrderLineId ?? ''))) {
+        throw new ConflictException('Корзина назначения относится к другому изделию или заказу');
+      }
+      const sourceRows = source?.rows.filter((_, index) => !selected.has(index)) ?? [];
+      const targetRows = [...(target?.rows ?? []), ...movedRows];
+      if (hasRaw) {
+        if (targetRows.length > 200) throw new ConflictException('В корзине допускается до 200 позиций каталога');
+        basketOrder(targetRows);
+      }
 
       for (const basket of [source, target]) {
         if (!basket) continue;
+        const rows = basket === source ? sourceRows : targetRows;
         const changed = await this.model.updateOne({ _id: basket._id, revision: basket.revision, state: 'draft' },
-          { $set: { updatedBy: actorId }, $inc: { revision: 1 },
+          { $set: { updatedBy: actorId, ...(hasRaw ? { rows, materialIds: basketMaterialIds(rows) } : {}) }, $inc: { revision: 1 },
             ...(!newBasketId && basket === receiptOwner ? { $push: { moveHashes: moveHash } } : {}) }, { session }).exec();
         if (!changed.modifiedCount) throw conflict();
       }
@@ -310,7 +343,10 @@ export class SupplyBasketService implements OnModuleInit {
         await this.model.create([{ _id: newBasketId, state: 'draft', revision: 1, rows: [], materialIds: [],
           createdBy: actorId, updatedBy: actorId, moveHash, organizationId: source?.organizationId }], { session });
       }
-      await this.links.transfer(ids, source?._id, target?._id ?? newBasketId, session);
+      if (ids.length) {
+        await this.links.claimActiveMoveRows(ids, session);
+        await this.links.transfer(ids, source?._id, target?._id ?? newBasketId, session);
+      }
       return result;
     });
     try {
@@ -361,13 +397,27 @@ export class SupplyBasketService implements OnModuleInit {
 
   async order(id: string, dto: OrderBasketDto, actor: string, scope: StockScope | null, organizationId?: string | null): Promise<OrderBasketResultDto> {
     const { revision, selection, rowIndex } = dto;
+    const attach = dto.mode === 'attachToDraft';
+    const rowIndexes = (dto.rowIndexes ?? []).slice().sort((a, b) => a - b);
     const operationId = dto.operationId.toLowerCase();
     const supplierId = dto.supplierId?.toLowerCase();
     const items = normalizedItems(dto.items);
     const requestIds = (dto.requestIds ?? []).map(id => id.toLowerCase()).sort();
     const requestKeys = new Set(requestIds);
+    if (!attach && (dto.targetInvoiceId || dto.targetVersion !== undefined || dto.targetRequestIds || dto.rowIndexes)) {
+      throw new BadRequestException('Поля целевого счёта относятся только к добавлению в черновик');
+    }
+    if (attach && (!supplierId || !dto.targetInvoiceId || dto.targetVersion === undefined || !dto.targetRequestIds?.length
+      || !['supplier', 'requests', 'catalog'].includes(selection)
+      || new Set(rowIndexes).size !== rowIndexes.length
+      || (selection !== 'supplier' && rowIndexes.length > 0)
+      || (selection === 'requests' && requestIds.length !== 1))) {
+      throw new BadRequestException('Укажите поставщика, точный состав группы, счёт и его версию');
+    }
+    const target = attach ? { invoiceId: dto.targetInvoiceId!.toLowerCase(), version: dto.targetVersion,
+      ids: dto.targetRequestIds!.map(id => id.toLowerCase()).sort(), rowIndexes, actor } : undefined;
     const orderHash = hash(JSON.stringify({ revision, selection, supplierId: dto.supplierId === null ? null : supplierId, items,
-      ...(requestIds.length ? { requestIds } : {}), rowIndex }));
+      ...(requestIds.length ? { requestIds } : {}), rowIndex, ...(target ? { target } : {}) }));
     const replay = async (current: Basket, session?: ClientSession) => {
       const saved = current.orderReceipts?.find(entry => entry.result.operationId === operationId);
       if (!saved) return null;
@@ -375,6 +425,7 @@ export class SupplyBasketService implements OnModuleInit {
       if (saved.hash !== orderHash) throw conflict();
       await this.assertMaterials(saved.materialIds, scope, false, session);
       await this.links.assertScope(saved.linkedRequestIds ?? [], scope, session);
+      if (target) await this.orderWriter.assertAttachReplay(target.invoiceId, scope, session);
       return saved.result;
     };
 
@@ -383,7 +434,7 @@ export class SupplyBasketService implements OnModuleInit {
     const saved = await replay(basket);
     if (saved) return saved;
     if (basket.state !== 'draft' || basket.revision !== revision) throw conflict();
-    if (selection === 'supplier' ? !supplierId : dto.supplierId !== undefined) {
+    if (!attach && (selection === 'supplier' ? !supplierId : dto.supplierId !== undefined)) {
       throw new BadRequestException('Поставщик указывается только для заказа одной группы');
     }
     if (requestKeys.size !== requestIds.length || (selection === 'requests' && (!requestKeys.size || items.length))) {
@@ -398,16 +449,26 @@ export class SupplyBasketService implements OnModuleInit {
         && (row.supplierId ? String(row.supplierId).toLowerCase() : undefined) === supplierId);
     const selectLinked = (rows: LinkedRequest[]) => {
       const selected = rows.filter(row => selection === 'requests' ? requestKeys.has(String(row._id)) : matchesSelection(row));
-      if (selected.length !== requestIds.length || selected.some(row => !requestKeys.has(String(row._id)))) {
+      if (selected.length !== requestIds.length || selected.some(row => !requestKeys.has(String(row._id))
+        || (attach && String(row.supplierId).toLowerCase() !== supplierId))) {
         throw new ConflictException('Состав заявок изменился — обновите корзину');
       }
       return selected;
     };
-    const selected = basket.rows.filter((row, index) => selection === 'catalog' ? index === rowIndex : matchesSelection(row));
+    const matchRow = (row: BasketRowDto, index: number) => selection === 'catalog' ? index === rowIndex : matchesSelection(row);
+    const selected = basket.rows.filter(matchRow);
+    if (attach && ((selection === 'supplier' && basket.rows.some((row, i) => matchRow(row, i) !== rowIndexes.includes(i)))
+      || selected.some(row => row.supplierId?.toLowerCase() !== supplierId))) {
+      throw new ConflictException('Состав группы или поставщик изменился — обновите корзину');
+    }
+    if (attach && (new Set(selected.map(row => row.materialId)).size !== selected.length
+      || (selected.length && basket.salesOrderLineId))) {
+      throw new ConflictException('Выберите отдельную строку каталога или закажите позицию из её заказа');
+    }
     const selectedLinks = selectLinked(await this.assertBasket(basket, scope));
     if (!selected.length && !selectedLinks.length) throw new BadRequestException('В выбранной группе нет позиций');
     assertOrderItems(selected, items);
-    const rows = basket.rows.filter((row, index) => selection === 'catalog' ? index !== rowIndex : !matchesSelection(row));
+    const rows = basket.rows.filter((row, index) => !matchRow(row, index));
     const orderedMaterialIds = basketMaterialIds(selected);
     // Закрытая корзина сохраняет складскую область для запоздалого повтора сохранения.
     const planned = await this.supply.planBasketRequests(items, scope, actor);
@@ -427,13 +488,16 @@ export class SupplyBasketService implements OnModuleInit {
       const ordering = selectLinked(linked);
       const remaining = rows.length + linked.length - ordering.length;
       const linkedRequestIds = ordering.map(row => row._id);
-      const ordered = await this.orderWriter.write(planned, ordering, actor, scope, session);
+      const ordered = attach
+        ? await this.orderWriter.attach(planned, selected, ordering, dto, actor, scope, organizationId, String(basket._id), session)
+        : await this.orderWriter.write(planned, ordering, actor, scope, session);
       if (!remaining) await this.links.release(basket._id, session);
       else if (linkedRequestIds.length) await this.links.transfer(linkedRequestIds, basket._id, undefined, session);
       const result = { operationId, revision: revision + 1, remaining, ...ordered };
       await this.model.updateOne({ _id: basket._id }, {
         $set: { state: remaining ? 'draft' : 'submitted', rows, materialIds: remaining ? basketMaterialIds(rows) : orderedMaterialIds },
-        $push: { orderReceipts: { hash: orderHash, materialIds: orderedMaterialIds, linkedRequestIds, result } },
+        $push: { orderReceipts: { hash: orderHash, materialIds: orderedMaterialIds, linkedRequestIds, result },
+          ...(attach ? { orderDraftChanges: { operationId, added: [], removedRequestIds: [] } } : {}) },
       }, { session }).exec();
       return result;
     });

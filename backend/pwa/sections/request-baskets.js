@@ -4,6 +4,7 @@ import { h } from '../core/dom.js';
 import { actions, card, confirmDlg, failBlock, hint, iconButton, stack, toast, toastError } from '../ui/kit/index.js';
 import { basketCode, basketCommandId, bindBasketRequestDrag } from './request-basket-moves.js';
 import { basketEntries, keepBasketScroll, renderBasketLines } from './request-basket-lines.js';
+import { formationInvoiceDrop } from './request-invoice-merge.js';
 import { basketPath, basketsPath, editBasketMetadata, productLabel, saveBasketForProduct } from './request-basket-product.js';
 import { bulkLines } from './request-cart-output.js';
 
@@ -200,6 +201,8 @@ export function basketLines(basket, limit, ctx, numberOf, details = true) {
   return renderBasketLines(basket, {
     limit, details, movable,
     onOrder: canOrder ? command => orderBasket(basket, ctx, numberOf, command) : undefined,
+    onInvoiceDrop: canOrder && !details ? command => formationInvoiceDrop(basket, command, rows => rows.flatMap(row => basketItems([row], numberOf))) : undefined,
+    foldGroups: details ? undefined : 'requested',
     onRefresh: ctx ? () => refreshBasket(basket, ctx, toFormation) : undefined,
   });
 }
@@ -290,7 +293,7 @@ export function mountSharedBaskets() {
       for (const id of recovery) cards.push(basketShell({ id }, {
         headAction: iconButton({ icon: '›', label: retryLabel, size: 'S', onClick: () => viewBasket({ id }) }) }));
       el.hidden = !cards.length;
-      el.replaceChildren(...(items.length ? [hint(`Общие корзины: ${items.length}`)] : []), ...cards);
+      keepBasketScroll(el, () => el.replaceChildren(...(items.length ? [hint(`Общие корзины: ${items.length}`)] : []), ...cards));
     } catch (e) {
       if (request !== seq) return;
       el.hidden = false;

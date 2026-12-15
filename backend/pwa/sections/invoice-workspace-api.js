@@ -1,7 +1,7 @@
 import { api } from '../core/api.js';
 import { assertOperation } from './invoice-workspace-state.js';
 
-export const getInvoice = (id) => api(`/supply/invoices/${id}`);
+export const getInvoice = (id, opts) => api(`/supply/invoices/${id}`, opts);
 export function getInvoiceBasketOrder({ basketContext }) {
   if (basketContext?.kind !== 'order') return Promise.resolve(null);
   const { basketId, operationId } = basketContext;
@@ -13,8 +13,9 @@ export const getPayers = () => api('/incomes/lookups').then((r) => (r.companies 
 export const getSuppliers = () => api('/partners', { query: { type: 'supplier', limit: 500 } });
 export const getContracts = (supplierId) => supplierId ? api('/supply/contracts', { query: { supplierId, limit: 100, status: 'active' } }).then((r) => r.items || []) : Promise.resolve([]);
 /** total относится к исходной выборке, а не к отфильтрованным непривязанным строкам. */
-export async function getCandidates(invoice, { page = 1, q = '', limit = 50 } = {}) {
-  const result = await api('/supply/requests', { query: { status: 'requested,ordered,paid,in_progress', ...(invoice.supplierId ? { supplierId: String(invoice.supplierId) } : {}), page, limit, ...(q ? { search: q } : {}) } });
+export async function getCandidates(invoice, { page = 1, q = '', limit = 50, freeDraft = false } = {}) {
+  const stages = freeDraft ? { status: 'requested', excludeBaskets: 1 } : { status: 'requested,ordered,paid,in_progress' };
+  const result = await api('/supply/requests', { query: { ...stages, ...(invoice.supplierId ? { supplierId: String(invoice.supplierId) } : {}), page, limit, ...(q ? { search: q } : {}) } });
   return { ...result, page, limit, items: (result.items || []).filter((r) => !r.invoiceId && !r.deletedAt) };
 }
 /**
@@ -22,11 +23,10 @@ export async function getCandidates(invoice, { page = 1, q = '', limit = 50 } = 
  * У каждой — `from` (счёт-источник: id, no, status) для подписи и проверки «оплачен — не переносим».
  */
 export async function getBusyRequests(invoice, { q = '', limit = 80 } = {}) {
-  const result = await api('/supply/requests', { query: { status: 'requested,ordered,in_progress', ...(invoice.supplierId ? { supplierId: String(invoice.supplierId) } : {}), page: 1, limit, ...(q ? { search: q } : {}) } });
-  const items = (result.items || []).filter((r) => r.invoiceId && String(r.invoiceId) !== String(invoice.id) && !r.deletedAt);
-  const ids = [...new Set(items.map((r) => String(r.invoiceId)))];
-  const invs = new Map((await Promise.all(ids.map((id) => getInvoice(id).catch(() => null)))).filter(Boolean).map((v) => [String(v.id), v]));
-  return items.map((r) => ({ ...r, from: invs.get(String(r.invoiceId)) || { id: String(r.invoiceId), no: r.invoiceNo || null, status: null } }));
+  const result = await api('/supply/requests', { query: { status: 'ordered',
+    ...(invoice.supplierId ? { supplierId: String(invoice.supplierId) } : {}), page: 1, limit, ...(q ? { search: q } : {}) } });
+  return (result.items || []).filter(row => row.invoiceId && String(row.invoiceId) !== String(invoice.id) && !row.deletedAt)
+    .map(row => ({ ...row, from: { id: String(row.invoiceId), no: row.invoiceNo || null, status: row.invoiceStatus || null } }));
 }
 /** Одна команда = один write. Здесь нет GET после write, повтора, merge, toast или маршрутизации. */
 export function writeInvoice(invoice, rights, operation, body = {}, lineId) {

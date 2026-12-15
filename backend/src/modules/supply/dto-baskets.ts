@@ -80,6 +80,13 @@ export class OrderBasketDto extends BasketRevisionDto {
   @IsOptional() @IsArray() @ArrayMaxSize(500) @IsMongoId({ each: true }) requestIds?: string[];
   @ApiPropertyOptional({ minimum: 0, maximum: 199, description: 'Индекс сохранённой строки при selection=catalog' })
   @IsOptional() @IsInt() @Min(0) @Max(199) rowIndex?: number;
+  @ApiPropertyOptional({ enum: ['attachToDraft'] }) @IsOptional() @IsIn(['attachToDraft']) mode?: 'attachToDraft';
+  @ApiPropertyOptional() @IsOptional() @IsMongoId() targetInvoiceId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsInt() @Min(0) @Max(Number.MAX_SAFE_INTEGER - 1) targetVersion?: number;
+  @ApiPropertyOptional({ type: [String] }) @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200)
+  @IsMongoId({ each: true }) targetRequestIds?: string[];
+  @ApiPropertyOptional({ type: [Number], description: 'Точные индексы каталожных строк группы при добавлении в черновик' })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @IsInt({ each: true }) @Min(0, { each: true }) @Max(199, { each: true }) rowIndexes?: number[];
 }
 
 export class OrderBasketResultDto {
@@ -96,8 +103,12 @@ class BasketMoveEndpointDto {
 }
 
 export class BasketRequestMoveDto {
-  @ApiProperty({ type: [String], minItems: 1, maxItems: 500 })
-  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsMongoId({ each: true }) requestIds!: string[];
+  @ApiProperty({ type: [String], maxItems: 500 })
+  @IsArray() @ArrayMaxSize(500) @IsMongoId({ each: true }) requestIds!: string[];
+  @ApiPropertyOptional({ type: [Number], description: 'Точные индексы каталожных строк исходной корзины' })
+  @IsOptional() @IsArray() @ArrayMaxSize(200) @IsInt({ each: true }) @Min(0, { each: true }) @Max(199, { each: true }) rowIndexes?: number[];
+  @ApiPropertyOptional({ nullable: true, description: 'Указать при переносе всей группы; null — без поставщика' })
+  @IsOptional() @IsMongoId() supplierId?: string | null;
   @ApiPropertyOptional({ type: BasketMoveEndpointDto })
   @IsOptional() @IsObject() @ValidateNested() @Type(() => BasketMoveEndpointDto) source?: BasketMoveEndpointDto;
   @ApiPropertyOptional({ type: BasketMoveEndpointDto })
@@ -109,6 +120,7 @@ export class BasketRequestMoveResultDto {
   @ApiPropertyOptional() sourceId?: string;
   @ApiPropertyOptional() targetId?: string;
   @ApiProperty({ type: [String] }) requestIds!: string[];
+  @ApiPropertyOptional({ type: [Number] }) rowIndexes?: number[];
 }
 
 export class ReturnBasketDetachInvoiceDto {

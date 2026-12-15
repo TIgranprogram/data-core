@@ -91,6 +91,7 @@ export class SupplyBasketController {
   @UseGuards(RequestCartCreateGuard)
   @OwnerIdempotency()
   order(@Param('id') id: string, @Body() dto: OrderBasketDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
+    if (dto.mode === 'attachToDraft' && !canSeeMoney(user)) throw new ForbiddenException('Для изменения счёта нужен доступ к деньгам');
     return this.baskets.order(id, dto, user.id, scope, user.organizationId);
   }
 

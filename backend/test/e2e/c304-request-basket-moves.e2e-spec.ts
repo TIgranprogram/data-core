@@ -85,7 +85,9 @@ describe('C304: исходные заявки в общих корзинах', (
     await move(back).expect(200);
     await move(back).expect(200);
     expect((await get(destination.id)).linkedRequests).toEqual([]);
-    expect(await Promise.all([snapshot(a.id), snapshot(b.id), snapshot(c.id)])).toEqual(before);
+    expect(await Promise.all([snapshot(a.id), snapshot(b.id), snapshot(c.id)])).toEqual([
+      { ...before[0], basketPlacementVersion: 3 }, { ...before[1], basketPlacementVersion: 1 }, before[2],
+    ]);
     const source = await get(targetId);
     await http().delete(`${baskets}/${targetId}?revision=${source.revision}`).set(admin).expect(204);
     expect((await http().get(requests).set(admin).query({ ...query, excludeBaskets: 1 }).expect(200)).body.total).toBe(3);
@@ -210,7 +212,7 @@ describe('C304: исходные заявки в общих корзинах', (
     expect(receipt.invoiceIds).toHaveLength(1);
     expect(receipt.requestIds).not.toContain(linked.id);
     expect(await snapshot(receipt.requestIds[0])).toMatchObject({ qty: second.qty, supplierId: oid(supplierId), status: 'ordered' });
-    expect(await snapshot(linked.id)).toEqual(before);
+    expect(await snapshot(linked.id)).toEqual({ ...before, basketPlacementVersion: 1 });
     expect(await get(basket.id)).toMatchObject({ rows: [first], linkedRequests: [{ id: linked.id }] });
     expect((await order(basket.id, command).expect(200)).body).toEqual(receipt);
     await order(basket.id, { ...command, rowIndex: 0 }).expect(409);
@@ -229,7 +231,7 @@ describe('C304: исходные заявки в общих корзинах', (
     expect(sent.total).toBe(1);
     expect(sent.items[0].id).not.toBe(linked.id);
     expect((await send()).body).toEqual(sent);
-    expect(await snapshot(linked.id)).toEqual(before);
+    expect(await snapshot(linked.id)).toEqual({ ...before, basketPlacementVersion: 1 });
     expect(await db().collection('supplybasketlinks').countDocuments({ _id: oid(linked.id) })).toBe(0);
   });
 });

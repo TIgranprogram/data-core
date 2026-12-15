@@ -1,3 +1,4 @@
+import { canReadBasketProduct } from './basket-product-access';
 import { type CanActivate, type ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
 import { getAuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -22,6 +23,27 @@ export class SupplyDraftBasketReplayGuard implements CanActivate {
         throw new ForbiddenException('Для роли выключено создание заявок из каталога');
       }
       await this.invoices.assertDraftBasketReplayVisible(req.params.id, stockScopeFor(actor), invoiceFieldScope(actor), actor.organizationId, cached);
+    };
+    return true;
+  }
+}
+
+@Injectable()
+export class SupplyDraftMergeReplayGuard implements CanActivate {
+  constructor(private readonly invoices: SupplyInvoiceService) {}
+
+  canActivate(context: ExecutionContext): boolean {
+    const req = context.switchToHttp().getRequest<Request & {
+      [AUTHORIZE_IDEMPOTENCY_REPLAY]?: (cached: Record<string, unknown>) => Promise<void>;
+    }>();
+    if (req.body?.mode !== 'basketDraft') return true;
+    const actor = getAuthenticatedUser(context);
+    req[AUTHORIZE_IDEMPOTENCY_REPLAY] = cached => {
+      if (!actor.id || !canSeeMoney(actor)) throw new ForbiddenException('Для объединения черновиков нужен доступ к деньгам');
+      return this.invoices.assertBasketDraftMergeReplayVisible(String(req.body.targetId ?? '').toLowerCase(), {
+        actorId: actor.id, scope: stockScopeFor(actor), organizationId: actor.organizationId,
+        fieldScope: invoiceFieldScope(actor), showProduct: canReadBasketProduct(actor),
+      }, cached);
     };
     return true;
   }
