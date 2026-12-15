@@ -5151,7 +5151,7 @@ test('C335 меню: общая карточка сохраняет вариан
 });
 for (const [theme, type, count] of [['light', 'single', 5], ['soft', 'standalone', 1], ['dark', 'mixed', 6]]) {
   test('C335 действия: одна шапка черновика · ' + type, async t => {
-    const id = 'draft-' + type;
+    const id = { single: '1', standalone: '2', mixed: '3' }[type].padStart(24, '0');
     const originA = { id: 'basket-A2245A', name: 'Метизы', operationId: c307Op.active, requestCount: count, canReturn: false };
     const originB = { ...originA, id: 'basket-B2245B', operationId: c307Op.split };
     const rows = Array.from({ length: count }, (_, n) => ({
@@ -5159,7 +5159,10 @@ for (const [theme, type, count] of [['light', 'single', 5], ['soft', 'standalone
         type === 'standalone' ? undefined : type === 'mixed' && n >= 3 ? originB : originA),
       invoiceId: id, invoiceStatus: 'draft', invoiceCanAttach: true,
     }));
-    const invoice = { id, status: 'draft', supplierId: rows[0].supplierId, requests: rows, version: 3 };
+    const basketContext = type === 'single'
+      ? { kind: 'order', basketId: originA.id, operationId: originA.operationId }
+      : { kind: 'invoice' };
+    const invoice = { id, status: 'draft', supplierId: rows[0].supplierId, requests: rows, version: 3, basketContext };
     const { page, invoiceWrites, errors } = await fixture(t, { theme, canMoney: true, invoiceMocks: new Map([[id, invoice]]), initialRequests: rows });
     const card = page.locator('[data-ordered-invoice="' + id + '"]');
     const header = card.locator(':scope > .k-headbar');
