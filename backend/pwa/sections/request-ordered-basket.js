@@ -72,10 +72,11 @@ function fromInvoice(key, invoice, source, ref, rights = session) {
   const lines = (invoice.requests || []).filter(row => !row.deletedAt && row.status !== 'cancelled');
   const financeSupported = (!invoice.currency || invoice.currency === 'RUB') && !invoice.vatMode &&
     !Object.keys(invoice.financialLines || {}).length;
+  const orderSource = ref.fullDraft && invoice.basketContext?.kind === 'order' ? invoice.basketContext : null;
   const basket = {
-    ...source, ...supplier, id: key, basketId: ref.basketId, operationId: ref.operationId, fullDraft: ref.fullDraft,
+    ...source, ...supplier, id: key, basketId: ref.basketId, operationId: ref.operationId, fullDraft: ref.fullDraft, orderSource,
     invoiceId: ref.invoiceId, revision: invoice.version, orderedEditor: true,
-    orderedEditable: canWriteOrdered(rights) && permissions(invoice, rights).basketEditable && !!supplier.supplierId && financeSupported,
+    orderedEditable: !orderSource && canWriteOrdered(rights) && permissions(invoice, rights).basketEditable && !!supplier.supplierId && financeSupported,
     orderedCanAdd: canUseRequestCart() && !lines.some(row => row.salesOrderId || row.salesOrderLineId),
     rows: [], linkedRequests: lines.map(row => ({ ...byId.get(String(row.id)), ...row, ...supplier })),
   };

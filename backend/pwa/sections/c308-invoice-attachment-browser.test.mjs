@@ -134,13 +134,19 @@ async function fill(panel, page) {
   const table = panel.getByRole('table', { name: 'Товары счёта' });
   assert.equal(await table.getByRole('row').count() >= 7, true);
   assert.equal(await table.getByText('Профиль 60 × 40').count(), 0);
-  const inputs = table.locator('tbody input');
+  const inputs = table.getByLabel(/^Сумма строки:/);
   assert.equal(await inputs.count(), 6);
   await inputs.first().focus();
   for (const [i, amount] of sums.entries()) {
     assert.equal(await inputs.nth(i).evaluate(input => input === document.activeElement), true, 'Tab в строку ' + (i + 1));
     await inputs.nth(i).fill(amount);
-    if (i !== sums.length - 1) await page.keyboard.press('Tab');
+    if (i !== sums.length - 1) {
+      await page.keyboard.press('Tab');
+      assert.equal(await table.getByLabel(/^Количество:/).nth(i + 1).evaluate(input => input === document.activeElement), true);
+      await page.keyboard.press('Tab');
+      assert.equal(await table.getByLabel(/^Цена за единицу:/).nth(i + 1).evaluate(input => input === document.activeElement), true);
+      await page.keyboard.press('Tab');
+    }
   }
   return table;
 }
@@ -282,13 +288,13 @@ test('C308: суммы в валюте документа и возврат к �
   await panel.locator('summary').filter({ hasText: 'Валюта и НДС' }).click();
   const currency = panel.locator('[name="currency"]');
   await currency.selectOption('USD');
-  assert.equal(await table.locator('input').first().inputValue(), '');
+  assert.equal(await table.getByLabel(/^Сумма строки:/).first().inputValue(), '');
   await table.getByRole('columnheader', { name: /Сумма строки, USD/ }).waitFor();
   await save(panel).click();
   assert.equal(writes.length, 0);
   assert.equal(await table.locator('input[aria-invalid="true"]').count(), 1);
   await currency.selectOption('RUB');
-  assert.deepEqual(await table.locator('tbody input').evaluateAll(inputs => inputs.map(i => i.value)), sums);
+  assert.deepEqual(await table.getByLabel(/^Сумма строки:/).evaluateAll(inputs => inputs.map(i => i.value)), sums);
   await save(panel).click();
   await page.waitForFunction(() => !document.querySelector('[data-invoice-operation="attach"]'));
   assert.equal(writes[0].body.currency, undefined);

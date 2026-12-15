@@ -29,9 +29,7 @@ class DraftBasketNewLineDto {
   @ApiPropertyOptional({ maxLength: 2000, nullable: true }) @IsOptional() @IsString() @Length(0, 2000) notes?: string;
 }
 
-export class PatchInvoiceDraftBasketDto {
-  @ApiProperty({ description: 'ID исходной корзины' }) @IsMongoId() basketId!: string;
-  @ApiProperty({ format: 'uuid', description: 'ID операции заказа из basketContext карточки счёта' }) @IsUUID() operationId!: string;
+export class PatchInvoiceDraftCompositionDto {
   @ApiProperty({ type: 'integer', minimum: 0, maximum: Number.MAX_SAFE_INTEGER - 1, description: 'Текущая версия карточки счёта, 0 для счёта без сохранённой версии' })
   @IsInt() @Min(0) version!: number;
   @ApiPropertyOptional({ type: [DraftBasketQuantityDto], maxItems: 200, nullable: true })
@@ -43,6 +41,11 @@ export class PatchInvoiceDraftBasketDto {
   @ApiPropertyOptional({ type: [DraftBasketNewLineDto], maxItems: 200, nullable: true, description: 'Новые заявки из каталога, поставщик берётся из счёта' })
   @IsOptional() @IsArray() @ArrayMaxSize(200) @ValidateNested({ each: true }) @Type(() => DraftBasketNewLineDto)
   items?: DraftBasketNewLineDto[];
+}
+
+export class PatchInvoiceDraftBasketDto extends PatchInvoiceDraftCompositionDto {
+  @ApiProperty({ description: 'ID исходной корзины' }) @IsMongoId() basketId!: string;
+  @ApiProperty({ format: 'uuid', description: 'ID операции заказа из basketContext карточки счёта' }) @IsUUID() operationId!: string;
 }
 
 /** Обход блока администратором (ЗЯ-1b): без `confirm` — только план, с `confirm: true` и причиной — выполнение. */
@@ -99,6 +102,8 @@ export class LegacyPayInvoiceDto {}
 
 export class AttachmentLineDto {
   @ApiProperty() @IsMongoId() id!: string;
+  @ApiPropertyOptional({ exclusiveMinimum: true, minimum: 0, description: 'Новое количество позиции черновика без номера. Отсутствие сохраняет прежнее.' })
+  @ValidateIf((_object, value) => value !== undefined) @IsPositive() @IsNumber() qty?: number;
   @ApiPropertyOptional({ description: 'Сумма строки в валюте документа; отсутствие сохраняет прежнюю' })
   @ValidateIf((_object, value) => value !== undefined) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) amount?: number;
 }

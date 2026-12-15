@@ -1,7 +1,7 @@
 import { api, canUseRequestCart, session } from '../core/api.js';
 import { date, money } from '../core/format.js';
 import { patch } from '../core/router.js';
-import { actions, button, confirmDlg, hint, link, stack, toast, toastError } from '../ui/kit/index.js';
+import { actions, button, confirmDlg, hint, iconButton, link, stack, toast, toastError } from '../ui/kit/index.js';
 import { supplyKey } from '../ui/kit/badges.js';
 import { draggable } from '../ui/kit/drag.js';
 import { openStep } from './request-step.js';
@@ -41,7 +41,7 @@ function attachButton(row) {
   } });
 }
 
-function supplierInvoices(group, changed, { standalone = false, external = false } = {}) {
+function supplierInvoices(group, changed, { external = false } = {}) {
   const invoices = new Map();
   for (const row of group.rows) {
     if (!row.invoiceId) continue;
@@ -51,16 +51,20 @@ function supplierInvoices(group, changed, { standalone = false, external = false
   if (!invoices.size) return {};
   const all = [...invoices.values()];
   const singleDraft = all.length === 1 && session.canEdit && session.canMoney && all[0].every(row => !row.invoicePartial && needsInvoice(row));
-  if (singleDraft && !standalone) {
-    const attach = attachButton(all[0][0]);
-    const basket = external ? invoiceBasketAction(all[0]) : null;
-    return { side: basket ? actions(attach, button({ label: basket.label, title: basket.title, kind: basket.kind, size: 'S', onClick: basket.run })) : attach };
+  if (singleDraft) {
+    const rows = all[0], row = rows[0];
+    if (!external) return { side: attachButton(row) };
+    const basket = invoiceBasketAction(rows);
+    const attach = iconButton({ icon: '📎︎', label: 'Привязать счёт', size: 'S', onClick: () => attachInvoice(row) });
+    attach.classList.replace('btn-ghost', 'btn-primary');
+    const edit = basket && iconButton({ icon: '✎', label: basket.label, size: 'S', cls: 'request-basket-edit', onClick: basket.run });
+    return { side: [edit, attach].filter(Boolean) };
   }
   return { body: stack(...all.map(rows => {
     const row = rows[0];
     const label = row.invoiceNo ? 'Счёт № ' + row.invoiceNo : 'Счёт без номера';
     if (!external && session.canEdit && session.canMoney && rows.every(row => !row.invoicePartial && needsInvoice(row))) return actions(hint(label), attachButton(row));
-    const invoice = invoiceActions(rows, { standalone });
+    const invoice = invoiceActions(rows);
     const open = link({ label: 'Открыть счёт', onClick: () => openInvoice(row.invoiceId) });
     const buttons = actions(...(invoice.length ? invoice.map(action => button({
       label: action.label, kind: action.kind, size: 'S', title: action.title, onClick: async event => {
@@ -197,8 +201,7 @@ export function orderedInvoiceGroup(row) {
         shell.dataset.basketOrder = origin.operationId;
         return shell;
       });
-      const hasOrigin = [...groups.keys()].some(Boolean);
-      const { side, body } = supplierInvoices({ rows }, changed, { standalone: !hasOrigin, external: true });
+      const { side, body } = supplierInvoices({ rows }, changed, { external: true });
       const title = first.invoiceNo ? 'Счёт № ' + first.invoiceNo : 'Счёт без номера';
       const visibleAmounts = rows.map(item => item.priceHint).filter(value => typeof value === 'number' && Number.isFinite(value));
       const total = session.canMoney && visibleAmounts.length ? money(visibleAmounts.reduce((sum, value) => sum + value, 0)) : null;

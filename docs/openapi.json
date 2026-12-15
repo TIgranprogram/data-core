@@ -5771,6 +5771,111 @@
         ]
       }
     },
+    "/api/supply/invoices/{id}/draft-composition": {
+      "patch": {
+        "operationId": "SupplyController_patchInvoiceDraftComposition",
+        "summary": "Сохранить полный состав самостоятельного или смешанного черновика",
+        "description": "Действуют те же ограничения версии, роли, валюты, оплаты и приёмки, что для draft-basket. Сервер проверяет происхождение строк. Новые строки не создают корзину.",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PatchInvoiceDraftCompositionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplyInvoiceDraftBasketResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ],
+        "security": [
+          {
+            "bearer": []
+          }
+        ]
+      }
+    },
     "/api/supply/invoices/{id}/requests": {
       "post": {
         "operationId": "SupplyController_addInvoiceRequests",
@@ -26968,6 +27073,12 @@
           "id": {
             "type": "string"
           },
+          "qty": {
+            "type": "number",
+            "exclusiveMinimum": true,
+            "minimum": 0,
+            "description": "Новое количество позиции черновика без номера. Отсутствие сохраняет прежнее."
+          },
           "amount": {
             "type": "number",
             "description": "Сумма строки в валюте документа; отсутствие сохраняет прежнюю"
@@ -27212,15 +27323,6 @@
       "PatchInvoiceDraftBasketDto": {
         "type": "object",
         "properties": {
-          "basketId": {
-            "type": "string",
-            "description": "ID исходной корзины"
-          },
-          "operationId": {
-            "type": "string",
-            "format": "uuid",
-            "description": "ID операции заказа из basketContext карточки счёта"
-          },
           "version": {
             "type": "integer",
             "minimum": 0,
@@ -27252,12 +27354,21 @@
             "items": {
               "$ref": "#/components/schemas/DraftBasketNewLineDto"
             }
+          },
+          "basketId": {
+            "type": "string",
+            "description": "ID исходной корзины"
+          },
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "ID операции заказа из basketContext карточки счёта"
           }
         },
         "required": [
+          "version",
           "basketId",
-          "operationId",
-          "version"
+          "operationId"
         ]
       },
       "SupplyInvoiceDraftBasketRequest": {
@@ -27410,6 +27521,46 @@
           "partial",
           "requests",
           "basketContext"
+        ]
+      },
+      "PatchInvoiceDraftCompositionDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740990,
+            "description": "Текущая версия карточки счёта, 0 для счёта без сохранённой версии"
+          },
+          "edits": {
+            "maxItems": 200,
+            "nullable": true,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftBasketQuantityDto"
+            }
+          },
+          "removeIds": {
+            "maxItems": 200,
+            "nullable": true,
+            "description": "ID заявок, которые нужно отвязать от счёта",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "items": {
+            "maxItems": 200,
+            "nullable": true,
+            "description": "Новые заявки из каталога, поставщик берётся из счёта",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DraftBasketNewLineDto"
+            }
+          }
+        },
+        "required": [
+          "version"
         ]
       },
       "AddInvoiceRequestsDto": {

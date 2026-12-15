@@ -26,7 +26,7 @@ import { CreateSupplyRequestDto, PatchSupplyRequestDto, RestoreSupplyRequestDeli
 import { SupplyService } from './supply.service';
 import { SupplierExcelService } from './supplier-excel.service';
 import { SupplierCatalogService } from './supplier-catalog.service';
-import { AttachFreeInvoiceDraftDto, AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, ReturnInvoiceBasketLinesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
+import { AttachFreeInvoiceDraftDto, AdminOverrideDto, AddInvoiceRequestsDto, CorrectInvoiceSupplierDto, CreateInvoicesDto, MergeInvoicesDto, ReturnInvoiceBasketLinesDto, PatchInvoiceDto, PatchInvoiceDraftBasketDto, PatchInvoiceDraftCompositionDto, PatchInvoiceLineDto, ReceiveInvoiceDto } from './dto-invoice';
 import { SupplyInvoiceDraftBasketResult } from './dto-invoice-draft-basket-result';
 import { SupplyDraftBasketReplayGuard, SupplyDraftMergeReplayGuard } from './supply-draft-basket-replay.guard';
 import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
@@ -90,7 +90,7 @@ export class SupplyController {
   async updateInvoice(@Param('id') id: string, @Body() dto: PatchInvoiceDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     await this.invoices.assertWhole(id, scope);
     if (dto.attachment && !canSeeMoney(user)) throw new ForbiddenException('Для ввода сумм нужен доступ к деньгам');
-    return this.invoices.update(id, dto, user?.id, scope, invoiceFieldScope(user));
+    return this.invoices.update(id, dto, user?.id, scope, invoiceFieldScope(user), user?.organizationId);
   }
 
   @Post('invoices/:id/correct-supplier')
@@ -141,6 +141,31 @@ export class SupplyController {
   @ApiNotFoundResponse({ type: HttpErrorResponseDto, description: 'Счёт или исходная корзина не найдены' })
   @ApiConflictResponse({ type: HttpErrorResponseDto, description: 'Не совпадают версия или прежнее количество, изменились состав, состояние или привязка, либо ключ уже использован с другой нагрузкой' })
   async patchInvoiceDraftBasket(@Param('id') id: string, @Body() dto: PatchInvoiceDraftBasketDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.saveDraftComposition(id, dto, scope, user);
+  }
+
+  @Patch('invoices/:id/draft-composition')
+  @UseGuards(SupplyDraftBasketReplayGuard)
+  @Roles('admin', 'manager')
+  @AuditAction({ action: 'supply.invoice.updated', entityType: 'SupplyInvoice', idParam: 'id' })
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Сохранить полный состав самостоятельного или смешанного черновика',
+    description: 'Действуют те же ограничения версии, роли, валюты, оплаты и приёмки, что для draft-basket. Сервер проверяет происхождение строк. Новые строки не создают корзину.',
+  })
+  @ApiHeader({ name: 'Idempotency-Key', required: false, schema: { type: 'string' } })
+  @ApiOkResponse({ type: SupplyInvoiceDraftBasketResult })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto })
+  @ApiNotFoundResponse({ type: HttpErrorResponseDto })
+  @ApiConflictResponse({ type: HttpErrorResponseDto })
+  async patchInvoiceDraftComposition(@Param('id') id: string, @Body() dto: PatchInvoiceDraftCompositionDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.saveDraftComposition(id, dto, scope, user);
+  }
+
+  private async saveDraftComposition(id: string, dto: PatchInvoiceDraftCompositionDto | PatchInvoiceDraftBasketDto,
+    scope: StockScope | null, user?: AuthenticatedUser) {
     const draft = this.draftLineEdit(String(dto.version), scope, user)!;
     if (dto.items?.length && !canCreateRequestCart(user)) {
       throw new ForbiddenException('Для роли выключено создание заявок из каталога');

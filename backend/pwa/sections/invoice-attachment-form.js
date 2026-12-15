@@ -1,10 +1,9 @@
 import { buildExtraFields } from './invoice-attachment-extra.js';
 import { h } from '../core/dom.js';
-import { qty } from '../core/format.js';
 import { actions, buildForm, button, hint, link, photoField, section, stack, table, textInput } from '../ui/kit/index.js';
 import { pic } from '../ui/kit/stock-pic.js';
 import { lookups } from './lookups.js';
-import { invoiceTypeSummary, metaBody } from './invoice-workspace-state.js';
+import { invoiceTypeSummary, metaBody, permissions, roundMoney } from './invoice-workspace-state.js';
 
 const asDate = value => String(value || '').slice(0, 10);
 const numberFormat = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -22,25 +21,77 @@ function primaryAmount(invoice, line) {
   return line.priceHint ?? (line.lineAmount > 0 ? line.lineAmount : '');
 }
 
-function amountsGrid(invoice, finance) {
+const decimal = value => /^\d+(?:[.,]\d+)?$/.test(value) ? Number(value.replace(',', '.')) : NaN;
+const validQuantity = value => Number.isFinite(decimal(value)) && decimal(value) > 0;
+const validMoney = value => /^\d+(?:[.,]\d{1,2})?$/.test(value) && Number.isSafeInteger(Math.round(decimal(value) * 100));
+const roundedPriceHint = 'Цена округлена, в счёте сохранится точная сумма строки';
+
+function lineInput(value, label) {
+  const { input } = textInput({ value, inputmode: 'decimal', placeholder: '—' });
+  input.setAttribute('aria-label', label);
+  return input;
+}
+
+function amountRow(invoice, line, editableQuantity) {
+  const title = line.title || line.materialName || 'Позиция ' + (line.num || line.id);
+  const start = String(primaryAmount(invoice, line));
+  const initialQty = String(line.orderedQty ?? line.qty ?? '');
+  const amount = lineInput(start, 'Сумма строки: ' + title);
+  const price = lineInput('', 'Цена за единицу: ' + title);
+  const roundingHintId = 'invoice-attach-rounded-price-' + line.id;
+  const approx = h('span', { class: 'muted', 'data-price-rounded': true, hidden: true, title: roundedPriceHint, 'aria-hidden': 'true' }, '≈');
+  const roundingHint = h('span', { id: roundingHintId, hidden: true }, roundedPriceHint);
+  const priceField = h('div', { 'data-price-field': true }, price, approx, roundingHint);
+  const quantity = lineInput(initialQty, 'Количество: ' + title);
+  const unit = line.unit || '';
+  quantity.readOnly = !editableQuantity;
+  if (unit) quantity.setAttribute('title', 'Единица измерения: ' + unit);
+  let basis = 'amount';
+  const refresh = () => {
+    const count = quantity.value.trim();
+    if (basis === 'price') {
+      const rate = price.value.trim();
+      const sum = decimal(rate) * decimal(count);
+      amount.value = validQuantity(count) && validMoney(rate) && Number.isSafeInteger(Math.round(sum * 100))
+        ? roundMoney(sum).toFixed(2).replace('.', ',') : '';
+    } else {
+      const sum = amount.value.trim();
+      const rate = decimal(sum) / decimal(count);
+      price.value = validQuantity(count) && validMoney(sum) && Number.isSafeInteger(Math.round(rate * 100))
+        ? roundMoney(rate).toFixed(2).replace('.', ',') : '';
+    }
+    const rounded = basis === 'amount' && price.value !== ''
+      && roundMoney(decimal(price.value) * decimal(count)) !== decimal(amount.value.trim());
+    approx.hidden = !rounded;
+    if (rounded) price.setAttribute('aria-describedby', roundingHintId);
+    else price.removeAttribute('aria-describedby');
+  };
+  price.addEventListener('input', () => { basis = 'price'; refresh(); });
+  amount.addEventListener('input', () => { basis = 'amount'; refresh(); });
+  quantity.addEventListener('input', refresh);
+  refresh();
+  return { line, title, start, initialQty, amount, price, priceField, quantity, unit, editableQuantity,
+    snapshot: () => ({ amount: amount.value, price: price.value, basis }),
+    restore(saved) { basis = saved?.basis ?? 'amount'; amount.value = saved?.amount ?? ''; price.value = saved?.price ?? ''; refresh(); },
+    priceEdited: () => basis === 'price' };
+}
+
+const mobileLabel = label => h('span', { class: 'invoice-attach-cell-label', 'aria-hidden': 'true' }, label);
+
+function amountsGrid(invoice, finance, rights) {
   const original = invoice.currency || 'RUB';
   const unit = () => finance.get('currency') === 'RUB' ? '₽' : finance.get('currency') === 'UE' ? finance.get('currencyName') || 'у. е.' : finance.get('currency');
-  const label = h('span'), total = h('strong', { class: 'num', 'aria-live': 'polite' });
+  const label = h('span'), priceLabel = h('span'), total = h('strong', { class: 'num', 'aria-live': 'polite' });
   const errors = hint('', 'warn');
   errors.hidden = true;
-  const rows = invoice.requests.filter(row => !row.deletedAt && row.status !== 'cancelled').map(line => {
-    const title = line.title || line.materialName || 'Позиция ' + (line.num || line.id);
-    const start = String(primaryAmount(invoice, line));
-    const { input } = textInput({ value: start, inputmode: 'decimal', placeholder: '0,00' });
-    input.setAttribute('aria-label', 'Сумма строки: ' + title);
-    return { line, input, start, title };
-  });
-  const valid = value => /^\d+(?:[.,]\d{1,2})?$/.test(value) && Number.isSafeInteger(Math.round(Number(value.replace(',', '.')) * 100));
+  const editableQuantity = permissions(invoice, rights).basketEditable;
+  const rows = invoice.requests.filter(row => !row.deletedAt && row.status !== 'cancelled')
+    .map(line => amountRow(invoice, line, editableQuantity));
   const initialDelivery = Number(invoice.deliveryAmount) > 0 ? String(invoice.deliveryAmount) : '';
   const shipping = textInput({ value: initialDelivery, inputmode: 'decimal', placeholder: '0,00' }).input;
   shipping.setAttribute('aria-label', 'Стоимость доставки');
   const shippingLabel = h('span');
-  const deliveryRow = h('tr', { hidden: initialDelivery === '' }, h('td', { colspan: 3 },
+  const deliveryRow = h('tr', { hidden: initialDelivery === '' }, h('td', { colspan: 4 },
     actions(shippingLabel, button({ label: 'Убрать', title: 'Убрать доставку', kind: 'ghost', size: 'S', onClick: () => {
       deliveryRow.hidden = true; shipping.value = ''; addDelivery.hidden = false; calculate();
     } }))), h('td', { class: 'right' }, shipping));
@@ -50,14 +101,15 @@ function amountsGrid(invoice, finance) {
   addDelivery.hidden = !deliveryRow.hidden;
   const calculate = () => {
     label.textContent = 'Сумма строки, ' + unit();
+    priceLabel.textContent = 'Цена за ед., ' + unit();
     const withTax = finance.get('vatMode') === 'excluded' || rows.some(({line}) => invoice.financialLines?.[line.id]?.vatMode === 'excluded');
     shippingLabel.textContent = withTax ? 'Доставка, включая НДС' : 'Доставка';
     let cents = 0, known = true;
-    for (const { line, input } of rows) {
-      const raw = input.value.trim();
-      if (!raw) continue;
-      if (!valid(raw)) { known = false; break; }
-      const net = Number(raw.replace(',', '.'));
+    for (const { line, amount, quantity, price, priceEdited, editableQuantity } of rows) {
+      const raw = amount.value.trim();
+      if (!raw || (editableQuantity && !validQuantity(quantity.value.trim())) || (priceEdited() && !validMoney(price.value.trim()))) { known = false; break; }
+      if (!validMoney(raw)) { known = false; break; }
+      const net = decimal(raw);
       const tax = invoice.financialLines?.[line.id] || {};
       const mode = tax.vatMode || finance.get('vatMode');
       const rate = tax.vatRate ?? finance.get('vatRate');
@@ -67,25 +119,28 @@ function amountsGrid(invoice, finance) {
     }
     const raw = shipping.value.trim();
     if (!deliveryRow.hidden && raw) {
-      if (valid(raw)) cents += Math.round(Number(raw.replace(',', '.')) * 100);
+      if (validMoney(raw)) cents += Math.round(decimal(raw) * 100);
       else known = false;
     }
     total.textContent = known ? numberFormat.format(cents / 100) + ' ' + unit() : '—';
   };
   const formatted = table({ label: 'Товары счёта', cls: 'invoice-attach-lines', columns: [
-    { label: 'Фото', pic: true }, { label: 'Товар', wrap: true }, { label: 'Количество', num: true, nowrap: true }, { label, num: true },
-  ], rows: rows.map(({ line, input, title }) => ({ data: line.id, cells: [
-    thumbnail(line), title, [qty(line.orderedQty ?? line.qty), line.unit].filter(Boolean).join(' '), input,
-  ] })), foot: [deliveryRow, h('tr', { class: 'invoice-attach-add-delivery' }, h('td', { colspan: 4 }, addDelivery)),
-    h('tr', { class: 'invoice-attach-total' }, h('td', { colspan: 3, class: 'right' }, 'Итого'), h('td', { class: 'right' }, total))] });
+    { label: 'Фото', pic: true }, { label: 'Товар', wrap: true },
+    { label: 'Количество', num: true }, { label: priceLabel, num: true }, { label, num: true },
+  ], rows: rows.map(({ line, amount, priceField, quantity, title, unit }) => ({ data: line.id, cells: [
+    thumbnail(line), title, h('div', { class: 'invoice-attach-quantity' }, mobileLabel('Количество'), quantity, unit ? h('small', { class: 'invoice-attach-unit' }, unit) : null),
+    h('div', null, mobileLabel('Цена за ед.'), priceField),
+    h('div', null, mobileLabel('Сумма'), amount),
+  ] })), foot: [deliveryRow, h('tr', { class: 'invoice-attach-add-delivery' }, h('td', { colspan: 5 }, addDelivery)),
+    h('tr', { class: 'invoice-attach-total' }, h('td', { colspan: 4, class: 'right' }, 'Итого'), h('td', { class: 'right' }, total))] });
   const valuesByCurrency = new Map();
   let active = original;
   finance.el.addEventListener('change', () => {
     const next = finance.get('currency');
     if (active !== next) {
-      valuesByCurrency.set(active, { lines: rows.map(r => r.input.value), delivery: shipping.value });
+      valuesByCurrency.set(active, { lines: rows.map(row => row.snapshot()), delivery: shipping.value });
       const stored = valuesByCurrency.get(next);
-      rows.forEach((r, i) => { r.input.value = stored?.lines[i] ?? ''; });
+      rows.forEach((row, i) => row.restore(stored?.lines[i]));
       shipping.value = stored?.delivery ?? '';
       active = next;
     }
@@ -94,28 +149,37 @@ function amountsGrid(invoice, finance) {
   finance.el.addEventListener('input', calculate);
   formatted.addEventListener('input', event => { errors.hidden = true; event.target.removeAttribute('aria-invalid'); calculate(); });
   calculate();
-  return { el: stack(formatted, errors), showDelivery() { if (deliveryRow.hidden) addDelivery.click(); else shipping.focus(); }, dirty: () => rows.some(r => r.input.value !== r.start) || shipping.value !== initialDelivery || deliveryRow.hidden !== (initialDelivery === ''),
+  return { el: stack(formatted, errors), showDelivery() { if (deliveryRow.hidden) addDelivery.click(); else shipping.focus(); }, dirty: () => rows.some(row => row.amount.value !== row.start || row.quantity.value !== row.initialQty) || shipping.value !== initialDelivery || deliveryRow.hidden !== (initialDelivery === ''),
     delivery() {
       if (deliveryRow.hidden) return initialDelivery === '' ? {} : { deliveryAmount: 0 };
       const raw = shipping.value.trim();
-      if (!valid(raw)) {
+      if (!validMoney(raw)) {
         const message = 'Укажите стоимость доставки с точностью до двух знаков.';
         errors.textContent = message; errors.hidden = false; shipping.focus();
         throw new Error(message);
       }
-      return { deliveryAmount: Number(raw.replace(',', '.')) };
+      return { deliveryAmount: decimal(raw) };
     },
     read() {
       if (!rows.length) throw new Error('В счёте нет позиций для привязки');
-      return rows.map(({ line, input, start, title }) => {
-        const raw = input.value.trim();
-        if (!valid(raw)) {
-          errors.textContent = 'Введите сумму для «' + title + '» с точностью до копеек. Для бесплатной позиции укажите 0.';
-          errors.hidden = false; input.setAttribute('aria-invalid', 'true'); input.focus();
-          throw new Error(errors.textContent);
+      const invalid = (input, message) => {
+        errors.textContent = message;
+        errors.hidden = false;
+        input.setAttribute('aria-invalid', 'true');
+        input.focus();
+        throw new Error(message);
+      };
+      return rows.map(({ line, amount, price, quantity, title, start, initialQty, editableQuantity, priceEdited }) => {
+        const count = quantity.value.trim();
+        if (editableQuantity && !validQuantity(count)) invalid(quantity, 'Укажите количество больше нуля для «' + title + '».');
+        if (priceEdited() && price.value.trim() && !validMoney(price.value.trim())) {
+          invalid(price, 'Введите цену для «' + title + '» с точностью до копеек.');
         }
-        const amount = Number(raw.replace(',', '.'));
-        return { id: line.id, ...(active !== original || start === '' || amount !== Number(start) ? { amount } : {}) };
+        const raw = amount.value.trim();
+        if (!validMoney(raw)) invalid(amount, 'Введите сумму для «' + title + '» с точностью до копеек. Для бесплатной позиции укажите 0.');
+        const sum = decimal(raw);
+        return { id: line.id, ...(active !== original || start === '' || sum !== Number(start) ? { amount: sum } : {}),
+          ...(editableQuantity && decimal(count) !== decimal(initialQty) ? { qty: decimal(count) } : {}) };
       });
     } };
 }
@@ -143,7 +207,7 @@ export async function buildAttachmentForm(invoice, services, financialFields, ri
   const delivery = buildForm([{ key: 'deliveryDate', label: 'Дата поставки', type: 'date' }, { key: 'note', label: 'Комментарий', max: 1000 }],
     { deliveryDate: asDate(invoice.deliveryDate), note: invoice.note || '' });
   const finance = buildForm(financialFields.filter(f => !f.section), { ...invoice, currency: invoice.currency || 'RUB', exchangeRateDate: asDate(invoice.exchangeRateDate) });
-  const grid = amountsGrid(invoice, finance);
+  const grid = amountsGrid(invoice, finance, rights);
   const extraFields = buildExtraFields(invoice, { onDelivery: () => grid.showDelivery() });
   const attachedFiles = invoice.files || [];
   const files = photoField(attachedFiles, { pdf: true });

@@ -1897,13 +1897,15 @@ test('C304: связанная позиция переносится в друг
 });
 
 
-async function dragBetween(page, from, to, { cancel = false } = {}) {
+async function dragBetween(page, from, to, { cancel = false, during } = {}) {
   await from.waitFor();
   await to.waitFor();
   const [start, end] = await Promise.all([from.boundingBox(), to.boundingBox()]);
   await page.mouse.move(start.x + start.width / 2, start.y + start.height / 2);
   await page.mouse.down();
-  await page.mouse.move(end.x + Math.min(end.width / 2, 60), end.y + Math.min(end.height / 2, 40), { steps: 12 });
+  const point = { x: end.x + Math.min(end.width / 2, 60), y: end.y + Math.min(end.height / 2, 40) };
+  await page.mouse.move(point.x, point.y, { steps: 12 });
+  if (during) await during(point);
   if (cancel) await page.keyboard.press('Escape');
   await page.mouse.up();
 }
@@ -2362,7 +2364,7 @@ function purchasedRow(id, count, status, supplier, origin, suffix) {
   };
 }
 
-for (const theme of ['light', 'dark']) test('C335: группа → черновик поставщика и исходные корзины · ' + theme, async t => {
+for (const theme of ['light', 'soft', 'dark']) test('C335: группа → черновик поставщика и исходные корзины · ' + theme, async t => {
   const sourceBasket = { id: 'basket-DE0DB4', operationId: c307Op.split, name: 'Метизы', productSku: '6108', productName: 'Геометрия', requestCount: 1, canReturn: false };
   const targetBasket = { id: 'basket-F229CA', operationId: c307Op.active, name: 'Товар в корзине', requestCount: 1, canReturn: false };
   const draft = (num, qty, invoiceId, basketOrder, supplier = 0) => ({
@@ -2413,12 +2415,30 @@ for (const theme of ['light', 'dark']) test('C335: группа → чернов
   assert.ok(narrow[1] < 45, 'имя поставщика читается в штатной шапке');
   await shot(page, 'C335-compact-' + theme);
   await page.setViewportSize({ width: 1440, height: 1450 });
+  const summary = shell('source').locator('.request-basket-group > summary');
+  if (await summary.evaluate(el => el.parentElement.open)) await summary.press('Enter');
+  assert.equal(await summary.evaluate(el => el.parentElement.open), false);
   await dragBetween(page, handle, shell('other').locator('.t-meta').last());
   await page.locator('.toasts').getByText('Выберите открытый черновик того же поставщика.').waitFor();
   assert.equal(await dialog.count(), 0);
   assert.deepEqual(previews, []);
   assert.equal(await btn(shell('source'), 'Объединить со счётом…').count(), 0);
-  await dragBetween(page, handle, shell('target').locator('[data-basket-order] > .k-headbar'), { cancel: true });
+  await page.locator('.drag-ghost').first().waitFor({ state: 'hidden' });
+  await page.locator('.toasts .toast').first().waitFor({ state: 'hidden' });
+  await dragBetween(page, handle, shell('target').locator(':scope > .k-headbar'), { cancel: true, during: async point => {
+    const ghost = page.locator('.drag-ghost.k-drag-caption');
+    assert.equal(await ghost.textContent(), 'Перенос · 1');
+    const detail = await ghost.evaluate((el, point) => {
+      const rect = el.getBoundingClientRect(), style = getComputedStyle(el);
+      const target = document.elementFromPoint(point.x, point.y)?.closest('[data-ordered-invoice]');
+      return { clear: point.y >= rect.bottom, transparent: style.pointerEvents === 'none', opacity: style.opacity,
+        background: style.backgroundColor, target: target?.dataset.orderedInvoice, drop: target?.classList.contains('drop') };
+    }, point);
+    assert.ok(detail.clear && detail.transparent && detail.opacity === '1' && detail.background !== 'rgba(0, 0, 0, 0)');
+    assert.equal(detail.target, 'target');
+    assert.equal(detail.drop, true);
+    await shot(page, 'C335-drag-caption-' + theme);
+  } });
   await page.locator('.drag-ghost').first().waitFor({ state: 'hidden' });
   await page.locator('.toasts .toast').first().waitFor({ state: 'hidden' });
   await shot(page, 'C335-board-before-' + theme);
@@ -2427,7 +2447,8 @@ for (const theme of ['light', 'dark']) test('C335: группа → чернов
   await dragBetween(page, handle, targetLine);
   await shell('source').waitFor({ state: 'hidden' });
   assert.equal(await dialog.count(), 0);
-  await shell('target').getByRole('link', { name: '№1159' }).waitFor();
+  const movedLine = shell('target').locator('a').filter({ hasText: '№1159' });
+  await movedLine.waitFor({ state: 'attached' });
   assert.equal(posted.length, 2);
   assert.deepEqual(posted[0], posted[1]);
   assert.deepEqual(previews[0], { mode: 'basketDraft', targetId: 'target', sourceBasketId: sourceBasket.id, sourceOperationId: sourceBasket.operationId });
@@ -2436,11 +2457,9 @@ for (const theme of ['light', 'dark']) test('C335: группа → чернов
   assert.equal(requests.get(forming.id), forming);
   assert.equal(requests.get(other.id), other);
   await page.reload();
-  await shell('target').getByRole('link', { name: '№1159' }).waitFor();
-  await btn(shell('target'), 'Изменить позиции счёта').click();
-  const panel = page.locator('[data-invoice-workspace="target"]');
-  await panel.getByText('№1159 · Винт М6').waitFor();
-  await panel.getByText('№1160 · Гайка М6').waitFor();
+  await movedLine.waitFor({ state: 'attached' });
+  await btn(shell('target'), 'Открыть в редакторе корзины').click();
+  await page.waitForURL(url => decodeURIComponent(url.hash).includes('open=invoice-draft:target'));
   await page.locator('.toasts .toast').waitFor({ state: 'hidden' });
   await shot(page, 'C335-merged-' + theme);
   assert.deepEqual(errors, []);
@@ -3023,7 +3042,7 @@ test('C307: черновик счёта привязывается из шапк
   const supplierGroup = page.locator('[data-ordered-invoice="' + id + '"]');
   const attach = btn(supplierGroup.locator(':scope > .k-headbar'), 'Привязать счёт');
   await attach.waitFor();
-  await btn(supplierGroup.locator(':scope > .k-headbar'), 'Открыть в корзине').click();
+  await btn(supplierGroup.locator(':scope > .k-headbar'), 'Открыть в редакторе корзины').click();
   await page.waitForURL(/of=requestcart/);
   const editor = page.getByRole('dialog');
   await editor.getByRole('table', { name: 'Корзина', exact: true }).waitFor();
@@ -4422,7 +4441,8 @@ for (const theme of ['light', 'dark']) test('C309: отдельный черно
   await drawer.locator('[data-invoice-operation=attach]').waitFor();
   await btn(drawer, 'Отмена').click();
   await drawer.getByRole('button', { name: 'Закрыть', exact: true }).click();
-  await btn(ordered, 'Изменить позиции счёта').click();
+  // Штатный старый редактор остаётся доступен по глубокому адресу.
+  await page.evaluate(id => { location.hash = '#requests?view=board&of=invoicecard&open=' + id + '&draftLines=1'; }, id);
   await page.waitForURL(/draftLines=1/);
   const position = drawer.getByRole('row').filter({ hasText: base.title });
   await position.waitFor();
@@ -4818,7 +4838,7 @@ for (const width of [1155, 1440]) test('C309: стрелка корзины в �
   assert.equal(await arrow.getAttribute('aria-expanded'), 'true');
   await page.mouse.click(start.x + start.width / 2, start.y + start.height / 2);
   assert.equal(await arrow.getAttribute('aria-expanded'), 'false');
-  await btn(outer, 'Открыть в корзине').click();
+  await btn(outer, 'Открыть в редакторе корзины').click();
   const drawer = page.getByRole('dialog');
   await page.waitForURL(/of=requestcart/);
   await drawer.getByRole('row').filter({ hasText: 'Позиция 1190' }).waitFor();
@@ -4899,7 +4919,7 @@ for (const width of [1155, 1440]) test('C309: стрелка поставщик�
   assert.equal(await scroller.evaluate(el => el.classList.contains('request-basket-scroll-held')), false);
   await group.locator('summary').press('Enter');
   await position.waitFor();
-  await btn(outer, 'Открыть в корзине').click();
+  await btn(outer, 'Открыть в редакторе корзины').click();
   const drawer = page.getByRole('dialog');
   await drawer.getByRole('heading', { name: 'Заглушки', exact: true }).waitFor();
   await drawer.getByRole('row').filter({ hasText: 'Позиция 1190' }).waitFor();
@@ -5017,4 +5037,184 @@ test('C287: условие количества только у фактичес
   });
   assert.deepEqual(measured, [{ qty: 1, expectedQty: null }, { qty: 1, expectedQty: null },
     { qty: 1, expectedQty: null }, { qty: 1.125, expectedQty: 0 }, { qty: 0, expectedQty: 7.75 }, {}, { qty: 3 }, false, { notes: 'Новая заметка' }]);
+});
+test('C335 меню: кнопка и чекбокс не перекрывают действие', async t => {
+  for (const [theme, width] of [['light', 320], ['soft', 350], ['dark', 410]]) {
+    const row = { ...purchasedRow(1166, 2, 'requested', 0), title: 'Силиконовая смазка для сборки и обслуживания длинных соединений' };
+    const nearby = { ...purchasedRow(1167, 1, 'requested', 0), title: 'Прокладка' };
+    if (theme === 'light') row.photo = { url: '/uploads/c335-menu.png', thumb: '/uploads/c335-menu.png' };
+    const writes = [];
+    const { page, requestPatches, orders } = await fixture(t, { theme, initialRequests: [row, nearby], canMoney: true, invoiceMerge: {
+      match: path => path === '/api/supply/invoices',
+      run: ({ route, req }) => {
+        if (req.method() === 'POST') writes.push(req.postDataJSON());
+        return route.fulfill({ json: { items: [] } });
+      },
+    } });
+    if (row.photo) await page.route('**/c335-menu.png', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"><rect x="34" y="12" width="52" height="66" rx="8" fill="#466959"/></svg>' }));
+    await page.reload();
+    const card = page.locator('.tcard').filter({ hasText: 'Силиконовая смазка' });
+    await card.waitFor();
+    await card.evaluate((el, width) => {
+      el.closest('.board').style.gridAutoColumns = width + 48 + 'px';
+      el.style.width = width + 'px';
+    }, width);
+    const order = card.getByRole('button', { name: 'В «Заказать»', exact: true });
+    const menu = card.getByRole('button', { name: 'Действия', exact: true });
+    const pick = card.getByRole('checkbox', { name: 'Выбрать заявку' });
+    assert.equal(await order.count(), 0);
+    await menu.waitFor();
+    const hits = await card.evaluate(el => {
+      const menu = el.querySelector('.k-menu-btn'), pick = el.querySelector('.t-pick');
+      const title = el.querySelector('.t-title');
+      const toolbar = el.querySelector('.t-card-tools');
+      const rect = node => { const r = node.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; };
+      const hit = (r, x) => document.elementFromPoint(x, r.y + r.h / 2);
+      const [m, p, a] = [menu, pick, title].map(rect);
+      const overlap = (s, t) => s.x < t.x + t.w && t.x < s.x + s.w && s.y < t.y + t.h && t.y < s.y + s.h;
+      return { m, p, a, overlaps: [overlap(m, p), overlap(m, a), overlap(p, a)],
+        ownHeader: toolbar.parentElement === el, menuHit: menu.contains(hit(m, m.x + m.w / 2)),
+        pickHit: pick.contains(hit(p, p.x + p.w / 2)) };
+    });
+    t.diagnostic(theme + ' ' + width + ' ' + JSON.stringify(hits));
+    await shot(page, 'C335-compact-controls-' + theme);
+    assert.deepEqual(hits.overlaps, [false, false, false]);
+    assert.ok(hits.ownHeader && hits.menuHit && hits.pickHit);
+    const group = card.locator('xpath=ancestor::article[@data-group-key][1]');
+    const collect = group.locator(':scope > .db-oh').getByRole('button', { name: 'Собрать в корзину (2)', exact: true });
+    await collect.waitFor();
+    assert.equal(await collect.textContent(), '⊞');
+    await page.mouse.click(hits.m.x + hits.m.w / 2, hits.m.y + hits.m.h / 2);
+    const popup = page.getByRole('menu');
+    await popup.getByRole('menuitem', { name: 'Поместить в корзину' }).waitFor();
+    assert.equal(await pick.isChecked(), false);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await page.keyboard.press('Escape');
+    await popup.waitFor({ state: 'hidden' });
+    assert.equal(await menu.evaluate(button => button === document.activeElement), true);
+    await page.keyboard.press('Enter');
+    await popup.waitFor();
+    await page.keyboard.press('Escape');
+    await page.mouse.click(hits.p.x + hits.p.w / 2, hits.p.y + hits.p.h / 2);
+    assert.equal(await pick.isChecked(), true);
+    assert.equal(await popup.count(), 0);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(requestPatches.length + orders.length + writes.length, 0);
+    const ordered = page.waitForResponse(response => response.url().endsWith('/api/supply/invoices') && response.request().method() === 'POST');
+    await menu.focus();
+    await page.keyboard.press('Enter');
+    const transfer = popup.getByRole('menuitem', { name: 'В «Заказать»', exact: true });
+    await transfer.waitFor();
+    await transfer.press('Enter');
+    await ordered;
+    assert.deepEqual(writes, [{ requestIds: [row.id] }]);
+    assert.equal(await popup.count(), 0);
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    assert.equal(await pick.isChecked(), true);
+  }
+});
+test('C335 меню: общая карточка сохраняет варианты управления', async t => {
+  const { page } = await fixture(t);
+  await page.evaluate(async () => {
+    const { mountBoard } = await import('/app/ui/kit/board.js');
+    const rows = [
+      { id: 'plain', title: 'Без действий' }, { id: 'pick', title: 'Только выбор', pick: true },
+      { id: 'menu', title: 'Только меню', menu: true }, { id: 'both', title: 'Два действия', pick: true, menu: true },
+    ];
+    const config = {
+      columns: [{ key: 'demo', label: 'Общий компонент', compact: true, query: {},
+        multi: { can: row => row.pick, actions: [{ label: 'Выбрать', run: () => false }] } }],
+      card: row => ({ title: row.title }),
+      cardMenu: row => row.menu ? [{ label: 'Учебная команда', run: () => false }] : null,
+    };
+    const board = mountBoard(config, '/fixture', {}, {
+      loadRows: async () => ({ items: rows, total: rows.length }),
+      onOpen: () => { document.body.dataset.cardOpened = 'true'; }, onChanged: () => {}, onTotal: () => {},
+    });
+    document.body.append(board.el);
+    board.el.dataset.c335MenuFixture = '1';
+  });
+  const fixtures = page.locator('[data-c335-menu-fixture]');
+  for (const [label, pick, menu] of [['Без действий', 0, 0], ['Только выбор', 1, 0], ['Только меню', 0, 1], ['Два действия', 1, 1]]) {
+    const card = fixtures.getByRole('group', { name: 'Открыть: ' + label, exact: true });
+    await card.waitFor();
+    assert.equal(await card.getByRole('checkbox').count(), pick);
+    assert.equal(await card.getByRole('button', { name: 'Действия', exact: true }).count(), menu);
+    assert.equal(await card.locator(':scope > .t-card-tools').count(), Number(Boolean(pick || menu)));
+  }
+  const compact = fixtures.getByRole('group', { name: 'Открыть: Только меню', exact: true });
+  await compact.getByRole('button', { name: 'Действия', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Учебная команда' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await compact.getByRole('button', { name: 'Действия' }).evaluate(el => el === document.activeElement), true);
+  assert.equal(await page.locator('body').getAttribute('data-card-opened'), null);
+});
+for (const [theme, type, count] of [['light', 'single', 5], ['soft', 'standalone', 1], ['dark', 'mixed', 6]]) {
+  test('C335 действия: одна шапка черновика · ' + type, async t => {
+    const id = 'draft-' + type;
+    const originA = { id: 'basket-A2245A', name: 'Метизы', operationId: c307Op.active, requestCount: count, canReturn: false };
+    const originB = { ...originA, id: 'basket-B2245B', operationId: c307Op.split };
+    const rows = Array.from({ length: count }, (_, n) => ({
+      ...purchasedRow(1166 + n, n + 1, 'ordered', 0,
+        type === 'standalone' ? undefined : type === 'mixed' && n >= 3 ? originB : originA),
+      invoiceId: id, invoiceStatus: 'draft', invoiceCanAttach: true,
+    }));
+    const invoice = { id, status: 'draft', supplierId: rows[0].supplierId, requests: rows, version: 3 };
+    const { page, invoiceWrites, errors } = await fixture(t, { theme, canMoney: true, invoiceMocks: new Map([[id, invoice]]), initialRequests: rows });
+    const card = page.locator('[data-ordered-invoice="' + id + '"]');
+    const header = card.locator(':scope > .k-headbar');
+    const names = ['Открыть в редакторе корзины', 'Привязать счёт', 'Свернуть счёт'];
+    await btn(header, names[0]).waitFor();
+    assert.deepEqual(await header.getByRole('button').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))), names);
+    for (const name of names.slice(0, 2)) {
+      assert.equal(await btn(card, name).count(), 1);
+      assert.equal(await btn(header, name).getAttribute('title'), name);
+    }
+    assert.equal(await card.getByRole('button', { name: /^(Изменить позиции счёта|Открыть в корзине)$/ }).count(), 0);
+    const centers = await header.getByRole('button').evaluateAll(nodes => nodes.map(node => {
+      const r = node.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2, hit: node.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)) };
+    }));
+    assert.ok(centers.every((center, i) => center.hit && (!i || center.x > centers[i - 1].x && Math.abs(center.y - centers[0].y) < 1)));
+    await page.mouse.click(centers[2].x, centers[2].y);
+    await btn(header, 'Раскрыть счёт').waitFor();
+    await shot(page, 'C335-actions-' + theme);
+    await btn(header, names[0]).focus();
+    await page.keyboard.press('Enter');
+    const expected = type === 'single' ? 'order:basket-A2245A:' + originA.operationId + ':' + id : 'invoice-draft:' + id;
+    await page.waitForURL(url => {
+      const params = new URLSearchParams(url.hash.split('?')[1]);
+      return params.get('of') === 'requestcart' && params.get('open') === expected && params.get('fill') === 'edit';
+    });
+    await page.goBack();
+    await btn(header, 'Раскрыть счёт').waitFor();
+    await page.mouse.click(centers[1].x, centers[1].y);
+    await page.locator('[data-invoice-operation=attach]').waitFor();
+    assert.deepEqual(invoiceWrites, []);
+    assert.deepEqual(errors, []);
+  });
+}
+test('C335 действия: поставщик меняется отдельно, читатель не видит команд', async t => {
+  const part = { ...purchasedRow(1166, 2, 'requested', 0), title: 'Силиконовая смазка' };
+  const without = { ...purchasedRow(1167, 1, 'requested', undefined), title: 'Уплотнение', supplierId: undefined, supplierName: undefined };
+  const { page, requestPatches } = await fixture(t, { canMoney: true, initialRequests: [part, without],
+    suppliers: [{ id: part.supplierId, name: part.supplierName }, { id: orderSuppliers[1].supplierId, name: 'Бета' }] });
+  const locate = (page, line) => page.locator('.tcard').filter({ hasText: line.title });
+  const current = locate(page, part);
+  await btn(current, 'Сменить поставщика').click();
+  const dialog = page.getByRole('dialog');
+  const field = dialog.getByRole('combobox', { name: 'Поставщик' });
+  await field.fill('Бета');
+  await page.getByRole('option', { name: /Бета/ }).click();
+  await btn(dialog, 'Назначить').click();
+  await locate(page, part).getByText(/Бета/).waitFor();
+  assert.deepEqual(requestPatches, [{ id: part.id, body: { supplierId: orderSuppliers[1].supplierId } }]);
+  assert.equal(await btn(locate(page, without), 'В «Заказать»').count(), 0);
+  await btn(locate(page, without), 'Выбрать поставщика').click();
+  await dialog.getByRole('combobox', { name: 'Поставщик' }).waitFor();
+  await btn(dialog, 'Отмена').click();
+  const viewer = await fixture(t, { role: 'user', requestCartCreate: false, initialRequests: [part] });
+  const own = locate(viewer.page, part);
+  await own.waitFor();
+  assert.equal(await own.locator('.t-card-tools').count(), 0);
 });

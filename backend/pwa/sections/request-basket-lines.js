@@ -215,6 +215,7 @@ export function renderBasketLines(basket, {
       });
     });
     const groupHandle = compactBoard ? 'summary' : '.form-sec-t';
+    if (stageDrag && compactBoard && foldGroups === 'ordered') summary.dataset.dragCaption = 'Перенос · ' + group.rows.length;
     if (stageDrag) stageDrag(summary, group.rows, groupHandle);
     else bind(summary, linked.length === group.rows.length ? linked : [],
       onOrder ? () => onOrder({ group }) : undefined, groupHandle, { group });

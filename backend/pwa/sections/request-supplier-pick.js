@@ -19,8 +19,10 @@ async function supplierChoices() {
   }
 }
 
-export async function pickRequestSupplier(r) {
-  if (!session.canEdit || !session.sees('requests') || !needsRequestSupplier(r)) return null;
+export async function pickRequestSupplier(r, { formation = false } = {}) {
+  const available = formation ? supplyKey(r) === 'requested' && !r.invoiceId && !r.invoiceNo && !r.paid
+    : needsRequestSupplier(r);
+  if (!session.canEdit || !session.sees('requests') || !available) return null;
   let choices = [], picked, loaded = false;
   const field = textInput({ label: 'Поставщик', placeholder: 'Название или ИНН' });
   const control = field.input;
@@ -44,7 +46,7 @@ export async function pickRequestSupplier(r) {
   const combo = attachCombo(control, { options: () => choices, onPick: s => { picked = s; control.value = s.label; },
     extra: text => loaded && session.canEdit ? partnerAction('supplier', text, choices.map(s => s.label), created) : [] });
   control.addEventListener('input', () => { if (control.value !== picked?.label) picked = null; });
-  const result = modal({ title: 'Выбрать поставщика', body: stack(field.el, status), okText: 'Назначить',
+  const result = modal({ title: formation && (r.supplierId || r.supplierName) ? 'Сменить поставщика' : 'Выбрать поставщика', body: stack(field.el, status), okText: 'Назначить',
     onOk: async () => {
       if (!picked || picked.label !== control.value) throw new Error('Выберите поставщика из справочника');
       return api('/supply/requests/' + encodeURIComponent(r.id), { method: 'PATCH', body: { supplierId: picked.value } });

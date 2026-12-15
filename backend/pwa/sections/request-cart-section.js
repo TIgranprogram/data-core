@@ -3,7 +3,7 @@ import { h } from '../core/dom.js';
 import { current, patch } from '../core/router.js';
 import { button, confirmDlg, hint, openPopMenu, stack, toast, toastError } from '../ui/kit/index.js';
 import { basketActions, basketLines, basketPath, basketSubtitle, basketTitle, canEditBasket, canOrderBasket, hasPendingBasketOrder, loadSharedBasket, toFormation } from './request-baskets.js';
-import { orderedBasketRef, readOrderedBasket, reviewOrderedWrite, saveOrderedBasket } from './request-ordered-basket.js';
+import { orderedBasketRef, orderedBasketRoute, readOrderedBasket, reviewOrderedWrite, saveOrderedBasket } from './request-ordered-basket.js';
 import { renderBasketLines } from './request-basket-lines.js';
 import { canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { confirmCart, discardCart, freezeCart, readCart, storageUnavailable, storedRequest, unconfirmedCarts } from './request-cart-drafts.js';
@@ -97,11 +97,16 @@ export function requestCartSection(makeForm, numberOf, storageKey) {
       heading: basketTitle, subheading: subtitle, editTitle: basketTitle, editSub: subtitle, view: () => [], noHistory: true,
       editLabel: 'Редактировать', editable: editableBasket,
       extra: (basket, ctx) => basket.orderedEditor
-        ? stack(basket.orderedEditable ? null : hint('Правка состава недоступна. Уточните состояние в карточке счёта.'),
+        ? stack(basket.orderedEditable ? null : hint(basket.orderSource
+          ? 'В счёте остались позиции одной корзины. Откройте её для редактирования.'
+          : 'Правка состава недоступна. Уточните состояние в карточке счёта.'),
           renderBasketLines(basket, { movable: false, showInvoice: false }))
         : basketLines(basket, Infinity, ctx, numberOf),
       actions: basket => basket.orderedEditor
-        ? [{ label: 'Открыть счёт', run: () => patch({ of: 'invoicecard', open: basket.invoiceId, fill: undefined, draftLines: undefined }, { replace: false }) }]
+        ? [
+          basket.orderSource && { label: 'Открыть исходную корзину', run: () => patch(orderedBasketRoute(basket.orderSource, basket.invoiceId), { replace: false }) },
+          { label: 'Открыть счёт', run: () => patch({ of: 'invoicecard', open: basket.invoiceId, fill: undefined, draftLines: undefined }, { replace: false }) },
+        ].filter(Boolean)
         : basketActions(basket, numberOf),
     },
     form: {

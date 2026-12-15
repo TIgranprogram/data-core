@@ -139,7 +139,7 @@ test('Ссылка из карточки счёта открывает реда�
   await link.waitFor();
   await panel.getByRole('button', { name: 'Закрыть', exact: true }).click();
   const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
-  await ordered.getByRole('button', { name: 'Открыть в корзине', exact: true }).click();
+  await ordered.getByRole('button', { name: 'Открыть в редакторе корзины', exact: true }).click();
   await qtyOf('Позиция 1').waitFor();
   assert.equal(await qtyOf('Позиция 1').inputValue(), '11');
   assert.equal(await panel.getByLabel('Количество: №902 · Позиция 3', { exact: true }).inputValue(), '3',

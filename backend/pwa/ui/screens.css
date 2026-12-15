@@ -1558,4 +1558,17 @@ body:has(.drawer:not(.docked)) .chat-win { z-index: 40; }
 .dr-bar { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; margin-bottom: var(--s3); }
 .dr-bar input { flex: 1 1 220px; min-width: 0; }
 
+/* Вычисленная цена в форме привязки счёта */
+[data-ordered-invoice].request-basket-shell > .k-headbar { column-gap: var(--s2); }
+[data-ordered-invoice].request-basket-shell > .k-headbar > .request-basket-head-controls { gap: var(--s1); }
+.invoice-attach-lines [data-price-field] { position: relative; }
+.invoice-attach-lines [data-price-field] > input { padding-inline-start: var(--s4); }
+.invoice-attach-lines [data-price-rounded] {
+  position: absolute;
+  inset-inline-start: var(--s2);
+  top: 50%;
+  transform: translateY(-50%);
+  cursor: help;
+}
+
 /* Доска заказов: «что дальше» и счётчики (ORDERS-BOARD) */

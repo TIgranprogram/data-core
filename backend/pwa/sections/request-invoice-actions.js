@@ -13,20 +13,19 @@ export function invoiceBasketAction(rows) {
   const source = rows[0].basketOrder;
   const sameBasket = source?.id && source.operationId && rows.every(row =>
     row.basketOrder?.id === source.id && row.basketOrder.operationId === source.operationId);
-  return { label: sameBasket ? 'Открыть в корзине' : 'Изменить позиции счёта', kind: 'secondary',
-    title: sameBasket ? 'Открыть исходную корзину' : 'Редактировать позиции черновика',
+  return { label: 'Открыть в редакторе корзины',
     run: () => {
       takeInvoiceOperation(id);
       const target = sameBasket
         ? orderedBasketRoute({ basketId: source.id, operationId: source.operationId }, id)
-        : { of: 'invoicecard', open: id, new: undefined, draftLines: '1', fill: undefined };
+        : { of: 'requestcart', open: 'invoice-draft:' + id, fill: 'edit', draftLines: undefined, new: undefined };
       patch(target, { replace: false });
       return false;
     } };
 }
 
 /** Любой вход оплаты ведёт в единую правую форму; переход сам деньги не записывает. */
-export function invoiceActions(rs, { standalone = false } = {}) {
+export function invoiceActions(rs) {
   const id = rs[0]?.invoiceId;
   if (!id || !session.canEdit) return [];
   const keys = rs.map(supplyKey);
@@ -36,8 +35,6 @@ export function invoiceActions(rs, { standalone = false } = {}) {
   const list = [];
   if (!pending && session.canMoney && rs.some(r => r.invoiceStatus === 'draft' && r.invoiceCanAttach === true)) {
     list.push({ label: 'Привязать счёт', kind: 'primary', run: () => { requestInvoiceOperation(id, 'attach'); open(); return false; } });
-    const basket = standalone ? invoiceBasketAction(rs) : null;
-    if (basket) list.push(basket);
     return list;
   }
   const canPay = keys.includes('ordered') && rs.some(r => r.invoiceStatus === 'issued' || (!r.invoiceStatus && r.invoiceCanAttach !== true && r.invoiceCanReceive !== false));

@@ -9,7 +9,7 @@ import { SupplyBasket } from './supply-basket.schema';
 import { ProductService } from '../product';
 import { loadBasketLineDetails, type BasketLineDetails } from '../../common/catalog/purchase-line-details';
 import { hasStoredCutting } from './template-cutting';
-import { type BasketDetachPreview, type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, currentBasketOrderPackets, DRAFT_BASKET_RETURN_BLOCK, draftOrderChange, basketReturnBlocker, chooseOrderOrigin, readBasketReturnFacts } from './basket-order-origin';
+import { type BasketDetachPreview, type BasketOrderPacket, basketDetachHistoryBlocker, basketDetachPreview, currentBasketOrderPackets, DRAFT_BASKET_RETURN_BLOCK, draftOrderChange, basketReturnBlocker, chooseOrderOrigin, readBasketReturnFacts, unreleasedBasketOrderIds } from './basket-order-origin';
 
 export type BasketDocument = SupplyBasket & { _id: Types.ObjectId };
 
@@ -218,11 +218,10 @@ export class SupplyBasketLinksService implements OnModuleInit {
     return basket;
   }
 
-  async writeInvoiceBasketDraft(
+  private invoiceBasketDraftChange(
     basket: BasketDocument, operationId: string, removeIds: string[],
-    added: Array<{ _id: Types.ObjectId; materialId: Types.ObjectId }>, actor: string, session: ClientSession,
+    added: Array<{ _id: Types.ObjectId; materialId: Types.ObjectId }>,
   ) {
-    if (!removeIds.length && !added.length) return;
     const previous = draftOrderChange(basket, operationId);
     const removed = new Set(removeIds);
     const originalRemoved = new Set(removed);
@@ -230,16 +229,64 @@ export class SupplyBasketLinksService implements OnModuleInit {
       originalRemoved.delete(line.requestId);
       return !removed.has(line.requestId);
     });
-    const change = {
+    return {
       operationId,
       added: [...remaining, ...added.map(row => ({ requestId: String(row._id), materialId: row.materialId }))],
       removedRequestIds: [...(previous?.removedRequestIds ?? []), ...originalRemoved],
       ...(previous?.adoptedInvoiceIds ? { adoptedInvoiceIds: previous.adoptedInvoiceIds } : {}),
     };
-    const result = await this.baskets.updateOne({ _id: basket._id, revision: basket.revision },
-      { $set: { orderDraftChanges: [...(basket.orderDraftChanges ?? []).filter(entry => entry.operationId !== operationId), change],
-        updatedBy: oid(actor, 'сотрудника') }, $inc: { revision: 1 } }, { session }).exec();
-    if (result.modifiedCount !== 1) throw new ConflictException('Корзина изменилась — обновите карточку');
+  }
+
+  async writeInvoiceDraftSources(
+    sources: Array<{ basket: BasketDocument; operationId: string; ids: string[] }>,
+    removed: Set<string>, added: Array<{ _id: Types.ObjectId; materialId: Types.ObjectId }>, actor: string, session: ClientSession,
+  ) {
+    const batches = new Map<string, { basket: BasketDocument; changes: ReturnType<SupplyBasketLinksService['invoiceBasketDraftChange']>[] }>();
+    for (const { basket, operationId, ids } of sources) {
+      const selected = ids.filter(id => removed.has(id));
+      if (!selected.length && !added.length) continue;
+      const key = String(basket._id);
+      const batch = batches.get(key) ?? { basket, changes: [] };
+      batch.changes.push(this.invoiceBasketDraftChange(basket, operationId, selected, added));
+      batches.set(key, batch);
+    }
+    for (const { basket, changes } of batches.values()) {
+      const operations = new Set(changes.map(change => change.operationId));
+      const result = await this.baskets.updateOne({ _id: basket._id, revision: basket.revision },
+        { $set: { orderDraftChanges: [...(basket.orderDraftChanges ?? []).filter(entry => !operations.has(entry.operationId)), ...changes],
+          updatedBy: oid(actor, 'сотрудника') }, $inc: { revision: 1 } }, { session }).exec();
+      if (result.modifiedCount !== 1) throw new ConflictException('Корзина изменилась — обновите карточку');
+    }
+  }
+
+  async writeInvoiceBasketDraft(
+    basket: BasketDocument, operationId: string, removeIds: string[],
+    added: Array<{ _id: Types.ObjectId; materialId: Types.ObjectId }>, actor: string, session: ClientSession,
+  ) {
+    await this.writeInvoiceDraftSources([{ basket, operationId, ids: removeIds }], new Set(removeIds), added, actor, session);
+  }
+
+  async invoiceDraftSources(
+    invoiceId: string, ids: string[], scope: StockScope | null, organizationId: string | null | undefined, session: ClientSession,
+  ) {
+    const candidates = await this.orderOriginsByRequest(ids, session);
+    const groups = new Map<string, { basketId: string; operationId: string; ids: string[] }>();
+    for (const id of ids) {
+      const entries = candidates.get(id) ?? [];
+      const origin = chooseOrderOrigin(entries, invoiceId);
+      if (!origin?.packet.invoiceIds.includes(invoiceId)) throw new ConflictException('Исходную корзину позиции не удалось подтвердить');
+      const { operationId } = origin.packet;
+      const key = `${origin.id}:${operationId}`;
+      const group = groups.get(key) ?? { basketId: origin.id, operationId, ids: [] };
+      group.ids.push(id);
+      groups.set(key, group);
+    }
+    const sources: Array<{ basket: BasketDocument; operationId: string; ids: string[] }> = [];
+    for (const { basketId, operationId, ids: groupIds } of groups.values()) {
+      const basket = await this.invoiceBasketDraft(basketId, operationId, invoiceId, groupIds, scope, organizationId, session);
+      sources.push({ basket, operationId, ids: groupIds });
+    }
+    return sources;
   }
 
   async basketMergeOrigins(
@@ -514,9 +561,28 @@ export class SupplyBasketLinksService implements OnModuleInit {
     if (result.matchedCount !== ids.length) throw new ConflictException('Позиции уже переместили — обновите доску');
   }
 
+  async freeInvoiceRequestIds(ids: Types.ObjectId[], session?: ClientSession) {
+    if (!ids.length) return new Set<string>();
+    const strings = ids.map(String);
+    const memberships = await this.links.find({ _id: { $in: ids } }).select('_id').session(session ?? null).lean().exec();
+    const linked = new Set(memberships.map(row => String(row._id)));
+    // Сырые ссылки учитываются и в повреждённых квитанциях, и в удалённых корзинах.
+    const keys = [...strings, ...ids];
+    const baskets = await this.baskets.find({ $or: [
+      { 'orderReceipts.result.requestIds': { $in: keys } },
+      { 'orderReceipts.linkedRequestIds': { $in: keys } },
+      { 'templateOrderReceipt.requestIds': { $in: keys } },
+      { 'orderDraftChanges.added.requestId': { $in: keys } },
+    ] }, { orderReceipts: 1, templateOrderReceipt: 1, orderDraftChanges: 1, returnReceipts: 1, materialIds: 1 })
+      .session(session ?? null).lean().exec();
+    for (const basket of baskets) {
+      for (const id of unreleasedBasketOrderIds(basket)) linked.add(id);
+    }
+    return new Set(strings.filter(id => !linked.has(id)));
+  }
+
   async assertFreeInvoiceRequests(ids: Types.ObjectId[], session: ClientSession) {
-    const origins = await this.orderOriginsByRequest(ids.map(String), session, true);
-    if ((await this.membership(ids, session)).length || [...origins.values()].some(list => list.length)) {
+    if ((await this.freeInvoiceRequestIds(ids, session)).size !== ids.length) {
       throw new ConflictException('Часть позиций относится к корзине — переносите её с доски');
     }
   }

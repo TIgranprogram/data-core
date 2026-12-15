@@ -88,7 +88,8 @@ async function postExact(path, body, valid) {
 }
 
 export async function mergeDraftLines({ sourceId, targetId, origin, moveRequestIds, expectedSource, expectedTarget }) {
-  const base = { mode: 'basketDraft', targetId, sourceBasketId: origin.id, sourceOperationId: origin.operationId };
+  const base = { mode: 'basketDraft', targetId,
+    ...(origin ? { sourceBasketId: origin.id, sourceOperationId: origin.operationId } : {}) };
   const subset = moveRequestIds.length !== expectedSource.length;
   const query = { ...base, ...(subset ? { moveRequestIds: moveRequestIds.join(',') } : {}) };
   const preview = await api(invoicePath(sourceId) + '/merge-preview', { fresh: true, query });
@@ -169,10 +170,11 @@ function mergeTargets(columnRows, first) {
 /** Переносится одна полная группа поставщика. Возврат корзины использует отдельный жест. */
 export function invoiceMergeGroup(members, invoiceRows, columnRows, changed) {
   const first = members[0], origin = first?.basketOrder;
-  const free = !origin && members.some(row => row.freeDraftOrigin === true);
-  if (!session.canEdit || !session.canMoney || !session.sees('requests') || (!free && (!origin?.id || !origin.operationId)) ||
+  if (!first || !session.canEdit || !session.canMoney || !session.sees('requests') ||
+      (origin && (!origin.id || !origin.operationId)) ||
       !invoiceRows.every(row => eligible(row) && row.supplierId === first.supplierId)) return null;
-  const choices = free ? [] : mergeTargets(columnRows, first);
+  const free = !origin;
+  const choices = mergeTargets(columnRows, first);
   let busy = false;
 
   async function merge(target, selected) {
@@ -216,12 +218,11 @@ export function invoiceMergeGroup(members, invoiceRows, columnRows, changed) {
 
   return {
     bind(element, selected, handleSel) {
-      if (!selected.length || !selected.every(row => members.some(member => member.id === row.id)) ||
-          (free && selected.some(row => row.freeDraftOrigin !== true))) return;
+      if (!selected.length || !selected.every(row => members.some(member => member.id === row.id))) return;
       element.dataset.basketDrag = '1';
       const area = () => element.closest('.design-board-area');
       draggable(element, {
-        targetSel: (free ? [basketDropSelector, formation] : [mergeInvoiceTarget, basketDropSelector, formation]).join(', '),
+        targetSel: [mergeInvoiceTarget, basketDropSelector, formation].join(', '),
         handleSel, canStart: () => !busy,
         scroller: () => element.closest('.col-body'),
         canDrop: target => area()?.contains(target) && (target.matches(mergeInvoiceTarget)

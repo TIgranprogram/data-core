@@ -2,13 +2,15 @@ import { BadRequestException, ConflictException } from '@nestjs/common';
 import { undatedHash } from './undated-payment';
 import type { InvoiceAttachmentDto, PatchInvoiceDto } from './dto-invoice';
 import type { FinancialRecord } from './invoice-financials';
+import { hasStoredCutting } from './template-cutting';
 
 type Row = Record<string, unknown>;
 
 /** В хеш входят реквизиты, состав операции и исполнитель; порядок ключей JSON роли не играет. */
 export function attachmentReceipt(dto: PatchInvoiceDto, actorId?: string) {
   const attachment = dto.attachment!;
-  const lines = attachment.lines.map(line => [line.id.toLowerCase(), line.amount ?? null]).sort(([a], [b]) => String(a).localeCompare(String(b)));
+  const lines = attachment.lines.map(line => [line.id.toLowerCase(), line.amount ?? null, ...(line.qty === undefined ? [] : [line.qty])])
+    .sort(([a], [b]) => String(a).localeCompare(String(b)));
   const hash = undatedHash({ ...dto, attachment: { ...attachment, clientUid: undefined, lines }, actorId: actorId ?? null });
   return { uid: attachment.clientUid, hash };
 }
@@ -23,6 +25,21 @@ export function checkAttachment(invoice: Row, dto: InvoiceAttachmentDto, receipt
     throw new ConflictException('Черновик изменился — откройте счёт заново');
   }
   return false;
+}
+
+export function attachmentQuantities(invoice: Row, dto: InvoiceAttachmentDto, lines: Row[]) {
+  const requested = new Map(dto.lines.filter(line => line.qty !== undefined).map(line => [line.id.toLowerCase(), line.qty!]));
+  const changed = new Map<string, number>();
+  for (const line of lines) {
+    const id = String(line._id);
+    const qty = requested.get(id);
+    if (qty === undefined || qty === line.qty) continue;
+    if (String(invoice.no ?? '').trim() || line.status !== 'ordered' || hasStoredCutting(line.notes as string | undefined)) {
+      throw new ConflictException('Количество этой позиции нельзя изменить при привязке счёта');
+    }
+    changed.set(id, qty);
+  }
+  return changed;
 }
 
 /** Сохраняет налоговые признаки строки и исходные значения, которые оператор не менял. */

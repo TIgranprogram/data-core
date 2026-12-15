@@ -35,7 +35,7 @@ import { supplierGroup } from './request-supplier-groups.js';
 import { canMoveBasketRequests, chooseRequestBasket, collectBasketAction } from './request-basket-moves.js';
 import { COLUMN_EMPTY, COLUMN_HINT, COLUMN_LABEL } from './request-board-stages.js';
 import { basketOrderGroup, orderedInvoiceGroup } from './request-basket-order-card.js';
-import { requestBoardExtraDrag } from './request-invoice-merge.js';
+import { requestBoardExtraDrag } from './request-invoice-merge.js'; import { formationActions, formationOrderAction } from './request-board-actions.js';
 import { invoiceActions } from './request-invoice-actions.js'; import { linkStockFields } from './request-link.js'; import { articleTree, articleFilterOptions, requestArticleField } from './expense-article-options.js';
 /** Раздел «Заявки» (PRODUCT §1) — коллекция supplyrequests через /api/supply. */
 export const STATUS_ORDER = ['requested', 'ordered', 'paid', 'received', 'in_progress', 'cancelled'];
@@ -364,11 +364,11 @@ export const requests = {
       group: (r) => orderedInvoiceGroup(r) || basketOrderGroup(r, stepFoot) || ((!r.invoiceId && !r.invoiceNo && ['requested', 'ordered'].includes(supplyKey(r))) ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
       groupActions: (rows) => {
         const collect = collectBasketAction(rows);
-        return collect ? [collect] : invoiceActions(rows, { standalone: true });
+        return collect ? [{ ...collect, icon: '⊞' }] : invoiceActions(rows, { standalone: true });
       },
       groupSum: (r) => r.priceHint,
       cardMenu: (r) => canMoveBasketRequests([r])
-        ? [{ label: 'Поместить в корзину', run: () => chooseRequestBasket([r]) }] : null,
+        ? [formationOrderAction(r, patchStatus), { label: 'Поместить в корзину', run: () => chooseRequestBasket([r]) }] : null,
       extraDrag: requestBoardExtraDrag,
       groupTotal: (r) => r.invoiceAmount, // нет цен у позиций — сумма из записи счёта
       colOf: (r) => supplyKey(r), // колонка доски по записи — для точечного обновления после смены статуса
@@ -382,7 +382,8 @@ export const requests = {
       })),
       card: (r, c, ctx) => ({
         body: requestPositionBody(r, { order: orderTag(r) }),
-        foot: session.canEdit ? stepFoot(r, ctx) : null,
+        headActions: session.canEdit && c.key === 'requested' ? formationActions(r, ctx) : null,
+        foot: session.canEdit && c.key !== 'requested' ? stepFoot(r, ctx) : null,
       }),
       /** Перетаскивание в колонку: «Получено» — через приём на склад, не хватает данных — панель «Следующий шаг», остальное — смена статуса. */
       move: async (r, to) => {

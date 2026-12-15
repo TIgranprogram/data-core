@@ -57,6 +57,65 @@ export function currentBasketOrderPackets(source: BasketOriginSource): BasketOrd
   });
 }
 
+/** История не связывает заявку с корзиной после доказанного снятия или возврата. */
+export function unreleasedBasketOrderIds(source: BasketOriginSource): Set<string> {
+  const rawValues = <T>(value: T | T[] | undefined | null): T[] =>
+    Array.isArray(value) ? value : value == null ? [] : [value];
+  const receipts = rawValues(source.orderReceipts).map(receipt => ({
+    operationId: receipt?.result?.operationId,
+    ids: [receipt?.result?.requestIds, receipt?.linkedRequestIds],
+  }));
+  for (const receipt of rawValues(source.templateOrderReceipt)) receipts.push({
+    operationId: receipt?.operationId, ids: [receipt?.requestIds],
+  });
+  const packets = basketOrderPackets(source);
+  const changes = Array.isArray(source.orderDraftChanges) ? source.orderDraftChanges : [];
+  const returns = Array.isArray(source.returnReceipts) ? source.returnReceipts : [];
+  const intact = (source.orderDraftChanges == null || Array.isArray(source.orderDraftChanges))
+    && (source.returnReceipts == null || Array.isArray(source.returnReceipts));
+  const unresolved = new Set<string>();
+  const operationKey = (id: unknown) => typeof id === 'string' ? id.toLowerCase() : '';
+  for (const receipt of receipts) {
+    const operationId = operationKey(receipt.operationId);
+    const unique = receipts.filter(row => operationKey(row.operationId) === operationId).length === 1;
+    const packet = unique && intact ? packets.find(row => row.operationId === operationId) : undefined;
+    const removed = new Set<string>();
+    if (packet) {
+      const requestIds = new Set(packet.requestIds);
+      const matchingChanges = changes.filter(change => operationKey(change?.operationId) === operationId);
+      const matchingReturns = returns.filter(row => operationKey(row?.operationId) === operationId);
+      if (matchingChanges.length === 1 && !matchingReturns.length) {
+        const change = matchingChanges[0];
+        const ids = normalizedIds(change.removedRequestIds);
+        const added = Array.isArray(change.added) && change.added.every(row =>
+          isId(row?.requestId) && isId(String(row?.materialId)));
+        if (ids && new Set(ids).size === ids.length && added && ids.every(id =>
+          requestIds.has(id) && !change.added.some(row => row.requestId.toLowerCase() === id))) {
+          ids.forEach(id => removed.add(id));
+        }
+      }
+      if (matchingReturns.length === 1 && !matchingChanges.length) {
+        const returned = matchingReturns[0];
+        const ids = normalizedIds(returned.requestIds);
+        if (ids && ids.length === packet.requestIds.length && new Set(ids).size === ids.length
+          && ids.every(id => requestIds.has(id)) && isId(String(returned.returnedBy))
+          && returned.returnedAt instanceof Date && Number.isFinite(returned.returnedAt.getTime())) {
+          ids.forEach(id => removed.add(id));
+        }
+      }
+    }
+    for (const group of receipt.ids) for (const value of rawValues<unknown>(group)) {
+      const id = String(value).toLowerCase();
+      if (isId(id) && !removed.has(id)) unresolved.add(id);
+    }
+  }
+  for (const change of rawValues(source.orderDraftChanges)) for (const row of rawValues(change?.added)) {
+    const id = String(row?.requestId).toLowerCase();
+    if (isId(id)) unresolved.add(id);
+  }
+  return unresolved;
+}
+
 export function chooseOrderOrigin<T extends { packet: BasketOrderPacket }>(candidates: T[], invoiceId: unknown): T | undefined {
   if (candidates.length <= 1) return candidates[0];
   if (!invoiceId) return undefined;
