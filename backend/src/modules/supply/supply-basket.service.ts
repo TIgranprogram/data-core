@@ -367,10 +367,12 @@ export class SupplyBasketService implements OnModuleInit {
       }
       if (ids.length) {
         await this.links.claimActiveMoveRows(ids, session);
-        if (String(source?.productId ?? '') !== String(target?.productId ?? '')) {
+        // При первом добавлении свободная заявка наследует шапку. При выходе шапка за ней не следует.
+        if (source && String(source.productId ?? '') !== String(target?.productId ?? '')) {
+          const purchaseProductId = target || newBasketId ? source.productId ?? null : null;
           await this.connection.db!.collection('supplyrequests').updateMany(
             { _id: { $in: ids }, purchaseProductId: { $exists: false } },
-            { $set: { purchaseProductId: source?.productId ?? null } }, { session });
+            { $set: { purchaseProductId }, session });
         }
         await this.links.transfer(ids, source?._id, target?._id ?? newBasketId, session);
       }

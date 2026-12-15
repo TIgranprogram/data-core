@@ -111,10 +111,16 @@ describe('C335: каталожные строки в существующий ч
     await move({ source: end(generic), target: end(named), requestIds: [free[0].id] }).expect(200);
     expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(free[0].id) }))?.purchaseProductId).toBeNull();
     await move({ source: end(await get(source.id)), target: end(await get(target.id)), requestIds: [free[0].id] }).expect(200);
+    expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(free[0].id) }))?.purchaseProductId).toBeNull();
     const unassigned = await create('/api/supply/requests', { title: 'Свободная туда и обратно', materialId: c.id, qty: 1, unit: 'шт', supplierId });
     await move({ requestIds: [unassigned.id], target: end(await get(source.id)) }).expect(200);
     await move({ requestIds: [unassigned.id], source: end(await get(source.id)) }).expect(200);
     expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(unassigned.id) }))?.purchaseProductId).toBeNull();
+    const toNew = await create('/api/supply/requests', { title: 'В новую общую корзину', materialId: c.id, qty: 1, unit: 'шт', supplierId });
+    await move({ requestIds: [toNew.id], target: end(await get(source.id)) }).expect(200);
+    await move({ requestIds: [toNew.id], source: end(await get(source.id)), newBasketUid: randomUUID() }).expect(200);
+    expect((await db.collection('supplyrequests').findOne({ _id: new Types.ObjectId(toNew.id) }))?.purchaseProductId)
+      .toEqual(new Types.ObjectId(product.id));
     await move({ requestIds: [], rowIndexes: [0], source: end(await get(target.id)), target: end(await get(source.id)) }).expect(200);
     const foreign = await get(source.id);
     await http().post(base + '/' + source.id + '/save-template').set(auth)
