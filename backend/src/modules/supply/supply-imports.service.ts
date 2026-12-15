@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, type OnModuleInit, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types, type ClientSession, type Connection, type Model } from 'mongoose';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
@@ -38,7 +38,7 @@ function checkDates(...dates: (string | undefined)[]) {
 }
 
 @Injectable()
-export class SupplyImportsService {
+export class SupplyImportsService implements OnModuleInit {
   constructor(
     @InjectConnection() private readonly db: Connection,
     @InjectModel(SupplyImport.name) private readonly queue: Model<SupplyImport>,
@@ -46,6 +46,11 @@ export class SupplyImportsService {
     @InjectModel(SupplyRequest.name) private readonly requests: Model<SupplyRequest>,
     @Optional() private readonly versions?: DataVersionService,
   ) {}
+
+  async onModuleInit() {
+    // В рабочем режиме autoIndex выключен. Уникальность источника нужна до первой записи.
+    await this.queue.createIndexes();
+  }
 
   private get models() {
     return { db: this.db, queue: this.queue, invoices: this.invoices, requests: this.requests };

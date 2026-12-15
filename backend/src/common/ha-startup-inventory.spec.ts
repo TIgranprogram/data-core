@@ -92,6 +92,9 @@ const technical = [
   'modules/supply/supply-basket-links.service.ts:onModuleInit',
   'modules/supply/supply-basket-template.service.ts:onModuleInit',
   'modules/supply/supply-basket.service.ts:onModuleInit',
+  // Создают только индексы очереди источников, временных планов и квитанций.
+  'modules/supply/supply-import-action.service.ts:onModuleInit',
+  'modules/supply/supply-imports.service.ts:onModuleInit',
   'modules/work/work-media.service.ts:onApplicationBootstrap',
   'modules/work/work.service.ts:onApplicationBootstrap',
 ];

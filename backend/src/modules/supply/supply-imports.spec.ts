@@ -6,6 +6,7 @@ import { businessKey, compareImport, inputIssue, invoiceSnapshot, wholeInvoice }
 import { addQueue, importPage, newImportViews } from './supply-imports-views';
 import { verifiedReceipt } from './supply-imports-read';
 import { intakeLineUid, prepareInvoiceIntake } from './supply-invoice-intake-values';
+import { SupplyImportSchema } from './supply-imports.schema';
 import { SupplyImportsService } from './supply-imports.service';
 
 const now = new Date('2026-11-30T12:00:00Z');
@@ -143,4 +144,13 @@ describe('C284 — отдельный реестр источников', () => 
       { id, version: snapshot().version }, { id: 'other', version: snapshot().version },
     ]);
   });
+});
+
+it('C284 · без autoIndex требует уникальный индекс источника до старта и не скрывает ошибку создания', async () => {
+  const createIndexes = jest.fn().mockResolvedValueOnce([]).mockRejectedValueOnce(new Error('Индекс недоступен'));
+  const service = new SupplyImportsService(null!, { createIndexes } as never, null!, null!);
+  expect(SupplyImportSchema.indexes()).toContainEqual([{ sourceKey: 1 }, expect.objectContaining({ unique: true })]);
+  await service.onModuleInit();
+  expect(createIndexes).toHaveBeenCalledTimes(1);
+  await expect(service.onModuleInit()).rejects.toThrow('Индекс недоступен');
 });
