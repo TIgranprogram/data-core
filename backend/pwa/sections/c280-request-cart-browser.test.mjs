@@ -4056,6 +4056,8 @@ test('C303 вход в каталог: повтор отправки тольк�
   await pending.click();
   await retry.click();
   await page.waitForURL(/#requests(?:\?|$)/);
+  await work.getByRole('region', { name: 'Формировать', exact: true }).waitFor();
+  await work.locator('.k-embedded-card').waitFor({ state: 'detached' });
   await menu.click();
   await showcase.waitFor();
   assert.equal(posts.length, 2);
