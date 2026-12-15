@@ -182,3 +182,32 @@ body.dragging [data-drag-frame-target] {
   outline-offset: -2px;
   box-shadow: inset 0 0 0 4px var(--gold-soft);
 }
+
+/* Источник документа открывается поверх доски, не участвует в переносах. */
+.design-status-rail:has(.import-tab) { min-height: 0; overflow-y: auto; }
+.design-status-rail .import-tab.btn { height: auto; min-height: max-content; flex-shrink: 0; padding-inline: var(--s3); }
+.design-status-panel.import-panel { width: calc(100% - var(--control-height)); height: 100%; background: var(--surface); }
+.import-view { padding: var(--s3); display: grid; gap: var(--s3); min-width: 0; }
+.import-view[hidden] { display: none; }
+.import-view .im-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.import-view .im-scroll { overflow: auto; min-width: 0; }
+.import-view .im-grid { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); }
+.import-view label { display: grid; gap: var(--s1); min-width: 0; }
+.import-view :is(input:not([type=checkbox]),select) { width: 100%; min-width: 0; }
+.import-view table { width: 100%; border-collapse: collapse; }
+.import-view :is(td,th) { text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); padding: var(--s2); }
+.import-view th { color: var(--muted); font-weight: 500; }
+.import-view .im-detail { background: var(--surface-2); overflow-wrap: anywhere; }
+.import-view table.list td.im-money { white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; }
+.import-view .im-stage { border: 1px solid var(--border-strong); border-radius: var(--radius); display: grid; gap: var(--s3); padding: var(--s3); }
+.import-view .im-stage:empty { display: none; }
+.import-view .im-stage input[type=number] { width: 11ch; }
+
+.import-view { grid-template-columns: minmax(0, 1fr); }
+.import-view :is(.im-stage, .im-grid, .im-compare, .im-row, .im-row > *, .k-table-wrap) { min-width: 0; max-width: 100%; }
+.import-view table.list :is(th,td) { white-space: normal; overflow-wrap: anywhere; }
+.import-panel .import-view > div > .k-table-wrap > table.list { min-width: 52rem; }
+.import-view .im-compare table.list { table-layout: fixed; min-width: 0; }
+.import-view .im-compare .im-grid { grid-template-columns: repeat(2, minmax(0,1fr)); margin-bottom: var(--s2); }
+.import-view .im-compare .im-row { padding-top: var(--s1); }
+.import-view .im-detail > td { white-space: normal; overflow: visible; }
