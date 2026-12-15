@@ -131,18 +131,29 @@ leave() {
     [[ "$(cat "$DC/.ha-operation/owner" 2>/dev/null)" == "peer-$id" ]] &&
       touch "$DC/.ha-operation/switch-ready" || exit 71
   else
-    release_operation_lock "$DC" "peer-$id" || exit 71
+    if [[ "$lock_mode" == peer-stage ]] && (( ! watch_acquired )) &&
+        [[ -e "$DC/.ha-operation/watch-held" || -L "$DC/.ha-operation/watch-held" ]]; then
+      echo 'Незнакомый маркер замка подготовки сохранён для проверки.' >&2
+      exit 71
+    fi
+    release_operation_lock "$DC" "peer-$id" "$lock_mode" || exit 71
   fi
   if (( rc == 0 )); then
     standby_receipt "$action" "$id" "$scope" "$commit" "$digest" "$version" "$mode" >&3 || exit 73
   fi
   exit "$rc"
 }
+lock_mode=immediate
+watch_acquired=0
+if [[ "$HA_SELF" == home && "$action" == stage && "$scope" == both && "$mode" == normal && -z "$counts" ]]; then
+  lock_mode=peer-stage
+fi
 take_operation_lock "$DC" "peer-$id"
 trap leave EXIT
 trap 'exit 72' HUP INT TERM
 # В режиме readonly keeper живёт до повышения. Он не должен удерживать stdout квитанции.
-hold_watch_lock "$DC" "$PD/switch" "peer-$id" 3>&- || { echo "Мост запасного уже выполняет работу"; exit 24; }
+hold_watch_lock "$DC" "$PD/switch" "peer-$id" "$lock_mode" 3>&- || { echo "Мост запасного уже выполняет работу"; exit 24; }
+watch_acquired=1
 containers="$(docker ps --format '{{.Names}}')"
 vps_owner && identity || { echo 'Владелец домена, роль или изоляция запасного не подтверждены.' >&2; exit 23; }
 if [[ "$scope" == both ]]; then

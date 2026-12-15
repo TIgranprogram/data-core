@@ -3,7 +3,7 @@
 set -euo pipefail
 base="$(cd "$(dirname "$0")/../.." && pwd)"
 lab="$(mktemp -d)"
-trap 'rm -rf -- "$lab"' EXIT
+trap 'for job in $(jobs -pr); do kill "$job" 2>/dev/null || true; done; rm -rf -- "$lab"' EXIT
 export HOME="$lab/home-dir" LAB="$lab" MSYS_NO_PATHCONV=1
 export PATH="$HOME/bin:$PATH"
 mkdir -p "$HOME/bin"
@@ -186,6 +186,7 @@ reset_case() {
   mkdir -p "$DC"/{backend/pwa,deploy} "$PD/switch" "$lab"/{db,in,src/backend/pwa,src/deploy}
   export EXPECT_SELF="$1"; echo "$1" > "$lab/self"
   if [[ "$1" == home ]]; then echo office > "$lab/domain"; else echo home > "$lab/domain"; fi
+  touch "$PD/switch/.lock"
   printf 'HA_SELF=%s\nHA_VPS_SSH=test-vps\n' "$1" > "$PD/switch/bridge.env"
   printf 'standby\n' > "$lab/db/role"; printf 'main\n' > "$lab/in/role"
   printf 'normal\n' > "$lab/db/mode"; printf 'normal\n' > "$lab/in/mode"
@@ -212,7 +213,7 @@ call_peer() {
   if [[ "$scope" == data ]]; then COMMIT=''; DIGEST=''; PWA_HASH=''; fi
   PIPELINE_HASH="$(cat "$HELPERS/release-artifact.sh" "$HELPERS/standby-release.sh" | sha256sum)"
   PIPELINE_HASH="${PIPELINE_HASH%% *}"
-  peer_pipeline "$action" "$scope" "${4:-normal}" "$counts" 20 > "$lab/result" 2>&1
+  peer_pipeline "$action" "$scope" "${4:-normal}" "$counts" 30 > "$lab/result" 2>&1
 }
 ok() { "$@" || { cat "$lab/result"; echo "СБОЙ: $*" >&2; exit 1; }; }
 reject() { if "$@"; then cat "$lab/result"; echo "Ожидался отказ: $*" >&2; exit 1; fi; }
@@ -276,6 +277,154 @@ for fault in domain role crm digest buildfail flock-busy; do
   if grep -Eq 'docker stop| up -d ' "$lab/commands"; then exit 1; fi
   echo "PASS — отказ до остановки при $fault"
 done
+# На Linux используем реальный flock и тот же транспорт, что на сервере.
+if [[ -n "$REAL_FLOCK" ]]; then
+  start_watcher() {
+    rm -f "$lab/watcher-held" "$lab/watcher-free"
+    (
+      exec 8<"$PD/switch/.lock"
+      "$REAL_FLOCK" -n 8
+      touch "$lab/watcher-held"
+      until [[ -e "$lab/watcher-free" ]]; do /bin/sleep .02; done
+    ) &
+    watcher=$!
+    for _ in {1..100}; do
+      [[ ! -e "$lab/watcher-held" ]] || return 0
+      /bin/sleep .02
+    done
+    return 1
+  }
+  wait_for_peer() {
+    for _ in {1..100}; do
+      [[ ! -f "$DC/.ha-operation/owner" ]] || return 0
+      /bin/sleep .02
+    done
+    return 1
+  }
+  free_watcher() { touch "$lab/watcher-free"; wait "$watcher"; }
+
+  for fault in none queue domain timeout watch-busy switch-ready watch-held; do
+    reset_case home
+    start_watcher
+    call_peer stage & receiver=$!
+    wait_for_peer
+    [[ "$(cat "$DC/.ha-operation/owner")" == "peer-$id" ]]
+    [[ ! -e "$DC/.ha-stage-$id/source" ]]
+    case "$fault" in
+      queue) printf keep > "$PD/switch/pending-terminal"; reject wait "$receiver"
+        [[ "$(cat "$PD/switch/pending-terminal")" == keep ]]
+        reject "$REAL_FLOCK" -n "$PD/switch/.lock" true
+        free_watcher ;;
+      domain) printf 'unknown\n' > "$lab/domain"; free_watcher; reject wait "$receiver" ;;
+      timeout) reject wait "$receiver"
+        grep -Eq '^HA-STAGE-LOCK result=busy seconds=20$' "$lab/result"
+        reject "$REAL_FLOCK" -n "$PD/switch/.lock" true
+        free_watcher ;;
+      watch-busy|switch-ready|watch-held)
+        printf preserve > "$DC/.ha-operation/$fault"
+        reject wait "$receiver"
+        [[ "$(cat "$DC/.ha-operation/$fault")" == preserve &&
+           "$(cat "$DC/.ha-operation/owner")" == "peer-$id" ]]
+        reject "$REAL_FLOCK" -n "$PD/switch/.lock" true
+        free_watcher
+        rm "$DC/.ha-operation/$fault"
+        release_operation_lock "$DC" "peer-$id"
+        ;;
+      none) free_watcher; ok wait "$receiver"; [[ -f "$DC/.ha-stage-$id/prepared" ]] ;;
+    esac
+    [[ ! -e "$DC/.ha-operation" ]]
+    if [[ "$fault" != none ]]; then
+      [[ ! -e "$DC/.ha-stage-$id" ]]
+      ! grep -q ' build ' "$lab/commands"
+      ! grep -q '^HA-STANDBY-V1 ' "$lab/result"
+    fi
+    old_ok
+  done
+
+  for link in gate owner; do
+    reset_case home
+    start_watcher
+    call_peer stage & receiver=$!
+    wait_for_peer
+    if [[ "$link" == gate ]]; then
+      mv "$DC/.ha-operation" "$lab/saved-gate"
+      ln -s "$lab/saved-gate" "$DC/.ha-operation"
+    else
+      mv "$DC/.ha-operation/owner" "$lab/saved-owner"
+      ln -s "$lab/saved-owner" "$DC/.ha-operation/owner"
+    fi
+    reject wait "$receiver"
+    [[ "$(cat "$DC/.ha-operation/owner")" == "peer-$id" && ! -e "$DC/.ha-stage-$id" ]]
+    reject "$REAL_FLOCK" -n "$PD/switch/.lock" true
+    free_watcher
+    old_ok
+  done
+
+  reset_case home
+  # Занимаем watch-held непосредственно перед стартом keeper под уже захваченным flock.
+  export REAL_NOHUP="$(command -v nohup)"
+  cat > "$HOME/bin/nohup" <<'STUB'
+#!/usr/bin/env bash
+printf foreign > "$DC/.ha-operation/watch-held"
+exec "$REAL_NOHUP" "$@"
+STUB
+  chmod 700 "$HOME/bin/nohup"
+  reject call_peer stage
+  rm "$HOME/bin/nohup"
+  [[ "$(cat "$DC/.ha-operation/watch-held")" == foreign && ! -e "$DC/.ha-stage-$id" ]]
+  "$REAL_FLOCK" -n "$PD/switch/.lock" true
+  old_ok
+
+  reset_case home
+  cat > "$lab/keeper-delay" <<'STUB'
+delay_marker_write() {
+  if [[ "$1" == *'>&8'* && ! -e "$LAB/keeper-delay-started" ]]; then
+    touch "$LAB/keeper-delay-started"
+    /bin/sleep .35
+  fi
+}
+trap 'delay_marker_write "$BASH_COMMAND"' DEBUG
+STUB
+  cat > "$HOME/bin/nohup" <<'STUB'
+#!/usr/bin/env bash
+exec env BASH_ENV="$LAB/keeper-delay" "$REAL_NOHUP" "$@"
+STUB
+  chmod 700 "$HOME/bin/nohup"
+  ok call_peer stage
+  [[ -f "$lab/keeper-delay-started" && -f "$DC/.ha-stage-$id/prepared" ]]
+  rm "$HOME/bin/nohup"
+  old_ok
+
+  reset_case home
+  start_watcher
+  cat "$HELPERS/release-artifact.sh" "$HELPERS/standby-release.sh" > "$lab/term-receiver.sh"
+  bash "$lab/term-receiver.sh" stage "$id" both "$commit" "$hash" 2222 normal '' > "$lab/result" 2>&1 &
+  receiver=$!
+  wait_for_peer
+  kill -TERM "$receiver"
+  reject wait "$receiver"
+  [[ ! -e "$DC/.ha-stage-$id" && ! -e "$DC/.ha-operation" ]]
+  ! grep -q '^HA-STANDBY-V1 ' "$lab/result"
+  reject "$REAL_FLOCK" -n "$PD/switch/.lock" true
+  free_watcher
+  old_ok
+
+  for target in office home; do
+    reset_case "$target"
+    if [[ "$target" == home ]]; then ok call_peer stage; fi
+    start_watcher
+    started=$SECONDS
+    if [[ "$target" == office ]]; then reject call_peer stage; else reject call_peer apply; fi
+    (( SECONDS - started < 5 ))
+    grep -q 'Мост запасного уже выполняет работу' "$lab/result"
+    reject "$REAL_FLOCK" -n "$PD/switch/.lock" true
+    free_watcher
+    [[ ! -e "$DC/.ha-operation" ]]
+    old_ok
+  done
+  echo 'PASS — режим подготовки Home ждёт watcher, очередь, маркеры, TERM, смена домена и таймаут останавливают приём, Office и apply отказывают сразу'
+fi
+
 reset_case office; rm "$DC/.receive-replay-writer"; reject call_peer stage
 [[ "$(cat "$lab/db/config")" == old && ! -e "$DC/.receive-replay-writer" ]]
 echo 'PASS — отсутствие текущей квитанции writer останавливает stage'
