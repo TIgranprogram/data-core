@@ -1,10 +1,12 @@
 import {
-  BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException,
+  BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException,
 } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { validateSync } from 'class-validator';
 import { promises as fs } from 'fs';
 import { Types, type ClientSession, type Connection, type Model } from 'mongoose';
+import { openSectionsFor, sectionOpen } from '../../common/app-sections';
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import type { StockScope } from '../../common/stock-scope';
 import { legalHash } from '../../common/legal/legal-utils';
 import { assertNewDocInScope } from '../../common/supply-scope';
@@ -15,7 +17,8 @@ import { PhotoIntakeService } from '../photos/photo-intake.service';
 import type { SupplyInvoiceIntakeDto, SupplyInvoiceIntakeReceiptDto, SupplyIntakeVatMode } from './dto-invoice-intake';
 import { cents } from './invoice-financials';
 import { legacyInvoiceKeyMatches, lockInvoiceIdentity } from './supply-invoice-identity';
-import { intakeLineUid, prepareInvoiceIntake, type PreparedInvoiceIntake } from './supply-invoice-intake-values';
+import { IntakeMaterialService } from './intake-material.service';
+import { intakeLineUid, prepareInvoiceIntake, restoreIntakeMaterialPlan, type PreparedInvoiceIntake } from './supply-invoice-intake-values';
 import { SUPPLY_INTAKE_INDEXES, SupplyInvoice, type SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { SupplyRequest, type SupplyRequestDocument } from './supply-request.schema';
@@ -37,16 +40,23 @@ export class SupplyInvoiceIntakeService {
     @InjectModel(SupplyRequest.name) private readonly requests: Model<SupplyRequestDocument>,
     private readonly original: PhotoIntakeService,
     private readonly invoiceView: SupplyInvoiceService,
+    private readonly materials: IntakeMaterialService,
   ) {}
 
-  async import(dto: SupplyInvoiceIntakeDto, actor: string, scope: StockScope | null): Promise<SupplyInvoiceIntakeReceiptDto> {
+  private assertAccess(payer: unknown, goods: boolean, user?: AuthenticatedUser) {
+    if (user?.organizationId && user.organizationId !== String(payer)) throw new ForbiddenException('Недоступная компания плательщика');
+    if (goods && (!user || !sectionOpen(openSectionsFor(user), 'stock'))) throw new ForbiddenException('Для подбора номенклатуры нужен доступ к складу');
+  }
+
+  async import(dto: SupplyInvoiceIntakeDto, actor: string, scope: StockScope | null, user?: AuthenticatedUser): Promise<SupplyInvoiceIntakeReceiptDto> {
     await this.assertIndexes();
     const data = prepareInvoiceIntake(dto);
+    this.assertAccess(data.payload.payerCompanyId, !!data.payload.materialPlan, user);
     const existing = await this.byUid(data.payload.uid);
-    if (existing) return this.prove(existing, actor, scope, data.payloadHash);
+    if (existing) return this.prove(existing, actor, scope, data.payloadHash, user);
 
-    // Импорт не подбирает складскую позицию или категорию по названию. Видимость проверяется до записи.
-    await assertNewDocInScope(this.connection, scope, {}, 'Загрузка счёта без категорий доступна только для основного склада');
+    // Без плана сохраняем прежний доступ. С планом проверяем каждую карточку в транзакции.
+    if (!data.payload.materialPlan) await assertNewDocInScope(this.connection, scope, {}, 'Загрузка счёта без категорий доступна только для основного склада');
     const size = await this.original.assertOriginal(new Types.ObjectId(dto.fileId), dto.sourceSha256, actor);
     const invoiceId = new Types.ObjectId();
     const requestIds = data.payload.lines.map(() => new Types.ObjectId());
@@ -58,7 +68,7 @@ export class SupplyInvoiceIntakeService {
         const supplierName = await this.assertParties(data, session);
         const legacySourceFiles = await this.legacySourceFiles(dto.fileId, dto.sourceSha256, size, session);
         await this.assertNoLegacyOrOtherIntake(data, supplierName, legacySourceFiles, session);
-        await this.writeInvoice(data, invoiceId, requestIds, supplierName, actor, session);
+        await this.writeInvoice(data, invoiceId, requestIds, supplierName, actor, session, scope, user);
       }, {
         readConcern: { level: 'snapshot' },
         writeConcern: { w: 'majority', j: true, wtimeoutMS: 5_000 },
@@ -66,21 +76,21 @@ export class SupplyInvoiceIntakeService {
     } catch (error) {
       if ((error as { code?: number } | null)?.code !== 11000) throw error;
       const winner = await this.byUid(dto.uid);
-      if (winner) return this.prove(winner, actor, scope, data.payloadHash);
+      if (winner) return this.prove(winner, actor, scope, data.payloadHash, user);
       throw new ConflictException('Источник или номер счёта уже использован — сверка обязательна');
     } finally {
       await session.endSession();
     }
     const saved = await this.byUid(dto.uid);
     if (!saved) throw new ServiceUnavailableException('Запись счёта ещё не подтверждена — проверьте квитанцию по ключу');
-    return this.prove(saved, actor, scope, data.payloadHash);
+    return this.prove(saved, actor, scope, data.payloadHash, user);
   }
 
-  async receipt(uid: string, actor: string, scope: StockScope | null): Promise<SupplyInvoiceIntakeReceiptDto> {
+  async receipt(uid: string, actor: string, scope: StockScope | null, user?: AuthenticatedUser): Promise<SupplyInvoiceIntakeReceiptDto> {
     await this.assertIndexes();
     const invoice = await this.byUid(uid);
     if (!invoice) throw new NotFoundException('Квитанция счёта не найдена');
-    return this.prove(invoice, actor, scope);
+    return this.prove(invoice, actor, scope, undefined, user);
   }
 
   async assertIndexes(): Promise<void> {
@@ -182,8 +192,9 @@ export class SupplyInvoiceIntakeService {
   }
 
   /** Тот же контроль первички и корзины при просмотре, подготовке и внутри транзакции отправки. */
-  async validateReviewed(data: PreparedInvoiceIntake, size: number, supplierInn: string, payerInn: string, actor: string, scope: StockScope | null, session: ClientSession) {
-    await assertNewDocInScope(this.connection, scope, {}, 'Загрузка счёта без категорий доступна только для основного склада');
+  async validateReviewed(data: PreparedInvoiceIntake, size: number, supplierInn: string, payerInn: string, actor: string, scope: StockScope | null, session: ClientSession, user?: AuthenticatedUser, preview = true) {
+    this.assertAccess(data.payload.payerCompanyId, !!data.payload.materialPlan, user);
+    if (!data.payload.materialPlan) await assertNewDocInScope(this.connection, scope, {}, 'Загрузка счёта без категорий доступна только для основного склада');
     const supplierName = await this.assertParties(data, session);
     const parties = await this.connection.collection('organizations').find({ inn: { $in: [supplierInn, payerInn] }, deletedAt: null },
       { projection: { inn: 1 }, session }).limit(3).toArray();
@@ -200,29 +211,36 @@ export class SupplyInvoiceIntakeService {
         { _id: fileId, intakeUid: data.payload.uid, sha256: data.payload.sourceSha256, sizeBytes: size }, { projection: { _id: 1 }, session });
       if (!original) throw new ConflictException('Оригинал сохранённого счёта не совпадает с проверкой');
       const expected = legalHash({ ...data.payload, fileId: String(fileId) });
-      await this.prove(saved, actor, scope, expected);
+      await this.prove(saved, actor, scope, expected, user);
       return { supplierName, savedFileId: String(fileId) };
     }
     const existingOriginal = await this.connection.collection('photos').findOne({ intakeUid: data.payload.uid }, { projection: { _id: 1 }, session });
     if (existingOriginal) throw new ConflictException('Ключ оригинала уже использован. Сверьте существующую квитанцию.');
     const files = await this.legacySourceFiles(data.payload.fileId, data.payload.sourceSha256, size, session);
     await this.assertNoLegacyOrOtherIntake(data, supplierName, files, session);
+    if (preview) await this.materials.resolve(data.payload, user, scope, session, false);
     return { supplierName, savedFileId: null };
   }
 
-  async writeReviewed(data: PreparedInvoiceIntake, supplierName: string, actor: string, session: ClientSession) {
-    await this.writeInvoice(data, new Types.ObjectId(), data.payload.lines.map(() => new Types.ObjectId()), supplierName, actor, session);
+  async writeReviewed(data: PreparedInvoiceIntake, supplierName: string, actor: string, session: ClientSession, scope: StockScope | null, user?: AuthenticatedUser) {
+    await this.writeInvoice(data, new Types.ObjectId(), data.payload.lines.map(() => new Types.ObjectId()), supplierName, actor, session, scope, user);
   }
 
   private async writeInvoice(
     data: PreparedInvoiceIntake, invoiceId: Types.ObjectId, requestIds: Types.ObjectId[],
-    supplierName: string, actor: string, session: ClientSession,
+    supplierName: string, actor: string, session: ClientSession, scope: StockScope | null, user?: AuthenticatedUser,
   ): Promise<void> {
     const { uid, sourceSha256, no, gross, lines } = data.payload;
     const supplierId = new Types.ObjectId(data.payload.supplierId);
     const payerCompanyId = new Types.ObjectId(data.payload.payerCompanyId);
     const userId = new Types.ObjectId(actor);
-    const intakeLines = lines.map((line, index) => ({ requestId: requestIds[index], rowKey: line.rowKey }));
+    const goods = await this.materials.resolve(data.payload, user, scope, session, true);
+    const intakeLines = lines.map((line, index) => ({
+      requestId: requestIds[index], rowKey: line.rowKey,
+      ...(goods[index] ? {
+        plan: data.payload.materialPlan![index], materialId: goods[index].materialId, categoryId: goods[index].categoryId,
+      } : {}),
+    }));
     const clientUids = lines.map(line => intakeLineUid(uid, line.rowKey));
     const reusedUid = await this.requests.exists({ clientUid: { $in: clientUids } })
       .setOptions({ includeSoftDeleted: true }).session(session).exec();
@@ -239,7 +257,7 @@ export class SupplyInvoiceIntakeService {
     }], { session });
     await this.requests.insertMany(lines.map((line, index) => ({
       _id: requestIds[index], invoiceId, invoiceNo: no, invoiceDate: data.date, requestDate: data.date,
-      title: line.title, qty: line.qty, unit: line.unit, priceHint: data.pricesRub[index],
+      ...goods[index], title: line.title, qty: line.qty, unit: line.unit, priceHint: data.pricesRub[index],
       companyId: payerCompanyId, supplierId, status: 'ordered', paid: false, priority: 'normal',
       num: firstNum + index, clientUid: clientUids[index], createdBy: userId, editedInApp: true,
     })), { session, ordered: true });
@@ -257,8 +275,9 @@ export class SupplyInvoiceIntakeService {
   }
 
   private async prove(
-    inv: Invoice, actor: string, scope: StockScope | null, expectedHash?: string,
+    inv: Invoice, actor: string, scope: StockScope | null, expectedHash?: string, user?: AuthenticatedUser,
   ): Promise<SupplyInvoiceIntakeReceiptDto> {
+    this.assertAccess(inv.payerCompanyId, !!inv.intakeLines?.some(l => l.plan), user);
     const changed = () => new ConflictException('Счёт, его строки или источник изменились — нужна ручная сверка');
     if (inv.deletedAt || inv.status === 'cancelled' || !inv.intakeUid || !inv.intakePayloadHash
       || !inv.intakeSourceSha256 || String(inv.createdBy) !== actor || (expectedHash && expectedHash !== inv.intakePayloadHash)) throw changed();
@@ -288,7 +307,7 @@ export class SupplyInvoiceIntakeService {
         supplierId: String(inv.supplierId), payerCompanyId: String(inv.payerCompanyId), no: inv.no!,
         date: inv.date!.toISOString().slice(0, 10), currency: inv.currency as 'RUB', gross: inv.amount!,
         vatMode: inv.vatMode as SupplyIntakeVatMode, vatRate: inv.vatRate ?? undefined,
-        vatAmount: inv.declaredVatAmount ?? undefined, lines,
+        vatAmount: inv.declaredVatAmount ?? undefined, lines, materialPlan: restoreIntakeMaterialPlan(inv.intakeLines, rows),
       });
     } catch {
       throw changed();

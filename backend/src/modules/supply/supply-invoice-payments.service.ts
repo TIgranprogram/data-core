@@ -174,7 +174,8 @@ export class SupplyInvoicePaymentsService {
     if (dto.exchangeRateDate) factDate(dto.exchangeRateDate);
     return { date: dto.date, amount: dto.amount, sourceAmount, payerCompanyId: String(dto.payerCompanyId || inv.payerCompanyId || ''), exchangeRate: dto.exchangeRate ?? null, exchangeRateDate: dto.exchangeRateDate || null, exchangeRateSource: dto.exchangeRateSource?.trim() || null, fileIds: [...new Set(dto.fileIds || [])].sort(), note: dto.note?.trim() || '' };
   }
-  async add(id: string, dto: CreateInvoicePaymentDto, actorId?: string, onFullyPaid?: (invoice: Row, session: ClientSession) => Promise<void>, allowUndated = true) {
+  async add(id: string, dto: CreateInvoicePaymentDto, actorId?: string, onFullyPaid?: (invoice: Row, session: ClientSession) => Promise<void>, allowUndated = true,
+    beforeWrite?: (session: ClientSession) => Promise<void>) {
     if (!dto.clientUid?.trim() || dto.clientUid.length > 100) throw new BadRequestException('Укажите ключ clientUid платежа');
     const first = await this.load(id), requestHash = hashOf({ date: dto.date, amount: dto.amount, sourceAmount: dto.sourceAmount ?? null, payerCompanyId: dto.payerCompanyId || null, exchangeRate: dto.exchangeRate ?? null, exchangeRateDate: dto.exchangeRateDate || null, exchangeRateSource: dto.exchangeRateSource?.trim() || null, fileIds: [...new Set(dto.fileIds || [])].sort(), note: dto.note?.trim() || '' });
     const repeat = await this.payments.findOne({ invoiceId: first._id, clientUid: dto.clientUid }).lean().exec();
@@ -191,6 +192,7 @@ export class SupplyInvoicePaymentsService {
         const prior = await this.payments.findOne({ invoiceId: inv._id, clientUid: dto.clientUid }).session(session).lean().exec();
         if (prior) { if (prior.requestHash !== requestHash) throw conflict('Ключ платежа использован с другими данными', 'IDEMPOTENCY_CONFLICT'); return; }
         if (expectedVersion !== Number(inv.version || 0)) throw conflict('Счёт изменился — обновите карточку', 'INVOICE_VERSION_CONFLICT');
+        await beforeWrite?.(session);
         if (inv.status !== 'issued' && inv.status !== 'paid') throw conflict('Сначала выставьте счёт', 'INVOICE_NOT_ISSUED');
         const lines = await this.lines(inv, session), f = financials(inv, lines);
         if (f.sourceAmount === null || !(f.sourceAmount > 0)) throw conflict('Заполните исходные суммы строк', 'SOURCE_AMOUNT_REQUIRED');

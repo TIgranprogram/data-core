@@ -48,6 +48,11 @@ export class StockCatalogService {
     markEdited: (_id) => this.core.markEdited(_id),
   });
 
+  /** Внешняя транзакция импорта синхронизируется с обычным созданием на складе. */
+  acquireNames(names: string[], session: ClientSession) {
+    return this.names.acquire(names, session);
+  }
+
   /** Материал с таким же наименованием (без учёта регистра и лишних пробелов). */
   async findMaterialByName(name: string, session?: ClientSession, stockOnly = false): Promise<MaterialDocument | null> {
     if (!name.trim()) return null;

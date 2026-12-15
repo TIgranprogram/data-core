@@ -1,8 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash, randomBytes } from 'crypto';
 import { Connection, Model, Types } from 'mongoose';
 import { legalHash } from '../../common/legal/legal-utils';
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import type { StockScope } from '../../common/stock-scope';
 import { PhotoIntakeService } from '../photos/photo-intake.service';
 import { InvoiceCommitQuery, InvoiceReviewDto, InvoiceReviewVersion } from './dto-invoice-review';
@@ -46,17 +47,17 @@ export class SupplyIntakeReviewService {
     return reply(await this.load(id, actor, scope));
   }
 
-  private async check(input: InvoiceReviewDto, fileId: string, actor: string, scope: StockScope | null) {
+  private async check(input: InvoiceReviewDto, fileId: string, actor: string, scope: StockScope | null, user?: AuthenticatedUser) {
     const session = await this.db.startSession();
     try {
       const data = prepare(input, fileId);
       const result = await session.withTransaction(() => this.intake.validateReviewed(data, input.sourceSize, input.facts.supplierInn,
-        input.facts.payerInn, actor, scope, session), { readConcern: { level: 'snapshot' } });
+        input.facts.payerInn, actor, scope, session, user), { readConcern: { level: 'snapshot' } });
       return { payloadHash: data.payloadHash, savedFileId: result.savedFileId };
     } finally { await session.endSession(); }
   }
 
-  async review(input: InvoiceReviewDto, actor: string, scope: StockScope | null) {
+  async review(input: InvoiceReviewDto, actor: string, scope: StockScope | null, user?: AuthenticatedUser) {
     await this.intake.assertIndexes();
     await this.photos.assertUniqueIndex();
     const binding = { _id: input.draftId, actor, scopeHash: scopeKey(scope) };
@@ -75,7 +76,7 @@ export class SupplyIntakeReviewService {
     let payloadHash = requestHash, reason = '';
     try {
       if (input.withdraw) throw new ConflictException('Поля изменены на ПК. Требуется повторная проверка.');
-      payloadHash = (await this.check(input, fileId, actor, scope)).payloadHash;
+      payloadHash = (await this.check(input, fileId, actor, scope, user)).payloadHash;
     }
     catch (err) { if (!refused(err)) throw err; reason = (err as Error).message; }
     const state = reason ? 'question' : 'validated';
@@ -98,12 +99,12 @@ export class SupplyIntakeReviewService {
     throw stale();
   }
 
-  async prepare(version: InvoiceReviewVersion, actor: string, scope: StockScope | null, contour: string) {
+  async prepare(version: InvoiceReviewVersion, actor: string, scope: StockScope | null, contour: string, user?: AuthenticatedUser) {
     const draft = await this.load(version.draftId, actor, scope);
     if (draft.revision !== version.revision || draft.payloadHash !== version.payloadHash
       || !['validated', 'committing'].includes(draft.state)) throw stale();
     let savedFileId: string | null;
-    try { savedFileId = (await this.check(draft.input, draft.fileId, actor, scope)).savedFileId; }
+    try { savedFileId = (await this.check(draft.input, draft.fileId, actor, scope, user)).savedFileId; }
     catch (err) {
       if (refused(err)) {
         const changed = await this.drafts.updateOne({ _id: draft._id, revision: draft.revision, state: draft.state },
@@ -126,11 +127,11 @@ export class SupplyIntakeReviewService {
       || draft.state !== 'committed' && (!draft.expiresAt || draft.expiresAt <= new Date())) throw stale();
   }
 
-  async commit(query: InvoiceCommitQuery, actor: string, scope: StockScope | null, contour: string, bytes?: Buffer) {
+  async commit(query: InvoiceCommitQuery, actor: string, scope: StockScope | null, contour: string, bytes?: Buffer, user?: AuthenticatedUser) {
     const d = await this.load(query.draftId, actor, scope);
     const uid = 'c169-' + d.input.sourceSha256;
     if (d.ticketHash !== ticketHash(query.ticket, contour, d)) throw stale();
-    if (d.state === 'committed') return this.intake.receipt(uid, actor, scope);
+    if (d.state === 'committed') return this.intake.receipt(uid, actor, scope, user);
     if (!d.expiresAt || d.expiresAt <= new Date() || !['committing','validated'].includes(d.state)) throw stale();
     if (!bytes || bytes.length !== d.input.sourceSize || bytes.subarray(0, 5).toString() !== '%PDF-' || digest(bytes) !== d.input.sourceSha256)
       throw new BadRequestException('Размер, тип или контрольная сумма PDF не совпадают с проверкой');
@@ -140,7 +141,7 @@ export class SupplyIntakeReviewService {
     const intent = await this.drafts.updateOne({ ...claims, expiresAt: { $gt: new Date() }, state: { $in: ['validated','committing'] } },
       { $set: { state: 'committing' } }, { writeConcern: durable });
     if (!intent.matchedCount) {
-      if ((await this.load(d._id, actor, scope)).state === 'committed') return this.intake.receipt(uid, actor, scope);
+      if ((await this.load(d._id, actor, scope)).state === 'committed') return this.intake.receipt(uid, actor, scope, user);
       throw stale();
     }
     const session = await this.db.startSession();
@@ -156,27 +157,28 @@ export class SupplyIntakeReviewService {
         }
         const data = prepare(d.input, d.fileId);
         if (data.payloadHash !== d.payloadHash) throw stale();
-        const checked = await this.intake.validateReviewed(data, bytes.length, d.input.facts.supplierInn, d.input.facts.payerInn, actor, scope, session);
+        const checked = await this.intake.validateReviewed(data, bytes.length, d.input.facts.supplierInn, d.input.facts.payerInn, actor, scope, session, user, false);
         savedFileId = checked.savedFileId;
         if (savedFileId) return;
-        await this.intake.writeReviewed(data, checked.supplierName, actor, session);
+        await this.intake.writeReviewed(data, checked.supplierName, actor, session, scope, user);
         await this.photos.createReviewed(d.fileId, uid, d.input.sourceSha256, bytes.length, actor, reviewedUrl(d.fileId), session);
         // До commit Mongo ссылка недоступна. Падение оставляет только закрытые байты + durable intent.
         await stageReviewedPdf(d.fileId, bytes, d.input.sourceSha256);
       }, { readConcern: { level: 'snapshot' }, writeConcern: durable });
     } catch (err) {
       const duplicate = (err as { code?: number }).code === 11000;
-      if (refused(err) || duplicate) {
+      if (refused(err) || duplicate || err instanceof ForbiddenException) {
         const reason = duplicate ? 'Ключ счёта или оригинала уже занят' : (err as Error).message;
         const rejected = await this.drafts.updateOne({ ...claims, state: 'committing' },
           { $set: { state: 'question', reason } }, { writeConcern: durable });
         if (rejected.modifiedCount) await clearReviewFiles(d.fileId, true);
+        if (err instanceof ForbiddenException) throw err;
         throw new ConflictException(reason);
       }
       // Неопределённый исход транзакции сверяется по UID при следующем запросе.
       throw new ServiceUnavailableException('Отправка ещё не подтверждена. Повторите сверку квитанции.');
     } finally { await session.endSession(); }
     if (savedFileId && savedFileId !== d.fileId) await clearReviewFiles(d.fileId, true);
-    return this.intake.receipt(uid, actor, scope);
+    return this.intake.receipt(uid, actor, scope, user);
   }
 }

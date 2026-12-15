@@ -70,6 +70,7 @@ const LAZY = {
   partners: [() => import('./sections/partners.js'), [['partners','partners']]],
   contract: [() => import('./sections/contracts.js'), [['contract','contract'],['contracts','contracts']]],
   invoicecard: [() => import('./sections/invoice-workspace.js'), [['invoicecard','invoiceCard']]],
+  importaction: [() => import('./sections/request-import-actions.js'), [['importaction','importActionCard']]],
   invoicebasket: [() => import('./sections/invoice-basket-view.js'), [['invoicebasket','invoiceBasket']]],
   invoice: [() => import('./sections/invoice.js'), [['invoice','invoice'],['pasteorder','pasteOrder']]],
   reqstep: [() => import('./sections/request-step.js'), [['reqstep','reqStep']]],

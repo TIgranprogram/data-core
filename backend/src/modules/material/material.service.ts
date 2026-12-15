@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { type ClientSession, Model, Types } from 'mongoose';
 import { inScope, scopeMatch, type StockScope } from '../../common/stock-scope';
 import { CreateMaterialDto } from './dto/create-material.dto';
 import { UpdateMaterialDto } from './dto/update-material.dto';
@@ -15,7 +15,7 @@ import { isUsedByCrm, isUsedInComposition } from '../../common/catalog/catalog-r
 import { mergePassportSpec, presentPassportSpec, type StoredPassportSpec } from '../../common/catalog/passport-link';
 import { STOCK_VISIBLE } from '../../common/catalog/stock-visible';
 import { blankMissingUploadUrls } from '../document-render/document-render.utils';
-import { archiveMaterial, insertMaterial, materialCardSet, patchMaterial, saveMaterialComposition, setMaterialPassportSpec } from '../../common/stock-owner-port';
+import { archiveMaterial, insertMaterial, lockMaterialReferences, materialCardSet, patchMaterial, saveMaterialComposition, setMaterialPassportSpec } from '../../common/stock-owner-port';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service';
 import { MATERIAL_CARD_API_FLAG } from './material-card-flag';
 
@@ -43,15 +43,32 @@ export class MaterialService {
     }
   }
 
-  async create(dto: CreateMaterialDto, organizationId?: string | null): Promise<MaterialDocument> {
+  /** Не повторяем подбор автоматически, если карточку изменили между чтением и привязкой. */
+  async lockForIntake(ids: Types.ObjectId[], session: ClientSession): Promise<void> {
+    try {
+      if (await lockMaterialReferences(this.model, ids, session)) return;
+    } catch (error) {
+      if ((error as { code?: number })?.code !== 112) throw error;
+    }
+    throw new ConflictException('Карточка материала изменилась во время привязки. Повторите сверку счёта');
+  }
+
+  /** Предварительная сверка плана без выдачи кода и записи карточки. */
+  async assertCanCreateInCategory(categoryId: string, organizationId: string | null | undefined, session: ClientSession) {
+    await this.assertCardApi();
+    const category = await this.loadAssignableMaterialCategory(categoryId, organizationId, session);
+    if (!category.skuPrefix) throw new BadRequestException(`У категории «${category.name}» не настроен префикс внутреннего кода материала`);
+  }
+
+  async create(dto: CreateMaterialDto, organizationId?: string | null, session?: ClientSession): Promise<MaterialDocument> {
     await this.assertCardApi();
     this.assertUniqueDimensionTypes(dto.dimensions);
     const article = this.normalizeRequiredArticle(dto.article);
     let sku = dto.sku;
-    const category = dto.categoryId ? await this.loadAssignableMaterialCategory(dto.categoryId, organizationId) : null;
+    const category = dto.categoryId ? await this.loadAssignableMaterialCategory(dto.categoryId, organizationId, session) : null;
     if (!sku && category) {
       if (!category.skuPrefix) throw new BadRequestException(`У категории «${category.name}» не настроен префикс внутреннего кода материала`);
-      sku = await this.counter.next('Material', category.skuPrefix);
+      sku = session ? await this.counter.next('Material', category.skuPrefix, undefined, session) : await this.counter.next('Material', category.skuPrefix);
     }
     const colors = this.normalizeColors(dto.colors);
     const workTypes = this.partWorkTypes(dto.workTypes, dto.materialKind);
@@ -62,9 +79,11 @@ export class MaterialService {
       const card = materialCardSet({ ...dto, article, sku, ...(colors !== undefined ? { colors } : {}) });
       return await insertMaterial(this.model, {
         ...card,
+        // Для транзакции импорта сохраняем ту же BSON-ссылку на категорию, что и у заявки.
+        ...(session && category ? { categoryId: category._id } : {}),
         stockQty: 0,
         ...this.organizationWrite(organizationId),
-      });
+      }, session);
     } catch (err) {
       this.rethrowDuplicate(err);
     }
@@ -269,10 +288,12 @@ export class MaterialService {
     return { id: String(doc._id), passportSpec: presentPassportSpec(next) };
   }
 
-  private async loadAssignableMaterialCategory(categoryId: string, organizationId?: string | null): Promise<CategoryDocument> {
-    const category = organizationId
-      ? await this.categoryModel.findOne({ _id: new Types.ObjectId(categoryId), deletedAt: null, ...this.organizationFilter(organizationId) }).exec()
-      : await this.categoryModel.findById(categoryId).exec();
+  private async loadAssignableMaterialCategory(categoryId: string, organizationId?: string | null, session?: ClientSession): Promise<CategoryDocument> {
+    const query = organizationId
+      ? this.categoryModel.findOne({ _id: new Types.ObjectId(categoryId), deletedAt: null, ...this.organizationFilter(organizationId) })
+      : this.categoryModel.findById(categoryId);
+    if (session) query.session(session);
+    const category = await query.exec();
     if (!category || category.deletedAt) throw new BadRequestException(`Категория материала ${categoryId} не найдена`);
     if (category.type !== 'material' || category.isActive === false) throw new BadRequestException(`Категория «${category.name}» недоступна для создания материала`);
     return category;

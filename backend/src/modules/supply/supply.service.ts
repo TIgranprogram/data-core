@@ -161,7 +161,7 @@ export class SupplyService {
   }
 
   /** C265: выкл — CRM снова проводит приход. Карточка заявки и голое движение свои флаги не трогают. */
-  private async assertReceiveApi() {
+  async assertReceiveApi() {
     const on = this.flags ? await this.flags.isEnabled(SUPPLY_RECEIVE_API_FLAG) : false;
     if (!on) throw new ConflictException(SUPPLY_RECEIVE_API_OFF);
   }
@@ -1268,8 +1268,28 @@ export class SupplyService {
     await assertDocInScope(this.connection, scope, doc);
   }
 
+  /** Для подтверждённого набора все приходы одного счёта и квитанция атомарны. */
+  async receiveInvoiceStock(invoiceId: string, warehouseId: string, lines: { id: string; quantity: number; clientUid: string }[],
+    actor: SupplyReceiveActor, scope: StockScope | null, beforeWrite: (session: ClientSession) => Promise<void>) {
+    await this.assertReceiveApi();
+    if (!lines.length) throw new BadRequestException('Укажите принятые позиции');
+    const orders = await withOrderWrite(this.connection, [], async session => {
+      await beforeWrite(session);
+      for (const line of lines) {
+        const outcome = await this.receiveRaw(line.id, { qty: line.quantity, partial: true, clientUid: line.clientUid },
+          actor.userId, scope, actor, { session, invoiceId, warehouseId });
+        if (outcome !== 'applied') throw new ConflictException('Эта позиция уже проведена. Обновите счёт');
+      }
+      return this.model.distinct('salesOrderId', { _id: { $in: lines.map(line => line.id) }, salesOrderId: { $ne: null } }).session(session).exec();
+    });
+    for (const id of orders) {
+      try { await this.orders.recheck(id, actor.userId); } catch { /* пересчёт готовности не меняет факт поставки */ }
+    }
+  }
+
   /** Прямая поставка отмеченных строк. Назначение и факт получения фиксируются одной транзакцией. */
-  async receiveInvoiceDirect(invoiceId: string, requestIds: string[], target: DirectReceiptTarget, userId?: string, scope: StockScope | null = null) {
+  async receiveInvoiceDirect(invoiceId: string, requestIds: string[], target: DirectReceiptTarget, userId?: string, scope: StockScope | null = null,
+    beforeWrite?: (session: ClientSession) => Promise<void>) {
     await this.assertReceiveApi();
     if (!requestIds.length) throw new BadRequestException('Отметьте позиции, которые получил объект');
     const invoiceKey = oid(invoiceId, 'счёта');
@@ -1282,6 +1302,7 @@ export class SupplyService {
       const invoice = await db.collection('supplyinvoices').findOne({ _id: invoiceKey, deletedAt: null }, { session });
       if (!invoice) throw new NotFoundException('Счёт не найден');
       if (invoice.status === 'cancelled') throw new BadRequestException('Счёт отменён');
+      await beforeWrite?.(session);
       const rows = await this.model.find({ _id: { $in: ids }, invoiceId: invoiceKey, deletedAt: null, status: { $ne: 'cancelled' } }).session(session).lean().exec();
       if (rows.length !== ids.length) throw new BadRequestException('Часть позиций уже убрана из счёта или отменена. Обновите карточку');
       if (scope) {
@@ -1391,11 +1412,17 @@ export class SupplyService {
     return this.get(id);
   }
 
-  private async receiveRaw(id: string, dto: SupplyReceiveInput, userId: string | undefined, scope: StockScope | null, actor?: SupplyReceiveActor): Promise<'applied' | 'replay'> {
+  private async receiveRaw(id: string, dto: SupplyReceiveInput, userId: string | undefined, scope: StockScope | null, actor?: SupplyReceiveActor,
+    batch?: { session: ClientSession; invoiceId: string; warehouseId: string }): Promise<'applied' | 'replay'> {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Некорректный id заявки');
-    const doc = await this.model.findOne({ _id: id, deletedAt: null }).select(actor ? '+receiveUid +privateReceiveReplay' : '+receiveUid').exec();
+    const query = this.model.findOne({ _id: id, deletedAt: null }).select(actor ? '+receiveUid +privateReceiveReplay' : '+receiveUid');
+    if (batch) query.session(batch.session);
+    const doc = await query.exec();
     if (!doc) throw new NotFoundException('Заявка не найдена');
-    await assertDocInScope(this.connection, scope, doc);
+    await assertDocInScope(this.connection, scope, doc, undefined, batch?.session);
+    if (batch && (!doc.materialId || String(doc.invoiceId) !== batch.invoiceId || !(Number(doc.qty) >= Number(dto.qty)))) {
+      throw new ConflictException('Проверьте привязку товара и непринятый остаток по счёту');
+    }
     const assertMatchingReplay = async (
       row: Pick<SupplyRequest, 'invoiceId' | 'receivedTo' | 'privateReceiveReplay' | 'materialId'>,
       session?: ClientSession,
@@ -1428,7 +1455,7 @@ export class SupplyService {
       if ((dto.partial && qty < Number(source.qty)) || (dto.costCenter !== undefined && dto.costCenter !== (source.costCenter || '')) || (dto.costObject !== undefined && dto.costObject.trim() !== (source.costObject || ''))) throw undatedLocked();
     };
     // Ранний отказ по счёту и повторная проверка связи внутри транзакции.
-    if (initial.invoiceId) {
+    if (initial.invoiceId && !batch) {
       const header = await this.connection.db!.collection('supplyinvoices').findOne({ _id: initial.invoiceId, deletedAt: null });
       if (header) assertPendingBasis(header, doc);
     }
@@ -1524,6 +1551,12 @@ export class SupplyService {
     const receiptUnit = doc.unit?.trim() || (linkedMaterialId ? undefined : 'шт');
     const movement = { type: 'in' as const, qty, receiptUnit, note: `Приход по заявке${doc.num ? ' №' + doc.num : ''}${partial ? ' (часть)' : ''}`, documentRef: `SupplyRequest:${id}`, clientUid: dto.clientUid ?? (partial ? undefined : `receive:${id}:${doc.receivedQty ?? 0}:${cancelled}`) };
     let materialId = linkedMaterialId;
+    if (batch) {
+      await this.stock.receiveInSession(materialId, movement, userId, async session => {
+        await writeReceipt(session, new Types.ObjectId(materialId));
+      }, batch.session, batch.warehouseId, scope);
+      return 'applied';
+    }
     try {
       if (linkedMaterialId) {
         const materialKey = new Types.ObjectId(linkedMaterialId);

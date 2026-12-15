@@ -8,6 +8,7 @@ export {
   attachMaterialPhoto,
   insertMaterial,
   insertPdmMaterials,
+  lockMaterialReferences,
   materialCardSet,
   patchMaterial,
   patchPdmMaterial,

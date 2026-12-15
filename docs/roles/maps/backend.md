@@ -2,10 +2,16 @@
 
  Карта роли backend
 
-коммит: 747b91b8 · опорная ревизия для поиска, 10.12.2026. Приёмка конкретного изменения фиксируется отдельно.
+коммит: bc84711b · опорная ревизия для поиска, 15.12.2026. Приёмка конкретного изменения фиксируется отдельно.
 
 Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --staged`.
 Границы и проверяющие заданы в [реестре](../ownership.json). Читай назначенный diff и только нужные функции или разделы по ссылкам ниже.
+
+**[C284. Импортированные счета](../../crew/C284-document-routing/TZ-IMPORT-BOARD.md)**
+
+- Товарный план — `backend/src/modules/supply/intake-material-match.ts:30`, `intake-material.service.ts:66`. Сверка до отправки и привязка в транзакции — `supply-invoice-intake.service.ts:221`, `:237`, повторная сверка `:310`. Блокировка существующих карточек — `intake-material.service.ts:113`, `backend/src/modules/material/material.service.ts:47`, `backend/src/modules/stock/stock-writes.ts:93`. Создание карточки — `material.service.ts:63`. Параллельная загрузка, повтор, откат и гонка с правкой или архивированием — `backend/test/e2e/c169-supplier-invoice.e2e-spec.ts:233`, `:288`, `:313`, изменение карточки после проверки — `c171-reviewed-invoice.e2e-spec.ts:93`. C169 и C171 прошли 22/22 на отдельной MongoDB 4.4.30.
+- Реестр — `backend/src/modules/supply/supply-imports.service.ts:52`, список выбранных `:97`, регистрация `:123`, привязка `:165`. Проверка квитанции `supply-imports-read.ts:37`, доступные счета `:63`, сверка строк `supply-imports-match.ts:112`, очередь и страницы `supply-imports-views.ts:49`, `:105`. Проверки — `backend/test/e2e/supply-imports.e2e-spec.ts:6`.
+- Групповые действия — `backend/src/modules/supply/supply-import-action.service.ts:66` и `:93`. Приход и прямая поставка — `supply.service.ts:1272` и `:1291`. Движение — `backend/src/modules/stock/stock.service.ts:111`, оплата — `supply-invoice.service.ts:1897`. Проверки — `backend/test/e2e/supply-import-action.e2e-spec.ts:8`. Коммит ожидает координатора. Карта обновлена.
 
 **Ответственность.** Серверная реализация, API, схема хранения, серверные скрипты и адресные регрессии. Продуктовые решения и изменение общего с CRM контракта передай координатору.
 

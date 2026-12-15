@@ -42,7 +42,7 @@ export class SupplyIntakeReviewController {
   @Post('review') @HttpCode(200) @Header('Cache-Control', 'no-store') @ApiOkResponse({ type: InvoiceReviewResult })
   @AuditAction({ action: 'supply.intake.review', entityType: 'SupplyIntakeReview' })
   save(@Body() input: InvoiceReviewDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
-    return this.review.review(input, user.id, scope);
+    return this.review.review(input, user.id, scope, user);
   }
   @Get('review/:draftId') @Header('Cache-Control', 'no-store') @ApiOkResponse({ type: InvoiceReviewResult })
   read(@Param() id: InvoiceDraftId, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
@@ -51,7 +51,7 @@ export class SupplyIntakeReviewController {
   @Post('prepare') @HttpCode(200) @Header('Cache-Control', 'no-store') @ApiOkResponse({ type: InvoicePreparedResult })
   @AuditAction({ action: 'supply.intake.prepare', entityType: 'SupplyIntakeReview', details: () => ({ issued: true }) })
   prepare(@Body() input: InvoiceReviewVersion, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null, @Headers('host') host: string) {
-    return this.review.prepare(input, user.id, scope, host);
+    return this.review.prepare(input, user.id, scope, host, user);
   }
   @Post('commit') @HttpCode(200) @Header('Cache-Control', 'no-store') @UseGuards(ReviewUploadGuard)
   @ApiOkResponse({ type: SupplyInvoiceIntakeReceiptDto })
@@ -66,6 +66,6 @@ export class SupplyIntakeReviewController {
   }))
   commit(@Query() id: InvoiceDraftId, @Headers('x-review-ticket') ticket: string, @UploadedFile() file: { buffer: Buffer } | undefined,
     @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null, @Headers('host') host: string) {
-    return this.review.commit({ draftId: id.draftId, ticket }, user.id, scope, host, file?.buffer);
+    return this.review.commit({ draftId: id.draftId, ticket }, user.id, scope, host, file?.buffer, user);
   }
 }

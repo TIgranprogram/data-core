@@ -109,6 +109,9 @@ export interface CollectionMeta {
 export const COLLECTIONS: Record<string, CollectionMeta> = {
   expensearticles: { category: 'operations', doc: 'Единый справочник статей доходов и расходов; изменения только через Справочники', kind: 'core' },
   supplyinvoicepayments: { category: 'operations', doc: 'Фактические оплаты счетов поставщиков и их сторно', kind: 'core' },
+  supplyimports: { category: 'system', doc: 'Источники входящих счетов, очередь сверки и журнал привязки.', kind: 'core' },
+  supplyimportactionplans: { category: 'system', doc: 'Временные наборы предварительной проверки действий со счетами.', kind: 'core' },
+  supplyimportactionresults: { category: 'system', doc: 'Квитанции подтверждённых действий и исключений по счетам.', kind: 'core' },
   supplyintakereviews: { category: 'system', doc: 'Версии проверок счетов, подтверждения и результаты передачи из Пульта.', kind: 'core' },
   supplybasketlinks: { category: 'system', doc: 'Служебное членство исходных заявок в корзинах снабжения.', kind: 'link' },
   supplybaskettemplates: { category: 'system', doc: 'Неизменяемые снимки сохранённых закупочных корзин изделий.', kind: 'core' },

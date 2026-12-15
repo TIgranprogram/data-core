@@ -1,3 +1,4 @@
+import type { IntakeMaterialPlanRowDto } from './dto-invoice-intake';
 import type { ClassificationMetadata } from '../../common/financial-classification';
 import { INVOICE_CURRENCIES } from './invoice-financials';
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
@@ -57,7 +58,10 @@ export class SupplyInvoice {
   @Prop({ type: String, select: false }) intakeBusinessKey?: string;
   @Prop({ type: String, select: false }) intakeSourceSha256?: string;
   @Prop({ type: String, select: false }) intakePayloadHash?: string;
-  @Prop({ type: [Object], default: undefined, select: false }) intakeLines?: { requestId: Types.ObjectId; rowKey: string }[];
+  @Prop({ type: [Object], default: undefined, select: false }) intakeLines?: {
+    requestId: Types.ObjectId; rowKey: string;
+    plan?: IntakeMaterialPlanRowDto; materialId?: Types.ObjectId; categoryId?: Types.ObjectId;
+  }[];
 
   /** Область и снимок реквизитов выбираются только для полностью доступной карточки. */
   @Prop({ type: String, select: false, index: { sparse: true } }) extraFieldScope?: string;

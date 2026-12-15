@@ -90,6 +90,26 @@ describe('C171 — версии и подтверждённая отправка
     expect((await post('/review', { ...another(), facts: { ...input.facts, no: 'Иной номер' } }).expect(200)).body.state).toBe('question');
     expect((await post('/review', another(), admin).expect(200)).body.state).toBe('question');
   });
+  it('C284 — сверка без записи, новая проверка изменения карточки при отправке', async () => {
+    const { input, bytes, uid } = fixture();
+    const card = { name: input.facts.lines[0].title, article: 'C284-QA', unit: 'шт', colors: ['Красный'] };
+    const { insertedId } = await ctx.connection.collection('materials').insertOne(card);
+    const proposal = { rowKey: '1', article: card.article, verified: true, materialId: String(insertedId) };
+    const facts = { ...input.facts, materialPlan: [proposal] };
+    const refusal = (await post('/review', { ...input, facts }).expect(200)).body;
+    expect(refusal.state).toBe('question');
+    const checked = (await post('/review', { ...input, expectedRevision: 1, requestId: randomUUID(),
+      facts: { ...facts, materialPlan: [{ ...proposal, color: 'Красный' }] } }).expect(200)).body;
+    expect(checked.state).toBe('validated');
+    const { ticket } = (await post('/prepare', version(checked)).expect(200)).body;
+    expect(await ctx.connection.collection('supplyinvoices').countDocuments({ intakeUid: uid })).toBe(0);
+    await ctx.connection.collection('materials').updateOne({ _id: insertedId }, { $set: { deletedAt: new Date() } });
+    await commit(input.draftId, ticket, bytes).expect(409);
+    expect((await read(input.draftId).expect(200)).body.state).toBe('question');
+    expect(await ctx.connection.collection('supplyinvoices').countDocuments({ intakeUid: uid })).toBe(0);
+    expect(await ctx.connection.collection('photos').countDocuments({ intakeUid: uid })).toBe(0);
+  });
+
   it('истёкший тикет не создаёт файл, новая подготовка той же версии разрешена', async () => {
     const { input, bytes, ticket, reviewed } = await prepared();
     const drafts = ctx.connection.models.SupplyIntakeReview;

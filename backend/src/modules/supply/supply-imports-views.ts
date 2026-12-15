@@ -1,0 +1,139 @@
+import { BadRequestException } from '@nestjs/common';
+import { legalHash } from '../../common/legal/legal-utils';
+import { parseList } from '../../common/list-query';
+import type { SupplyImportQueryDto, SupplyImportItemDto } from './dto-supply-imports';
+import type { FinancialRecord } from './invoice-financials';
+import { businessKey, compareImport, inputIssue, invoiceKey, type ImportInvoice } from './supply-imports-match';
+import type { SupplyImport } from './supply-imports.schema';
+
+type Origin = {
+  source: string; group?: string; importedAt: Date; fileName?: string;
+  history: { date: Date; result: string; actor?: string; actorName?: string }[];
+  periodFrom?: string; periodTo?: string;
+};
+export type Entry = Origin & {
+  id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean;
+  invoiceId?: string; existing?: ImportInvoice; existingInvoiceId?: string; companyId?: string; companyName?: string;
+  supplierName?: string; number?: string; date?: string; receipt?: string; payment?: string;
+  amount?: number | null; currency?: string; lines?: unknown[]; vatAmount?: number | null;
+};
+type Confirmed = ImportInvoice & Origin & { result: string };
+export function newImportViews() {
+  return { all: [] as Confirmed[], review: [] as Entry[], duplicates: [] as Entry[], log: [] as Entry[] };
+}
+export type ImportViews = ReturnType<typeof newImportViews>;
+
+export function nativeImport(views: ImportViews, inv: FinancialRecord, current: ImportInvoice) {
+  const importedAt = inv.createdAt as Date;
+  const reason = current.reason;
+  const result = reason ? 'На сверку' : 'Загружен по квитанции';
+  const item = { ...current, reason, importedAt, source: 'C169', result, history: [{ date: importedAt, result, actor: inv.createdBy ? String(inv.createdBy) : undefined }] };
+  views.log.push(item);
+  if (reason) views.review.push({ ...item, existingInvoiceId: current.id });
+  else views.all.push(item);
+}
+
+function indexBy<T>(items: T[], key: (row: T) => string | undefined) {
+  const index = new Map<string, T[]>();
+  for (const item of items) {
+    const k = key(item);
+    if (!k) continue;
+    const values = index.get(k) || [];
+    values.push(item);
+    index.set(k, values);
+  }
+  return index;
+}
+
+/** Появления одного файла сохраняем в журнале. Любая неоднозначность запрещает привязку. */
+export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: FinancialRecord[],
+  available: Map<string, ImportInvoice>, companies: Map<string, string>, suppliers: Map<string, string>,
+  allowUnmatched: boolean, photoHashes: Map<string, string>) {
+  const byKey = indexBy(invoices, invoiceKey);
+  const byId = new Map(invoices.map(inv => [String(inv._id), inv]));
+  const hashes = (inv: FinancialRecord) => new Set<string>([inv.intakeSourceSha256,
+    ...(inv.fileIds || []).map((id: unknown) => photoHashes.get(String(id)))].filter(Boolean));
+  const byFile = indexBy(invoices.flatMap(inv => [...hashes(inv)].map(sha => ({ sha, inv }))), x => x.sha);
+  const sameFile = indexBy(queue, q => q.input.sha256);
+  const sameKey = indexBy(queue, q => q.businessKey);
+  for (const q of queue) {
+    const d = q.input;
+    const key = businessKey(d);
+    const candidates = new Set([...(byKey.get(key || '') || []), ...(byFile.get(d.sha256 || '') || []).map(x => x.inv)]);
+    const linked = byId.get(String(q.invoiceId));
+    // После смены плательщика прежняя запись очереди не должна открывать историю чужого счёта.
+    if (q.invoiceId && (!linked || String(linked.payerCompanyId) !== d.companyId)) continue;
+    if (linked) candidates.add(linked);
+    const [inv] = candidates;
+    const current = inv && available.get(String(inv._id));
+    // Не выдаём даже количество чужих документов и их следы в журнале.
+    if ([...candidates].some(x => !x.deletedAt && !available.has(String(x._id)))) continue;
+    if (!allowUnmatched && (!current || candidates.size > 1 || !d.companyId)) continue;
+    const peers = new Set([...(sameFile.get(d.sha256 || '') || []), ...(sameKey.get(key || '') || [])]);
+    peers.delete(q);
+    const conflict = [...peers].some(other => other.businessKey !== key || other.input.sha256 !== d.sha256
+      || (other.invoiceId && current && String(other.invoiceId) !== current.id));
+    const knownHashes = inv ? hashes(inv) : new Set<string>();
+    const error = inputIssue(d);
+    const reason = error || (conflict ? 'Противоречивые реквизиты или контрольные суммы в журнале'
+      : candidates.size > 1 ? 'Несколько счетов с тем же ключом или оригиналом'
+      : inv?.deletedAt ? 'Счёт в архиве. Требуется сверка'
+      : !current ? 'Не найден рабочий счёт. Проверьте реквизиты и повторите поиск'
+      : key !== invoiceKey(inv) || (knownHashes.size && !knownHashes.has(d.sha256!)) ? 'Реквизиты или контрольная сумма не совпадают'
+      : compareImport(d, current));
+    const confirmed = !!q.invoiceId && !!current && String(q.invoiceId) === current.id && !reason;
+    const linkable = !q.invoiceId && !!current && !reason;
+    const result = confirmed ? 'Привязка подтверждена' : linkable ? 'Возможный дубль' : 'На сверку';
+    const origin = { source: d.source, group: d.group, fileName: d.fileName, importedAt: q.createdAt,
+      periodFrom: d.periodFrom, periodTo: d.periodTo, history: q.history.map(({ date, actor, result }) => ({ date, actor, result })) };
+    const version = legalHash([q._id, q.history, current?.version, reason, [...peers].map(v => String(v._id)).sort()]);
+    const item = {
+      ...origin, id: String(q._id), version, reason, result, linkable,
+      retryable: !error && !conflict && candidates.size === 0 && !q.invoiceId,
+      existingInvoiceId: current?.id, existing: current, number: d.number, date: d.date,
+      companyId: d.companyId, companyName: companies.get(d.companyId || ''), supplierName: suppliers.get(d.supplierId || ''),
+      payment: current?.payment, receipt: current?.receipt, paidAmount: current?.paidAmount, balance: current?.balance,
+      receivedQty: current?.receivedQty, remainingQty: current?.remainingQty,
+      amount: d.amount, currency: d.currency, vatAmount: d.vatAmount, vatMode: d.vatMode, vatRate: d.vatRate,
+      lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1) })),
+    };
+    views.log.push(item);
+    if (confirmed && current) views.all.push({ ...current, ...origin, result });
+    else if (linkable) views.duplicates.push(item);
+    else if (d.issue !== 'skipped') views.review.push(item);
+  }
+}
+
+export function importPage(views: ImportViews, q: SupplyImportQueryDto) {
+  if (q.from && q.to && q.from > q.to) throw new BadRequestException('Начало периода позже даты окончания');
+  const filter = (row: Entry) => {
+    const date = row.date || row.importedAt?.toISOString().slice(0, 10);
+    return (!q.companyId || q.companyId === row.companyId) && (!q.source || q.source === row.source)
+      && (!q.group || row.group === q.group)
+      && (!q.from || (row.periodTo || date) >= q.from) && (!q.to || (row.periodFrom || date) <= q.to)
+      && (!q.supplier || row.supplierName?.toLowerCase().includes(q.supplier.toLowerCase()))
+      && (!q.number || row.number?.toLowerCase().includes(q.number.toLowerCase()))
+      && (!q.payment || q.payment === row.payment) && (!q.receipt || q.receipt === row.receipt);
+  };
+  const sorted = (rows: Entry[]) => rows.filter(filter).sort((a, b) =>
+    (b.importedAt?.getTime() || 0) - (a.importedAt?.getTime() || 0) || a.id.localeCompare(b.id));
+  const unique = new Map<string, Entry>();
+  for (const item of sorted(views.all)) {
+    const previous = unique.get(item.id);
+    if (!previous) unique.set(item.id, { ...item });
+    else previous.history = [...previous.history, ...item.history];
+  }
+  const pages = { all: [...unique.values()], review: sorted(views.review), duplicates: sorted(views.duplicates), log: sorted(views.log) };
+  const selected = pages[q.view || 'all'];
+  const { page, limit, skip } = parseList({ page: q.page, limit: q.limit }, { sortable: ['date'], defaultSort: '-date', maxLimit: 100 });
+  const items: (Entry | SupplyImportItemDto)[] = q.selection === '1' ? selected.map(({ id, version }) => ({ id, version })) : selected.slice(skip, skip + limit);
+  const companies = new Map<string, string>();
+  for (const row of views.log) if (row.companyId && row.companyName) companies.set(row.companyId, row.companyName);
+  return {
+    items, total: selected.length, page, limit,
+    counts: { all: pages.all.length, review: pages.review.length, duplicates: pages.duplicates.length, log: pages.log.length },
+    companies: [...companies].map(([id, name]) => ({ id, name })),
+    groups: [...new Set(views.log.flatMap(row => row.group ? [row.group] : []))].sort(),
+    sources: [...new Set(views.log.map(row => row.source))].sort(),
+  };
+}

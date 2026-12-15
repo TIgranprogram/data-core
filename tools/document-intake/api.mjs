@@ -556,9 +556,39 @@ export async function checkAutomaticDuplicate(api, doc) {
   throw question('Документ с этим номером уже есть. Проверьте оригинал, стороны и суммы.', resolve);
 }
 
+// Регистрация происхождения не создаёт рабочий счёт, не загружает оригинал и не проводит операции.
+export function invoiceSourceRecord(doc, origin) {
+  const p = doc.proposal;
+  const { source, group, groupId, messageId, attachmentId, issue, periodFrom, periodTo, version } = origin;
+  if (p?.kind !== 'supplier_invoice' || ![source, group, groupId, messageId, attachmentId].every(v => typeof v === 'string' && v.trim())) {
+    throw question('Нужны входящий счёт и однозначное происхождение файла.', RESOLVE);
+  }
+  if (!/^[a-f0-9]{64}$/.test(doc.hash || '') || (doc.bytes && sha256(doc.bytes) !== doc.hash)) {
+    throw question('Проверьте контрольную сумму оригинала.', RESOLVE);
+  }
+  const compact = obj => Object.fromEntries(Object.entries(obj).filter(([,v]) => v != null && v !== ''));
+  const sourceId = sha256(JSON.stringify([source, groupId, messageId, attachmentId]));
+  // Только подтверждённая подпись оригинала, без путей и адресов сообщений.
+  const fileName = typeof origin.fileName === 'string' &&
+    /^[\p{L}\d №«»()_.+-]{1,190}\.(?:pdf|xlsx?)$/iu.test(origin.fileName) ? origin.fileName : undefined;
+  const lines = p.lines?.map(row => compact({ title: row.title, unit: row.unit, article: row.article,
+    quantity: row.qty, price: row.unitPrice, amount: row.amount, vat: row.vatAmount }));
+  const partial = lines?.some(row => !row.title || !row.unit || ![row.quantity,row.price,row.amount].every(Number.isFinite));
+  return compact({ kind: 'incoming-invoice', source, group, sourceId, fileName, sha256: doc.hash,
+    companyId: doc.parties?.payerCompanyId, supplierId: doc.parties?.supplierId, number: p.number,
+    date: p.date, currency: p.currency, amount: p.gross, vatMode: p.vat?.mode, vatRate: p.vat?.rate,
+    vatAmount: p.vat?.amount, lines: partial ? undefined : lines, issue: issue || (partial ? 'lines' : undefined),
+    periodFrom, periodTo, version });
+}
+
+export function registerInvoiceSource(api, doc, origin) {
+  return api.post('/supply/imports/register', invoiceSourceRecord(doc, origin));
+}
+
 export function makeInvoicePayload(doc) {
   const p = doc.proposal;
   return {
+    ...(doc.materialPlan ? { materialPlan: doc.materialPlan } : {}),
     uid: doc.uid, sourceSha256: doc.hash, fileId: doc.fileId, ...doc.parties, no: p.number, date: p.date, currency: 'RUB',
     gross: p.gross, vatMode: p.vat.mode,
     ...(p.vat.mode !== 'none' && p.vat.rate !== null ? { vatRate: p.vat.rate } : {}),

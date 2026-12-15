@@ -1,9 +1,43 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { parseSheetDate } from '../../common/date-parse';
 import { legalHash } from '../../common/legal/legal-utils';
-import type { SupplyInvoiceIntakeDto } from './dto-invoice-intake';
+import type { IntakeMaterialPlanRowDto, SupplyInvoiceIntakeDto } from './dto-invoice-intake';
 import { cents, financials, moneyValue, roundMoney } from './invoice-financials';
 import { normInvoiceNo } from './supply-invoice-rules';
+
+function materialPlanFor(rows: IntakeMaterialPlanRowDto[], lines: { rowKey: string }[]) {
+  const plan = new Map<string, IntakeMaterialPlanRowDto>();
+  for (const row of rows) {
+    if (Array.isArray(row)) throw new BadRequestException('Уточните строку товарного плана');
+    const rowKey = row.rowKey.trim();
+    const item = { ...row, rowKey, article: row.article.trim() };
+    for (const field of ['color', 'internalArticle', 'materialGrade', 'standardRef', 'assortment'] as const) {
+      if (row[field] === undefined) continue;
+      item[field] = row[field].trim();
+      if (!item[field]) throw new BadRequestException('Уточните признаки товарной строки');
+    }
+    if (item.dimensions) {
+      if (item.dimensions.some(d => !d.type || !(d.value > 0) || d.isImmutable !== undefined)
+        || new Set(item.dimensions.map(d => d.type)).size !== item.dimensions.length) {
+        throw new BadRequestException('Уточните размеры товарной строки');
+      }
+      item.dimensions = [...item.dimensions].sort((a, b) => a.type.localeCompare(b.type));
+    }
+    if (item.materialId) item.materialId = item.materialId.toLowerCase();
+    if (item.categoryId) item.categoryId = item.categoryId.toLowerCase();
+    if (!rowKey || plan.has(rowKey) || !item.article || row.verified !== true) {
+      throw new BadRequestException('Подтвердите каждую товарную строку один раз и укажите артикул');
+    }
+    if (item.createIfMissing && (!item.categoryId || !item.materialKind || item.materialId || item.internalArticle)) {
+      throw new BadRequestException('Для создания укажите категорию и вид материала без ссылки на другую карточку');
+    }
+    plan.set(rowKey, item);
+  }
+  if (plan.size !== lines.length || lines.some(line => !plan.has(line.rowKey))) {
+    throw new BadRequestException('Товарный план должен соответствовать всем строкам счёта');
+  }
+  return lines.map(line => plan.get(line.rowKey)!);
+}
 
 /** Один снимок для проверки запроса, записи и независимого восстановления из текущих строк. */
 export function prepareInvoiceIntake(dto: SupplyInvoiceIntakeDto) {
@@ -38,6 +72,7 @@ export function prepareInvoiceIntake(dto: SupplyInvoiceIntakeDto) {
   const payload = {
     uid, sourceSha256, supplierId, payerCompanyId, fileId, no, date: dto.date, currency, gross, vatMode,
     ...(vatRate !== undefined ? { vatRate } : {}), ...(vatAmount !== undefined ? { vatAmount } : {}), lines,
+    ...(dto.materialPlan !== undefined ? { materialPlan: materialPlanFor(dto.materialPlan, lines) } : {}),
   };
   const headerTax = { currency, vatMode, vatRate, declaredVatAmount: vatAmount };
   const inputLines = lines.map((line, index) => ({ _id: String(index), title: line.title, qty: line.qty }));
@@ -58,6 +93,23 @@ export function prepareInvoiceIntake(dto: SupplyInvoiceIntakeDto) {
     businessKey: legalHash([supplierId, payerCompanyId, noKey, dto.date]),
     pricesRub: valuation.requests.map(line => line.accountingLineAmountRub!),
   };
+}
+
+/** Сверка назначения заявки по закрытому снимку. Для старых квитанций хеш не меняется. */
+export function restoreIntakeMaterialPlan(
+  lines: { requestId: unknown; plan?: IntakeMaterialPlanRowDto; materialId?: unknown; categoryId?: unknown }[],
+  rows: { _id: unknown; materialId?: unknown; categoryId?: unknown; article?: unknown; color?: unknown }[],
+): IntakeMaterialPlanRowDto[] | undefined {
+  if (!lines.some(line => line.plan)) return undefined;
+  const byId = new Map(rows.map(row => [String(row._id), row]));
+  return lines.map(({ requestId, plan, materialId, categoryId }) => {
+    const row = byId.get(String(requestId));
+    if (!plan || !row || !materialId || String(row.materialId) !== String(materialId)
+      || String(row.categoryId) !== String(categoryId) || row.article !== plan.article || row.color !== plan.color) {
+      throw new ConflictException('Товарная привязка счёта изменилась');
+    }
+    return plan;
+  });
 }
 
 export type PreparedInvoiceIntake = ReturnType<typeof prepareInvoiceIntake>;

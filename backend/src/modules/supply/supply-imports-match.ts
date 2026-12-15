@@ -1,0 +1,129 @@
+import { BadRequestException, ConflictException } from '@nestjs/common';
+import { legalHash } from '../../common/legal/legal-utils';
+import { inScope, type StockScope } from '../../common/stock-scope';
+import { supplyOrderedQty } from '../../common/supply-ordered-qty';
+import type { SupplyImportRegisterDto } from './dto-supply-imports';
+import { financials, paymentTotals, roundMoney, type FinancialRecord } from './invoice-financials';
+import { normInvoiceNo } from './supply-invoice-rules';
+
+export function businessKey(d: SupplyImportRegisterDto) {
+  const no = normInvoiceNo(d.number);
+  return d.companyId && d.supplierId && no && d.date
+    ? legalHash([d.supplierId, d.companyId, no, d.date]) : undefined;
+}
+
+export function invoiceKey(inv: FinancialRecord) {
+  const no = normInvoiceNo(inv.no);
+  return inv.payerCompanyId && inv.supplierId && no && inv.date instanceof Date
+    ? legalHash([String(inv.supplierId), String(inv.payerCompanyId), no, inv.date.toISOString().slice(0, 10)]) : undefined;
+}
+
+export function wholeInvoice(inv: FinancialRecord, requests: FinancialRecord[], materials: Map<string, FinancialRecord>, scope: StockScope | null) {
+  return requests.length > 0 && requests.every(r => {
+    if (r.companyId && String(r.companyId) !== String(inv.payerCompanyId)) return false;
+    if (!scope) return true;
+    if (!r.materialId) return r.categoryId ? scope.categoryIds.includes(String(r.categoryId)) : scope.noCategory;
+    const material = materials.get(String(r.materialId));
+    return !!material && inScope(scope, material);
+  });
+}
+
+export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[], materials: Map<string, FinancialRecord>,
+  payments: FinancialRecord[], companyName: string, supplierName: string) {
+  const issues = new Set<string>();
+  const ordered = requests.map(row => ({ ...row, qty: supplyOrderedQty(row) }));
+  let f: ReturnType<typeof financials> | undefined;
+  try {
+    f = financials(inv, ordered);
+  } catch (e) {
+    if (!(e instanceof BadRequestException || e instanceof ConflictException)) throw e;
+    issues.add('Невозможно рассчитать суммы и НДС');
+  }
+  const totals = f && paymentTotals(inv, f, payments);
+  if (totals?.reconciliationRequired) issues.add(totals.reconciliationReason || 'Старая оплата требует сверки');
+  const rows = new Map(f?.requests.map(r => [r.id, r]));
+  const lines = requests.map((r, i) => {
+    const id = String(r._id);
+    const financial = rows.get(id);
+    const material = materials.get(String(r.materialId));
+    const quantity = ordered[i].qty;
+    if (!material || material.deletedAt) issues.add('Нет действующей номенклатуры');
+    if (!quantity || !financial || financial.sourceLineAmount == null) issues.add('Проверьте количество и сумму позиции');
+    if (r.supplierId && String(r.supplierId) !== String(inv.supplierId)) issues.add('Поставщик строки отличается от счёта');
+    return {
+      id, title: String(r.title || ''), materialName: material?.name as string | undefined,
+      materialId: r.materialId ? String(r.materialId) : undefined, article: (r.article || material?.article) as string | undefined,
+      color: r.color as string | undefined, unit: r.unit as string | undefined, quantity: quantity ?? 0,
+      price: financial?.sourceUnitPrice, amount: financial?.sourceLineAmount, vat: financial?.sourceVatAmount,
+      vatMode: financial?.vatMode, vatRate: financial?.vatRate, status: String(r.status),
+      receivedQty: Number(r.receivedQty ?? (r.status === 'received' ? quantity : 0)),
+      updatedAt: r.updatedAt as Date | undefined,
+    };
+  });
+  const receivedQty = lines.reduce((s, l) => s + l.receivedQty, 0);
+  const remainingQty = lines.reduce((s, l) => s + Math.max(0, l.quantity - l.receivedQty), 0);
+  if (!invoiceKey(inv) || !supplierName) issues.add('Проверьте реквизиты счёта и поставщика');
+  if (f?.calculatedVatAmount == null || (f.calculatedVatAmount && f.declaredVatAmount == null)
+      || f?.vatDifference) issues.add('НДС не указан или расходится с расчётом');
+  if (f?.sourceAmount == null || f.sourceAmount <= 0 || f.warnings.length
+      || (f.currency === 'RUB' && f.sourceAmount !== inv.amount)) issues.add('Проверьте цены и итог счёта');
+  const id = String(inv._id);
+  const result = {
+    id, invoiceId: id, invoiceVersion: Number(inv.version ?? 0), status: String(inv.status),
+    number: String(inv.no || ''), date: inv.date instanceof Date ? inv.date.toISOString().slice(0, 10) : '',
+    companyName, companyId: String(inv.payerCompanyId), supplierName,
+    currency: String(f?.currency || inv.currency || 'RUB'), amount: f?.sourceAmount ?? null,
+    vatAmount: f?.declaredVatAmount, calculatedVatAmount: f?.calculatedVatAmount,
+    paidAmount: totals?.sourcePaidAmount ?? null, balance: totals?.sourceBalance ?? null,
+    payment: totals?.paymentState,
+    receipt: remainingQty <= 1e-8 ? 'received' : receivedQty > 0 ? 'partial' : 'pending',
+    receivedQty: Number(receivedQty.toPrecision(15)), remainingQty: Number(remainingQty.toPrecision(15)), lines,
+  };
+  return { ...result, version: legalHash([result, inv.updatedAt, inv.supplierId, payments]), reason: [...issues].join('. ') || undefined };
+}
+
+export type ImportInvoice = ReturnType<typeof invoiceSnapshot>;
+const clean = (s?: string) => (s || '').trim().toLowerCase().replace(/\s+/gu, ' ');
+const issueText = {
+  company: 'Уточните нашу компанию', lines: 'Нужна расшифровка позиций',
+  material: 'Проверьте номенклатуру', mismatch: 'Расхождение с оригиналом',
+  gap: 'Пробел в истории группы', skipped: 'Пропуск в журнале импорта',
+};
+
+export function inputIssue(d: SupplyImportRegisterDto) {
+  if (d.issue) return issueText[d.issue];
+  if (!d.companyId) return issueText.company;
+  if (!d.sha256 || !businessKey(d) || !d.currency || !d.amount) return 'Уточните оригинал, стороны, номер, дату и итог';
+  if (!d.lines?.length) return issueText.lines;
+  if (!d.vatMode || (d.vatMode !== 'none' && (d.vatRate == null || d.vatAmount == null))) return 'Уточните режим, ставку и сумму НДС';
+  if (d.vatMode === 'none' && (d.vatRate || d.vatAmount)) return 'В счёте без НДС указана ставка или сумма налога';
+  let gross = 0, vat = 0;
+  for (const l of d.lines) {
+    if (!l.quantity || roundMoney(l.price * l.quantity) !== l.amount) return 'Расходятся цена, количество и сумма строки';
+    const rate = d.vatRate ?? 0;
+    const tax = roundMoney(l.amount * rate / (d.vatMode === 'included' ? 100 + rate : 100));
+    if (l.vat != null && l.vat !== tax) return 'НДС строки расходится с расчётом';
+    vat += tax;
+    gross += l.amount + (d.vatMode === 'excluded' ? tax : 0);
+  }
+  if (roundMoney(gross) !== d.amount || roundMoney(vat) !== (d.vatAmount ?? 0)) return 'Итог или НДС расходится с суммой строк';
+}
+
+/** Вхождения одинаковых строк считаются отдельно. Порядок заявок в Mongo не доказывает порядок оригинала. */
+export function compareImport(d: SupplyImportRegisterDto, current: ImportInvoice) {
+  const problems = new Set([inputIssue(d), current.reason]);
+  if (current.status === 'cancelled') problems.add('Счёт отменён');
+  if (current.currency !== d.currency || current.amount !== d.amount) problems.add('Расходится итог или валюта');
+  if (current.calculatedVatAmount !== (d.vatAmount ?? 0)) problems.add('Расходится НДС');
+  const left = [...current.lines];
+  for (const l of d.lines || []) {
+    const index = left.findIndex(r => clean(r.title) === clean(l.title) && clean(r.unit) === clean(l.unit)
+      && (!l.article || clean(r.article) === clean(l.article)) && r.quantity === l.quantity
+      && r.price === l.price && r.amount === l.amount && r.vatMode === d.vatMode
+      && (r.vatRate ?? 0) === (d.vatRate ?? 0) && (l.vat == null || l.vat === r.vat));
+    if (index < 0) problems.add('Позиции не совпадают с оригиналом');
+    else left.splice(index, 1);
+  }
+  if (left.length) problems.add('Позиции не совпадают с оригиналом');
+  return [...problems].filter(Boolean).join('. ') || undefined;
+}

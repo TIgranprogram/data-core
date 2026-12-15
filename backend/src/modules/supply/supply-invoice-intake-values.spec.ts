@@ -19,6 +19,18 @@ describe('подготовка первички счёта C169', () => {
     expect(prepareInvoiceIntake({ ...invoice, no: ' № 128 / б ' }).businessKey).toBe(data.businessKey);
     expect(prepareInvoiceIntake({ ...invoice, no: '128/В' }).businessKey).not.toBe(data.businessKey);
   });
+  it('товарный план привязан к ключам строк и входит в хеш, порядок плана роли не играет', () => {
+    const plan = invoice.lines.map(line => ({ rowKey: line.rowKey, article: 'A-' + line.rowKey, verified: true as const }));
+    const current = prepareInvoiceIntake({ ...invoice, materialPlan: plan });
+    expect(current.payloadHash).not.toBe(prepareInvoiceIntake(invoice).payloadHash);
+    expect(current.payloadHash).toBe(prepareInvoiceIntake({ ...invoice, materialPlan: [...plan].reverse() }).payloadHash);
+    expect(current.payloadHash).not.toBe(prepareInvoiceIntake({ ...invoice, materialPlan: [{ ...plan[0], color: 'Красный' }, plan[1]] }).payloadHash);
+    for (const materialPlan of [[], [plan[1]], [plan[0], plan[0]], [plan[0], { ...plan[1], rowKey: '3' }],
+      [plan[0], { ...plan[1], color: '  ' }], [plan[0], { ...plan[1], createIfMissing: true as const }]]) {
+      expect(() => prepareInvoiceIntake({ ...invoice, materialPlan })).toThrow();
+    }
+  });
+
   it.each<Partial<SupplyInvoiceIntakeDto>>([
     { gross: 144.24 }, { vatAmount: 24.03 }, { vatRate: undefined }, { date: '2026-02-30' },
     { payerCompanyId: invoice.supplierId }, { vatMode: 'none', vatRate: 20 },

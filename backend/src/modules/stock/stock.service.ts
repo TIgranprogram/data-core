@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { ConflictException, Injectable } from '@nestjs/common';
 import type { Types } from 'mongoose';
 import type { ClientSession } from 'mongoose';
 import type { ArticleDecision } from './article';
@@ -49,6 +49,10 @@ export class StockService {
     private readonly spec: StockSpecService,
     private readonly composition: StockCompositionService,
   ) {}
+
+  acquireCatalogNames(names: string[], session: ClientSession) {
+    return this.catalog.acquireNames(names, session);
+  }
 
   // --- склад
   defaultWarehouse() { return this.core.defaultWarehouse(); }
@@ -103,6 +107,14 @@ export class StockService {
   // --- движения
   /** `via: 'receipt'` — приход C265 уже проверил свой флаг; флаг движения не спрашиваем. */
   move(materialId: string, dto: MoveInput, userId?: string, first?: (session: ClientSession) => Promise<void>, via?: 'receipt') { return this.moves.move(materialId, dto, userId, first, undefined, via); }
+  /** Строка счёта в общей транзакции приёмки. Не подменяем выбранный склад при смене основного. */
+  async receiveInSession(materialId: string, dto: MoveInput & { type: 'in' }, userId: string | undefined,
+    first: (session: ClientSession) => Promise<void>, session: ClientSession, warehouseId: string, scope: StockScope | null) {
+    await this.assertInScope([materialId], scope);
+    const warehouse = await this.core.defaultWarehouse(session);
+    if (String(warehouse._id) !== warehouseId) throw new ConflictException('Основной склад изменился. Обновите список складов');
+    await this.moves.move(materialId, dto, userId, first, session, 'receipt');
+  }
   receiveWithItem(
     input: Parameters<StockCatalogService['withReceiptItem']>[0],
     movement: MoveInput & { type: 'in' }, userId: string | undefined,

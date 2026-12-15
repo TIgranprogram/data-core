@@ -4,6 +4,7 @@ import { tmpdir } from 'os';
 import { basename, join } from 'path';
 import { Types } from 'mongoose';
 import request from 'supertest';
+import { MaterialService } from '../../src/modules/material/material.service';
 import { SUPPLY_INTAKE_INDEXES } from '../../src/modules/supply/supply-invoice.schema';
 import type { SupplyInvoiceIntakeDto } from '../../src/modules/supply/dto-invoice-intake';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
@@ -227,6 +228,117 @@ describe('C169 — атомарный импорт нового счёта по�
       stub.mockRestore();
     }
     await post(data).expect(200);
+  });
+
+  it('C284 — два счёта и повтор. Одна новая карточка, точный вариант существующей и нет прихода', async () => {
+    const { data } = await payloadOf('qa-goods-a');
+    const { data: other } = await payloadOf('qa-goods-b');
+    const { insertedId: category } = await db().collection('categories').insertOne({
+      name: 'Товарная категория QA', slug: 'qa-goods-a', type: 'material', isActive: true, skuPrefix: 'QAG', deletedAt: null,
+    });
+    const categoryId = String(category);
+    const { insertedId: material } = await db().collection('materials').insertOne({
+      article: 'QA-B', sku: 'QAG-B', name: 'Тара QA', invoiceName: data.lines[1].title,
+      categoryId: category, unit: 'шт.', colors: ['Белый', 'Синий'], materialKind: 'purchased',
+    });
+    const beforeCard = await db().collection('materials').findOne({ _id: material });
+    const plan = [
+      { rowKey: 'b', article: 'QA-B', internalArticle: 'QAG-B', materialId: String(material), color: 'Синий', verified: true },
+      { rowKey: 'a', article: 'QA-A', createIfMissing: true, categoryId, materialKind: 'raw', materialGrade: 'АД31',
+        dimensions: [{ type: 'thickness', value: 2 }], verified: true },
+    ];
+    const first = { ...data, materialPlan: plan };
+    const results = await Promise.all([post(first), post(first), post({ ...other, materialPlan: plan })]);
+    expect(results.map(r => [r.status, r.body.message])).toEqual([[200, undefined], [200, undefined], [200, undefined]]);
+    expect(results[0].body).toEqual(results[1].body);
+    expect((await read(data.uid).expect(200)).body).toEqual(results[0].body);
+    expect(await db().collection('materials').findOne({ _id: material })).toEqual(beforeCard);
+    const cards = await db().collection('materials').find({ article: 'QA-A' }).toArray();
+    expect(cards).toHaveLength(1);
+    expect(await db().collection('materials').countDocuments({ _id: cards[0]._id, categoryId: category })).toBe(1);
+    expect(cards[0]).toMatchObject({ name: data.lines[0].title, materialGrade: 'АД31',
+      dimensions: [expect.objectContaining({ type: 'thickness', value: 2 })], stockQty: 0 });
+    for (const result of [results[0], results[2]]) {
+      const [a, b] = result.body.requestIds.map((id: string) => new Types.ObjectId(id));
+      expect(await db().collection('supplyrequests').countDocuments({ _id: a, materialId: cards[0]._id, categoryId: category, article: 'QA-A' })).toBe(1);
+      expect(await db().collection('supplyrequests').countDocuments({ _id: b, materialId: material, article: 'QA-B', color: 'Синий' })).toBe(1);
+    }
+    const list = (view: string) => http().get('/api/supply/imports').set(authHeader(manager)).query({ view, number: data.no });
+    const display = (await list('all').expect(200)).body;
+    expect(display.items).toMatchObject([{ invoiceId: results[0].body.invoiceId, lines: [
+      { article: 'QA-A', title: data.lines[0].title }, { article: 'QA-B', materialName: 'Тара QA' },
+    ] }]);
+    const roles = db().collection('roles');
+    const before = await roles.findOne({ name: 'manager' });
+    try {
+      await roles.updateOne({ name: 'manager' }, { $set: { appSections: ['requests'] } });
+      await post(first).expect(403);
+      await read(data.uid).expect(403);
+    } finally { await roles.replaceOne({ name: 'manager' }, before!); }
+    await post({ ...first, materialPlan: [{ ...plan[0], color: 'Белый' }, plan[1]] }).expect(409);
+    await db().collection('supplyrequests').updateOne({ _id: new Types.ObjectId(results[0].body.requestIds[1]) }, { $set: { color: 'Белый' } });
+    await read(data.uid).expect(409);
+    await read(other.uid).expect(200);
+    expect((await list('all').expect(200)).body.items).toEqual([]);
+    expect((await list('review').expect(200)).body.items).toMatchObject([{ existingInvoiceId: results[0].body.invoiceId }]);
+    expect(await db().collection('stockmovements').countDocuments({})).toBe(0);
+    expect(await db().collection('supplyinvoicepayments').countDocuments({})).toBe(0);
+  });
+
+  it('C284 — отказ после создания карточек откатывает обе, нумерацию и счёт. Повтор безопасен', async () => {
+    const { data } = await payloadOf('qa-goods-retry');
+    const { insertedId } = await db().collection('categories').insertOne({
+      name: 'Пробный материал QA', slug: 'qa-goods-r', type: 'material', isActive: true, skuPrefix: 'QAR', deletedAt: null,
+    });
+    const lines = data.lines.map(line => ({ ...line, title: 'Пробный товар QA ' + line.rowKey }));
+    const plan = lines.map(line => ({ rowKey: line.rowKey, verified: true, categoryId: String(insertedId),
+      materialKind: 'purchased', createIfMissing: true, article: 'QAR-' + line.rowKey }));
+    const payload = { ...data, lines, materialPlan: plan };
+    for (const invalid of [[plan[0]], [plan[1], plan[1]], [{ ...plan[0], verified: false }, plan[1]],
+      [{ ...plan[0], categoryId: undefined }, plan[1]], [{ ...plan[0], stockQty: 42 }, plan[1]]]) {
+      await post({ ...payload, materialPlan: invalid }).expect(400);
+    }
+    await post({ ...payload, lines: [lines[0], { ...lines[1], title: 'Услуга доставки' }] }).expect(409);
+    const stub = jest.spyOn(ctx!.connection.models.SupplyRequest, 'insertMany').mockRejectedValueOnce(new Error('Проверка отката карточек'));
+    try { await post(payload).expect(500); } finally { stub.mockRestore(); }
+    const cards = () => db().collection('materials').countDocuments({ article: { $in: ['QAR-a', 'QAR-b'] } });
+    expect(await cards()).toBe(0);
+    expect(await db().collection('counters').countDocuments({ entity: 'Material', prefix: 'QAR' })).toBe(0);
+    await read(data.uid).expect(404);
+    await post(payload).expect(200);
+    await post(payload).expect(200);
+    expect(await cards()).toBe(2);
+  });
+
+  it.each(['patch', 'archive'])('C284 — %s после проверки карточки прерывает привязку и откатывает импорт', async action => {
+    const { data } = await payloadOf('qa-goods-lock-' + action);
+    const article = 'QA-LOCK-' + action;
+    const title = 'Материал для проверки ' + action;
+    const { insertedId } = await db().collection('materials').insertOne({
+      article, name: title, unit: 'шт', materialKind: 'purchased', deletedAt: null, __v: 0,
+    });
+    const target = '/api/materials/' + insertedId;
+    const catalog = ctx!.module.get(MaterialService);
+    const lock = catalog.lockForIntake.bind(catalog);
+    // После чтения снимка, до блокировки. Встречная запись проходит через реальный HTTP.
+    const race = jest.spyOn(catalog, 'lockForIntake').mockImplementationOnce(async (ids, session) => {
+      if (action === 'patch') await http().patch(target).set(authHeader(admin)).send({ name: title + ' новый', article: article + 'N' }).expect(200);
+      else await http().delete(target).set(authHeader(admin)).expect(204);
+      await lock(ids, session);
+    });
+    const payload = { ...data, lines: [{ ...data.lines[0], title, unit: 'шт', qty: 1, unitPrice: 100, amount: 100 }],
+      materialPlan: [{ rowKey: 'a', article, verified: true, materialId: String(insertedId) }] };
+    try {
+      const result = await post(payload);
+      expect([result.status, result.body.message]).toEqual([409, expect.stringContaining('изменилась во время привязки')]);
+      expect(race).toHaveBeenCalledTimes(1);
+    } finally { race.mockRestore(); }
+    const card = await db().collection('materials').findOne({ _id: insertedId });
+    if (action === 'patch') expect(card?.article).toBe(article + 'N');
+    else expect(card?.deletedAt).toBeInstanceOf(Date);
+    expect(card).not.toHaveProperty('_intakeBindingLock');
+    expect(await db().collection('supplyinvoices').countDocuments({ intakeUid: data.uid })).toBe(0);
+    expect(await db().collection('supplyrequests').countDocuments({ materialId: insertedId })).toBe(0);
   });
 
   it('без уникального индекса ответ 503 приходит до записи счёта или строк', async () => {

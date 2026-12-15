@@ -1,0 +1,450 @@
+{
+  "date": "2026-12-15",
+  "browser": "158.0.8127.109",
+  "locked": "6b21515ffe53a6adae6adc3a",
+  "target": "6b21515ffe53a6adae6adc4b",
+  "neighbor": "6b21515ffe53a6adae6adc5a",
+  "writes": [
+    "/api/supply/imports/6b21515ffe53a6adae6adc55/link 200",
+    "/api/supply/imports/selection 200",
+    "/api/supply/imports/preview 200",
+    "/api/supply/imports/preview 200",
+    "/api/supply/imports/confirm 200"
+  ],
+  "errors": [],
+  "sourceOrder": [
+    "QA-284-позиция-1",
+    "QA-284-позиция-2",
+    "QA-284-позиция-3"
+  ],
+  "serverOrder": [
+    "QA-284-позиция-3",
+    "QA-284-позиция-2",
+    "QA-284-позиция-1"
+  ],
+  "trace": [
+    [
+      1797345632896,
+      "send",
+      "/api/supply/imports?badge=1"
+    ],
+    [
+      1797345633024,
+      "done",
+      "/api/supply/imports?badge=1"
+    ],
+    [
+      1797345633178,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345633205,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345633269,
+      "send",
+      "/api/supply/imports?view=review&page=1&limit=25"
+    ],
+    [
+      1797345633299,
+      "done",
+      "/api/supply/imports?view=review&page=1&limit=25"
+    ],
+    [
+      1797345633788,
+      "send",
+      "/api/supply/imports?badge=1"
+    ],
+    [
+      1797345633789,
+      "send",
+      "/api/supply/imports?view=review&page=1&limit=25"
+    ],
+    [
+      1797345633812,
+      "failed",
+      "/api/supply/imports?badge=1"
+    ],
+    [
+      1797345633862,
+      "done",
+      "/api/supply/imports?view=review&page=1&limit=25"
+    ],
+    [
+      1797345633992,
+      "send",
+      "/api/supply/imports?view=duplicates&page=1&limit=25"
+    ],
+    [
+      1797345634018,
+      "done",
+      "/api/supply/imports?view=duplicates&page=1&limit=25"
+    ],
+    [
+      1797345634285,
+      "send",
+      "/api/supply/imports/6b21515ffe53a6adae6adc55/link"
+    ],
+    [
+      1797345634314,
+      "done",
+      "/api/supply/imports/6b21515ffe53a6adae6adc55/link"
+    ],
+    [
+      1797345634317,
+      "send",
+      "/api/supply/imports?view=duplicates&page=1&limit=25"
+    ],
+    [
+      1797345634365,
+      "done",
+      "/api/supply/imports?view=duplicates&page=1&limit=25"
+    ],
+    [
+      1797345634488,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345634514,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345634546,
+      "send",
+      "/api/supply/imports?view=all&selection=1"
+    ],
+    [
+      1797345634624,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345634673,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345635339,
+      "done",
+      "/api/supply/imports?view=all&selection=1"
+    ],
+    [
+      1797345635449,
+      "send",
+      "/api/supply/imports?view=all&selection=1"
+    ],
+    [
+      1797345635479,
+      "failed",
+      "/api/supply/imports?view=all&selection=1"
+    ],
+    [
+      1797345635515,
+      "send",
+      "/api/supply/imports?number=QA-284&view=all&page=1&limit=25"
+    ],
+    [
+      1797345635550,
+      "done",
+      "/api/supply/imports?number=QA-284&view=all&page=1&limit=25"
+    ],
+    [
+      1797345636440,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345636479,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345636594,
+      "send",
+      "/api/supply/imports/selection"
+    ],
+    [
+      1797345636633,
+      "done",
+      "/api/supply/imports/selection"
+    ],
+    [
+      1797345636799,
+      "send",
+      "/api/supply/imports/preview"
+    ],
+    [
+      1797345636837,
+      "done",
+      "/api/supply/imports/preview"
+    ],
+    [
+      1797345637291,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345637394,
+      "send",
+      "/api/supply/imports/preview"
+    ],
+    [
+      1797345637408,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345637431,
+      "done",
+      "/api/supply/imports/preview"
+    ],
+    [
+      1797345637541,
+      "send",
+      "/api/supply/imports/confirm"
+    ],
+    [
+      1797345637652,
+      "failed",
+      "/api/supply/imports/confirm"
+    ],
+    [
+      1797345637741,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345637810,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345637876,
+      "send",
+      "/api/supply/imports/confirm"
+    ],
+    [
+      1797345637907,
+      "done",
+      "/api/supply/imports/confirm"
+    ],
+    [
+      1797345637910,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345637978,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345638393,
+      "send",
+      "/api/supply/imports?badge=1"
+    ],
+    [
+      1797345638393,
+      "send",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ],
+    [
+      1797345638408,
+      "failed",
+      "/api/supply/imports?badge=1"
+    ],
+    [
+      1797345638481,
+      "done",
+      "/api/supply/imports?view=all&page=1&limit=25"
+    ]
+  ],
+  "30/11-02": [
+    [
+      {
+        "text": "30/11-02-позиция-192шт×650,00₽59800,00₽НДС22%10783,61₽",
+        "top": 863.1875,
+        "bottom": 948.375,
+        "left": 298,
+        "right": 784.5,
+        "errors": []
+      },
+      {
+        "text": "30/11-02-позиция-192шт×650,00₽59800,00₽НДС—",
+        "top": 863.1875,
+        "bottom": 948.375,
+        "left": 784.5,
+        "right": 1271,
+        "errors": []
+      }
+    ],
+    [
+      {
+        "text": "30/11-02-позиция-284шт×650,00₽54600,00₽НДС22%9845,90₽",
+        "top": 948.375,
+        "bottom": 1033.0625,
+        "left": 298,
+        "right": 784.5,
+        "errors": []
+      },
+      {
+        "text": "30/11-02-позиция-284шт×650,00₽54600,00₽НДС—",
+        "top": 948.375,
+        "bottom": 1033.0625,
+        "left": 784.5,
+        "right": 1271,
+        "errors": []
+      }
+    ],
+    [
+      {
+        "text": "30/11-02-позиция-384шт×650,00₽54600,00₽НДС22%9845,90₽",
+        "top": 1033.0625,
+        "bottom": 1117.75,
+        "left": 298,
+        "right": 784.5,
+        "errors": []
+      },
+      {
+        "text": "30/11-02-позиция-384шт×650,00₽54600,00₽НДС—",
+        "top": 1033.0625,
+        "bottom": 1117.75,
+        "left": 784.5,
+        "right": 1271,
+        "errors": []
+      }
+    ]
+  ],
+  "money1600": 1,
+  "money1366": 1,
+  "QA-284": [
+    [
+      {
+        "text": "QA-284-позиция-1Арт.TEST-2-192шт×650,00₽59800,00₽НДС22%10783,61₽",
+        "top": 724.0625,
+        "bottom": 828.8125,
+        "left": 298,
+        "right": 784.5,
+        "errors": []
+      },
+      {
+        "text": "QA-284-позиция-1Номенклатура·QA-284-позиция-1Арт.TEST-2-192шт×650,00₽59800,00₽НДС22%10783,61₽",
+        "top": 724.0625,
+        "bottom": 828.8125,
+        "left": 784.5,
+        "right": 1271,
+        "errors": []
+      }
+    ],
+    [
+      {
+        "text": "QA-284-позиция-2Арт.TEST-2-284шт×650,00₽54600,00₽НДС22%9845,90₽",
+        "top": 828.8125,
+        "bottom": 933.0625,
+        "left": 298,
+        "right": 784.5,
+        "errors": []
+      },
+      {
+        "text": "QA-284-позиция-2Номенклатура·QA-284-позиция-2Арт.TEST-2-284шт×650,00₽54600,00₽НДС22%9845,90₽",
+        "top": 828.8125,
+        "bottom": 933.0625,
+        "left": 784.5,
+        "right": 1271,
+        "errors": []
+      }
+    ],
+    [
+      {
+        "text": "QA-284-позиция-3Арт.TEST-2-384шт×650,00₽54600,00₽НДС22%9845,90₽",
+        "top": 933.0625,
+        "bottom": 1037.3125,
+        "left": 298,
+        "right": 784.5,
+        "errors": []
+      },
+      {
+        "text": "QA-284-позиция-3Номенклатура·QA-284-позиция-3Арт.TEST-2-384шт×650,00₽54600,00₽НДС22%9845,90₽",
+        "top": 933.0625,
+        "bottom": 1037.3125,
+        "left": 784.5,
+        "right": 1271,
+        "errors": []
+      }
+    ]
+  ],
+  "before": [
+    {
+      "id": "6b21515ffe53a6adae6adc5a",
+      "paid": 0,
+      "balance": 169000,
+      "received": 0,
+      "remaining": 260,
+      "amount": 169000,
+      "vat": 30475.41
+    },
+    {
+      "id": "6b21515ffe53a6adae6adc4b",
+      "paid": 0,
+      "balance": 169000,
+      "received": 0,
+      "remaining": 260,
+      "amount": 169000,
+      "vat": 30475.41
+    }
+  ],
+  "drawer": "#requests?view=board&of=importaction&new=1",
+  "afterBack": {
+    "amount": "50000",
+    "basis": "Учебная выписка 284",
+    "date": "2026-12-15",
+    "neighbor": ""
+  },
+  "summary": "Отметить оплату · 2\nК выполнению 1 из 2\n2026-12-15\nУчебная выписка 284\nБудет записан факт оплаты на указанную сумму. Перевода денег и приёмки не будет.\n№ QA-285\nУчебный плательщик\nУчебный поставщик\n—\nИсключён · Укажите фактически оплаченную сумму в рублях\n№ QA-284\nУчебный плательщик\nУчебный поставщик\n50 000,00 ₽\nК учёту по компаниям\nУчебный плательщик\n50 000,00 ₽\nНазад\nПодтвердить",
+  "droppedStatus": 200,
+  "sameKey": true,
+  "after": [
+    {
+      "id": "6b21515ffe53a6adae6adc5a",
+      "paid": 0,
+      "balance": 169000,
+      "received": 0,
+      "remaining": 260,
+      "amount": 169000,
+      "vat": 30475.41
+    },
+    {
+      "id": "6b21515ffe53a6adae6adc4b",
+      "paid": 50000,
+      "balance": 119000,
+      "received": 0,
+      "remaining": 260,
+      "amount": 169000,
+      "vat": 30475.41
+    }
+  ],
+  "history": [
+    {
+      "date": "2026-12-15T14:40:31.969Z",
+      "result": "Источник зарегистрирован",
+      "actorName": "Default Administrator"
+    },
+    {
+      "date": "2026-12-15T14:40:34.304Z",
+      "result": "Привязка подтверждена",
+      "actorName": "Default Administrator"
+    },
+    {
+      "date": "2026-12-15T14:40:37.571Z",
+      "result": "Оплата выполнена",
+      "actorName": "Default Administrator"
+    }
+  ],
+  "card": "#requests?view=board&of=invoicecard&open=6b21515ffe53a6adae6adc4b",
+  "result": "PASS"
+}

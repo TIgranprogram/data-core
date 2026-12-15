@@ -1,3 +1,9 @@
+import { IntakeMaterialService } from './intake-material.service';
+import { SupplyImportsController } from './supply-imports.controller';
+import { SupplyImportsService } from './supply-imports.service';
+import { SupplyImport, SupplyImportSchema } from './supply-imports.schema';
+import { SupplyImportActionController } from './supply-import-action.controller';
+import { SupplyImportActionService } from './supply-import-action.service';
 import { SupplyUndatedPaymentsService } from './supply-undated-payments.service';
 import { ExpenseArticlesModule } from '../expense-articles/expense-articles.module';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
@@ -62,6 +68,7 @@ import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
       { name: SupplyBasket.name, schema: SupplyBasketSchema },
       { name: SupplyBasketLink.name, schema: SupplyBasketLinkSchema },
       { name: SupplyBasketTemplate.name, schema: SupplyBasketTemplateSchema },
+      { name: SupplyImport.name, schema: SupplyImportSchema },
       { name: SupplyIntakeReview.name, schema: SupplyIntakeReviewSchema },
       { name: SupplierItem.name, schema: SupplierItemSchema },
       { name: SupplyInvoice.name, schema: SupplyInvoiceSchema },
@@ -69,8 +76,8 @@ import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
       { name: SupplierContract.name, schema: SupplierContractSchema },
     ]),
   ],
-  controllers: [SupplyBasketController, SupplyBasketTemplateController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
-  providers: [SupplyBasketService, SupplyBasketLinksService, SupplyBasketTemplateService, SupplyBasketOrderWriter, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplyReceiveAccessGuard, SupplyDraftBasketReplayGuard, SupplyDraftMergeReplayGuard, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
+  controllers: [SupplyImportsController, SupplyImportActionController, SupplyBasketController, SupplyBasketTemplateController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
+  providers: [SupplyImportsService, SupplyImportActionService, IntakeMaterialService, SupplyBasketService, SupplyBasketLinksService, SupplyBasketTemplateService, SupplyBasketOrderWriter, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplyReceiveAccessGuard, SupplyDraftBasketReplayGuard, SupplyDraftMergeReplayGuard, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
   exports: [SupplyService],
 })
 export class SupplyModule {}

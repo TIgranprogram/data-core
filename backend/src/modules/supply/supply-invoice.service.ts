@@ -1892,6 +1892,12 @@ export class SupplyInvoiceService {
     await this.ledger.add(id, dto, actorId, (invoice, session) => this.recordPrices(invoice, 'invoice_paid', session));
     return this.get(id);
   }
+
+  /** Для групповой операции нужна квитанция в транзакции. Разрешение старой оплаты без даты — только из карточки. */
+  async addImportPayment(id: string, dto: CreateInvoicePaymentDto, actorId: string, beforeWrite: (session: ClientSession) => Promise<void>) {
+    if (!this.ledger) throw new BadRequestException('Учёт платежей не подключён');
+    await this.ledger.add(id, dto, actorId, (invoice, session) => this.recordPrices(invoice, 'invoice_paid', session), false, beforeWrite);
+  }
   async listPayments(id: string, q: Record<string, string | undefined>, scope: StockScope | null = null) {
     if (!this.ledger) throw new BadRequestException('Учёт платежей не подключён');
     const inv = await this.load(id), lines = await this.linesOf(inv);

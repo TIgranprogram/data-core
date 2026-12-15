@@ -24,7 +24,7 @@ export class SupplyInvoiceIntakeController {
   @AuditAction({ action: 'supply.invoice.intake', entityType: 'SupplyInvoice' })
   import(@Body() dto: SupplyInvoiceIntakeDto, @StockScoped() scope: StockScope | null, @CurrentUser() user: AuthenticatedUser) {
     if (!canSeeMoney(user)) throw new ForbiddenException('Для загрузки счёта нужен доступ к денежным данным');
-    return this.intake.import(dto, user.id, scope);
+    return this.intake.import(dto, user.id, scope, user);
   }
 
   @Get(':uid')
@@ -33,6 +33,6 @@ export class SupplyInvoiceIntakeController {
   @ApiOkResponse({ type: SupplyInvoiceIntakeReceiptDto })
   receipt(@Param() { uid }: SupplyInvoiceIntakeParamDto, @StockScoped() scope: StockScope | null, @CurrentUser() user: AuthenticatedUser) {
     if (!canSeeMoney(user)) throw new ForbiddenException('Для сверки счёта нужен доступ к денежным данным');
-    return this.intake.receipt(uid, user.id, scope);
+    return this.intake.receipt(uid, user.id, scope, user);
   }
 }

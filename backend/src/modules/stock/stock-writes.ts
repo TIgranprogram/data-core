@@ -80,8 +80,27 @@ export function materialCardSet(input: object): Record<string, unknown> {
  * Карточка материала. Правила (артикул, виды работ, версия) остаются в MaterialService.
  * Здесь только запись коллекции: импорт модуля material в stock замыкает пару.
  */
-export function insertMaterial(model: MaterialModel, doc: object) {
+export async function insertMaterial(model: MaterialModel, doc: object, session?: ClientSession) {
+  if (session) return (await model.create([doc], { session }))[0];
   return model.create(doc);
+}
+
+/**
+ * Mongo 4.4 не гарантирует конфликт чтения со встречной записью. Реальная запись
+ * удерживает блокировку документа до commit даже после снятия временной метки.
+ * Исключаем существующее одноимённое поле и не запускаем хуки дат/версий.
+ */
+export async function lockMaterialReferences(model: MaterialModel, ids: Types.ObjectId[], session: ClientSession) {
+  if (!session.inTransaction()) throw new Error('Для блокировки карточек требуется транзакция');
+  const filter = { _id: { $in: ids }, deletedAt: null };
+  const acquired = await model.collection.updateMany(
+    { ...filter, _intakeBindingLock: { $exists: false } }, { $set: { _intakeBindingLock: true } }, { session },
+  );
+  if (acquired.modifiedCount !== ids.length) return false;
+  const cleared = await model.collection.updateMany(
+    { ...filter, _intakeBindingLock: true }, { $unset: { _intakeBindingLock: '' } }, { session },
+  );
+  return cleared.modifiedCount === ids.length;
 }
 
 /** Правка карточки. Чужой документ (deletedAt или склад организации) даёт null — 404 у вызывающего. */
