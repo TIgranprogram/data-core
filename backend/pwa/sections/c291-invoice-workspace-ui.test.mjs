@@ -91,6 +91,7 @@ async function modules() {
     const mod = new vm.SourceTextModule(text, { context, identifier: file }); cache.set(file, mod);
     await mod.link(async (specifier) => {
       const url = new URL(specifier, new URL(file, root)); const rel = url.pathname.slice(root.pathname.length);
+      if (['sections/basket-line-details.js', 'sections/basket-line-facts.js', 'ui/kit/stock-pic.js', 'core/photo-url.js'].includes(rel)) return load(rel);
       if (rel.includes('invoice-workspace') || rel === 'sections/invoice-attachment-extra.js' || rel.includes('financial-articles') || rel === 'sections/expense-article-options.js' || rel === 'ui/kit/card-parent.js' || rel === 'ui/kit/readonly.js' || rel === 'ui/kit/auto-more.js' || rel === 'ui/op-row.js' || rel === 'ui/kit/screens/card.js' || rel.endsWith('money-operations-state.js')) return load(rel);
       const match = [...text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)].find((item) => item[2] === specifier);
       const names = match[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0]);
@@ -105,7 +106,7 @@ async function modules() {
 
 const ctx = { edit() {}, reload() {}, changed() {}, async run(fn) { return fn(); }, async setRow() {} };
 const draft = (requests) => ({ id: 'inv-prommetiz', status: 'draft', version: 1, amount: 0, supplierName: 'ПРОММЕТИЗ', requests });
-const liveLine = { id: 'req-1133', num: 1133, title: 'Фартук брезентовый', qty: 10, unit: 'шт', status: 'ordered' };
+const liveLine = { id: 'req-1133', num: 1133, title: 'Фартук брезентовый', qty: 10, unit: 'шт', status: 'ordered', photoThumb: '/uploads/c291-apron.webp' };
 const harness = await modules();
 
 test('C291: карточка запроса — одна кнопка Excel у состава и ссылка позиции на заявку', async () => {
@@ -121,6 +122,7 @@ test('C291: карточка запроса — одна кнопка Excel у �
   const link = view.querySelectorAll('a').find((node) => node.attrs.href === '#requests?open=req-1133');
   assert.ok(link); assert.match(link.textContent, /№1133/); assert.match(link.textContent, /Фартук брезентовый/);
   assert.equal(link.attrs.title, 'Открыть исходную заявку');
+  assert.equal(view.querySelector('img')?.attrs.src, '/uploads/c291-apron.webp');
   await ghost.attrs.onclick();
   const menu = harness.workspace.invoiceCard.card.actions(invoice, ctx).find((action) => action.label === 'Скачать Excel для поставщика');
   assert.ok(menu); await menu.run();
