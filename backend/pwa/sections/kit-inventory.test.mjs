@@ -15,6 +15,7 @@ const inventory = {
   'basics.js': 'fileButton select field textInput badge card actions clamp row headbar segmented link grp sku section stack scroll fieldRow stat stats pad toolbar boardStatic layout ||| button iconButton empty tabs hint tileGrid landing miniChart navList photoStrip',
   'blocks.js': 'hint tileGrid catalogShelves landing miniChart navList photoStrip',
   'board-drag.js': '| boardDrag',
+  'board-partition.js': '| boardCheckbox paintBoardGroups',
   'board.js': 'mountBoard',
   'body-layer.js': '|| isTopBodyLayer mountBodyLayer',
   'busy.js': 'busyBlock failBlock busyBtn',

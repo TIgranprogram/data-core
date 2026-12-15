@@ -65,7 +65,10 @@ function releaseBasketScrollSpace({ currentTarget }) {
 
 /** Сохраняет точку клика, когда при сворачивании колонка становится короче. */
 export function keepBasketScroll(header, toggle) {
-  const scroller = header.closest('.board .col-body');
+  let scroller = header.closest('.board .col-body');
+  if (scroller?.hasAttribute('data-board-zone') && getComputedStyle(scroller).overflowY === 'visible') {
+    scroller = scroller.parentElement.closest('.board .col-body');
+  }
   if (!scroller) return toggle();
   const scrollTop = scroller.scrollTop;
   toggle();

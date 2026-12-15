@@ -14,6 +14,7 @@ import { requestInvoiceOperation } from './invoice-workspace-state.js';
 import { invoiceActions, invoiceBasketAction } from './request-invoice-actions.js';
 import { invoiceMergeGroup, registerMergeTarget } from './request-invoice-merge.js';
 import { requestDragCaption, requestDragFrame } from './request-drag-frame.js';
+import { orderInWorkBox } from './request-order-in-work.js';
 
 function needsInvoice(row) {
   if (typeof row.invoiceCanAttach === 'boolean') return row.invoiceCanAttach;
@@ -274,7 +275,7 @@ export function orderedInvoiceGroup(row) {
   if (!row.invoiceId || supplyKey(row) !== 'ordered') return null;
   return {
     key: 'ordered-invoice:' + row.invoiceId,
-    render: (rows, column, changed, columnRows) => {
+    render: (rows, column, changed, columnRows, refresh) => {
       const first = rows[0], invoice = { id: first.invoiceId };
       const groups = invoiceOrigins(rows);
       const sharedDraft = groups.size > 1 && rows.every(item => item.invoiceStatus === 'draft' && !String(item.invoiceNo ?? '').trim());
@@ -311,7 +312,7 @@ export function orderedInvoiceGroup(row) {
       const withSupplier = [first.supplierName, description].filter(Boolean).join(' · ');
       const shell = basketShell(invoice, { title, description, foldLabel: 'счёт', foldScope: 'invoice', column: column.key, count: rows.length,
         ...(sharedDraft ? { foldedDescription: withSupplier } : { description: withSupplier }),
-        headAction: side, body: stack(body, ...blocks) });
+        headAction: [...(side || []), orderInWorkBox(rows, refresh)], body: stack(body, ...blocks) });
       shell.dataset.orderedInvoice = first.invoiceId;
       shell.dataset.dragCaption = requestDragCaption([title, first.supplierName].filter(Boolean).join(' · '), rows.length);
       if (column.key === 'ordered') registerMergeTarget(shell, rows, changed);
@@ -324,16 +325,21 @@ export function orderedInvoiceGroup(row) {
 export function basketOrderGroup(row, rowFoot) {
   const origin = row.basketOrder;
   if (!origin?.id || !origin.operationId || !['ordered', 'paid'].includes(supplyKey(row))) return null;
+  const flag = supplyKey(row) === 'ordered' && !row.invoiceId ? ':' + (row.orderInWork === true) : '';
   return {
-    key: 'basket:' + origin.id + ':' + origin.operationId,
-    render: (rows, column, changed, columnRows) => {
-      const canMoveBack = column.key === 'ordered' && boardReturn() && !returnAnchor(origin, columnRows);
+    key: 'basket:' + origin.id + ':' + origin.operationId + flag,
+    render: (rows, column, changed, columnRows, refresh) => {
+      const firstPart = columnRows.find(item => originKey(item.basketOrder) === originKey(origin));
+      const canMoveBack = column.key === 'ordered' && boardReturn() && rows.some(item => item.id === firstPart?.id) &&
+        !returnAnchor(origin, columnRows);
       const returnable = canMoveBack && rows.every(item => item.basketOrder?.canReturn === true);
       const detachable = canMoveBack && !returnable ? origin.returnWithDetach : null;
       const notice = canMoveBack && !returnable ? returnNotice(rows, detachable, origin.returnBlockedReason) : null;
       const returnAction = returnable || detachable ? returnControl(origin, changed, detachable) : null;
       const heading = productHeader(origin, rows);
       const shell = basketShell(heading, { column: column.key, entries: rows, count: rows.length, total: origin.requestCount, metaDetail: notice,
+        foldScope: flag ? 'work:' + rows[0].id : '',
+        headAction: column.key === 'ordered' ? orderInWorkBox(rows, refresh) : null,
         body: renderBasketLines(origin, {
           entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, compactBoard: true,
           groupInvoice: group => supplierInvoices(group, changed),

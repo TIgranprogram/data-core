@@ -12,7 +12,7 @@ import { taskPhotos } from '../ui/kit/task-photos.js';
 import { atlasMap } from '../ui/kit/atlas-map.js';
 import { buildAtlasModel, traceAtlas } from './atlas-model.js';
 import { cardPhotoPanel, infoCard, overviewGrid, nextCard, warnCard, positionsTable, boardCard, footerBar } from '../ui/kit/screens/blocks.js';
-import { liveBoard } from './kit-board.js'; // Доска с selectionActions и boardDrag; withConfirm проверяет пароль только в рабочей операции.
+import { liveBoard } from './kit-board.js'; // Доска с selectionActions, boardDrag, boardCheckbox и paintBoardGroups; withConfirm проверяет пароль только в рабочей операции.
 import { cardMenuDemo, catalogueFacetsDemo, demoToast as toast, feedbackDemo, fieldsDemo, filterFacets, listDemo, overlayDemo, paginationDemo, pdfDemo, photoFieldDemo, pictureDemo, scannerDemo, screenDemo, sideFormDemo, targetDemo } from './kit-demos.js';
 import { closePopMenu } from '../ui/kit/pop-menu.js';
 import { demoSearch, exampleBlock as block, showcase } from './kit-showcase.js';
