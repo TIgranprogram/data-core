@@ -1558,14 +1558,35 @@ body:has(.drawer:not(.docked)) .chat-win { z-index: 40; }
 .dr-bar { display: flex; gap: var(--s2); flex-wrap: wrap; align-items: center; margin-bottom: var(--s3); }
 .dr-bar input { flex: 1 1 220px; min-width: 0; }
 
-/* Вычисленная цена в форме привязки счёта */
 [data-ordered-invoice].request-basket-shell > .k-headbar { column-gap: var(--s2); }
 [data-ordered-invoice].request-basket-shell > .k-headbar > .request-basket-head-controls { gap: var(--s1); }
+
+/* Числовые поля формы привязки счёта */
+.invoice-attach .invoice-attach-lines input { padding-inline: var(--s2); }
+.invoice-attach table.list.invoice-attach-lines td.k-col-wrap { width: auto; min-width: 0; max-width: none; }
+@container (width > 600px) {
+  .invoice-attach table.list.invoice-attach-lines { table-layout: fixed; }
+  .invoice-attach .invoice-attach-lines thead th:first-child { width: 68px; }
+  .invoice-attach .invoice-attach-lines thead th:nth-child(3) { width: 14.5ch; }
+  .invoice-attach .invoice-attach-lines thead th:nth-child(4) { width: 22ch; }
+  .invoice-attach .invoice-attach-lines thead th:last-child { width: 20ch; }
+  .invoice-attach .invoice-attach-lines :is(thead th, tbody td):nth-child(n+3) { padding-inline: var(--s2); }
+}
+@container (max-width: 600px) {
+  .invoice-attach .invoice-attach-lines tbody tr { grid-template-columns: minmax(0, 3.65fr) minmax(0, 5fr) minmax(0, 4.6fr); }
+  .invoice-attach .invoice-attach-lines .invoice-attach-total { grid-template-columns: minmax(0, 1fr) max-content; }
+  .invoice-attach .invoice-attach-lines input { padding-inline: var(--s1); }
+}
+@container (max-width: 350px) {
+  .invoice-attach .invoice-attach-lines tbody tr { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .invoice-attach .invoice-attach-lines tbody td:nth-child(2) { grid-column: auto; }
+  .invoice-attach .invoice-attach-lines tbody td:nth-child(3) { grid-column: 1 / -1; }
+}
 .invoice-attach-lines [data-price-field] { position: relative; }
-.invoice-attach-lines [data-price-field] > input { padding-inline-start: var(--s4); }
+.invoice-attach .invoice-attach-lines [data-price-field] > input { padding-inline-start: var(--s4); }
 .invoice-attach-lines [data-price-rounded] {
   position: absolute;
-  inset-inline-start: var(--s2);
+  inset-inline-start: var(--s1);
   top: 50%;
   transform: translateY(-50%);
   cursor: help;

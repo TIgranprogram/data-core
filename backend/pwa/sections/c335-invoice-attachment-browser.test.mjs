@@ -6,11 +6,28 @@ import { chromium } from '../../../tools/design-checks/node_modules/playwright-c
 import { findBrowser } from '../../../tools/browser-path.mjs';
 
 const origin = 'http://localhost:4335', src = new URL('../', import.meta.url);
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.woff2': 'font/woff2' };
 const oid = value => String(value).padStart(24, '0');
 const supplier = { id: oid(301), name: 'ПРОММЕТИЗ' }, payer = { id: oid(302), name: 'Наша организация' };
 const photo = { id: oid(401), url: '/app/ui/catalog-art/types/bolt.webp', thumb: '/app/ui/catalog-art/types/bolt.webp' };
 const list = rows => ({ items: rows, total: rows.length, page: 1, limit: 100, counts: {}, facets: {} });
+async function textSpace(locator) {
+  return locator.evaluate(element => {
+    const style = getComputedStyle(element);
+    const pad = property => parseFloat(style[property]) || 0;
+    const text = document.createElement('span');
+    Object.assign(text.style, {
+      position: 'fixed', visibility: 'hidden', whiteSpace: 'pre',
+      font: style.font, fontVariantNumeric: style.fontVariantNumeric, letterSpacing: style.letterSpacing,
+    });
+    text.textContent = element.value ?? element.textContent;
+    document.body.append(text);
+    const required = text.getBoundingClientRect().width;
+    text.remove();
+    const available = element.clientWidth - pad('paddingLeft') - pad('paddingRight');
+    return { value: element.value ?? element.textContent, required, available };
+  });
+}
 let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
@@ -75,6 +92,56 @@ async function fixture(t, theme, viewport) {
   return { page, open, board, writes, invoice, rows, errors };
 }
 
+for (const theme of ['light', 'soft', 'dark']) {
+  test('C335 привязка: цены и итог помещаются без обрезания · ' + theme, async t => {
+    const { page, open, rows } = await fixture(t, theme, { width: 1440, height: 900 });
+    const panel = await open();
+    const table = panel.getByRole('table', { name: 'Товары счёта' });
+    const amount = i => table.getByLabel('Сумма строки: ' + rows[i].title, { exact: true });
+    const price = i => table.getByLabel('Цена за единицу: ' + rows[i].title, { exact: true });
+    const total = table.locator('.invoice-attach-total .num');
+    const totals = ['300', '37037,01', '37037,02', '0', '49057,75', '20'];
+    for (const [i, value] of totals.entries()) await amount(i).fill(value);
+    await table.locator('tbody img').first().evaluate(img => img.decode());
+    await amount(5).blur();
+    assert.equal(await price(0).inputValue(), '100,00');
+    assert.equal(await price(1).inputValue(), '12345,67');
+    assert.equal(await price(2).inputValue(), '12345,67');
+    const rounded = i => price(i).locator('..').locator('[data-price-rounded]');
+    assert.equal(await rounded(1).isVisible(), false);
+    assert.equal(await rounded(2).isVisible(), true);
+    assert.equal((await total.textContent()).replace(/\s/g, ''), '123456,78₽');
+
+    await page.evaluate(() => document.fonts.ready);
+    for (const width of [1440, 980, 380, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await price(0).scrollIntoViewIfNeeded();
+      const fields = [price(0), price(1), price(2), amount(4)];
+      const quantityLabel = table.locator('.invoice-attach-quantity .invoice-attach-cell-label').first();
+      if (await quantityLabel.isVisible()) fields.push(quantityLabel);
+      const inputs = await Promise.all(fields.map(textSpace));
+      const panelWidth = await table.evaluate(el => el.parentElement.clientWidth);
+      for (const { value, required, available } of inputs) {
+        assert.ok(available >= required + 1, `${theme}/${width} (таблица ${panelWidth}px): ${value} занимает ${required}px, доступно ${available}px`);
+      }
+      const totalFits = await total.evaluate(node => {
+        const cell = node.closest('td'), style = getComputedStyle(cell);
+        const inner = cell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return node.getBoundingClientRect().width <= inner + 1;
+      });
+      assert.ok(totalFits, `${theme}/${width}: итог не помещается в ячейку`);
+      const scrollWidth = await table.evaluate(el => el.parentElement.scrollWidth);
+      assert.ok(scrollWidth <= panelWidth + 1, `${theme}/${width}: таблица ${panelWidth}px, содержимое ${scrollWidth}px`);
+      assert.ok(await table.locator('tbody img').first().evaluate(img => img.getBoundingClientRect().width >= 44));
+      if (process.env.C335_ATTACH_EVIDENCE && (width === 1440 || width === 380)) {
+        await mkdir(process.env.C335_ATTACH_EVIDENCE, { recursive: true });
+        if (width === 380) await page.setViewportSize({ width, height: 2000 });
+        await table.screenshot({ path: join(process.env.C335_ATTACH_EVIDENCE, `C335-attach-width-${theme}-${width}.png`), animations: 'disabled' });
+      }
+    }
+  });
+}
+
 for (const [theme, width] of [['light', 1440], ['soft', 1120], ['dark', 380]]) {
   test('C335 привязка: количество, цена и сумма в одной записи · ' + theme, async t => {
     const { page, open, board, writes, invoice, rows, errors } = await fixture(t, theme, { width, height: 900 });
@@ -84,7 +151,7 @@ for (const [theme, width] of [['light', 1440], ['soft', 1120], ['dark', 380]]) {
     const price = index => get('Цена за единицу: ' + rows[index].title);
     const amount = index => get('Сумма строки: ' + rows[index].title);
     const mark = index => price(index).locator('..').locator('[data-price-rounded]');
-    const priceWidth = index => price(index).evaluate(element => element.getBoundingClientRect().width);
+    const priceWidth = index => price(index).evaluate(element => element.clientWidth);
     await quantity(0).fill('9');
     await panel.getByRole('button', { name: 'Отмена', exact: true }).click();
     await page.getByRole('button', { name: 'Да, отменить', exact: true }).click();

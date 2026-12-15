@@ -166,7 +166,7 @@ async function fixture(t, scenario) {
   await page.goto(origin + '/app/#requests?view=board');
   const panel = page.getByRole('dialog');
   const opener = page.getByRole('region', { name: 'Заказать', exact: true })
-    .getByRole('button', { name: 'Открыть в корзине', exact: true });
+    .getByRole('button', { name: 'Открыть в редакторе корзины', exact: true });
   const first = panel.getByLabel('Количество: №900 · Гайка М8', { exact: true });
   const neighbor = panel.getByLabel('Количество: №901 · Гайка М8', { exact: true });
   const save = panel.getByRole('button', { name: 'Сохранить корзину', exact: true });
