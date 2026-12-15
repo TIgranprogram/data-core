@@ -1,5 +1,6 @@
 import { api, canUseRequestCart, session } from '../core/api.js';
 import { date, money } from '../core/format.js';
+import { h } from '../core/dom.js';
 import { patch } from '../core/router.js';
 import { actions, button, confirmDlg, hint, iconButton, link, stack, toast, toastError } from '../ui/kit/index.js';
 import { supplyKey } from '../ui/kit/badges.js';
@@ -8,6 +9,7 @@ import { openStep } from './request-step.js';
 import { busyBtn } from '../ui/kit/busy.js';
 import { renderBasketLines } from './request-basket-lines.js';
 import { basketDragHandle, basketPath, basketShell, toFormation } from './request-baskets.js';
+import { basketCode } from './request-basket-moves.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
 import { invoiceActions, invoiceBasketAction } from './request-invoice-actions.js';
 import { invoiceMergeGroup, registerMergeTarget } from './request-invoice-merge.js';
@@ -167,20 +169,68 @@ function returnParts(origin, rows, changed) {
   return { notice, run };
 }
 
+function invoiceOrigins(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = originKey(row.basketOrder);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups;
+}
+
+function sharedDraftLines(invoice, rows, origins, column, changed, columnRows) {
+  const merges = new Map([...origins].map(([key, members]) => [key, invoiceMergeGroup(members, rows, columnRows, changed)]));
+  const shownOperations = new Set();
+  return renderBasketLines(invoice, {
+    entries: rows.map(row => ({ ...row, linked: true })), movable: false, showInvoice: false,
+    compactBoard: true, foldGroups: column.key, showGroupCount: true,
+    rowFoot: row => rowProduct(row, invoice),
+    stageDrag: (element, selected, handleSel) => {
+      const key = originKey(selected[0]?.basketOrder);
+      if (selected.every(row => originKey(row.basketOrder) === key)) merges.get(key)?.bind(element, selected, handleSel);
+    },
+    groupIntro: ({ rows: supplierRows }) => stack(...[...invoiceOrigins(supplierRows)].flatMap(([key, members], _, groups) => {
+      const origin = key ? members[0].basketOrder : null;
+      if (!origin && members.length < 2) return [];
+      const number = origin ? '№' + basketCode(origin) : 'Отдельные заявки';
+      const requestNumbers = members.map(row => row.num ? '№' + row.num : (row.title || row.materialName || 'Без номера'));
+      const requestList = 'Заявки: ' + requestNumbers.join(', ');
+      const title = [origin?.name, number, requestList, origin?.returnBlockedReason].filter(Boolean).join(' · ');
+      const duplicate = origin && groups.some(([otherKey, other]) => otherKey !== key &&
+        other[0].basketOrder?.id === origin.id && other.length === members.length);
+      const suffix = duplicate ? ' · ' + requestNumbers[0] + (members.length > 1 ? '…' : '') : '';
+      let whole;
+      if (origin && !shownOperations.has(key) && boardReturn() && !rows.some(row => row.invoicePartial) &&
+          returnAnchor(origin, columnRows) === invoice.id) {
+        shownOperations.add(key);
+        const { run } = returnParts(origin, origins.get(key), changed);
+        if (run) {
+          const label = 'Вернуть исходную корзину ' + number + ' в «Формировать», позиций: ' + origin.requestCount;
+          whole = h('span', { class: 'muted small nowrap', role: 'group', 'aria-label': label,
+            title: label + '. Видимые здесь заявки: ' + requestNumbers.join(', '),
+            'data-drag-caption': 'Возврат · ' + origin.requestCount }, '↩ ' + origin.requestCount);
+          bindStageDrag(whole, { requested: run });
+        }
+      }
+      const count = whole && origin.requestCount === members.length ? '' : ' · ' + members.length + ' поз.';
+      const label = h('span', { class: 'muted small', title, 'data-drag-caption': 'Перенос · ' + members.length },
+        number + count + suffix);
+      if (groups.length > 1) merges.get(key)?.bind(label, members);
+      return [whole ? h('div', null, label, ' ', whole) : label];
+    })),
+  });
+}
+
 export function orderedInvoiceGroup(row) {
   if (!row.invoiceId || supplyKey(row) !== 'ordered') return null;
   return {
     key: 'ordered-invoice:' + row.invoiceId,
     render: (rows, column, changed, columnRows) => {
       const first = rows[0], invoice = { id: first.invoiceId };
-      const groups = new Map();
-      for (const item of rows) {
-        const key = originKey(item.basketOrder);
-        const members = groups.get(key) || [];
-        members.push(item);
-        groups.set(key, members);
-      }
-      const blocks = [...groups].map(([key, members]) => {
+      const groups = invoiceOrigins(rows);
+      const sharedDraft = groups.size > 1 && rows.every(item => item.invoiceStatus === 'draft' && !String(item.invoiceNo ?? '').trim());
+      const blocks = sharedDraft ? [sharedDraftLines(invoice, rows, groups, column, changed, columnRows)] : [...groups].map(([key, members]) => {
         const origin = members[0].basketOrder;
         const merge = column.key === 'ordered' ? invoiceMergeGroup(members, rows, columnRows, changed) : null;
         const heading = origin ? productHeader(origin, members) : invoice;
@@ -206,8 +256,10 @@ export function orderedInvoiceGroup(row) {
       const visibleAmounts = rows.map(item => item.priceHint).filter(value => typeof value === 'number' && Number.isFinite(value));
       const total = session.canMoney && visibleAmounts.length ? money(visibleAmounts.reduce((sum, value) => sum + value, 0)) : null;
       const visible = total ? 'Видимые позиции: ' + total : rows.some(item => item.invoicePartial) ? 'Видимые позиции' : null;
-      const description = [first.supplierName, first.invoiceDate ? date(first.invoiceDate) : null, visible].filter(Boolean).join(' · ');
+      const description = [first.invoiceDate ? date(first.invoiceDate) : null, visible].filter(Boolean).join(' · ');
+      const withSupplier = [first.supplierName, description].filter(Boolean).join(' · ');
       const shell = basketShell(invoice, { title, description, foldLabel: 'счёт', foldScope: 'invoice', column: column.key, count: rows.length,
+        ...(sharedDraft ? { foldedDescription: withSupplier } : { description: withSupplier }),
         headAction: side, body: stack(body, ...blocks) });
       shell.dataset.orderedInvoice = first.invoiceId;
       if (column.key === 'ordered') registerMergeTarget(shell, rows, changed);

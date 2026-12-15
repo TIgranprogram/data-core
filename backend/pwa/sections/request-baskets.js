@@ -42,13 +42,15 @@ function setBasketFolded(key, folded) {
   catch { /* Состояние остаётся до перезагрузки вкладки. */ }
 }
 
-export function basketShell(basket, { count, total = count, body, actions: actionItems = [], headAction, metaDetail, column = 'requested', entries = [], title = basketBoardTitle(basket, entries), description = basketSubtitle(basket), foldLabel = 'корзину', foldScope = '' } = {}) {
+export function basketShell(basket, { count, total = count, body, actions: actionItems = [], headAction, metaDetail, column = 'requested', entries = [], title = basketBoardTitle(basket, entries), description = basketSubtitle(basket), foldedDescription = description, foldLabel = 'корзину', foldScope = '' } = {}) {
   const positions = typeof count === 'number' ? 'Позиций: ' + count + (total > count ? ' из ' + total : '') : null;
   const hasBody = !!body || actionItems.some(Boolean);
   const preference = ['dc-basket-fold', session.user?.id || session.user?._id || 'local', column,
     basket.id, basket.operationId || '', ...(foldScope ? [foldScope] : [])].join(':');
   const contentId = hasBody ? 'request-basket-content-' + (++basketShellSequence) : null;
   let folded = hasBody && isBasketFolded(preference);
+  const subtitle = text => [text, positions].filter(Boolean).join(' · ');
+  const foldMeta = foldedDescription !== description ? h('span', null, subtitle(folded ? foldedDescription : description)) : null;
   let region;
   const toggle = hasBody ? iconButton({
     icon: h('span', { class: 'form-sec-chev', 'aria-hidden': 'true' }, '›'),
@@ -65,13 +67,14 @@ export function basketShell(basket, { count, total = count, body, actions: actio
     toggle.setAttribute('aria-expanded', String(!folded));
     toggle.title = label;
     region.hidden = folded;
+    if (foldMeta) foldMeta.textContent = subtitle(folded ? foldedDescription : description);
     if (metaDetail) metaDetail.hidden = !folded;
   }
   const controls = actions(headAction, toggle);
   controls.classList.add('request-basket-head-controls');
-  const subtitle = [description, positions].filter(Boolean).join(' · ');
+  const meta = foldMeta || subtitle(description);
   const shell = card({ size: 'M', title, tone: 'info', cls: 'request-basket-shell',
-    meta: metaDetail ? [subtitle, metaDetail] : subtitle, variant: 'table',
+    meta: metaDetail ? [meta, metaDetail] : meta, variant: 'table',
     body: hasBody ? stack(body, actionItems.some(Boolean) ? actions(...actionItems) : null) : null,
     headAction: toggle || headAction ? controls : null });
   if (toggle) {

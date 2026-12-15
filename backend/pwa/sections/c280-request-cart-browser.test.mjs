@@ -2373,7 +2373,7 @@ for (const theme of ['light', 'soft', 'dark']) test('C335: группа → че
   });
   const source = draft(1159, 3, 'source', sourceBasket);
   const target = draft(1160, 1, 'target', targetBasket);
-  const other = draft(1161, 2, 'other', { ...targetBasket, id: 'basket-111111' }, 1);
+  const other = { ...draft(1161, 2, 'other', { ...targetBasket, id: 'basket-111111' }, 1), supplierName: source.supplierName };
   const forming = purchasedRow(1162, 6, 'requested', 0);
   const posted = [], previews = [];
   const targetInvoice = { id: 'target', status: 'draft', version: 2, requests: [target], supplierId: target.supplierId, basketContext: { kind: 'invoice' },
@@ -2518,7 +2518,8 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
   const destination = page.locator('[data-ordered-invoice="target"]');
   const summary = source.locator('.request-basket-group > summary').filter({ hasText: supplier.supplierName });
   const sibling = source.locator('.request-basket-group').filter({ hasText: neighbor.supplierName });
-  const previous = destination.locator('[data-basket-order="' + previousBasket.operationId + '"] .request-basket-group');
+  const previous = destination.locator('.request-basket-group');
+  const destinationHead = previous.locator('summary');
   const blade = page.locator('[data-supply-basket="' + singleBasket.id + '"]').getByText('2 шт', { exact: true });
   const dialog = page.getByRole('dialog');
   await sibling.locator('summary .form-sec-t').click();
@@ -2532,7 +2533,7 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
   const scrollPair = () => Promise.all([requestedScroll, orderedScroll].map(node => node.evaluate(el => el.scrollTop)));
   assert.deepEqual(await scrollPair(), [55, 60], JSON.stringify(await Promise.all([requestedScroll, orderedScroll]
     .map(node => node.evaluate(el => [el.clientHeight, el.scrollHeight, getComputedStyle(el).overflowY])))));
-  await dragBetween(page, summary.locator('.form-sec-t'), destination.getByRole('link', { name: '№1185' }), { cancel: true });
+  await dragBetween(page, summary.locator('.form-sec-t'), destinationHead, { cancel: true });
   await page.locator('.drag-ghost').first().waitFor({ state: 'hidden' });
   await shot(page, 'C335-formation-before-' + theme);
   assert.deepEqual(posted, []);
@@ -2541,8 +2542,8 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
   const apiCalls = [];
   page.on('request', request => { if (new URL(request.url()).pathname.startsWith('/api/')) apiCalls.push(request.method()); });
   let startTime = performance.now(), callStart = apiCalls.length;
-  await dragBetween(page, summary.locator('.form-sec-t'), destination.getByRole('link', { name: '№1185' }));
-  await destination.getByRole('link', { name: '№1182' }).waitFor();
+  await dragBetween(page, summary.locator('.form-sec-t'), destinationHead);
+  await destination.getByRole('link', { name: '№1182', includeHidden: true }).waitFor({ state: 'attached' });
   assert.equal(await dialog.count(), 0);
   await source.getByText(/Позиций: 1$/).waitFor();
   assert.equal(await sibling.evaluate(node => node.open), false);
@@ -2556,14 +2557,16 @@ for (const theme of ['light', 'dark']) test('C335: из Формировать �
   assert.equal(requests.get(neighbor.id), neighbor);
   startTime = performance.now();
   callStart = apiCalls.length;
-  await dragBetween(page, blade, destination.locator('[data-basket-order] > .k-headbar').first());
-  await destination.getByRole('link', { name: '№1184' }).waitFor();
+  await dragBetween(page, blade, destinationHead);
+  await destination.getByRole('link', { name: '№1184', includeHidden: true }).waitFor({ state: 'attached' });
   assert.equal(posted[1].selection, 'requests');
   assert.deepEqual(posted[1].requestIds, [single.id]);
   assert.equal(posted[1].targetVersion, 8);
   t.diagnostic('Учебный API, одна позиция: ' + Math.round(performance.now() - startTime) + ' мс, ' + (apiCalls.length - callStart) + ' HTTP запросов до обновления строки счёта.');
   await page.locator('.col[data-key="requested"] .col-head .n').getByText('0', { exact: true }).waitFor();
   await page.locator('.toasts').getByText(/^Добавлено в счёт:/).last().waitFor({ state: 'hidden' });
+  await previous.locator('summary .form-sec-t').click();
+  assert.equal(await previous.locator('.tcard').count(), 5);
   await shot(page, 'C335-formation-merged-' + theme);
   assert.deepEqual(errors, []);
 });
@@ -2826,6 +2829,190 @@ test('C335: свободные заявки двигаются в чернови
   assert.equal(writes[1].targetBasketId, undefined);
   await ordered.getByRole('link', { name: '№1192' }).waitFor();
   assert.equal(await page.getByRole('dialog').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+for (const theme of ['light', 'soft', 'dark']) test('C335 один список: свободная заявка к пяти строкам корзины · ' + theme, async t => {
+  const supplier = { ...orderSuppliers[0], supplierName: 'ПРОММЕТИЗ' };
+  const sourceBasket = { id: 'basket-A2245A', operationId: c307Op.active, name: 'Метизы', requestCount: 5,
+    productId: 'product-6108', productSku: '6108', productName: 'Геометрия', canReturn: true };
+  const draft = { invoiceId: '000000000000000000000335', invoiceStatus: 'draft', invoiceCanAttach: true };
+  const photo = { url: '/uploads/c335-supplier-list.svg' };
+  const starting = Array.from({ length: 5 }, (_, i) => ({
+    ...purchasedRow(1167 + i, 20 + i, 'ordered', 0, sourceBasket), ...supplier, ...draft, photo, article: 'C335-' + i,
+  }));
+  const free = { ...purchasedRow(1166, 9, 'requested', 0), ...supplier, photo, article: 'C335-FREE' };
+  const other = { ...starting[0], id: 'supplier-list-neighbor', num: 1172, invoiceId: 'other-supplier-list',
+    supplierId: orderSuppliers[1].supplierId, basketOrder: undefined };
+  const invoice = { id: draft.invoiceId, status: 'draft', version: 3, basketContext: { kind: 'invoice' },
+    ...supplier, requests: [...starting] };
+  const attachWrites = [], returns = [];
+  const { page, requests, errors, returns: wholeReturns } = await fixture(t, { theme, canMoney: true, invoiceMocks: new Map([[invoice.id, invoice]]),
+    initialRequests: [...starting, free, other], invoiceMerge: {
+      match: path => path.startsWith('/api/supply/invoices/' + invoice.id + '/') &&
+        (path.endsWith('/attach-free-draft') || path.endsWith('/return-basket-lines')),
+      run: ({ route, req, path, requests }) => {
+        const body = req.postDataJSON();
+        invoice.version++;
+        if (path.endsWith('/attach-free-draft')) {
+          attachWrites.push(body);
+          const moved = { ...free, ...draft, status: 'ordered', freeDraftOrigin: true };
+          requests.set(free.id, moved);
+          invoice.requests.push(moved);
+          return route.fulfill({ json: { targetInvoiceId: invoice.id, requestIds: [free.id], version: invoice.version } });
+        }
+        returns.push(body);
+        invoice.requests = invoice.requests.filter(row => !body.moveRequestIds.includes(row.id));
+        for (const id of body.moveRequestIds) requests.set(id, { ...requests.get(id), status: 'requested',
+          invoiceId: undefined, basketOrder: undefined, freeDraftOrigin: undefined });
+        return route.fulfill({ json: { sourceInvoiceId: invoice.id, operationId: body.operationId, requestIds: body.moveRequestIds,
+          basketId: body.sourceBasketId ?? null, revision: body.sourceBasketId ? 2 : null, remaining: invoice.requests.length } });
+      } } });
+  await page.route('**/uploads/c335-supplier-list.svg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><rect width="36" height="36" fill="#6c8c9a"/><path d="M7 25l16-16 5 5-16 16z" fill="#fff"/></svg>' }));
+  const width = theme === 'soft' ? 1024 : 1440;
+  await page.setViewportSize({ width, height: 1100 });
+  const forming = page.locator('.col[data-key="requested"]');
+  const ordered = page.locator('[data-ordered-invoice="' + invoice.id + '"]');
+  const groups = ordered.locator('.request-basket-group');
+  const summary = groups.locator('summary');
+  const line = num => groups.getByRole('link', { name: '№' + num, exact: true });
+  const numbers = group => group.getByRole('link', { name: /^№\d+$/u }).allTextContents();
+  await line(1167).waitFor();
+  assert.equal(await groups.count(), 1);
+  assert.equal((await numbers(groups)).length, 5);
+  await dragBetween(page, forming.locator('.db-oh-main').getByText(supplier.supplierName, { exact: true }), ordered.locator(':scope > .k-headbar'));
+  await line(1166).waitFor();
+  assert.deepEqual(attachWrites.map(body => body.requestIds), [[free.id]]);
+  assert.deepEqual(attachWrites[0].targetRequestIds, starting.map(row => row.id));
+  assert.equal(await groups.count(), 1);
+  assert.equal(await ordered.locator('[data-basket-order]').count(), 0);
+  assert.equal(await summary.locator('.form-sec-t').textContent(), supplier.supplierName);
+  assert.equal(await summary.locator('.k-sec-n').textContent(), '6');
+  const description = ordered.locator(':scope > .t-meta');
+  assert.doesNotMatch(await description.textContent(), /ПРОММЕТИЗ/);
+  await btn(ordered, 'Свернуть счёт').click();
+  await line(1166).waitFor({ state: 'hidden' });
+  assert.match(await description.textContent(), /ПРОММЕТИЗ/);
+  await btn(ordered, 'Раскрыть счёт').click();
+  await line(1166).waitFor();
+  assert.doesNotMatch(await description.textContent(), /ПРОММЕТИЗ/);
+  assert.equal(await summary.getAttribute('data-basket-drag'), null);
+  const sourceHandle = groups.getByText('№A2245A', { exact: true });
+  assert.equal(await sourceHandle.getAttribute('data-basket-drag'), '1');
+  assert.match(await sourceHandle.getAttribute('title'), /Заявки: №1167, №1168, №1169, №1170, №1171/u);
+  const whole = groups.getByRole('group', { name: /Вернуть исходную корзину №A2245A.*позиций: 5/u });
+  assert.equal(await whole.textContent(), '↩ 5');
+  assert.equal(await whole.getAttribute('data-basket-drag'), '1');
+  assert.ok(Math.abs((await sourceHandle.boundingBox()).y - (await whole.boundingBox()).y) < 1);
+  await whole.click();
+  assert.deepEqual(wholeReturns, []);
+  await line(1166).waitFor();
+  const visible = await numbers(groups);
+  assert.deepEqual(new Set(visible), new Set([...starting, free].map(row => '№' + row.num)));
+  assert.equal(visible.length, 6);
+  const neighbor = page.locator('[data-ordered-invoice="other-supplier-list"]');
+  assert.deepEqual(await numbers(neighbor), ['№1172']);
+  await summary.locator('.form-sec-chev').click();
+  await line(1166).waitFor({ state: 'hidden' });
+  await summary.locator('.form-sec-chev').click();
+  await line(1166).waitFor();
+  assert.equal(await groups.locator('img').count(), 6);
+  await groups.locator('img').evaluateAll(async images => {
+    images.forEach(image => { image.loading = 'eager'; });
+    await Promise.all(images.map(image => image.decode()));
+  });
+  await page.locator('.toasts .toast').first().waitFor({ state: 'hidden' });
+  if (process.env.C280_EVIDENCE) {
+    await mkdir(process.env.C280_EVIDENCE, { recursive: true });
+    await page.setViewportSize({ width, height: 1550 });
+    await ordered.screenshot({ path: join(process.env.C280_EVIDENCE, 'C335-one-supplier-' + theme + '.png'), animations: 'disabled' });
+    await page.setViewportSize({ width, height: 1100 });
+  }
+  await page.reload();
+  await line(1166).waitFor();
+  assert.deepEqual(await numbers(groups), visible);
+  if (theme === 'light') {
+    const partialRows = [starting[0], requests.get(free.id)].map(row => ({ ...row, invoicePartial: true }));
+    await page.route('**/api/supply/requests?*', route => {
+      const { searchParams } = new URL(route.request().url());
+      const search = searchParams.get('search');
+      if (!['C335-filter', 'C335-empty'].includes(search)) return route.fallback();
+      const rows = search === 'C335-filter' && searchParams.get('status')?.includes('ordered') ? partialRows : [];
+      return route.fulfill({ json: items(rows) });
+    });
+    await page.goto(origin + '/app/#requests?view=board&q=C335-filter');
+    await line(1166).waitFor();
+    assert.equal(await groups.count(), 1);
+    assert.deepEqual(await numbers(groups), ['№1167', '№1166']);
+    assert.equal(await groups.locator('[data-basket-drag]').count(), 0);
+    await page.goto(origin + '/app/#requests?view=board&q=C335-empty');
+    await ordered.waitFor({ state: 'detached' });
+    await page.goto(origin + '/app/#requests?view=board');
+    await line(1166).waitFor();
+    assert.deepEqual(await numbers(groups), visible);
+  }
+  await btn(ordered, 'Открыть в редакторе корзины').click();
+  const panel = page.getByRole('dialog');
+  await panel.getByRole('heading', { name: 'Состав черновика' }).waitFor();
+  const editorRows = panel.getByRole('table', { name: 'Корзина', exact: true }).locator('tbody tr');
+  assert.equal(await editorRows.count(), 6);
+  assert.deepEqual((await editorRows.allTextContents()).map(text => text.match(/№\d+/u)?.[0]), visible);
+  await btn(panel, 'Закрыть').click();
+  await line(1166).waitFor();
+  assert.deepEqual(await numbers(groups), visible);
+  await btn(ordered, 'Привязать счёт').click();
+  await panel.getByRole('table', { name: 'Товары счёта' }).locator('tbody tr').last().waitFor();
+  assert.equal(await panel.getByRole('table', { name: 'Товары счёта' }).locator('tbody tr').count(), 6);
+  await btn(panel, 'Отмена').click();
+  await btn(panel, 'Закрыть').click();
+  await panel.waitFor({ state: 'hidden' });
+
+  for (const [row, source] of [[starting[0], sourceBasket], [free, undefined]]) {
+    await forming.locator('.col-head').scrollIntoViewIfNeeded();
+    const quantity = groups.getByText(new RegExp('^' + row.qty + ' шт'));
+    await quantity.scrollIntoViewIfNeeded();
+    await dragBetween(page, quantity, forming.locator('.col-head'));
+    await line(row.num).waitFor({ state: 'detached' });
+    assert.deepEqual(returns.at(-1).moveRequestIds, [row.id]);
+    assert.equal(returns.at(-1).sourceBasketId, source?.id);
+    assert.equal(returns.at(-1).sourceOperationId, source?.operationId);
+  }
+  assert.equal(returns.length, 2);
+  assert.equal((await numbers(groups)).length, 4);
+  assert.equal(requests.get(other.id), other);
+  assert.deepEqual(requests.get(starting[1].id), starting[1]);
+  assert.deepEqual(errors, []);
+});
+
+test('C335 один список: равные части одной корзины имеют разные захваты', async t => {
+  const basketOrder = { id: 'basket-A2245A', name: 'Метизы', requestCount: 2, canReturn: false };
+  const rows = [c307Op.active, c307Op.split].flatMap((operationId, i) => [0, 1].map(offset => ({
+    ...purchasedRow(1166 + i * 2 + offset, 2, 'ordered', 0, { ...basketOrder, operationId }),
+    invoiceId: 'target', invoiceStatus: 'draft', invoiceCanAttach: true,
+  })));
+  const invoice = { id: 'target', status: 'draft', version: 3, requests: rows, ...orderSuppliers[0] };
+  const { page, errors } = await fixture(t, { canMoney: true, invoiceMocks: new Map([['target', invoice]]), initialRequests: rows,
+    invoiceMerge: {
+      match: path => path.endsWith('/target/return-basket-lines'),
+      run: ({ route, req, requests }) => {
+        const body = req.postDataJSON();
+        assert.equal(body.sourceOperationId, c307Op.split);
+        assert.equal(body.sourceBasketId, basketOrder.id);
+        assert.deepEqual(body.sourceRequestIds, rows.map(row => row.id));
+        assert.deepEqual(body.moveRequestIds, rows.slice(2).map(row => row.id));
+        for (const id of body.moveRequestIds) requests.set(id, { ...requests.get(id), status: 'requested', invoiceId: undefined, basketOrder: undefined });
+        return route.fulfill({ json: { sourceInvoiceId: 'target', operationId: body.operationId, requestIds: body.moveRequestIds,
+          basketId: basketOrder.id, revision: 2, remaining: 2 } });
+      } } });
+  const group = page.locator('[data-ordered-invoice="target"] .request-basket-group');
+  const first = group.getByText('№A2245A · 2 поз. · №1166…', { exact: true });
+  const second = group.getByText('№A2245A · 2 поз. · №1168…', { exact: true });
+  assert.match(await first.getAttribute('title'), /Заявки: №1166, №1167$/u);
+  assert.match(await second.getAttribute('title'), /Заявки: №1168, №1169$/u);
+  await dragBetween(page, second, page.locator('.col[data-key="requested"] .col-head'));
+  await group.getByRole('link', { name: '№1168', exact: true }).waitFor({ state: 'detached' });
+  assert.deepEqual(await group.getByRole('link', { name: /^№\d+$/u }).allTextContents(), ['№1166', '№1167']);
   assert.deepEqual(errors, []);
 });
 
