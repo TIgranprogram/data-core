@@ -202,6 +202,12 @@ async function writeReport(store,group,inventory,listedAt) {
   return result;
 }
 
+async function logAttempt(store,group,listedAt,record) {
+  const file=path.join(store.root,'.intake','max-attempts-'+sha256(group).slice(0,12)+'.jsonl');
+  await fs.appendFile(file,JSON.stringify({at:new Date().toISOString(),listedAt,name:record.name,
+    slot:record.slot,hash:record.hash,issue:record.issue,added:record.added})+'\n',{mode:0o600});
+}
+
 async function saveInstance(store,group,record,item) {
   record.remoteName = path.win32.basename(item.suggestedFilename());
   const source = await item.path();
@@ -225,12 +231,23 @@ async function saveInstance(store,group,record,item) {
 }
 
 // Положение карточки идентифицирует её только внутри текущего прохода, без повторного применения к другому срезу MAX.
-export async function auditMaxInstances({page,group,store}) {
+function needsInstance(row) {
+  return row.count > 0 && ['отсутствует локальная квитанция','совпадение имён — проверить документы'].includes(row.state);
+}
+
+function sameList(rows,names) {
+  const counts = new Map();
+  for (const name of names) counts.set(normal(name),(counts.get(normal(name)) || 0)+1);
+  return rows.every(row=>(counts.get(normal(row.name)) || 0)===row.count)
+    && rows.reduce((n,r)=>n+r.count,0)===names.length;
+}
+
+export async function auditMaxInstances({page,group,store,selectedOnly=false}) {
   if (!allowed.includes(group)) throw Error('Неизвестная группа.');
   const id = sha256(group).slice(0,12);
   const audit = await readJson(path.join(store.root,'.intake','max-audit-'+id+'.json'));
   if (!audit?.readable || audit.group !== group) throw Error('Сначала нужна полная сверка вкладки.');
-  const disputed = new Set(audit.rows.filter(r=>r.count && r.state !== 'сверено').map(r=>normal(r.name)));
+  const disputed = new Set(audit.rows.filter(r=>selectedOnly ? needsInstance(r) : r.count && r.state !== 'сверено').map(r=>normal(r.name)));
   const records = [], inflightNames = new Set();
   const filenameKey = name => normal(path.win32.basename(name)).replace(/ \(\d+\)(?=\.(pdf|xlsx?)$)/u,'');
   const inventory = await readPanel(page,group,async (row,scroll)=>{
@@ -239,7 +256,11 @@ export async function auditMaxInstances({page,group,store}) {
     records.push(record);
     const nameKey = filenameKey(row.name);
     const card = await scroll.$('button[data-dc-audit-index="'+row.index+'"]');
-    if (!card) { record.issue='Карточка изменилась при чтении.'; return; }
+    if (!card) {
+      record.issue='Карточка изменилась при чтении.';
+      if (selectedOnly) await logAttempt(store,group,audit.listedAt,record);
+      return;
+    }
     let item;
     try {
       const data = await card.evaluate(el=>({title:el.querySelector('.title')?.textContent.trim(),
@@ -255,7 +276,11 @@ export async function auditMaxInstances({page,group,store}) {
       catch { inflightNames.add(nameKey); record.issue='MAX не передал вложение с подтверждённым именем.'; return; }
       await saveInstance(store,group,record,item);
     } catch { record.issue='Не удалось проверить или сохранить полученные байты.'; }
-    finally { await item?.delete().catch(()=>{}); await card.dispose(); }
+    finally {
+      await item?.delete().catch(()=>{});
+      await card.dispose();
+      if (selectedOnly) await logAttempt(store,group,audit.listedAt,record);
+    }
   });
   const locals = await localFiles(store,group);
   const intact = new Set([...locals.values()].flat().filter(x=>x.intact).map(x=>x.hash));
@@ -268,14 +293,17 @@ export async function auditMaxInstances({page,group,store}) {
   for (const r of records) counts.set(normal(r.name),(counts.get(normal(r.name))||0)+1);
   const sameInventory = audit.rows.every(r=>(counts.get(normal(r.name)) || 0) === (disputed.has(normal(r.name)) ? r.count : 0));
   const result = {group,checkedAt:new Date().toISOString(),listedAt:audit.listedAt,expected,scanned:records.length,
-    verified:records.filter(r=>r.verified).length, added:records.filter(r=>r.added).length, complete:inventory.readable && sameInventory,records};
+    verified:records.filter(r=>r.verified).length, added:records.filter(r=>r.added).length, complete:inventory.readable && sameInventory && sameList(audit.rows,inventory.names),records};
   return saveInstancesReport(store,result);
 }
 
 async function saveInstancesReport(store,result) {
   const {group,expected,records}=result;
   const id=sha256(group).slice(0,12);
-  await jsonAtomic(path.join(store.root,'.intake','max-instances-'+id+'.json'),result);
+  const latest=path.join(store.root,'.intake','max-instances-'+id+'.json');
+  const previous=await readJson(latest);
+  if (previous) await jsonAtomic(path.join(store.root,'.intake','max-instances-'+id+'-'+uid()+'.json'),previous);
+  await jsonAtomic(latest,result);
   const output = path.join(store.root,'Сверка повторных вложений MAX — '+group+'.txt');
   const text = [group, 'Проверка отдельных вложений по SHA-256 · '+result.checkedAt,
     'Карточек в перечне: '+expected+'; просмотрено: '+result.scanned+'; SHA-256 совпал: '+result.verified+'; новых оригиналов: '+result.added+'.',
@@ -288,33 +316,76 @@ async function saveInstancesReport(store,result) {
   return {...result,output};
 }
 
+// Проводим ровно один проход. На следующем запуске повторяем лишь неудачные карточки.
+export async function checkSelectedInstances({store,group,openGroup}) {
+  if (!allowed.includes(group)) throw Error('Неизвестная группа.');
+  const id=sha256(group).slice(0,12);
+  const audit=await refreshMaxFiles({store,group});
+  if (!audit.readable || !audit.listedAt) throw Error('Сначала нужна читаемая сверка вкладки «Файлы».');
+  const selected=audit.rows.filter(needsInstance);
+  if (!selected.length) return {audit,attempted:0,remaining:0};
+  const previous=await readJson(path.join(store.root,'.intake','max-instances-'+id+'.json'));
+  const ready=previous?.group===group && previous.listedAt===audit.listedAt && previous.complete;
+  const page=await openGroup(group);
+  let result,attempted;
+  try {
+    if (ready) {
+      const inventory=await readPanel(page,group);
+      if (!inventory.readable || !sameList(audit.rows,inventory.names)) throw Error('Список изменился. Нужна новая сверка файлов MAX.');
+      const wanted=new Set(selected.map(r=>normal(r.name)));
+      const pending=previous.records.filter(r=>wanted.has(normal(r.name)));
+      if (selected.some(r=>pending.filter(p=>normal(p.name)===normal(r.name)).length!==r.count))
+        throw Error('Нет однозначной связи с прежними карточками. Нужна новая сверка файлов MAX.');
+      attempted=pending.filter(r=>!r.verified).length;
+    } else {
+      result=await auditMaxInstances({store,group,page,selectedOnly:true});
+      attempted=result.scanned;
+    }
+  } finally { await page.close(); }
+  if (ready) result=await retryMaxInstances({store,group,openGroup,workers:1,selectedOnly:true});
+  if (!result.complete) throw Error('Состав списка изменился. Поштучный отчёт сохранён, требуется новая сверка.');
+  const updated=await refreshMaxFiles({store,group});
+  const remaining=updated.rows.filter(needsInstance).reduce((n,r)=>n+r.count,0);
+  return {audit:updated,attempted,remaining};
+}
+
 // Повтор использует отдельную вкладку для одной карточки. Любое полученное событие загрузки
 // в этой вкладке относится к единственному клику, даже если имя из MAX изменилось.
-export async function retryMaxInstances({store,group,openGroup,workers=2}) {
+export async function retryMaxInstances({store,group,openGroup,workers=2,selectedOnly=false}) {
   if (!allowed.includes(group)) throw Error('Неизвестная группа.');
   const id=sha256(group).slice(0,12);
   const result=await readJson(path.join(store.root,'.intake','max-instances-'+id+'.json'));
   if (!result?.complete || result.group!==group) throw Error('Нет полного списка отдельных вложений.');
-  const queue=result.records.filter(r=>!r.verified), found=Symbol();
+  const audit=await readJson(path.join(store.root,'.intake','max-audit-'+id+'.json'));
+  if (!audit?.readable || audit.group!==group || audit.listedAt!==result.listedAt) throw Error('Перечень относится к другому срезу MAX.');
+  const wanted=new Set(audit.rows.filter(needsInstance).map(r=>normal(r.name)));
+  const queue=result.records.filter(r=>!r.verified && (!selectedOnly || wanted.has(normal(r.name)))), found=Symbol();
   async function run() {
     for (;;) {
       const r=queue.shift();
       if (!r) return;
-      const page=await openGroup(group);
+      let page;
       try {
+        page=await openGroup(group);
         await readPanel(page,group,async (row,scroll)=>{
           if (row.key!==r.slot || row.name!==r.name) return;
           const card=await scroll.$('button[data-dc-audit-index="'+row.index+'"]');
           if (!card) return;
           let item;
           try {
-            const info=await card.evaluate(el=>el.querySelector('.info')?.textContent.trim());
-            if (info!==r.sizeLabel) return;
+            const data=await card.evaluate(el=>({title:el.querySelector('.title')?.textContent.trim(),
+              info:el.querySelector('.info')?.textContent.trim(),disabled:el.disabled,label:el.getAttribute('aria-label')}));
+            if (!data.info || data.info!==r.sizeLabel || !data.title || normal(data.title+'.'+data.info.split(/\s/u)[0])!==normal(r.name)) return;
+            if (data.disabled || /недоступ/iu.test([data.info,data.label].join(' '))) {
+              r.issue='MAX пометил вложение недоступным.';
+              throw found;
+            }
             const [download]=await Promise.all([page.waitForEvent('download',{timeout:18000}),card.evaluate(el=>el.click())]);
             item=download;
             delete r.issue;
             await saveInstance(store,group,r,item);
-          } catch {
+          } catch (error) {
+            if (error===found) throw error;
             const status=await card.evaluate(el=>[el.innerText,el.getAttribute('aria-label'),document.querySelector('[role=alert]')?.innerText].join(' ')).catch(()=>'');
             r.issue=/недоступ|ист[её]к/iu.test(status)?'MAX сообщает, что файл недоступен.':'При отдельном запросе MAX не передал содержимое файла.';
           } finally { await item?.delete().catch(()=>{}); await card.dispose(); }
@@ -322,7 +393,10 @@ export async function retryMaxInstances({store,group,openGroup,workers=2}) {
         });
         r.issue='Карточка из предыдущего перечня не опознана при повторе.';
       } catch(e) { if(e!==found) r.issue='Повторный просмотр списка прерван.'; }
-      finally { await page.close(); }
+      finally {
+        await page?.close().catch(()=>{});
+        if (selectedOnly) await logAttempt(store,group,audit.listedAt,r);
+      }
     }
   }
   await Promise.all(Array.from({length:Math.min(Math.max(1,workers),3)},run));

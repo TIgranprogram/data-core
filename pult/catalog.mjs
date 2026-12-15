@@ -218,6 +218,8 @@ export const COMMANDS = [
     hint: 'В отдельном окне Edge войдите в MAX. Помощник скачает PDF и Excel из двух групп счетов во «Входящие».' },
   { id: 'max-invoices-files', section: 'day', sub: 'Открыть', extra: true, title: 'Повторить сверку списка файлов MAX', risk: 'local', time: 'по объёму списка', run: { node: ['tools/document-intake/max-invoices.mjs','--files-only'] },
     hint: 'После завершения загрузки проверит только непрочитанные вкладки «Файлы». Обновит отчёт, сохранит очередь повторов и границы истории. Вложения не скачивает.' },
+  { id: 'max-invoices-instances', section: 'day', sub: 'Открыть', extra: true, title: 'Проверить одноимённые файлы и пропуски MAX', risk: 'local', time: 'по объёму списка', run: { node: ['tools/document-intake/max-invoices.mjs','--instances-only'] },
+    hint: 'После сверки списка скачает по одному только одноимённые вложения и файлы без квитанций. При повторе проверит оставшиеся ошибки. История сообщений и сайт не меняются.' },
   { id: 'max-invoices-retry', section: 'day', sub: 'Открыть', extra: true, title: 'Повторить пропущенные файлы MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-invoices.mjs','--retry-only'] },
     hint: 'Проверяет историю обеих групп, повторяет вложения из журнала ошибок и обновляет отчёты.' },
   { id: 'lai-inbox', section: 'localai', title: 'Входящие документы', risk: 'read', time: 'сразу', run: { folder: 'tools/local-ai-order/inbox' },

@@ -115,3 +115,63 @@ test('Вкладка не прочитана — количество неизв
   assert.deepEqual(await pendingInventories(store),[]);
   assert.equal(await fs.readFile(file(''),'utf8'),journal);
 });
+
+test('Поштучный режим • два одноимённых, пропуск, неизменная квитанция и один повтор',async t=>{
+  const {checkSelectedInstances}=await import('./max-files-audit.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'dc-instances-only-'));
+  t.after(()=>fs.rm(root,{recursive:true,force:true}));
+  const store=await openRoot(root,{localized:true}), group='СПОРТИН-ЮГ счета 2026';
+  const id=sha256(group).slice(0,12), journal=path.join(root,'.intake','max-'+id+'.json');
+  const history=JSON.stringify({head:'ok',issues:[['Другое.pdf','ошибка']]});
+  await fs.writeFile(journal,history);
+  const bytes=Buffer.from('%PDF-verified'), hash=sha256(bytes);
+  const receipt=path.join(root,'.max-invoices',hash+'.json');
+  await fs.mkdir(path.dirname(receipt),{recursive:true});
+  const old=JSON.stringify({name:'Старый.pdf',groups:[group],notes:[{kind:'exact'}]});
+  await fs.writeFile(receipt,old);
+  await fs.writeFile(path.join(store.folders.inbox,'MAX-'+hash.slice(0,16)+'-Старый.pdf'),bytes);
+  const browser=await chromium.launch({channel:'msedge',headless:true});
+  t.after(()=>browser.close());
+  let round=0;
+  const clicked=[];
+  const openGroup=async()=>{
+    const page=await browser.newPage();
+    await page.exposeFunction('clicked',n=>clicked.push(n));
+    await page.setContent('<button id="group"></button><button aria-controls="files">Файлы</button><div id="files" style="height:160px;overflow:auto"></div>');
+    await page.evaluate(({group,round})=>{
+      document.querySelector('#group').textContent=group;
+      const names=['Старый','Счёт','Счёт','Новый'];
+      if(round===2) names.push('Ещё');
+      names.forEach((name,n)=>{
+        const button=document.createElement('button');
+        button.style.display='block';
+        button.innerHTML='<span class="title">'+name+'</span><span class="info">PDF • 9 B</span>';
+        button.disabled=n===2 && !round;
+        button.onclick=()=>{window.clicked(n);const a=document.createElement('a');a.download=name+'.pdf';a.href='data:application/pdf,%25PDF-test'+n;a.click();};
+        document.querySelector('#files').append(button);
+      });
+    },{group,round});
+    return page;
+  };
+  const page=await openGroup();
+  await auditMaxFiles({store,group,page});
+  await page.close();
+  const run=()=>checkSelectedInstances({store,group,openGroup});
+  const initial=await run();
+  assert.equal(initial.audit.verifiedCount,2);
+  assert.deepEqual(clicked,[1,3]);
+  round=2;
+  await assert.rejects(run,/Список изменился/);
+  round=1;
+  const retry=await run();
+  assert.equal(retry.attempted,1);
+  assert.equal(retry.audit.verifiedCount,4);
+  assert.equal(retry.audit.status,'требуется сверка');
+  assert.equal((await run()).attempted,0);
+  assert.deepEqual(clicked,[1,3,2]);
+  const attempts=await fs.readFile(path.join(root,'.intake','max-attempts-'+id+'.jsonl'),'utf8');
+  assert.deepEqual(attempts.trim().split('\n').map(line=>JSON.parse(line).name),['Счёт.pdf','Счёт.pdf','Новый.pdf','Счёт.pdf']);
+  assert.equal(await fs.readFile(receipt,'utf8'),old);
+  assert.equal(await fs.readFile(journal,'utf8'),history);
+  assert.ok((await fs.readdir(path.dirname(journal))).some(f=>f.startsWith('max-instances-'+id+'-')));
+});

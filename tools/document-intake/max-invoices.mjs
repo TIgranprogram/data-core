@@ -5,7 +5,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { arrivalsOf, exists, jsonAtomic, lock, MAX_BYTES, openRoot, readJson, readOriginal, sha256 } from './store.mjs';
-import { auditMaxFiles } from './max-files-audit.mjs';
+import { auditMaxFiles, checkSelectedInstances } from './max-files-audit.mjs';
 import { auditMaxMessages } from './max-semantic.mjs';
 
 import { collectNotes } from './max-context.mjs';
@@ -311,8 +311,11 @@ export async function openInvoiceGroup(page, group) {
 }
 
 async function main() {
+  if (process.argv.slice(2).some(flag=>!['--files-only','--instances-only','--retry','--retry-only','--full'].includes(flag)))
+    throw Error('Неизвестный режим MAX. Загрузка не начата.');
   const filesOnly = process.argv.includes('--files-only');
-  if (filesOnly && process.argv.slice(2).length !== 1) throw Error('Запускайте сверку списка отдельно.');
+  const instancesOnly = process.argv.includes('--instances-only');
+  if ((filesOnly || instancesOnly) && process.argv.slice(2).length !== 1) throw Error('Запускайте сверку списка отдельно.');
   const { chromium } = await import('../design-checks/node_modules/playwright-core/index.mjs');
   const stateDir = fileURLToPath(new URL('../../pult/.state/', import.meta.url));
   const settings = await readJson(path.join(stateDir, 'document-intake.json'));
@@ -322,6 +325,30 @@ async function main() {
   if (!targets.length) { console.log('Нет отчётов с непрочитанным списком файлов.'); return; }
   const browser = await chromium.launchPersistentContext(path.join(data,'MAX-счета'), { channel: 'msedge', chromiumSandbox: true, headless: false, acceptDownloads: !filesOnly, viewport: null });
   try {
+    if (instancesOnly) {
+      let failed = false;
+      const openGroup = async group => {
+        const tab = await browser.newPage();
+        try {
+          await tab.goto('https://web.max.ru/');
+          await openInvoiceGroup(tab, group);
+          return tab;
+        } catch (error) { await tab.close().catch(()=>{}); throw error; }
+      };
+      for (const group of groups) {
+        try {
+          const {audit,attempted,remaining} = await checkSelectedInstances({store,group,openGroup});
+          console.log(group + ' — обработано ' + attempted + ', в спорных группах имён осталось ' + remaining +
+            ', сверено ' + audit.verifiedCount + ' из ' + audit.remoteCount + '. ' + audit.status + '.');
+          failed ||= remaining > 0;
+        } catch (error) {
+          failed = true;
+          console.error(group + ' — ' + error.message.split('\n')[0]);
+        }
+      }
+      if (failed) throw Error('Остались спорные вложения или непрочитанный список. Проверьте отчёты MAX.');
+      return;
+    }
     const page = browser.pages()[0] || await browser.newPage();
     await page.goto('https://web.max.ru/');
     console.log('При первом запуске войдите в MAX в открытом окне. Оставьте видимым список с обеими группами счетов.');
