@@ -123,8 +123,9 @@ office_release_backup() (
     });
     quit(nonempty ? 0 : 1);
   ' >/dev/null 2>&1 || { echo "СТОП: не подтверждена непустая MongoDB"; exit 1; }
-  first_upload="$(find "$DATA_DIR/uploads" -type f -print -quit)"
-  bad="$(find "$DATA_DIR/uploads" ! -type d ! -type f -print -quit)"
+  # Во временных каталогах приёмника HA ещё могут быть неполные вложения.
+  first_upload="$(find "$DATA_DIR/uploads" -path "$DATA_DIR/uploads/.ha-upload-*" -prune -o -type f -print -quit)"
+  bad="$(find "$DATA_DIR/uploads" -path "$DATA_DIR/uploads/.ha-upload-*" -prune -o ! -type d ! -type f -print -quit)"
   [[ -n "$first_upload" && -z "$bad" ]] ||
     { echo "СТОП: нет обычных вложений или найден неподдерживаемый тип"; exit 1; }
   echo "БЭКАП: создание закрытой офисной копии"
@@ -141,7 +142,8 @@ office_release_backup() (
       { echo "СТОП: в дампе не подтверждены обязательные коллекции"; exit 1; }
   done
   rm -- "$stage/mongo-check.log"
-  tar -czf "$stage/uploads.tgz" -C "$DATA_DIR" uploads
+  tar --anchored --wildcards --no-wildcards-match-slash --exclude='uploads/.ha-upload-*' \
+    -czf "$stage/uploads.tgz" -C "$DATA_DIR" uploads
   gzip -t -- "$stage/uploads.tgz"
   tar --quoting-style=escape -tvzf "$stage/uploads.tgz" | awk 'substr($0,1,1) == "-" { file=1 } substr($0,1,1) !~ /^[-d]$/ { bad=1 } END { exit bad || !file }'
   tar -dzf "$stage/uploads.tgz" -C "$DATA_DIR" >/dev/null
@@ -174,6 +176,22 @@ if [[ "$OFFICE_RELEASE" == 1 ]]; then office_release_backup; exit; fi
 
 BACKUP_ROOT="${DATA_DIR}/backups"
 
+copy_backup_uploads() (
+  cd -- "$DATA_DIR" || exit 1
+  unset GLOBIGNORE
+  shopt -s dotglob nullglob
+  local entry
+  local -a entries=()
+  for entry in uploads/*; do
+    [[ "$entry" == uploads/.ha-upload-* ]] || entries+=("$entry")
+  done
+  if (( ${#entries[@]} == 0 )); then
+    mkdir -- "$TMP_UPLOADS/uploads" && chmod --reference=uploads -- "$TMP_UPLOADS/uploads"
+  else
+    cp -a "$@" --parents -t "$TMP_UPLOADS" -- "${entries[@]}"
+  fi
+)
+
 mkdir -p "$BACKUP_ROOT"
 # Сбой посреди копии не оставляет обрезанную папку: пишем в .tmp-*, готовое переносим под настоящее имя.
 TMP_MONGO="${BACKUP_ROOT}/.tmp-mongo-${DATE}"; TMP_UPLOADS="${BACKUP_ROOT}/.tmp-uploads-${DATE}"
@@ -194,8 +212,10 @@ $DOCKER cp "${MONGO_CONTAINER}:/tmp/dump-${DATE}" "$TMP_MONGO"
 
 if [[ -d "${DATA_DIR}/uploads" ]]; then
   # фото не перезаписываются на месте (новые имена uuid) — копия жёсткими ссылками: мгновенно и без места; другая ФС или ошибка — обычная копия
-  cp -al "${DATA_DIR}/uploads" "$TMP_UPLOADS" 2>/dev/null || { rm -rf "$TMP_UPLOADS"; cp -a "${DATA_DIR}/uploads" "$TMP_UPLOADS"; }
-  mv "$TMP_UPLOADS" "${BACKUP_ROOT}/uploads-${DATE}"
+  mkdir -- "$TMP_UPLOADS"
+  copy_backup_uploads -l 2>/dev/null || { rm -rf -- "$TMP_UPLOADS"; mkdir -- "$TMP_UPLOADS"; copy_backup_uploads; }
+  mv -T -- "$TMP_UPLOADS/uploads" "${BACKUP_ROOT}/uploads-${DATE}"
+  rmdir -- "$TMP_UPLOADS"
 fi
 mv "$TMP_MONGO" "${BACKUP_ROOT}/mongo-${DATE}"
 # Дата папки бэкапа = момент бэкапа. Иначе cp -a переносит старую mtime исходной папки

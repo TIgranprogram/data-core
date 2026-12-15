@@ -19,9 +19,9 @@
 #   HA_PEER_DC_DIR (/opt/data-core)  HA_PEER_DATA (/var/lib/datacore)  HA_PEER_API (http://127.0.0.1:3001)
 #   HA_VPS_SSH root@vps    HA_VPS_KEY  ключ ТОЛЬКО для dc-switch   HA_API (http://127.0.0.1:3001)
 #   HA_COUNT_COLLS  коллекции для сверки (по умолчанию 5 главных, локальные цели пропускаются)
-# Порядок при kind=switch: проверка (в т.ч. сосед: hostname, HA_SELF, role=standby) → фото заранее (rsync --ignore-existing)
-# → readonly (дальше не более 10 минут) → дамп → передача → восстановление на втором (страховочный дамп с отметкой времени, хранится 3;
-# сосед сразу становится standby) → короткая досинхронизация фото → сверка записей и health → второй главный
+# Порядок при kind=switch: проверка (в т.ч. сосед: hostname, HA_SELF, role=standby) → фото заранее (только недостающие, по SHA-256)
+# → readonly (дальше не более 10 минут) → дамп → передача → досинхронизация фото → восстановление на втором
+# (защищённый снимок до замены, сосед сразу становится standby) → сверка записей и health → второй главный
 # → VPS (dc-switch, домен подтверждается `dc-switch status`) → цели копий вне дома выключаются здесь → этот standby+readonly.
 # kind=refresh проверяет владельца на VPS, готовит принятый архив и собирает образ до паузы.
 # На запасном выполняется операция со страховочным снимком, откатом и проверкой до фиксации.
@@ -82,10 +82,6 @@ fi
 [[ -n "${HA_PEER_PROXY:-}" ]] && PEER_OPTS+=(-o "ProxyCommand=$HA_PEER_PROXY")
 [[ -n "${HA_PEER_KEY:-}" ]] && PEER_OPTS+=(-i "$HA_PEER_KEY")
 [[ -n "${HA_PEER_PORT:-}" ]] && PEER_OPTS+=(-p "$HA_PEER_PORT")
-# Парсер rsync -e принимает кавычки и удваивание кавычки внутри аргумента, а не Bash printf %q.
-RSH="$PEER_SSH_BIN"
-for o in "${PEER_OPTS[@]}"; do RSH+=" '${o//\'/\'\'}'"; done
-
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 L() { printf '%s %s\n' "$(now)" "$*" >> "$LOG"; }
 # строка → JSON-строка (без python/node на хосте)
@@ -120,15 +116,15 @@ peer_vars() { printf 'DC=%q PD=%q PAPI=%q EXPECT_HOST=%q EXPECT_SELF=%q; ' "$PEE
 # ---------- отчёты серверу ----------
 LAST_REPLY=""; LAST_ERR=""
 post_report() {
-  local hf rf code i; hf="$(mktemp)" || return 1; rf="$(mktemp)" || return 1
+  local attempts="${2:-3}" hf rf code i; hf="$(mktemp)" || return 1; rf="$(mktemp)" || return 1
   printf 'X-Switch-Secret: %s\n' "$SECRET" > "$hf"
-  for i in 1 2 3; do
+  for ((i=1; i<=attempts; i++)); do
     code="$(curl -sS -m "$T_REPORT" -o "$rf" -w '%{http_code}' -H @"$hf" -H 'Content-Type: application/json' -d "$1" "$API/api/control/switch/report" 2>>"$LOG")"
     [[ "$code" == 200 ]] && { LAST_REPLY="$(cat "$rf")"; rm -f "$hf" "$rf"; return 0; }
     LAST_ERR="код ${code:-нет ответа}: $(sed -n 's/.*"message"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$rf" 2>/dev/null | head -c 200)"
     L "отчёт не принят ($LAST_ERR), попытка $i"
     [[ "$code" == 409 ]] && break   # работа чужая или завершена — повтор не поможет
-    sleep 3
+    if (( i < attempts )); then sleep 3; fi
   done
   rm -f "$hf" "$rf"; return 1
 }
@@ -142,7 +138,7 @@ report_why() {
 }
 terminal_report() {
   local body="$1"
-  post_report "$body" && return 0
+  post_report "$body" "${2:-3}" && return 0
   [[ "$LAST_ERR" == 'код 409'* ]] && post_report '{"id":"peer"}' || return 1
   printf '%s' "$LAST_REPLY" | docker exec -i datacore-backend node -e '
     const q=JSON.parse(process.argv[1]), d=JSON.parse(require("fs").readFileSync(0,"utf8"));
@@ -152,16 +148,21 @@ terminal_report() {
 }
 # report ID STEP STATE [ПРЕДУПРЕЖДЕНИЕ/ОШИБКА] [EXTRA-JSON-ФРАГМЕНТ]
 report() {
+  local attempts=3
+  # Возврат записи требует свежего владельца при каждой попытке.
+  if [[ "$KIND" == refresh && ( "$3" == failed || ( "$3" == running && "${5:-}" == '"mode":"normal"' ) ) ]]; then
+    attempts=1
+  fi
   local b="{\"id\":\"$1\",\"step\":\"$2\",\"state\":\"$3\""
   [[ -n "${4:-}" ]] && b+=",\"error\":\"$(jstr "$4")\""
   [[ -n "${5:-}" ]] && b+=",$5"
   b+='}'
   if [[ "$3" == done || "$3" == failed ]]; then
     printf 'phase=terminal\nid=%s\nkind=%s\nbody=%s\n' "$1" "$KIND" "$b" > "$CURRENT.new" && mv -f "$CURRENT.new" "$CURRENT" || return 1
-    if terminal_report "$b"; then rm -f "$CURRENT"; return 0; fi
+    if terminal_report "$b" "$attempts"; then rm -f "$CURRENT"; return 0; fi
     return 1
   fi
-  post_report "$b"
+  post_report "$b" "$attempts"
 }
 # то же на втором сервере: его секрет читаем там же, тело идёт через stdin
 DONE_REPLY_JS='const d=JSON.parse(require("fs").readFileSync(0,"utf8"));process.exit(d.ok===true&&d.role==="main"&&d.mode==="normal"&&d.job?.id===process.argv[1]&&d.job.state==="done"?0:1)'
@@ -193,7 +194,8 @@ MONGO_AUTH='-u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationData
 COUNTS_SH="$DX -e COLLS datacore-mongo sh -c 'mongo --quiet $MONGO_AUTH datacore --eval \"var cs=\\\"\$COLLS\\\".split(\\\" \\\"); print(cs.map(function(c){return c+\\\"=\\\"+db.getCollection(c).count()}).join(\\\",\\\"))\"'"
 counts_local() { COLLS="$COLLS" timeout "$(cap "$T_VERIFY")" bash -c "$COUNTS_SH" </dev/null; }
 counts_peer() { peer "$(cap "$T_VERIFY")" "$(peer_vars)cd \"\$DC\" && set -a && . ./.env && set +a && export COLLS=$(printf '%q' "$COLLS"); $COUNTS_SH" </dev/null; }
-dump_local() { timeout "$(cap "$T_DUMP")" $DX datacore-mongo sh -c "mongodump --quiet $MONGO_AUTH --db datacore --excludeCollection backuptargets --archive --gzip" </dev/null; }
+DUMP_MONGO_CMD="mongodump --quiet $MONGO_AUTH --db datacore --excludeCollection backuptargets --archive --gzip"
+dump_local() { timeout "$(cap "$T_DUMP")" $DX datacore-mongo sh -c "$DUMP_MONGO_CMD" </dev/null; }
 # Выключаем внешние копии прежнего главного. Новый главный сохраняет свои локальные цели.
 targets_off() { timeout "$T_VERIFY" bash -c "$DX datacore-mongo sh -c 'mongo --quiet $MONGO_AUTH datacore --eval \"var r=db.backuptargets.updateMany({_id:{\\\$ne:\\\"settings\\\"}},{\\\$set:{enabled:false}}); print(r.matchedCount)\"'" >>"$LOG" 2>&1; }
 
@@ -203,7 +205,7 @@ set -uo pipefail
 cd "$DC" 2>/dev/null && set -a && . ./.env && set +a || { echo "На втором сервере нет $DC/.env."; exit 20; }
 [ -n "$EXPECT_HOST" ] && [ "$(hostname)" = "$EXPECT_HOST" ] || { echo "Второй сервер называется не $EXPECT_HOST: это не тот сервер. Восстановление отменено."; exit 21; }
 [ "${HA_SELF:-}" = "$EXPECT_SELF" ] || { echo "На втором сервере в .env HA_SELF не равен $EXPECT_SELF. Восстановление отменено."; exit 22; }
-[[ ! -d "$DC/.ha-operation" ]] || { echo "Запасной занят выкладкой или требует проверки после прерванной операции."; exit 24; }
+[[ ! -d "$DC/.ha-operation" || ( -n "${UPLOAD_OWNER:-}" && "$(cat "$DC/.ha-operation/owner" 2>/dev/null)" == "$UPLOAD_OWNER" ) ]] || { echo "Запасной занят выкладкой или требует проверки после прерванной операции."; exit 24; }
 containers="$(docker ps --format '{{.Names}}')" || exit 24
 ! grep -Fxq kppdf-backend <<<"$containers" || { echo "На запасном CRM kppdf пишет в ту же базу. Восстановление отменено."; exit 25; }
 R=$(docker exec -e MONGO_ROOT_USER -e MONGO_ROOT_PASSWORD datacore-mongo sh -c 'mongo --quiet -u "$MONGO_ROOT_USER" -p "$MONGO_ROOT_PASSWORD" --authenticationDatabase admin datacore --eval "var d=db.app_control_state.findOne({_id:\"switch\"}); print(d?d.role:\"\")"' 2>/dev/null | tr -d '[:space:]')
@@ -305,7 +307,7 @@ fail() {   # fail STEP "понятная причина"; вызывается, 
       L "Владелец неизвестен, режим записи определит следующий цикл"; exit 1
     fi
   fi
-  report "$ID" "$1" failed "$msg" "$extra" || L "отчёт о провале не доставлен; сервер снимет «только чтение» сам, когда мост перестанет отвечать"
+  report "$ID" "$1" failed "$msg" "$extra" || L "отчёт о провале не доставлен; мост заново проверит владельца при восстановлении"
   exit 1
 }
 
@@ -313,8 +315,98 @@ run_step() {   # run_step STEP [ПРЕДУПРЕЖДЕНИЕ] — сообщит
   L "шаг: $1"; check_budget "$1"
   report "$ID" "$1" running "${2:-}" || fail "$1" "$(report_why)"
 }
-# C058: rsync может жить в $HOME/bin (без apt/sudo); --rsync-path с одинарными кавычками — HOME на удалённой стороне.
-sync_photos() { timeout "$(cap "$1")" env PATH="$HOME/bin:/usr/bin:/bin" rsync --rsync-path='$HOME/bin/rsync' -rt --omit-dir-times --ignore-existing --partial -e "$RSH" "${DATA_DIR}/uploads/" "${HA_PEER_SSH}:${PEER_DATA}/uploads/" >>"$LOG" 2>&1; }
+# Node работает от штатного пользователя backend внутри bind uploads.
+upload_mount_check() {
+  local data="$1" source
+  source="$(docker inspect -f '{{range .Mounts}}{{if and (eq .Destination "/app/uploads") (eq .Type "bind") .RW}}{{.Source}}{{end}}{{end}}' datacore-backend)" || return 1
+  [[ "$source" == "$data/uploads" ]]
+}
+
+read -r -d '' UPLOAD_PEER_SH <<'E'
+set -eu
+action=$1 id=$2 phase=$3 digest=$4 upload_js=$5 lock_wait=$6 direction=$7
+[[ "$id" =~ ^[a-f0-9]{6,32}$ && "$phase" =~ ^photos(_pre)?$ && "$digest" =~ ^[a-f0-9]{64}$ && "$lock_wait" =~ ^[0-9]{1,2}$ ]]
+case "$EXPECT_SELF" in home) expected_owner=office ;; office) expected_owner=home ;; *) exit 1 ;; esac
+[[ "$direction" == "$expected_owner-$EXPECT_SELF" ]]
+upload_mount_check "$PD"
+case "$action" in
+  plan)
+    exec docker exec -i datacore-backend node -e "$upload_js" -- plan "$id" "$phase" "$digest" "$direction"
+    ;;
+  apply)
+    upload_idle() {
+      watch_release_idle "$PD/switch" &&
+        [[ ! -e "$PD/switch/pending-terminal" && ! -L "$PD/switch/pending-terminal" ]]
+    }
+    upload_idle
+    [[ -f "$PD/switch/.lock" && ! -L "$PD/switch/.lock" ]]
+    UPLOAD_OWNER="uploads-$id"
+    take_operation_lock "$DC" "$UPLOAD_OWNER"
+    trap 'release_operation_lock "$DC" "$UPLOAD_OWNER" >/dev/null' EXIT
+    trap 'exit 72' HUP INT TERM
+    start=$SECONDS
+    until hold_watch_lock "$DC" "$PD/switch" "$UPLOAD_OWNER"; do
+      upload_idle && (( SECONDS - start < lock_wait )) || exit 1
+      /bin/sleep 1
+    done
+    upload_idle
+    ( eval "$CHECK_SCRIPT" ) </dev/null
+    [[ "$(docker exec datacore-backend printenv HA_SELF </dev/null)" == "$EXPECT_SELF" ]]
+    # Вложенный SSH не должен читать поток вложений.
+    . "$PD/switch/bridge.env"
+    vopts=(-n -o BatchMode=yes -o ConnectTimeout=5)
+    [[ -z "${HA_VPS_KEY:-}" ]] || vopts+=(-i "$HA_VPS_KEY")
+    out="$(timeout 20 ssh "${vopts[@]}" "${HA_VPS_SSH:?}" status)"
+    grep -Eq "^domain=$expected_owner port=[0-9]+$" <<<"$out"
+    # После прерывания запущенного Docker exec замок остаётся для оператора.
+    trap 'trap - EXIT; exit 72' HUP INT TERM
+    docker exec -i datacore-backend node -e "$upload_js" -- apply "$id" "$phase" "$digest" "$direction"
+    release_operation_lock "$DC" "$UPLOAD_OWNER"
+    trap - EXIT
+    ;;
+  *) exit 1 ;;
+esac
+E
+
+sync_photos() (
+  local phase="$1" limit="$2" started="$SECONDS" remaining temp checksum count reply upload_js upload_peer
+  upload_js="$(cat "$HELPERS/transfer-uploads.cjs")" || return 1
+  upload_peer="$(cat "$HELPERS/release-artifact.sh"; declare -f upload_mount_check; printf 'CHECK_SCRIPT=%q\n' "$CHECK_SH"; printf '%s\n' "$UPLOAD_PEER_SH")" || return 1
+  # Аргументы передаются отдельно от stdin с содержимым. Ни пути, ни вывод
+  # файловых операций в журнал не попадают.
+  local prefix; prefix="$(peer_vars)export DC PD PAPI EXPECT_HOST EXPECT_SELF; bash -c $(peer_shell_quote "$upload_peer") c332-upload"
+  umask 077
+  temp="$(mktemp -d)" || return 1
+  trap 'rm -f -- "$temp/snapshot" "$temp/manifest" "$temp/plan"; rmdir -- "$temp"' EXIT
+  upload_mount_check "$DATA_DIR" || return 1
+  remaining="$((limit - SECONDS + started))"
+  (( remaining > 0 )) || return 1
+  local snapshot=snapshot input=/dev/null
+  if [[ -n "${3:-}" ]]; then snapshot=sealed-snapshot; input="$3"; fi
+  timeout "$(cap "$remaining")" docker exec -i datacore-backend node -e "$upload_js" -- "$snapshot" <"$input" >"$temp/snapshot" || return 1
+  read -r count < "$temp/snapshot" && [[ "$count" =~ ^[0-9]+$ ]] || return 1
+  tail -n +2 "$temp/snapshot" > "$temp/manifest" || return 1
+  checksum="$(head -c -1 "$temp/manifest" | sha256sum)" || return 1
+  checksum="${checksum%% *}"; checksum="${checksum,,}"
+  [[ "$checksum" =~ ^[a-f0-9]{64}$ ]] || return 1
+
+  remaining="$((limit - SECONDS + started))"
+  (( remaining > 0 )) || return 1
+  local args="" arg
+  for arg in "$ID" "$phase" "$checksum" "$upload_js"; do args+=" $(peer_shell_quote "$arg")"; done
+  peer "$(cap "$remaining")" "$prefix plan $args 0 $SELF-$PEER_NAME" < "$temp/manifest" > "$temp/plan" || return 1
+  remaining="$((limit - SECONDS + started))"
+  (( remaining > 0 )) || return 1
+  local lock_wait
+  lock_wait="$(cap "$remaining")"
+  (( lock_wait > 45 )) && lock_wait=45
+  (( lock_wait > 3 )) && lock_wait=$((lock_wait - 3))
+  reply="$(cat "$temp/manifest" "$temp/plan" |
+    timeout "$(cap "$remaining")" docker exec -i datacore-backend node -e "$upload_js" -- send "$ID" "$phase" "$checksum" "$SELF-$PEER_NAME" |
+    peer "$(cap "$remaining")" "$prefix apply $args $lock_wait $SELF-$PEER_NAME" && printf .)" || return 1
+  [[ "$reply" == "HA-UPLOAD-V1 $ID $phase $checksum $SELF-$PEER_NAME $count"$'\n.' ]] || return 1
+  L "вложения: этап $phase, сверено файлов $count"
+)
 # Единственный источник кода — неизменяемый архив принятого выпуска под блокировкой хоста.
 COMMIT=""; DIGEST=""; PWA_HASH=""; MANIFEST=""
 verify_pin() {
@@ -400,6 +492,131 @@ printf "HA-DUMP-V1 %s %d\n" "$2" "$bytes"'
   L "дамп $ID: source_rc=${status%:*} receiver_rc=${status#*:} elapsed_s=$((SECONDS - started)) receiver_limit_s=$limit timeout=$timeout_side validation=$verdict decoded_bytes=$decoded_bytes"
   [[ "$status" == 0:0 && "$verdict" == valid_gzip ]]
 }
+# Refresh снимает один неизменяемый gzip под readonly, а передаёт уже в normal.
+REFRESH_DUMP_DIR=""
+REFRESH_DATA_TOKEN=""
+REFRESH_APPLY_ISSUED=0
+cleanup_refresh_data() {
+  local target cleanup
+  target="$(printf '%q' "$PEER_DC")/.ha-stage-$ID"
+  cleanup='set -eu
+d=$1
+[[ -d "$d" && ! -L "$d" && -f "$d/.refresh-dump-owner" && ! -L "$d/.refresh-dump-owner" ]]
+[[ "$(cat "$d/.refresh-dump-owner")" == "$2" ]]
+[[ ! -e "$d/prepared" && ! -L "$d/prepared" && ! -e "$d/old-version.json" && ! -L "$d/old-version.json" ]]
+entries=$(find "$d" -mindepth 1 -maxdepth 1 ! -name .refresh-dump-owner ! -name incoming.archive.gz -printf .)
+[[ -z "$entries" ]]
+file="$d/incoming.archive.gz"
+if [[ -e "$file" || -L "$file" ]]; then
+  [[ -f "$file" && ! -L "$file" ]] || exit 1
+  actual=$(sha256sum -- "$file")
+  [[ "${actual%% *}" == "$3" ]] || exit 1
+  rm -- "$file"
+fi
+rm -- "$d/.refresh-dump-owner"
+rmdir -- "$d"'
+  peer "$T_SSH" "bash -c $(peer_shell_quote "$cleanup") -- $target $REFRESH_DATA_TOKEN $REFRESH_DUMP_SHA" </dev/null >/dev/null 2>&1 ||
+    L "дамп $ID: собственная стадия или её отсутствие требуют подтверждения"
+}
+cleanup_bridge() {
+  if [[ -n "$REFRESH_DATA_TOKEN" && "$REFRESH_APPLY_ISSUED" == 0 ]]; then
+    cleanup_refresh_data
+  fi
+  if [[ -n "$REFRESH_DUMP_DIR" ]]; then
+    rm -f -- "$REFRESH_DUMP_DIR/dump.gz" "$REFRESH_DUMP_DIR/uploads.seal" && rmdir -- "$REFRESH_DUMP_DIR" ||
+      L "дамп $ID: временная защищённая папка требует проверки"
+  fi
+  release_operation_lock "$DC_DIR" "bridge-$ID"
+}
+capture_refresh_dump() {
+  local archive="$1" limit="$2" rc meta
+  limit="$(cap "$limit")"
+  # Контроль gzip и SHA включён в один прежний таймаут дампа.
+  (( limit > 1 )) || return 1
+  meta="$(
+    export DX DUMP_MONGO_CMD
+    timeout -k 1 "$((limit - 1))" bash -o pipefail -c '
+      set -eu
+      set -o noclobber
+      $DX datacore-mongo sh -c "$DUMP_MONGO_CMD" </dev/null > "$1"
+      bytes=$(gzip -dc -- "$1" | wc -c)
+      (( bytes > 0 ))
+      digest=$(sha256sum -- "$1")
+      chmod 400 -- "$1"
+      printf "%s %s\n" "${digest%% *}" "$bytes"
+    ' -- "$archive" 2>/dev/null
+  )" || {
+    rc=$?
+    L "дамп $ID: local_capture_rc=$rc limit_s=$limit validation=failed"
+    return 1
+  }
+  [[ "$meta" =~ ^[a-f0-9]{64}\ [1-9][0-9]*$ ]] || return 1
+  REFRESH_DUMP_SHA="${meta% *}"
+  REFRESH_DUMP_BYTES="${meta##* }"
+  L "дамп $ID: local_capture_rc=0 validation=valid_gzip decoded_bytes=$REFRESH_DUMP_BYTES"
+}
+capture_upload_seal() {
+  local limit="$1" upload_js
+  (( limit > 0 )) || return 1
+  upload_mount_check "$DATA_DIR" || return 1
+  upload_js="$(cat "$HELPERS/transfer-uploads.cjs")" || return 1
+  timeout "$(cap "$limit")" docker exec -i datacore-backend node -e "$upload_js" -- seal </dev/null >"$REFRESH_DUMP_DIR/uploads.seal"
+}
+refresh_normal() {
+  report "$ID" dump running "" '"mode":"normal"' &&
+    docker exec -i datacore-backend node -e '
+      try {
+        const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+        if (d.ok === true && d.role === "main" && d.mode === "normal" && d.job?.id === process.argv[1]) process.exit(0);
+      } catch {}
+      process.exit(1);
+    ' "$ID" <<<"$LAST_REPLY" >/dev/null 2>&1
+}
+send_refresh_dump() {
+  local scope="$1" archive="$2" deadline="$3" target limit reply rc receiver
+  target="$(printf '%q' "$PEER_DC")/.ha-stage-$ID"
+  if [[ "$scope" == data ]]; then
+    limit=$((deadline - SECONDS))
+    (( limit > 0 )) || return 1
+    (( limit <= T_SSH )) || limit="$T_SSH"
+    REFRESH_DATA_TOKEN="${REFRESH_DUMP_DIR##*.}"
+    [[ "$REFRESH_DATA_TOKEN" =~ ^[a-zA-Z0-9]{8}$ ]] || return 1
+    peer "$limit" "umask 077; mkdir $target && printf '%s\n' $REFRESH_DATA_TOKEN > $target/.refresh-dump-owner" </dev/null >/dev/null 2>&1 || {
+      rc=$?
+      L "дамп $ID: receiver_mkdir_rc=$rc validation=not_started"
+      return 1
+    }
+  fi
+  receiver='set -eu
+file=$1
+[[ -d "${file%/*}" && ! -L "${file%/*}" && ! -e "$file" && ! -L "$file" ]] || exit 73
+if [[ -n "${5:-}" ]]; then
+  owner="${file%/*}/.refresh-dump-owner"
+  [[ -f "$owner" && ! -L "$owner" && "$(cat "$owner")" == "$5" ]] || exit 73
+fi
+umask 077
+part=$(mktemp -- "$file.part.XXXXXXXX") || exit 74
+trap '\''rm -f -- "$part"'\'' EXIT
+trap '\''exit 1'\'' HUP INT TERM
+cat > "$part" || exit 74
+actual=$(sha256sum -- "$part") || exit 66
+[[ "${actual%% *}" == "$3" ]] || exit 66
+ln -T -- "$part" "$file" || exit 73
+printf "HA-DUMP-V2 %s %s %s\n" "$2" "$3" "$4"'
+  limit=$((deadline - SECONDS))
+  (( limit > 0 )) || return 1
+  reply="$(peer "$limit" "bash -c $(peer_shell_quote "$receiver") -- $target/incoming.archive.gz $ID $REFRESH_DUMP_SHA $REFRESH_DUMP_BYTES $REFRESH_DATA_TOKEN" <"$archive" 2>/dev/null && printf .)" || {
+    rc=$?
+    L "дамп $ID: receiver_rc=$rc receiver_limit_s=$limit validation=unconfirmed"
+    return 1
+  }
+  if [[ "$reply" != "HA-DUMP-V2 $ID $REFRESH_DUMP_SHA $REFRESH_DUMP_BYTES"$'
+.' ]]; then
+    L "дамп $ID: receiver_rc=0 validation=missing_or_invalid_receipt"
+    return 1
+  fi
+  L "дамп $ID: receiver_rc=0 validation=verified_sha decoded_bytes=$REFRESH_DUMP_BYTES"
+}
 apply_standby() {
   local scope=$1 mode=$2 before=$3 limit=$4
   assert_source restore
@@ -442,8 +659,6 @@ finish_switched() {
 
 preflight_peer() {
   peer "$T_SSH" 'echo ok' >/dev/null 2>&1 || fail preflight "Второй сервер недоступен по ssh."
-  PATH="$HOME/bin:/usr/bin:/bin" command -v rsync >/dev/null 2>&1 || fail preflight "На этом сервере нет rsync."
-  peer "$T_SSH" 'PATH="$HOME/bin:/usr/bin:/bin" command -v rsync >/dev/null' >/dev/null 2>&1 || fail preflight "На втором сервере нет rsync."
   [[ "$(peer "$T_SSH" 'docker inspect -f "{{.State.Running}}" datacore-mongo 2>/dev/null')" == true ]] || fail preflight "На втором сервере не запущена база (datacore-mongo)."
   local free; free="$(peer "$T_SSH" "df --output=avail -k $(printf '%q' "$PEER_DATA") | tail -n 1" 2>/dev/null | tr -dc 0-9)"
   [[ -n "$free" && "$free" -gt 1048576 ]] || fail preflight "На втором сервере меньше 1 ГБ свободного места."
@@ -466,7 +681,7 @@ do_switch() {
 
   # основной объём фото уходит ДО «только чтения»: внутри него остаётся короткая досинхронизация
   run_step photos_pre
-  sync_photos "$T_PHOTOS" || fail photos_pre "Не удалось передать фото."
+  sync_photos photos_pre "$T_PHOTOS" 2>/dev/null || fail photos_pre "Не удалось передать фото."
 
   assert_source readonly
   run_step readonly
@@ -482,11 +697,12 @@ do_switch() {
   RESTORE_STARTED=1   # с первого байта передачи сосед считается тронутым
   transfer_dump "${scope:-data}" || fail dump "Не удалось снять и передать базу."
 
+  assert_source photos
+  run_step photos
+  sync_photos photos "$T_PHOTOS_RO" 2>/dev/null || fail photos "Не удалось досинхронизировать фото."
+
   run_step restore
   apply_standby data readonly "$before" "$(cap "$T_RESTORE")"
-
-  run_step photos
-  sync_photos "$T_PHOTOS_RO" || fail photos "Не удалось досинхронизировать фото."
 
   run_step verify
   verify_restored_peer "$before"
@@ -539,30 +755,49 @@ do_refresh() {
     prepare_code >>"$LOG" 2>&1 || fail code "Не удалось проверить архив принятого выпуска или собрать образ запасного."
   fi
   run_step photos_pre
-  sync_photos "$T_PHOTOS" || fail photos_pre "Не удалось передать фото."
+  sync_photos photos_pre "$T_PHOTOS" 2>/dev/null || fail photos_pre "Не удалось передать фото."
+
+  local free
+  free="$(df --output=avail -k -- "$SW_DIR" 2>/dev/null | tail -n 1 | tr -d '[:space:]')"
+  [[ "$free" =~ ^[0-9]+$ && "$free" -gt 1048576 ]] || fail preflight "Недостаточно места для защищённого временного дампа."
+  REFRESH_DUMP_DIR="$(mktemp -d -- "$SW_DIR/.refresh-dump-$ID.XXXXXXXX")" || fail preflight "Не удалось создать защищённую временную папку."
+  local archive="$REFRESH_DUMP_DIR/dump.gz"
+  [[ "$(stat -c %a -- "$REFRESH_DUMP_DIR")" == 700 ]] || fail preflight "Не подтверждены права временной папки."
+  trap 'exit 1' HUP INT TERM
 
   assert_source readonly
   run_step readonly
-  report "$ID" readonly running "" '"mode":"readonly"' || fail readonly "Не удалось включить режим «только чтение»."
+  # После запроса readonly даже потеря ответа требует сверки владельца при восстановлении.
+  printf 'phase=ownership\nid=%s\nkind=refresh\n' "$ID" > "$CURRENT.new" && mv -f -- "$CURRENT.new" "$CURRENT" ||
+    fail readonly "Не удалось зафиксировать проверку владельца перед паузой записи."
   READONLY_AT=$(date +%s)
+  report "$ID" readonly running "" '"mode":"readonly"' || fail readonly "Не удалось включить режим «только чтение»."
   sleep 5
   local before; before="$(counts_local)" || fail readonly "Не удалось посчитать записи на этом сервере."
   valid_replicated_counts "$COLLS" "$before" || fail readonly "Неполные контрольные счётчики главного."
   L "записей до: $before"
 
   run_step dump
-  printf 'phase=restore\nkind=refresh\nid=%s\n' "$ID" > "$CURRENT"
-  RESTORE_STARTED=1
-  transfer_dump "${scope:-data}" || fail dump "Не удалось снять и передать базу."
-  # Обновление идёт каждые 15 мин (C042-A3): запись на паузе только на время дампа (секунды), дальше главный снова пишет.
-  # Сверка ниже сравнивает с числом записей «до», снятым под паузой, — копия соответствует дампу.
+  local dump_limit deadline
+  dump_limit="$(cap "$T_DUMP")"
+  deadline=$((SECONDS + dump_limit))
+  capture_refresh_dump "$archive" "$dump_limit" || fail dump "Не удалось снять и проверить локальный дамп."
+  capture_upload_seal "$((deadline - SECONDS))" 2>/dev/null || fail dump "Не удалось зафиксировать перечень вложений для дампа."
   assert_source dump
-  report "$ID" dump running "" '"mode":"normal"' || fail dump "Не удалось вернуть запись на этом сервере."
+  refresh_normal || fail dump "Не подтверждён возврат главного в режим записи."
   READONLY_AT=0
 
+  printf 'phase=restore\nkind=refresh\nid=%s\n' "$ID" > "$CURRENT.new" && mv -f -- "$CURRENT.new" "$CURRENT" ||
+    fail dump "Не удалось записать этап операции."
+  RESTORE_STARTED=1
+  send_refresh_dump "$scope" "$archive" "$deadline" || fail dump "Не подтверждён приём проверенного дампа."
+
+  assert_source photos
   run_step photos
-  sync_photos "$T_PHOTOS_RO" || fail photos "Не удалось досинхронизировать фото."
+  sync_photos photos "$T_PHOTOS_RO" "$REFRESH_DUMP_DIR/uploads.seal" 2>/dev/null ||
+    fail photos "Не подтверждён перенос вложений по перечню на момент дампа."
   run_step restore
+  REFRESH_APPLY_ISSUED=1
   apply_standby "$scope" normal "$before" "$((T_RESTORE * 3 + T_VERIFY + 120))"
   run_step verify
   verify_restored_peer "$before"
@@ -602,6 +837,41 @@ do_emergency() {
   exit 0
 }
 
+refresh_reported_state() {
+  docker exec -i datacore-backend node -e '
+    try {
+      const d = JSON.parse(require("fs").readFileSync(0, "utf8"));
+      if (d.ok !== true || d.job?.id !== process.argv[1]) process.exit(1);
+      if (!["main", "standby"].includes(d.role) || !["normal", "readonly"].includes(d.mode)) process.exit(1);
+      if (!["queued", "running", "failed"].includes(d.job.state)) process.exit(1);
+      console.log([d.job.state, d.role, d.mode].join(":"));
+    } catch { process.exit(1); }
+  ' "$ID" <<<"$LAST_REPLY" 2>/dev/null
+}
+retry_refresh_failure() {
+  local state
+  post_report '{"id":"peer"}' && state="$(refresh_reported_state)" || return 1
+  domain_now
+  if [[ "$DOM" != "$SELF" && "$DOM" != "$PEER_NAME" ]]; then
+    L "Терминальный отчёт ждёт подтверждения владельца VPS"
+    return 1
+  fi
+  if [[ "$DOM" == "$SELF" ]]; then
+    [[ "$state" == failed:* ]] && return 0
+    report "$ID" recovery failed "Операция остановлена. VPS подтвердил, что домен остался здесь."
+    return
+  fi
+  if [[ "$state" != failed:* ]]; then
+    report "$ID" recovery failed "Операция остановлена. Домен у соседа, этот сервер переведён в запасные." '"role":"standby","mode":"readonly"'
+    return
+  fi
+  # Первый failed уже принят, поэтому он не может снова изменить роль через ID работы.
+  if [[ "$state" != failed:standby:readonly ]]; then
+    post_report '{"id":"self","role":"standby","mode":"readonly"}' 1 &&
+      [[ "$(refresh_reported_state)" == failed:standby:readonly ]] || return 1
+  fi
+}
+
 # ---------- после падения моста посреди работы ----------
 if [[ -f "$CURRENT" ]]; then
   PHASE="$(sed -n 's/^phase=//p' "$CURRENT" | head -n 1)"; ID="$(sed -n 's/^id=//p' "$CURRENT" | head -n 1)"; KIND="$(sed -n 's/^kind=//p' "$CURRENT" | head -n 1)"
@@ -615,7 +885,12 @@ if [[ -f "$CURRENT" ]]; then
     terminal)
       BODY="$(sed -n 's/^body=//p' "$CURRENT")"
       [[ -n "$BODY" ]] || exit 1
-      if terminal_report "$BODY"; then rm -f "$CURRENT"; fi ;;
+      if [[ "$KIND" == refresh && "$BODY" == *'"state":"failed"'* ]]; then
+        # Задержавшийся отчёт не может использовать прежнего владельца.
+        if retry_refresh_failure; then rm -f "$CURRENT"; fi
+      elif terminal_report "$BODY"; then
+        rm -f "$CURRENT"
+      fi ;;
     ownership)
       domain_now
       if [[ "$DOM" == "$SELF" ]]; then
@@ -669,7 +944,7 @@ if [[ -n "$EXPIRES" ]]; then
   until_ts="$(date -u -d "$EXPIRES" +%s)" && (( $(date -u +%s) < until_ts )) || fail preflight "Разрешённое окно расписания закончилось."
 fi
 take_operation_lock "$DC_DIR" "bridge-$ID" || fail preflight "Сервер занят выкладкой или восстановлением."
-trap 'release_operation_lock "$DC_DIR" "bridge-$ID"' EXIT
+trap cleanup_bridge EXIT
 case "$KIND" in
   switch) do_switch ;;
   emergency) do_emergency ;;

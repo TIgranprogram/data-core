@@ -12,6 +12,9 @@ echo legacy > "$lab/data/backups/mongo-legacy/keep"
 ln -s mongo-legacy "$lab/data/backups/legacy-link"
 echo image-fixture > "$lab/data/uploads/test file.png"
 chmod 0644 "$lab/data/uploads/test file.png"
+mkdir -m 0700 "$lab/data/uploads/.ha-upload-private"
+printf partial > "$lab/data/uploads/.ha-upload-private/pending"
+ln -s missing "$lab/data/uploads/.ha-upload-private/link"
 mongod --auth --bind_ip 127.0.0.1 --port 27017 --dbpath /data/db --logpath "$lab/mongo.log" --fork >/dev/null
 mongo --quiet admin --eval 'db.createUser({user:"fixture",pwd:"fixture-only",roles:["root"]})' >/dev/null
 auth=(--username fixture --password fixture-only --authenticationDatabase admin)
@@ -83,6 +86,7 @@ mongorestore "${auth[@]}" --stopOnError --archive="$pair/mongo.archive.gz" --gzi
 mongo "${auth[@]}" --quiet --eval 'assert.eq(42,db.getSiblingDB("fixture_restored").products.findOne().value)' >/dev/null
 tar -xzf "$pair/uploads.tgz" -C "$lab/restore"
 cmp "$lab/restore/uploads/test file.png" "$lab/data/uploads/test file.png"
+[[ ! -e "$lab/restore/uploads/.ha-upload-private" ]]
 echo 'PASS — закрытая публикация и восстановление обеих частей'
 
 if MONGO_DB=empty_fixture bash "$script" --office-release "$lab/project"; then exit 1; fi
@@ -111,3 +115,39 @@ bash "$script" --office-release "$lab/project"
 [[ "$(cat "$lab/data/backups/mongo-legacy/keep")" == legacy ]]
 copies=("$office"/snapshot-*); [[ "${#copies[@]}" == 2 ]] # Готовая пара и контрольная ссылка.
 echo 'PASS — ротация только закрытых пар, старые копии, ссылки и права сохраняются'
+
+# Обычные упаковщики сохраняют пользовательские файлы, включая скрытые,
+# и не захватывают даже недоделанный файл из корневой стадии HA.
+backup_root="$(cd "$(dirname "$script")/../.." && pwd)"
+mkdir -p "$lab/bin" "$lab/data/uploads/visible/.ha-upload-nested" "$lab/nightly" "$lab/nightly-extracted"
+printf real > "$lab/data/uploads/visible/.ha-upload-nested/keep"
+printf regular > "$lab/data/uploads/.hidden-normal"
+cat > "$lab/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1:$3" in
+  exec:sh) gzip -c <<< fixture ;;
+  exec:mongodump|exec:rm) : ;;
+  cp:*) mkdir -- "$3" ;;
+  *) exit 90 ;;
+esac
+STUB
+chmod 0700 "$lab/bin/docker"
+DATA_DIR="$lab/data" MONGO_ROOT_PASSWORD=fixture-only BACKUP_RETENTION_DAYS=0 DOCKER_CMD="$lab/bin/docker" bash "$script" >/dev/null
+flat=("$lab/data/backups/"uploads-*)
+[[ "${#flat[@]}" == 1 && ! -e "${flat[0]}/.ha-upload-private" ]]
+[[ "$(stat -c '%d:%i' "$lab/data/uploads/test file.png")" == "$(stat -c '%d:%i' "${flat[0]}/test file.png")" ]]
+cmp "$lab/data/uploads/.hidden-normal" "${flat[0]}/.hidden-normal"
+cmp "$lab/data/uploads/visible/.ha-upload-nested/keep" "${flat[0]}/visible/.ha-upload-nested/keep"
+
+PATH="$lab/bin:$PATH" APP_DIR="$lab/no-configuration" DATA_DIR="$lab/data" BACKUP_DIR="$lab/nightly" \
+  bash "$backup_root/SRV-ERP/backup-erp.sh" >/dev/null
+night=("$lab/nightly/"srv-erp-*.tgz)
+[[ "${#night[@]}" == 1 && "$(stat -c %a "${night[0]}")" == 600 ]]
+tar -xzf "${night[0]}" -C "$lab/nightly-extracted"
+tar -xzf "$lab/nightly-extracted/uploads.tgz" -C "$lab/nightly-extracted"
+[[ ! -e "$lab/nightly-extracted/uploads/.ha-upload-private" ]]
+cmp "$lab/data/uploads/.hidden-normal" "$lab/nightly-extracted/uploads/.hidden-normal"
+cmp "$lab/data/uploads/visible/.ha-upload-nested/keep" "$lab/nightly-extracted/uploads/visible/.ha-upload-nested/keep"
+[[ "$(stat -c %a "$lab/data/uploads/.ha-upload-private")" == 700 && "$(cat "$lab/data/uploads/.ha-upload-private/pending")" == partial ]]
+echo 'PASS — оба штатных упаковщика исключают только корневую стадию HA, сохраняют файлы и правки пользователя'

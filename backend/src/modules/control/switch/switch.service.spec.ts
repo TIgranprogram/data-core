@@ -428,6 +428,38 @@ describe('SwitchService и режим «только чтение»', () => {
     expect(doc()).toMatchObject({ role: 'standby', mode: 'readonly', job: { state: 'done' } });
   });
 
+  it('C332: потеря моста во время refresh не снимает readonly до отчёта владельца', async () => {
+    const { sw, doc } = make();
+    await ready(sw);
+    const { job } = await sw.refreshPeer();
+    await sw.report({ id: job.id, step: 'dump', state: 'running', mode: 'readonly' }, 'S3CRET', false);
+    await fs.rm(path.join(dir, 'alive'));
+    await sw.refresh();
+    expect(doc()).toMatchObject({ role: 'main', mode: 'readonly', job: { state: 'running' } });
+    expect(call(sw, 'POST', '/api/salesorders').r.code).toBe(503);
+    await sw.report({ id: job.id, step: 'recovery', state: 'failed' }, 'S3CRET', false);
+    expect(doc()).toMatchObject({ role: 'main', mode: 'normal', job: { state: 'failed' } });
+  });
+
+  it('C332: watchdog не завершает refresh по устаревшему normal, но завершает в подтверждённом normal', async () => {
+    const { sw, db, doc } = make();
+    await ready(sw);
+    const { job } = await sw.refreshPeer();
+    await sw.report({ id: job.id, step: 'dump', state: 'running' }, 'S3CRET', false);
+    await fs.rm(path.join(dir, 'alive'));
+    const collection = db.collection('app_control_state');
+    const update = collection.updateOne.bind(collection);
+    const racingUpdate = jest.spyOn(collection, 'updateOne').mockImplementationOnce((filter, changes, options) => {
+      doc().mode = 'readonly';
+      return update(filter, changes, options);
+    });
+    try { await sw.refresh(); } finally { racingUpdate.mockRestore(); }
+    expect(doc()).toMatchObject({ mode: 'readonly', job: { state: 'running' } });
+    doc().mode = 'normal';
+    await sw.refresh();
+    expect(doc()).toMatchObject({ mode: 'normal', job: { state: 'failed' } });
+  });
+
   it('legacy env сохраняет автоматическое обновление только данных, паузу и последнее время после рестарта', async () => {
     const { sw, db } = make();
     const restarted = new SwitchService({ db: { collection: (name: string) => db.collection(name) } } as never);

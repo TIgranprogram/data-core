@@ -485,13 +485,21 @@ export class SwitchService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async failJob(doc: SwitchDoc, job: SwitchJob, reason: string, now: number, safeRetry = false) {
+    // У watchdog нет свежего ответа VPS. Пока refresh держит pause, только мост
+    // может завершить работу после подтверждения владельца домена.
+    const refresh = job.direction === 'refresh';
+    if (refresh && doc.role === 'main' && doc.mode === 'readonly') return false;
     const set: Record<string, unknown> = {
       'job.state': 'failed', 'job.error': reason, 'job.finishedAt': new Date(now).toISOString(),
       ...scheduleProgress(doc, job, 'failed', now, reason, undefined, safeRetry),
     };
     if (doc.role === 'main') set.mode = 'normal';
     const result = await this.col().updateOne(
-      this.filter({ 'job.id': job.id, 'job.state': job.state, 'job.step': job.step, 'bridgeDelivery.token': doc.bridgeDelivery?.token ?? null }),
+      this.filter({
+        'job.id': job.id, 'job.state': job.state, 'job.step': job.step,
+        'bridgeDelivery.token': doc.bridgeDelivery?.token ?? null,
+        ...(refresh ? { role: doc.role, mode: doc.mode } : {}),
+      }),
       { $set: set } as never,
     );
     if (result.matchedCount === 1) this.log.warn(`Переключение ${job.id}: ${reason}`);

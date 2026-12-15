@@ -24,7 +24,11 @@ echo "== Бэкап $(date)"
 # логин и пароль берутся из переменных самого контейнера, в командной строке их нет
 docker exec "$MONGO_CONTAINER" sh -c "mongodump --quiet -u \"\$MONGO_INITDB_ROOT_USERNAME\" -p \"\$MONGO_INITDB_ROOT_PASSWORD\" --authenticationDatabase admin --db $MONGO_DB --gzip --archive" > "$TMP/mongo.archive.gz"
 [[ -s "$TMP/mongo.archive.gz" ]] || { echo "СТОП: пустой дамп Mongo" >&2; exit 2; }
-if [[ -d "$DATA_DIR/uploads" ]]; then tar -C "$DATA_DIR" -czf "$TMP/uploads.tgz" uploads; fi
+if [[ -d "$DATA_DIR/uploads" ]]; then
+  # Служебная стадия HA может содержать ещё не подтверждённый файл.
+  tar --anchored --wildcards --no-wildcards-match-slash --exclude='uploads/.ha-upload-*' \
+    -C "$DATA_DIR" -czf "$TMP/uploads.tgz" uploads
+fi
 PART="$(mktemp "$WORK/archive.XXXXXXXX")"
 tar -C "$TMP" -czf "$PART" .
 gzip -t "$PART"
