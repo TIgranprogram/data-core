@@ -42,7 +42,7 @@ export function invoiceActions(rs) {
   if (!id || !session.canEdit) return [];
   const keys = rs.map(supplyKey);
   const open = () => patch({ of: 'invoicecard', open: id, new: undefined, draftLines: undefined, fill: undefined });
-  if (rs.some(r => r.invoicePartial)) return [{ label: 'Открыть счёт', kind: 'ghost', title: 'Видимые позиции счёта', run: open }];
+  if (rs.some(r => r.invoicePartial)) return [{ key: 'open', label: 'Открыть счёт', kind: 'ghost', title: 'Видимые позиции счёта', run: open }];
   const pending = rs.some(r => r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required');
   const list = [];
   if (!pending && session.canMoney && rs.some(r => r.invoiceStatus === 'draft' && r.invoiceCanAttach === true)) {
@@ -51,7 +51,7 @@ export function invoiceActions(rs) {
   }
   const canPay = keys.includes('ordered') && rs.some(r => r.invoiceStatus === 'issued' || (!r.invoiceStatus && r.invoiceCanAttach !== true && r.invoiceCanReceive !== false));
   if ((pending || canPay) && session.canMoney) list.push({ label: pending ? 'Заполнить дату' : 'Добавить оплату', kind: 'primary', title: pending ? 'Заполнить фактическую дату подтверждённой оплаты' : 'Внести фактическую дату и сумму', run: () => { requestInvoiceOperation(id, 'payment'); open(); return false; } });
-  if (rs.some(row => row.invoiceCanReceive ?? (supplyKey(row) === 'paid'))) list.push({ label: 'Принять', kind: list.length ? 'secondary' : 'primary', title: 'Открыть счёт и принять позиции на склад', run: open });
-  list.push({ label: 'Открыть счёт', kind: 'ghost', title: 'Все позиции и реквизиты счёта', run: open });
+  if (rs.some(row => row.invoiceCanReceive ?? (supplyKey(row) === 'paid'))) list.push({ key: 'receive', label: 'Принять', kind: list.length ? 'secondary' : 'primary', title: 'Открыть счёт и принять позиции на склад', run: open });
+  list.push({ key: 'open', label: 'Открыть счёт', kind: 'ghost', title: 'Все позиции и реквизиты счёта', run: open });
   return list;
 }

@@ -83,6 +83,26 @@ export function keepBasketScroll(header, toggle) {
   scroller.scrollTop = scrollTop;
 }
 
+export function compactBasketLine(row, { showInvoice, lineMoney, rowFoot, bindDrag } = {}) {
+  const facts = basketLineFacts(row);
+  const pair = pipeOrder(row, row.qty);
+  const quantity = pair ? `${pair.pieces} шт · ${pair.metres} м` : undefined;
+  const name = row.materialId && session.sees('stock')
+    ? link({ label: facts.name, href: '#stock?open=' + encodeURIComponent(row.materialId) })
+    : h('strong', null, facts.name);
+  if (name.matches('a')) { name.dataset.dragLink = ''; name.draggable = false; }
+  const title = h('span', null,
+    facts.number ? link({ label: facts.number, href: requestHref(row) }) : null,
+    facts.number ? ' · ' : null, name);
+  const line = stack(...requestPositionBody(row, {
+    title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts,
+  }));
+  line.dataset.dragCaption = requestDragCaption(facts.number ? 'Заявка ' + facts.number + ' · ' + facts.name : facts.name, 1);
+  line.classList.add('request-basket-position-head');
+  bindDrag?.(line, [row]);
+  return card({ size: 'M', variant: 'table', body: line, actions: rowFoot?.(row) });
+}
+
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
   supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, compactBoard = false, onInvoiceDrop, foldGroups,
@@ -116,6 +136,10 @@ export function renderBasketLines(basket, {
       ? control('В «Заказать»', 'В «Заказать»: ' + group.label, () => onOrder({ group })) : null;
     const moveGroup = details && linked.length > 1 && canMove(linked) ? move(linked, group.label) : null;
     const renderRow = row => {
+      const command = row.linked ? { linked: [row] } : { catalog: row };
+      if (compactBoard) return compactBasketLine(row, { showInvoice, lineMoney, rowFoot,
+        bindDrag: stageDrag || (line => bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined, undefined, command)),
+      });
       const pair = pipeOrder(row, row.qty);
       const quantity = pair ? `${pair.pieces} шт · ${pair.metres} м` : undefined;
       const name = basketLineLabel(row);
@@ -124,25 +148,6 @@ export function renderBasketLines(basket, {
       const body = title => stack(...requestPositionBody(row, {
         title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts,
       }));
-      if (compactBoard) {
-        const nameLink = row.materialId && session.sees('stock')
-          ? link({ label: facts.name, href: '#stock?open=' + encodeURIComponent(row.materialId) })
-          : h('strong', null, facts.name);
-        if (nameLink.matches('a')) {
-          nameLink.dataset.dragLink = '';
-          nameLink.draggable = false;
-        }
-        const title = h('span', null,
-          facts.number ? link({ label: facts.number, href: requestHref(row) }) : null,
-          facts.number ? ' · ' : null, nameLink);
-        const line = body(title);
-        line.dataset.dragCaption = requestDragCaption(facts.number ? 'Заявка ' + facts.number + ' · ' + facts.name : facts.name, 1);
-        line.classList.add('request-basket-position-head');
-        const command = row.linked ? { linked: [row] } : { catalog: row };
-        if (stageDrag) stageDrag(line, [row]);
-        else bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined, undefined, command);
-        return card({ size: 'M', variant: 'table', body: [line], actions: rowFoot?.(row) });
-      }
       const detail = stack();
       detail.hidden = true;
       detail.id = 'basket-details-' + crypto.randomUUID();
@@ -180,7 +185,6 @@ export function renderBasketLines(basket, {
       line.addEventListener('click', event => {
         if (!event.target.closest('button,a,input,label,select,textarea')) toggle.click();
       });
-      const command = row.linked ? { linked: [row] } : { catalog: row };
       bind(line, row.linked ? [row] : [], onOrder ? () => onOrder(command) : undefined, undefined, command);
       stageDrag?.(line, [row]);
       return position;

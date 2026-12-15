@@ -7,7 +7,7 @@ import { supplyKey } from '../ui/kit/badges.js';
 import { draggable } from '../ui/kit/drag.js';
 import { openStep } from './request-step.js';
 import { busyBtn } from '../ui/kit/busy.js';
-import { renderBasketLines } from './request-basket-lines.js';
+import { compactBasketLine, renderBasketLines } from './request-basket-lines.js';
 import { basketDragHandle, basketPath, basketShell, toFormation } from './request-baskets.js';
 import { basketCode } from './request-basket-moves.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
@@ -44,7 +44,7 @@ function attachButton(row) {
   } });
 }
 
-function supplierInvoices(group, changed, { external = false } = {}) {
+function supplierInvoices(group, changed, { external = false, paidHeader = false } = {}) {
   const invoices = new Map();
   for (const row of group.rows) {
     if (!row.invoiceId) continue;
@@ -67,17 +67,17 @@ function supplierInvoices(group, changed, { external = false } = {}) {
     const row = rows[0];
     const label = row.invoiceNo ? 'Счёт № ' + row.invoiceNo : 'Счёт без номера';
     if (!external && session.canEdit && session.canMoney && rows.every(row => !row.invoicePartial && needsInvoice(row))) return actions(hint(label), attachButton(row));
-    const invoice = invoiceActions(rows);
+    const invoice = invoiceActions(rows).filter(action => !paidHeader || !['open', 'receive'].includes(action.key));
     const open = link({ label: 'Открыть счёт', onClick: () => openInvoice(row.invoiceId) });
-    const buttons = actions(...(invoice.length ? invoice.map(action => button({
+    const buttons = invoice.length || !paidHeader ? actions(...(invoice.length ? invoice.map(action => button({
       label: action.label, kind: action.kind, size: 'S', title: action.title, onClick: async event => {
         const done = busyBtn(event.currentTarget, null, { delay: 250 });
         try { if (await action.run(rows) === true) changed(); }
         catch (error) { toastError(error); }
         finally { done(); }
       },
-    })) : [open]));
-    buttons.classList.add('request-basket-invoice-actions');
+    })) : [open])) : null;
+    buttons?.classList.add('request-basket-invoice-actions');
     return stack(!external ? hint(label + (row.invoiceDate ? ' от ' + date(row.invoiceDate) : '')) : null,
       row.invoiceRequiresPaymentDate || row.invoicePaymentState === 'date_required' ? hint('Оплата подтверждена — заполнить дату', 'warn') : null,
       buttons);
@@ -140,8 +140,53 @@ function invoiceRoutes(rows, stage) {
   if (!session.canEdit || !first?.invoiceId || !rows.every(row => row.invoiceId === first.invoiceId && !row.invoicePartial)) return {};
   const pay = stage === 'ordered' && session.canMoney && rows.every(needsInvoice) ? () => attachInvoice(first)
     : stage === 'ordered' && session.canMoney ? () => openStep(first, 'paid') : null;
-  const receive = invoiceActions(rows).find(action => action.label === 'Принять');
+  const receive = invoiceActions(rows).find(action => action.key === 'receive');
   return { ...(pay ? { paid: pay } : {}), ...(receive ? { received: receive.run } : {}) };
+}
+
+function paidLineSource(source) {
+  return source?.id ? ['Корзина №' + basketCode(source), source.name, source.productSku, source.productName].filter(Boolean).join(' · ') : '';
+}
+
+export function paidInvoiceGroup(row, hrefFor) {
+  if (!row.invoiceId || supplyKey(row) !== 'paid') return null;
+  return {
+    key: 'paid-invoice:' + row.invoiceId,
+    render: (rows, column, changed) => {
+      const first = rows[0], invoice = { id: first.invoiceId };
+      const title = first.invoiceNo ? 'Счёт № ' + first.invoiceNo : 'Счёт без номера';
+      const number = link({ href: hrefFor(invoice.id), label: title, title: 'Открыть счёт' });
+      number.dataset.dragLink = '';
+      number.draggable = false;
+      const action = invoiceActions(rows).find(item => item.key === 'receive');
+      const accept = action && iconButton({ icon: '📥︎', label: action.label, title: action.title, size: 'S', onClick: action.run });
+      if (action?.kind === 'primary') accept.classList.replace('btn-ghost', 'btn-primary');
+      const partial = rows.some(item => item.invoicePartial);
+      const amounts = rows.map(item => item.priceHint).filter(Number.isFinite);
+      const fullAmount = partial ? null : rows.find(item => Number.isFinite(item.invoiceAmount))?.invoiceAmount;
+      const total = !session.canMoney ? null : fullAmount != null ? money(fullAmount)
+        : amounts.length ? 'Видимые позиции: ' + money(amounts.reduce((sum, value) => sum + value, 0)) : null;
+      const description = [first.supplierName, first.invoiceDate ? date(first.invoiceDate) : null,
+        total || (partial ? 'Видимые позиции' : null)].filter(Boolean).join(' · ');
+      const sources = rows.map(item => paidLineSource(item.basketOrder));
+      const sharedSource = sources.every(source => source === sources[0]) ? sources[0] : '';
+      const { body } = supplierInvoices({ rows }, changed, { external: true, paidHeader: true });
+      const shell = basketShell(invoice, { title, description, foldLabel: 'счёт', foldScope: 'invoice',
+        column: column.key, count: rows.length, headAction: accept, body: stack(body,
+          first.invoiceDeliveryDate ? hint('Доставка ' + date(first.invoiceDeliveryDate)) : null,
+          first.invoiceNote ? hint(first.invoiceNote) : null,
+          sharedSource ? hint(sharedSource) : null,
+          ...rows.map((item, index) => compactBasketLine({ ...item, linked: true }, { showInvoice: false,
+            rowFoot: !sharedSource && sources[index] ? () => hint(sources[index]) : undefined,
+            bindDrag: partial ? undefined : line => bindStageDrag(line, invoiceRoutes([item], column.key)),
+          }))) });
+      shell.querySelector(':scope > .k-headbar .t-title').replaceChildren(number);
+      shell.dataset.paidInvoice = invoice.id;
+      shell.dataset.dragCaption = requestDragCaption(title, rows.length);
+      bindStageDrag(shell, invoiceRoutes(rows, column.key), basketDragHandle);
+      return shell;
+    },
+  };
 }
 
 const originKey = (origin) => origin?.id && origin.operationId ? origin.id + ':' + origin.operationId : '';

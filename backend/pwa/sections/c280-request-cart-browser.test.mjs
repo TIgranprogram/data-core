@@ -3163,15 +3163,18 @@ test('C307: партии не сливаются, в «Заказать» и «�
   ];
   const sourceBasket = { ...boardBasket([boardOrderRow(stock[0])]), id: split.id, name: split.name };
   const shared = new Map([[sourceBasket.id, sourceBasket]]);
-  const { page, originsQueries, returns, errors } = await fixture(t, { canMoney: true, initialRequests: rows, shared });
+  const { page, originsQueries, posts, returns, errors } = await fixture(t, { canMoney: true, initialRequests: rows, shared });
   const ordered = page.getByRole('region', { name: 'Заказать', exact: true });
   const paid = page.getByRole('region', { name: 'Оплачено', exact: true });
   const firstInvoice = ordered.locator('[data-ordered-invoice="inv-А-701"]');
   const secondInvoice = ordered.locator('[data-ordered-invoice="inv-Б-702"]');
   const first = firstInvoice.locator('[data-basket-order="' + split.operationId + '"]');
-  const second = paid.locator('[data-basket-order="' + split.operationId + '"]');
+  const second = paid.locator('[data-paid-invoice="inv-Б-703"]');
+  const paidNumber = second.getByRole('link', { name: 'Счёт № Б-703', exact: true });
   await first.getByText('Уличные опоры · Альфа', { exact: true }).waitFor();
   await second.getByRole('link', { name: '№703', exact: true }).waitFor();
+  await paidNumber.waitFor();
+  await second.getByText(/Уличные опоры/).waitFor();
   const draft = page.getByRole('region', { name: 'Формировать', exact: true }).locator('[data-supply-basket="' + split.id + '"]');
   await btn(draft, 'Открыть и редактировать корзину').waitFor();
   const metrics = await Promise.all([draft, first, second].map(shell => shell.evaluate(card => {
@@ -3186,11 +3189,12 @@ test('C307: партии не сливаются, в «Заказать» и «�
   assert.equal(await first.getByRole('link', { name: /№703/ }).count(), 0);
   assert.equal(await second.getByRole('link', { name: /№701|№702/ }).count(), 0);
   await first.getByText('Позиций: 1 из 3', { exact: false }).waitFor();
-  await second.getByText('Позиций: 1 из 3', { exact: false }).waitFor();
+  await second.getByText(/(?:^| · )Позиций: 1$/).waitFor();
   for (const invoice of [firstInvoice, secondInvoice]) {
     assert.equal(await btn(invoice, 'Добавить оплату').count(), 1);
     assert.equal(await btn(invoice, 'Открыть счёт').count(), 1);
   }
+  assert.equal(await btn(second.locator(':scope > .k-headbar'), 'Принять').count(), 1);
   assert.equal(await btn(second, 'Принять').count(), 1);
   assert.equal(await btn(first, 'Вернуть в «Формировать»').count(), 0);
   assert.equal(await btn(second, 'Вернуть в «Формировать»').count(), 0);
@@ -3202,23 +3206,30 @@ test('C307: партии не сливаются, в «Заказать» и «�
   assert.ok(originsQueries.some(query => query.status === 'paid' && query.origins));
   await shot(page, 'basket-ordered-and-paid');
   for (const shell of [first, second]) {
-    const fold = btn(shell, 'Свернуть корзину');
+    const word = shell === first ? 'корзину' : 'счёт';
+    const fold = btn(shell, 'Свернуть ' + word);
     assert.equal(await fold.getAttribute('aria-expanded'), 'true');
     const region = page.locator('#' + await fold.getAttribute('aria-controls'));
     await fold.click();
     await region.waitFor({ state: 'hidden' });
-    assert.equal(await btn(shell, 'Раскрыть корзину').getAttribute('aria-expanded'), 'false');
-    await shell.getByText(shell === first ? 'Уличные опоры · Альфа' : 'Уличные опоры · Бета', { exact: true }).waitFor();
+    assert.equal(await btn(shell, 'Раскрыть ' + word).getAttribute('aria-expanded'), 'false');
   }
+  await first.getByText('Уличные опоры · Альфа', { exact: true }).waitFor();
+  await paidNumber.waitFor();
+  await btn(second, 'Принять').waitFor();
   await page.reload();
   for (const shell of [first, second]) {
-    await btn(shell, 'Раскрыть корзину').click();
-    assert.equal(await btn(shell, 'Свернуть корзину').getAttribute('aria-expanded'), 'true');
-    if (shell === second) await btn(shell, 'Открыть счёт').first().waitFor();
+    const word = shell === first ? 'корзину' : 'счёт';
+    await btn(shell, 'Раскрыть ' + word).click();
+    assert.equal(await btn(shell, 'Свернуть ' + word).getAttribute('aria-expanded'), 'true');
   }
+  await second.getByRole('link', { name: '№703', exact: true }).waitFor();
+  await paidNumber.waitFor();
+  assert.equal(await btn(second, 'Открыть счёт').count(), 0);
   await btn(firstInvoice, 'Добавить оплату').click();
   await page.waitForURL(/open=inv-А-701|open=inv-%D0%90-701/);
   assert.deepEqual(returns, []);
+  assert.deepEqual(posts, []);
   assert.deepEqual(errors, []);
 });
 
@@ -3301,7 +3312,7 @@ test('C307: мышь открывает нужный счёт оплаты и п
   const rows = [purchasedRow(721, 2, 'ordered', 0, basketOrigin, 'А-721'), purchasedRow(722, 4, 'paid', 1, basketOrigin, 'Б-722')];
   const { page, returns, posts, requests, errors } = await fixture(t, { canMoney: true, initialRequests: rows });
   const col = name => page.getByRole('region', { name, exact: true });
-  const handle = parent => parent.locator('.request-basket-group > summary .form-sec-t');
+  const handle = parent => parent.locator('[data-paid-invoice="inv-Б-722"] > .k-headbar');
   await dragBetween(page, col('Заказать').locator('[data-ordered-invoice] > .k-headbar'), col('Оплачено'));
   await page.waitForURL(/open=inv-А-721|open=inv-%D0%90-721/);
   await page.goto(origin + '/app/#requests?view=board');
