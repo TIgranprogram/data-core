@@ -72,3 +72,7 @@ export function projectReview(original, sent) {
     }),
   };
 }
+
+export function estimatedPrice(line) {
+  return Number(line.basePrice) > 0 && /^АНАЛОГ\s*·/iu.test((line.review || '').trimStart());
+}

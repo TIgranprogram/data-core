@@ -7,7 +7,7 @@ import { patch } from '../../core/router.js';
 import { actions, badge, button, clamp, confirmDlg, errText, fileButton, hint, link, readonlyGroup, row, section, segmented, stack, toast, toastError } from '../../ui/kit/index.js';
 import { screenCard } from '../../ui/kit/screens/card.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
-import { amountOf, projectReview } from './project-model.js';
+import { amountOf, estimatedPrice, projectReview } from './project-model.js';
 import { projectImage } from './project-line.js';
 import { firmName, projectForm, totals } from './project-form.js';
 
@@ -163,11 +163,13 @@ function positions(p, ctx) {
       if (filter === 'issues' && !line.issues.length) return [];
       const value = amountOf(line);
       const note = line.productId ? line.article : line.article ? 'Проверить · ' + line.article : 'Без кода';
-      return [{ cells: [clamp(line.sourceNo), h('div', null, clamp(line.name, { lines: 2 }),
+      const estimate = !p.issued && estimatedPrice(line);
+      const cells = [clamp(line.sourceNo), h('div', null, clamp(line.name, { lines: 2 }),
         hint(clamp(note, { lines: 2 }), line.productId ? undefined : 'warn')),
       h('div', null, String(line.quantity).replace('.', ','), clamp(line.unit)),
       h('div', null, value ? money(value.sum) : '—', h('div', null,
-        line.issues.length ? badge('Уточнить', 'warn') : badge('Готово', 'ok')))],
+        estimate ? badge('Цена по аналогу', 'warn') : line.issues.length ? badge('Уточнить', 'warn') : badge('Готово', 'ok')))];
+      return [{ cells: estimate ? cells.map(v => ({ v, cls: 'g-note-warn' })) : cells,
       expand: () => detail(p, line, i, ctx) }];
     });
     box.replaceChildren(positionsTable({ label: 'Позиции проекта до наценки фирмы',

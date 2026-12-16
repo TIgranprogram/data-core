@@ -1,6 +1,7 @@
 import ExcelJS from 'exceljs';
 import { inflateSync } from 'node:zlib';
 import { PDFDocument, PDFRawStream } from 'pdf-lib';
+import { estimatedPrice } from './project-export-data';
 import { zoneOf } from './offer-layout';
 import sharp from 'sharp';
 import { projectClientExcel, projectExcel, ProjectExport, projectPdf, projectPrice, projectTotal } from './project-export';
@@ -24,6 +25,39 @@ async function openExcel(data: Buffer) {
 }
 
 describe('КП из проекта', () => {
+  it('подсвечивает только оценку по аналогу и скрывает замечания в образце', async () => {
+    const d = sample(3);
+    d.lines[0].review = 'АНАЛОГ · закрытый источник';
+    d.lines[1].review = 'Уточнить АНАЛОГ · другое';
+    d.lines[2].basePrice = null;
+    d.lines[2].review = 'АНАЛОГ · ещё нет цены';
+    for (const l of d.lines) l.estimated = estimatedPrice(l);
+    expect(d.lines.map(l => l.estimated)).toEqual([true, false, false]);
+    const preview = (await openExcel(await projectClientExcel(d, true))).worksheets[0];
+    const internal = (await openExcel(await projectExcel(d))).worksheets[0];
+    for (const sheet of [preview, internal]) {
+      for (const cell of ['G7', 'H7']) expect(sheet.getCell(cell).fill).toMatchObject({ fgColor: { argb: 'FFFFF0C2' } });
+      expect(sheet.getCell('G8').fill).not.toEqual(sheet.getCell('G7').fill);
+      expect(sheet.getCell('H7').result).toBe(181.5);
+      expect(sheet.getCell('H10').result).toBe(363);
+    }
+    expect(internal.getCell('I7').fill).toEqual(internal.getCell('G7').fill);
+    expect(internal.getCell('L7').text).toContain('закрытый источник');
+    expect(preview.getCell('C7').text).toContain('Ориентировочно');
+    expect(preview.getCell('C8').text).not.toContain('Ориентировочно');
+    expect(JSON.stringify(preview.getSheetValues())).not.toMatch(/АНАЛОГ|закрытый|Закупка|example|Наценка/i);
+    for (const client of [false, true]) {
+      const pdf = await PDFDocument.load(await projectPdf(d, client));
+      const stream = pdf.getPage(0).node.Contents() as PDFRawStream;
+      const commands = inflateSync(stream.getContents()).toString('ascii');
+      expect(commands.match(/^421 [0-9.]+ 143 37 re$/gm)).toHaveLength(1);
+    }
+    d.lines.pop();
+    const final = (await openExcel(await projectClientExcel(d))).worksheets[0];
+    expect(final.getCell('C7').text).not.toContain('Ориентировочно');
+    expect(final.getCell('G7').fill).not.toEqual(preview.getCell('G7').fill);
+  });
+
   it('округляет каждую наценку и итог до копеек', () => {
     expect(projectPrice(0.05, 10, 10)).toBe(0.07);
     expect(projectPrice(100, -50, 12.35)).toBe(56.18);

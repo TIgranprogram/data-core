@@ -8,7 +8,7 @@ export interface ProjectExport {
   lines: {
     sourceKey?: string; sourceNo: string; name: string; description: string; unit: string; quantity: number;
     article: string; basePrice: number | null; markupPct: number | null; priceSource: string; priceUrl: string;
-    review: string; issues: string[]; image?: Buffer;
+    estimated?: boolean; review: string; issues: string[]; image?: Buffer;
   }[];
   issues: string[];
 }
@@ -71,4 +71,9 @@ export async function thumbnails(project: ProjectExport) {
       .flatten({ background: 'white' }).png().toBuffer() : undefined);
   }
   return images;
+}
+
+// Во внешние образцы уходит только признак, без замечаний и источника цены.
+export function estimatedPrice(line: Pick<ExportLine, 'basePrice' | 'review'>) {
+  return (line.basePrice ?? 0) > 0 && /^АНАЛОГ\s*·/iu.test((line.review || '').trimStart());
 }

@@ -182,6 +182,10 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
             rect(422, y + h / 2 - 11, 140, 21, amber);
             text(client ? 'Цена уточняется' : 'Уточнить цену', 423, y + h / 2 - 5.5, 138, 8, rust, true, 'center');
           } else {
+            if (line.estimated) {
+              rect(421, y + h / 2 - 18, 143, 37, amber);
+              text(client ? 'Ориентировочно' : 'Цена по аналогу', 423, y + h / 2 - 15, 138, 7.5, rust, true, 'center');
+            }
             text(money.format(price), 421, y + h / 2 - 5, 64, 8.5, ink, false, 'right');
             text(money.format(amount), 489, y + h / 2 - 5, 73, 9, teal, true, 'right');
           }

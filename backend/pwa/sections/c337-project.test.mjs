@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { canOpen } from '../core/route-access.js';
 import assert from 'node:assert/strict';
-import { amountOf, totalOf, lineBody, percentage, projectReview } from './offers/project-model.js';
+import { amountOf, estimatedPrice, totalOf, lineBody, percentage, projectReview } from './offers/project-model.js';
 
 const sample = { sourceKey: '9-a', sourceNo: '9', name: 'Навес', quantity: '1,235', unit: 'шт', article: 'А', basePrice: '1 234,56', markupPct: 0 };
 test('Два №9 не смешиваются. Артикул и сведения поставщика не подменяют внутренний код', () => {
@@ -51,4 +51,13 @@ test('Повтор после обрыва только при прежней в
   assert.equal(review.compare({ ...before, issued: {} }).mayRetry, false);
   assert.equal(review.compare({ ...sent, version: 2 }).savedValues, true);
   assert.equal(review.compare({ ...sent, companies: [] }).savedValues, false);
+});
+
+test('Оценка только для заполненной цены с меткой в начале замечания', () => {
+  const item = lineBody({ ...sample, review: ' АНАЛОГ · проверить' });
+  assert.equal(estimatedPrice(item), true);
+  assert.equal(estimatedPrice({ ...item, review: 'аналог · ' }), true);
+  assert.equal(estimatedPrice({ ...item, basePrice: null }), false);
+  assert.equal(estimatedPrice({ ...item, review: 'Найти аналог · сверить' }), false);
+  assert.equal(estimatedPrice({ ...item, review: '' }), false);
 });

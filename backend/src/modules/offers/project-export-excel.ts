@@ -117,7 +117,9 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
     let n = 7;
     for (const [i, { line, price, amount }] of rows.entries()) {
       const details = description(line);
-      const product = sections(line.name + (details ? '\n' + details : ''), mergeArticle ? 52 : 39);
+      const estimate = checking && line.estimated && price != null;
+      const caption = estimate && client ? 'Ориентировочно\n' : '';
+      const product = sections(caption + line.name + (details ? '\n' + details : ''), mergeArticle ? 52 : 39);
       const checks = client ? [] : sections(reviewText(line), 25);
       const source = client ? '' : [line.priceSource || (line.priceUrl ? 'Открыть источник' : ''), line.sourceKey].filter(Boolean).join('\n');
       const sources = client ? [] : sections(source, 22);
@@ -131,7 +133,8 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
         row.height = Math.min(405, Math.max(part ? 32 : 102, textLines * 17 + 16));
         for (let col = 1; col <= end; col++) {
           const cell = row.getCell(col);
-          const warn = (draft && !part && [7, 8].includes(col) && price == null) || !client && !part && ((col === 2 && !line.image) || (col === 3 && !line.description)
+          const warn = (estimate && !part && (col === 7 || col === 8 || (!client && col === 9)))
+            || (draft && !part && [7, 8].includes(col) && price == null) || !client && !part && ((col === 2 && !line.image) || (col === 3 && !line.description)
             || (col === 4 && !line.article) || ([7, 8, 9].includes(col) && price == null)
             || (col === 12 && !!checks[0]?.text));
           const fg = warn ? rust : col === 8 ? teal : (!client && [6, 9, 10].includes(col)) ? blue : ink;

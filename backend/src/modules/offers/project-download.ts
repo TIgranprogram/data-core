@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types, type Connection } from 'mongoose';
-import { projectPrice, projectTotal } from './project-export-data';
+import { estimatedPrice, projectPrice, projectTotal } from './project-export-data';
 import type { OfferBackgroundsService } from './offer-backgrounds.service';
 import type { OfferProjectsService } from './offer-projects.service';
 import { projectClientExcel, projectExcel, projectPdf, type ProjectExport } from './project-export';
@@ -43,6 +43,7 @@ export async function createExport(db: NonNullable<Connection['db']>, bgs: Offer
       unit: l.unit, quantity: l.quantity, article: internal ? l.article : saved[k].confirmedSku,
       basePrice: l.basePrice, markupPct: l.markupPct, priceSource: internal ? l.priceSource : '',
       priceUrl: internal ? l.priceUrl : '', review: internal ? l.review : '', issues: internal ? l.issues : [],
+      estimated: !project.issued && estimatedPrice(l),
       image: file ? images.get(file.id) : undefined,
     });
   }

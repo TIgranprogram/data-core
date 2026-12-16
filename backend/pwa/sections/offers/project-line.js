@@ -2,7 +2,7 @@ import { api, apiBlob } from '../../core/api.js';
 import { h } from '../../core/dom.js';
 import { money } from '../../core/format.js';
 import { actions, badge, buildForm, button, clamp, errText, hint, posPic, row, scroll, searchBox, section, stack } from '../../ui/kit/index.js';
-import { amountOf, lineBody } from './project-model.js';
+import { amountOf, estimatedPrice, lineBody } from './project-model.js';
 
 // Только при раскрытии. URL из пакета не используем в браузере.
 export function projectImage(project, index) {
@@ -86,6 +86,9 @@ export function lineSection(project, index, line, update) {
     label.textContent = '№ ' + line.sourceNo + ' · ' + line.name;
     const result = lineBodySafe();
     status.replaceChildren(badge(sku ? (sku.length > 18 ? 'Привязано' : sku) : 'Без кода', sku ? 'ok' : 'warn'));
+    const estimate = !!result && estimatedPrice(result);
+    panel.querySelector('summary').classList.toggle('g-note-warn', estimate);
+    if (estimate) status.prepend(badge('Цена по аналогу', 'warn'), ' ');
     const amount = result && amountOf(result);
     calc.replaceChildren(hint(amount ? 'До наценки фирмы · ' + money(amount.price) + ' за единицу · ' + money(amount.sum) : 'Цена не рассчитана'));
   }
