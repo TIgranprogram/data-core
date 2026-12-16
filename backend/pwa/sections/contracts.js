@@ -193,9 +193,8 @@ export const contract = {
     editable: () => false,
   },
   remove: {
-    text: (c) => `Договор № ${c.no} от ${date(c.date)} будет удалён. Если к нему привязаны счета, удалить не получится.`,
+    text: (c) => `Договор № ${c.no} от ${date(c.date)} будет удалён. Отменить удаление нельзя. Если к договору привязаны счета, удалить его не получится.`,
     run: (c) => api(`/supply/contracts/${c.id}`, { method: 'DELETE' }),
-    restore: (c) => api('/supply/contracts', { method: 'POST', body: { supplierId: String(c.supplierId || ''), no: c.no, date: String(c.date || '').slice(0, 10), subject: c.subject || '', ...(c.validTo ? { validTo: String(c.validTo).slice(0, 10) } : {}), fileIds: c.fileIds || [] } }),
   },
   form: {
     fields: async (c) => [

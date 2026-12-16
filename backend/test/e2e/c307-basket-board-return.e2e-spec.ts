@@ -253,7 +253,9 @@ describe('C307: партии корзин на доске и возврат в �
     await back(basket.id, receipt.operationId, observer).expect(403);
 
     const responses = await Promise.all([back(basket.id, receipt.operationId).expect(200), back(basket.id, receipt.operationId).expect(200)]);
-    expect(responses[0].body).toEqual({ basketId: basket.id, operationId: receipt.operationId, requestIds: receipt.requestIds });
+    expect(responses[0].body).toEqual({ basketId: expect.any(String), operationId: receipt.operationId, requestIds: receipt.requestIds });
+    expect(responses[0].body.basketId).not.toBe(basket.id);
+    await http().get(baskets + '/' + basket.id).set(admin).expect(404);
     expect(responses[1].body).toEqual(responses[0].body);
     expect(await db().collection('auditlogs').countDocuments({ action: 'supply.basket.order.returned', entityId: oid(basket.id),
       'details.meta.operationId': receipt.operationId })).toBe(1);
@@ -262,7 +264,8 @@ describe('C307: партии корзин на доске и возврат в �
     expect(after[0].every(row => row.status === 'requested' && row.invoiceId === undefined)).toBe(true);
     expect(after[1].every(row => row.deletedAt instanceof Date)).toBe(true);
     expect(after.slice(2)).toEqual(before.slice(2));
-    const restored = await get(basket.id);
+    const restored = await get(responses[0].body.basketId);
+    expect(restored.name).toBeNull();
     expect(new Set(restored.linkedRequests.map((row: { id: string }) => row.id))).toEqual(new Set(ids));
     expect((await board('requested', 'Возврат C307', admin, false, { excludeBaskets: 1 })).total).toBe(0);
     const repeated = await order(restored, [], ids);
@@ -282,7 +285,7 @@ describe('C307: партии корзин на доске и возврат в �
     expect(response.body.requestIds).toHaveLength(6);
     expect(new Set(response.body.requestIds)).toEqual(new Set(ids));
     expect((await back(basket.id, receipt.operationId).expect(200)).body).toEqual(response.body);
-    const saved = await get(basket.id);
+    const saved = await get(response.body.basketId);
     expect(saved.linkedRequests.map((row: { num: number }) => row.num).sort()).toEqual(rows.map(row => row.num).sort());
   });
 
@@ -429,9 +432,9 @@ describe('C307: партии корзин на доске и возврат в �
     const tagged = (await board('ordered', 'Труба C307')).items.find((row: { id: string }) => row.id === receipt.requestIds[0]);
     expect(tagged.basketOrder).toMatchObject({ id: receipt.basketId, operationId: body.operationId, name: 'Шаблон C307', productId, requestCount: 1, canReturn: true });
     const { body: returned } = await back(receipt.basketId, body.operationId).expect(200);
-    const restored = await get(receipt.basketId);
+    const restored = await get(returned.basketId);
     expect(restored).toMatchObject({ productId, templateId: template.id, linkedRequests: [{ id: receipt.requestIds[0], qty: 8 }] });
-    await http().delete(`${baskets}/${receipt.basketId}?revision=${restored.revision}`).set(admin).expect(204);
+    await http().delete(`${baskets}/${returned.basketId}?revision=${restored.revision}`).set(admin).expect(204);
     expect((await back(receipt.basketId, body.operationId).expect(200)).body).toEqual(returned);
     expect((await http().post(url + '/order').set(admin).send(body).expect(200)).body).toEqual(receipt);
     expect((await http().get(url).set(admin).expect(200)).body).toEqual(template);

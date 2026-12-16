@@ -140,8 +140,8 @@ test('суммы нескольких позиций вводятся подря
   fields[0].value = '123.45'; fields[1].value = '50';
   assert.equal(form.dirty(), true);
   assert.deepEqual(clean(form.payload()), [
-    { lineId: 'a', body: { qty: 3, lineAmount: 123.45 } },
-    { lineId: 'b', body: { qty: 10, lineAmount: 50 } },
+    { lineId: 'a', body: { lineAmount: 123.45 } },
+    { lineId: 'b', body: { lineAmount: 50 } },
   ]);
   fields[1].value = '-1'; assert.throws(() => form.payload(), /Сумма/);
   assert.throws(() => pure.assertOperation(base({ currency: 'USD' }), rights, 'amounts'), /Недостаточно/);
@@ -149,7 +149,7 @@ test('суммы нескольких позиций вводятся подря
 test('табличное сохранение сверяет версию после каждой записи и не повторяет запись при конфликте', async () => {
   let version = 8;
   const m = await modules({ call: async (path, opts) => {
-    if (opts.method === 'PATCH') { assert.equal(opts.body.version, version); version++; return {}; }
+    if (opts.method === 'PATCH') { assert.equal(opts.body.version, version); version++; return { invoice: base({ version }) }; }
     return base({ version });
   } });
   const invoice = base();
@@ -160,11 +160,37 @@ test('табличное сохранение сверяет версию пос
   assert.deepEqual(m.calls.map(c => c.method), ['PATCH', 'GET', 'PATCH', 'GET']);
   assert.deepEqual(m.calls.filter(c => c.method === 'PATCH').map(c => c.body.version), [8, 9]);
 });
+for (const conflict of ['версия', 'количество', 'сумма', 'нет']) test('C335: сверка после пересчёта итога, расхождение — ' + conflict, async () => {
+  const invoice = base({ requests: ['a', 'b'].map(id => ({ id, qty: 3, priceHint: 50, status: 'ordered' })) });
+  let saved = structuredClone(invoice);
+  const m = await modules({ call: async (path, opts) => {
+    if (opts.method === 'PATCH') {
+      assert.equal(opts.body.version, saved.version);
+      saved.version += 2;
+      saved.requests.find(row => path.endsWith('/' + row.id)).priceHint = opts.body.lineAmount;
+      if (conflict === 'количество') saved.requests[1].qty++;
+      if (conflict === 'сумма') saved.requests[1].priceHint++;
+      return { invoice: structuredClone(saved) };
+    }
+    if (conflict === 'версия') saved.version++;
+    return structuredClone(saved);
+  } });
+  const writing = m.workspace.invoiceCard.form.update('invoice', { invoice, operation: 'amounts', body: [
+    { lineId: 'a', body: { lineAmount: 120 } }, { lineId: 'b', body: { lineAmount: 130 } },
+  ] });
+  if (conflict === 'нет') {
+    await writing;
+    assert.deepEqual(m.calls.filter(c => c.method === 'PATCH').map(c => c.body.version), [8, 10]);
+  } else {
+    await assert.rejects(writing, error => error.partialAmounts && /после 1 из 2/.test(error.message));
+    assert.deepEqual(m.calls.map(c => c.method), ['PATCH', 'GET']);
+  }
+});
 test('при ошибке на второй строке нет автоматического повтора, первая явно отмечена частично сохранённой', async () => {
   let writes = 0;
   const m = await modules({ call: async (_path, opts) => {
     if (opts.method === 'PATCH' && ++writes === 2) throw Object.assign(new Error('Версия изменилась'), { status: 409 });
-    return base({ version: 9 });
+    return opts.method === 'PATCH' ? { invoice: base({ version: 9 }) } : base({ version: 9 });
   } });
   await assert.rejects(m.workspace.invoiceCard.form.update('invoice', { invoice: base(), operation: 'amounts', body: [
     { lineId: 'line', body: { qty: 3, lineAmount: 120 } },

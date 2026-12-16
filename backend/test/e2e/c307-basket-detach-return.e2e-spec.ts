@@ -131,20 +131,21 @@ describe('C307-D9A910: возврат партии с номерным черн�
     expect(await snapshot(f)).toEqual(before);
     const responses = await Promise.all([1, 2].map(() => back(f.basketId, f.operationId, f.confirmation, manager).expect(200)));
     const result = responses[0].body;
-    expect(result).toMatchObject({ basketId: f.basketId, operationId: f.operationId });
+    expect(result.operationId).toBe(f.operationId);
+    expect(result.basketId).not.toBe(f.basketId);
     expect([...result.requestIds].sort()).toEqual([...f.ids].sort());
     expect(responses[1].body).toEqual(result);
     await back(f.basketId, f.operationId, undefined, manager).expect(409);
     await back(f.basketId, f.operationId, { ...f.confirmation, version: f.confirmation.version + 1 }, manager).expect(409);
     const [basket, removed, afterRows, links, payments, movements, audit] = await snapshot(f);
-    expect(basket).toMatchObject({ state: 'draft', name: f.name, returnReceipts: [{ operationId: f.operationId }] });
+    expect(basket).toMatchObject({ state: 'submitted', rows: [], returnReceipts: [{ operationId: f.operationId, destinationId: result.basketId }] });
     expect(removed).toMatchObject({ _id: oid(f.invoiceId), status: 'draft', no: f.no, supplierId: oid(supplier),
       amount: 35750, fileIds: [f.file], date: before[1]?.date, note: 'Учебные реквизиты D9A910', deletedAt: expect.any(Date) });
     expect(await db().collection('photos').findOne({ _id: f.file })).toMatchObject({ deletedAt: null, entityId: oid(f.invoiceId) });
     await http().get(f.path).set(admin).expect(404);
     expect(afterRows).toHaveLength(6);
     expect(links).toHaveLength(6);
-    expect(links.every(link => String(link.basketId) === f.basketId)).toBe(true);
+    expect(links.every(link => String(link.basketId) === result.basketId)).toBe(true);
     for (const row of afterRows) {
       const source = before[2].find(item => String(item._id) === String(row._id))!;
       expect(row).toMatchObject({ num: source.num, status: 'requested', qty: source.qty, priceHint: source.priceHint, supplierId: source.supplierId });
@@ -159,13 +160,13 @@ describe('C307-D9A910: возврат партии с номерным черн�
     // Справочная сумма открытых заявок включает обе стадии, остаток и резерв сохраняются.
     expect(stockBefore.ordered).toBe(33);
     expect(await get('/api/stock/items/' + material)).toEqual(stockBefore);
-    const restored = await get(baskets + '/' + f.basketId);
+    const restored = await get(baskets + '/' + result.basketId);
     expect(restored.linkedRequests.map((row: SourceLine) => [row.id, row.num]).sort())
       .toEqual(f.rows.map(row => [row.id, row.num]).sort());
     const withoutBasket = (await http().get(requests).set(admin)
       .query({ status: 'requested', search: f.name, excludeBaskets: 1 }).expect(200)).body;
     expect(withoutBasket.total).toBe(0);
-    const next = await order(f.basketId, restored.revision, f.ids);
+    const next = await order(result.basketId, restored.revision, f.ids);
     expect(next.invoiceIds).toHaveLength(1);
     expect(next.invoiceIds[0]).not.toBe(f.invoiceId);
     expect(next.operationId).not.toBe(f.operationId);

@@ -144,7 +144,7 @@ export function buildAmountsForm(invoice) {
         lineId: line.id,
         body: (() => {
           if (!/^\d+(?:[.,]\d{1,2})?$/.test(input.value.trim())) throw new Error('Сумма строки: введите число до двух знаков после запятой');
-          return { lineAmount: lineBody(invoice, { ...lineDraft(line), lineAmount: input.value.replace(',', '.'), reason: reason?.value }).lineAmount, qty: Number(line.qty), ...(reason ? { reason: reason.value.trim() } : {}) };
+          return { lineAmount: lineBody(invoice, { ...lineDraft(line), lineAmount: input.value.replace(',', '.'), reason: reason?.value }).lineAmount, ...(reason ? { reason: reason.value.trim() } : {}) };
         })(),
       }));
     } };
@@ -249,7 +249,7 @@ export async function buildWorkspaceForm(invoice, options, services) {
     bindSave?.(true);
   });
   const p = permissions(invoice, session);
-  const draftRecovery = invoice._draftLines && ['line', 'amounts'].includes(operation);
+  const draftRecovery = operation === 'amounts' || (invoice._draftLines && operation === 'line');
   const createHref = services.href({ of: 'requests', new: '1', open: undefined });
   const el = h('div', { 'data-invoice-operation': operation }, operation === 'amounts' ? null : actions(
     p.meta ? button({ label: 'Реквизиты счёта', disabled: operation === 'meta', onClick: () => services.edit?.({ _operation: 'meta' }) }) : null,
@@ -280,7 +280,7 @@ export async function buildWorkspaceForm(invoice, options, services) {
       conflicted = true; bindSave?.(false);
       conflict.hidden = false;
       const refresh = button({ label: 'Обновить счёт', onClick: services.refresh });
-      conflict.replaceChildren(h('p', null, e?.partialAmounts ? 'Часть сумм могла сохраниться. Сначала обновите счёт и сверьте строки с документом. Повторная отправка этой формы заблокирована.' : duplicateSupplier ? 'У выбранного поставщика уже есть счёт с таким номером. Сверьте его с документом или выберите другого поставщика. Изменения не сохранены.' : duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
+      conflict.replaceChildren(h('p', null, e?.partialAmounts ? e.message : duplicateSupplier ? 'У выбранного поставщика уже есть счёт с таким номером. Сверьте его с документом или выберите другого поставщика. Изменения не сохранены.' : duplicate ? 'Такой номер уже существует. Откройте существующий счёт или укажите причину отдельного счёта. Введённые реквизиты сохранены в форме.' : 'Счёт изменился. Ввод сохранён; повторной записи не будет. Сначала обновите счёт.'),
         actions(refresh,
           duplicate ? link({ label: 'Открыть существующий счёт →', href: services.href({ of: 'invoicecard', open: e.data.existingInvoiceId, new: undefined }) }) : null,
           duplicate && !duplicateSupplier && p.meta && !p.paid && !p.ledgerLocked && !p.boundary && !foreignInvoice(invoice) && !['paid', 'cancelled'].includes(e.data.existingStatus)

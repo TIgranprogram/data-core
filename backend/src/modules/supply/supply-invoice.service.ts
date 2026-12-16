@@ -377,7 +377,9 @@ export class SupplyInvoiceService {
       const origin = origins?.get(String(r._id ?? r.id));
       const basketOrder = origin && { id: origin.id, name: origin.name, operationId: origin.operationId,
         ...(origin.productId ? { productId: origin.productId, productName: origin.productName, productSku: origin.productSku } : {}) };
-      const { purchaseProductId: _purchaseProductId, freeDraftOriginInvoiceId: _freeDraftOrigin, ...visible } = r;
+      const visible = { ...r };
+      delete visible.purchaseProductId;
+      delete visible.freeDraftOriginInvoiceId;
       return { ...visible, ...(basketOrder ? { basketOrder } : {}), ...(partial ? { invoiceAmount: null } : {}), orderedQty: planQty, unitPrice: planQty ? Math.round((lineAmount / planQty) * 100) / 100 : null, lineAmount,
         orderNo: o?.orderNo ?? null, productionNo: o?.productionNo ?? null, contractNo: o?.contractNo ?? null, hasOrder: Boolean(o) };
     });
@@ -516,8 +518,11 @@ export class SupplyInvoiceService {
     for (const d of docs) {
       const label = `Заявка №${d.num ?? '—'} «${d.title ?? ''}»`;
       if (d.invoiceId) throw new BadRequestException(`${label} уже входит в счёт`);
-      const readyWithoutInvoice = d.status === 'ordered' && !d.paid && !d.paidAt && !d.invoiceNo && !d.invoiceDate
-        && !(Number(d.receivedQty) > 0) && d.receivedAt == null && d.receivedTo == null;
+      if (Number(d.receivedQty) > 0 || d.receivedAt != null || d.receivedTo != null || d.receiptOrderedQty != null
+        || d.receiptSupplier != null || d.receiveUid != null || d.privateReceiveReplay != null) {
+        throw new BadRequestException(`${label}: нельзя выставить счёт по заявке с действующей приёмкой`);
+      }
+      const readyWithoutInvoice = d.status === 'ordered' && !d.paid && !d.paidAt && !d.invoiceNo && !d.invoiceDate;
       if (!readyWithoutInvoice && !['requested', 'in_progress'].includes(String(d.status ?? 'requested'))) {
         throw new BadRequestException(`${label}: заказать можно только заявку «Ожидает» или «Заказать»`);
       }
@@ -535,9 +540,9 @@ export class SupplyInvoiceService {
     const createdBy = userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : undefined;
     await this.claimRequests({ _id: { $in: docs.map(d => d._id) } }, session);
     // У исторической заявки факт прихода может сохраниться только в движении склада.
-    const orderedRefs = docs.filter(d => d.status === 'ordered').map(d => `SupplyRequest:${String(d._id)}`);
-    if (orderedRefs.length && await this.connection.db!.collection('stockmovements').findOne({
-      documentRef: { $in: orderedRefs }, type: 'in', cancelledAt: null, deletedAt: null,
+    const requestRefs = docs.map(d => `SupplyRequest:${String(d._id)}`);
+    if (requestRefs.length && await this.connection.db!.collection('stockmovements').findOne({
+      documentRef: { $in: requestRefs }, type: 'in', cancelledAt: null, deletedAt: null,
     }, { session, projection: { _id: 1 } })) {
       throw new BadRequestException('Нельзя выставить счёт по заявке с действующей приёмкой');
     }
@@ -546,12 +551,13 @@ export class SupplyInvoiceService {
       const [inv] = await this.model.create([{ supplierId: new Types.ObjectId(sup), supplierName: names.get(sup), status: 'draft', fileIds: [], createdBy }], { session });
       const res = await this.requests.updateMany(
         { _id: { $in: list.map((d) => d._id) }, deletedAt: null, invoiceId: null, paid: { $ne: true },
+          receivedQty: { $not: { $gt: 0 } }, receivedAt: null, receivedTo: null,
+          receiptOrderedQty: null, receiptSupplier: null, receiveUid: null, privateReceiveReplay: null,
           // Старые заявки могут хранить тот же ID поставщика строкой.
           $expr: { $eq: [{ $toLower: { $convert: { input: '$supplierId', to: 'string', onError: '', onNull: '' } } }, sup] },
           $or: list.map(d => ({ _id: d._id, qty: d.qty, status: d.status ?? null,
             ...(d.status === 'ordered' ? {
               invoiceNo: d.invoiceNo ?? null, invoiceDate: d.invoiceDate ?? null, paid: d.paid ?? null, paidAt: d.paidAt ?? null,
-              receivedQty: d.receivedQty ?? null, receivedAt: d.receivedAt ?? null, receivedTo: d.receivedTo ?? null,
             } : {}) })) },
         { $set: { invoiceId: inv._id, status: 'ordered', paid: false, editedInApp: true } }, { session }).exec();
       if (res.modifiedCount !== list.length) throw new BadRequestException('Пока вы выбирали, кто-то изменил эти заявки. Обновите список и выберите заново');
@@ -1854,6 +1860,7 @@ export class SupplyInvoiceService {
   /** Явный админский обход RUB: факты и allocations неизменны, обязательство и история пересчитываются. */
   private async updatePaidRubLine(inv: Lean, lineId: string, dto: PatchInvoiceLineDto, actorId?: string, actor?: OverrideActor) {
     const reason = overrideReason(dto.reason);
+    if (dto.version !== undefined && Number(inv.version ?? 0) !== dto.version) throw new ConflictException('Счёт изменился — обновите карточку');
     if ((inv.currency || 'RUB') !== 'RUB') throw new ConflictException('Валютная корректировка оплаченного счёта требует отдельной сверки');
     if (SOURCE_LINE_KEYS.some((key) => (dto as Lean)[key] !== undefined)) throw new ConflictException('В этом обходе изменяется только рублёвая цена или количество');
     const lines = await this.linesOf(inv), line = lines.find((x) => String(x._id) === lineId);

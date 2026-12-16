@@ -10,14 +10,22 @@ import { toast } from '../ui/kit/toast.js';
 import { receiptBody, receiptCommandId } from './request-receipt-stock.js';
 
 /*
- * «Уже заказано» по позиции склада (TASKS ЗП): блок «Заказано» и «Поставщики и цены» в карточке (ЗП.1, ЗП.5),
+ * Открытые заявки по позиции склада (TASKS ЗП) и «Поставщики и цены» в карточке (ЗП.1, ЗП.5),
  * предупреждение против второго заказа (ЗП.3), закрытие заявки приходом (ЗП.4). Сервер: GET /stock/items/:id/ordered.
  */
 export const ordered = (id) => api(`/stock/items/${id}/ordered`);
 
-/** Блоки карточки: «Заказано (в пути N)» и «Поставщики и цены». */
+// В заявках бывают разные единицы. Количество показываем в единице своей строки.
+const requestQuantity = (x) => [qty(x.qty), x.unit].filter(Boolean).join(' ');
+function openRequestLinks(rows, newTab = false) {
+  return [`Открытые заявки (${rows.length}): `, ...rows.slice(0, 3).flatMap((x, i) => [
+    i ? ', ' : '', h('a', { href: '#requests?open=' + x.id, ...(newTab ? { target: '_blank', rel: 'noopener' } : {}) },
+      `№${x.num ?? '—'} (${requestQuantity(x)} · ${x.statusLabel})`),
+  ])];
+}
+
 export function orderedBlock(r) {
-  const box = stack(section({ tone: 'who', title: 'Заказано', body: busyBlock('', { tag: 'p', cls: 'muted' }) }));
+  const box = stack(section({ tone: 'who', title: 'Открытые заявки', body: busyBlock('', { tag: 'p', cls: 'muted' }) }));
 
   async function acceptReq(x) {
     const qtyInp = h('input', { inputmode: 'decimal', value: String(x.qty || ''), class: 'field-inp' });
@@ -41,12 +49,11 @@ export function orderedBlock(r) {
     ordered(r.id).then((d) => {
       const was = [...box.querySelectorAll('details.k-sec')].map((el) => el.open);
       box.replaceChildren(...[
-        section({ tone: 'who', title: 'Заказано', count: d.open.length, open: was[0] ?? d.open.length > 0, body: [
-        d.open.length ? h('p', { class: 'hint' }, `В пути ${qty(d.inTransit)} ${r.unit || ''}`) : null,
+        section({ tone: 'who', title: 'Открытые заявки', count: d.open.length, open: was[0] ?? d.open.length > 0, body: [
         d.open.length ? h('ul', { class: 'timeline' }, ...d.open.map((x) => {
           const canAccept = x.status === 'ordered' || x.paid;
           return h('li', null,
-            h('a', { href: '#requests?open=' + x.id }, `№${x.num ?? '—'}`), h('span', { class: 'num' }, `${qty(x.qty)} ${x.unit}`), h('span', null, x.statusLabel),
+            h('a', { href: '#requests?open=' + x.id }, `№${x.num ?? '—'}`), h('span', { class: 'num' }, requestQuantity(x)), h('span', null, x.statusLabel),
             h('span', { class: 'muted' }, [x.invoiceDate ? 'счёт ' + date(x.invoiceDate) : x.requestDate ? 'заявка ' + date(x.requestDate) : '', x.supplier, x.requestedBy].filter(Boolean).join(' · ')),
             canAccept ? button({ label: 'Принять на склад', kind: 'primary', size: 'S', onClick: () => acceptReq(x) }) : null);
         }))
@@ -54,7 +61,7 @@ export function orderedBlock(r) {
         d.suppliers.length ? section({ tone: 'money', title: 'Поставщики и цены', count: d.suppliers.length, open: was[1] || false, body:
           h('ul', { class: 'timeline' }, ...d.suppliers.map((s) => h('li', null, h('span', null, s.name), h('span', { class: 'muted' }, `брали ${s.count} раз${s.lastDate ? ' · последний ' + date(s.lastDate) : ''}`),
             session.canMoney && s.lastPrice ? h('span', { class: 'num' }, money(s.lastPrice) + ' / ' + (r.unit || 'шт')) : null))) }) : null].filter(Boolean));
-    }).catch((e) => box.replaceChildren(section({ tone: 'who', title: 'Заказано', open: true, body: failBlock(e, load, { text: 'Заказы не загрузились' }) })));
+    }).catch((e) => box.replaceChildren(section({ tone: 'who', title: 'Открытые заявки', open: true, body: failBlock(e, load, { text: 'Заявки не загрузились' }) })));
   }
 
   load();
@@ -78,7 +85,7 @@ export function suggestQty(r, last) {
  * «Полная форма…» — та же заявка в правой панели со всеми подставленными полями. Уже есть открытая заявка — предупреждение (ЗП.3).
  */
 export async function orderItem(r) {
-  const d = await ordered(r.id).catch(() => ({ open: [], suppliers: [], inTransit: 0 }));
+  const d = await ordered(r.id).catch(() => ({ open: [], suppliers: [] }));
   const sups = (d.suppliers || []).filter((s) => s.name && s.name !== 'Поставщик не указан')
     .sort((a, b) => b.count - a.count || new Date(b.lastDate || 0) - new Date(a.lastDate || 0));
   const unit = r.unit || 'шт';
@@ -107,8 +114,8 @@ export async function orderItem(r) {
   const openFull = (e) => { full = true; (e.currentTarget || e.target).closest('.modal')?.querySelector('.modal-foot .btn:not(.btn-primary)')?.click(); };
   sel.addEventListener('change', (e) => { if (sel.value === OTHER) openFull(e); else paint(); }); // другой поставщик — в полной форме (там список с поиском)
   const warn = d.open?.length ? h('div', { class: 'warn-note' },
-    h('p', null, `Уже заказано ${qty(d.inTransit)} ${unit}: `, ...d.open.slice(0, 3).flatMap((x, i) => [i ? ', ' : '', h('a', { href: '#requests?open=' + x.id }, `№${x.num ?? '—'} (${x.statusLabel})`)])),
-    h('p', { class: 'hint' }, 'Скорее всего, вторая заявка не нужна — откройте заявку и поменяйте количество.')) : null;
+    h('p', null, ...openRequestLinks(d.open)),
+    h('p', { class: 'hint' }, 'Проверьте, нужна ли ещё одна заявка.')) : null;
   const saved = await modal({
     title: 'Заказать: ' + r.name, okText: 'Создать заявку',
     body: h('div', null, warn,
@@ -135,7 +142,7 @@ export function receiveField(r, onOnly) {
 }
 
 /**
- * Строка счёта / «Вставить список» (ЗП.3): выбранная позиция уже заказана — предупреждение в строке со ссылкой на заявку.
+ * Строка счёта / «Вставить список» (ЗП.3): предупреждение об открытых заявках.
  * const w = orderedNote(); row.append(w.el); w.check('Болт М8') — после выбора позиции.
  */
 export function orderedNote() {
@@ -145,12 +152,12 @@ export function orderedNote() {
     el.hidden = true;
     if (!name) return;
     const it = (await stockLookup().catch(() => [])).find((x) => norm(x.name) === norm(name));
-    // короткий список склада (/stock/lookup) поля ordered не несёт — тогда спросить «уже заказано» по позиции
+    // В коротком списке склада (/stock/lookup) нет ordered — тогда запросить заявки по позиции.
     if (!it || (it.ordered !== undefined && !(it.ordered > 0))) return;
     const d = await ordered(it.id).catch(() => null);
     if (!d?.open.length) return;
     el.hidden = false;
-    el.replaceChildren(`⚠ Уже заказано ${qty(d.inTransit)} ${it.unit || ''}: `, ...d.open.slice(0, 3).flatMap((x, i) => [i ? ', ' : '', h('a', { href: '#requests?open=' + x.id, target: '_blank', rel: 'noopener' }, `№${x.num ?? '—'} (${x.statusLabel})`)]),
+    el.replaceChildren('⚠ ', ...openRequestLinks(d.open, true),
       h('span', { class: 'muted' }, ' — проверьте, не дубль ли это'));
   }
   return { el, check, reset: () => resetStock() };

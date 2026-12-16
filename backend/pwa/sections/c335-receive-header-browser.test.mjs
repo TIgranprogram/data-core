@@ -136,7 +136,7 @@ for (const [theme, width] of [['light', 1440], ['soft', 1024], ['dark', 1120]]) 
         await Promise.all(img.map(i => i.decode()));
       });
       if (key === 'basket') {
-        assert.equal(await card.getByText(/Корзина №BE7D1E.*6108/u).count(), 1);
+        assert.equal(await card.getByText(/6108 — Геометрия/u).count(), 1);
         assert.match(await content.getByRole('link', { name: '№3020', exact: true }).getAttribute('href'), /open=0+3020/u);
         assert.match(await content.getByRole('link', { name: 'Позиция 1', exact: true }).getAttribute('href'), /#stock\?open=/u);
       }
@@ -170,9 +170,9 @@ for (const [theme, width] of [['light', 1440], ['soft', 1024], ['dark', 1120]]) 
 test('C335: один оплаченный счёт включает строки из разных источников', async t => {
   const { paid } = await fixture(t, 'soft', 1024, { mixed: true });
   const card = findCard(paid, 'basket');
-  await card.getByText(/Корзина №123456/u).waitFor();
+  await card.getByText(/6108 — Геометрия/u).waitFor();
   assert.equal(await card.locator('.request-basket-position-head').count(), 5);
-  assert.equal(await card.getByText(/Корзина №BE7D1E/u).count(), 4);
+  assert.equal(await card.getByText(/Корзина №|Метизы|Заглушки/u).count(), 0);
   assert.equal(await findCard(paid, 'neighbor').locator('.request-basket-position-head').count(), 1);
   assert.equal(await paid.getByRole('link', { name: 'Счёт № ' + no.basket, exact: true }).count(), 1);
 });

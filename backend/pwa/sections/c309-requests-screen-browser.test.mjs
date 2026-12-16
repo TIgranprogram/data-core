@@ -434,14 +434,97 @@ test('C309: самостоятельная историческая заявка
   assert.deepEqual(manager.errors, []);
 });
 
-test('C309: складское «Заказано» принимает 4 из 10 с тем же ключом при повторе и открывает исходную заявку', async t => {
+for (const [theme, width] of [['light', 1440], ['dark', 1280]]) {
+  test('C335: пустой запрос без выгрузки и новая позиция без повторных инструкций — ' + theme, async t => {
+    const { page, writes, errors } = await fixture(t, { theme, width });
+    const invoice = { ...invoiceFor(draft), requests: [], amount: 0, balanceDue: 0 };
+    await page.route('**/supply/invoices/' + invoice.id, route => route.fulfill({ json: invoice }));
+    await page.goto(app + '#requests?of=invoicecard&open=' + invoice.id);
+    const panel = panelOf(page);
+    await panel.getByText('В счёте пока нет позиций').waitFor();
+    assert.doesNotMatch(await panel.innerText(), /Excel/);
+    await shot(page, 'c335-no-lines-' + theme);
+    await page.goto(app + '#stock?new=1');
+    await panel.getByText('Что за позиция', { exact: true }).waitFor();
+    assert.doesNotMatch(await panel.textContent(), /От категории зависят поля трубы|Перетащите, вставьте Ctrl\+V или выберите файл/);
+    await shot(page, 'c335-stock-form-' + theme);
+    await panel.getByText('Примечание', { exact: true }).last().scrollIntoViewIfNeeded();
+    await shot(page, 'c335-stock-photo-' + theme);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
+
+  test('C335: выбор приёмки, пустая выборка и предупреждение о связи — ' + theme, async t => {
+    const { page, writes, errors } = await fixture(t, { theme, width });
+    const invoice = invoiceFor(issued);
+    const line = invoice.requests[0];
+    invoice.requests.push({ ...line, id: id(5301), num: 5301, title: 'Профиль 60×30', materialId: stockItem.id },
+      { ...line, id: id(5302), num: 5302, title: 'Полученная строка', status: 'received' });
+    invoice.amount = invoice.balanceDue = invoice.requests.reduce((sum, row) => sum + row.lineAmount, 0);
+    await page.route('**/supply/invoices/' + invoice.id, route => route.request().method() === 'GET'
+      ? route.fulfill({ json: invoice }) : route.fallback());
+    await page.goto(app + '#requests?of=invoicecard&open=' + invoice.id);
+    const panel = panelOf(page);
+    const stock = button(panel, 'Принять на склад'), direct = button(panel, 'Принять на объект');
+    const checks = panel.getByRole('checkbox', { name: /^Принять №/ });
+    await panel.getByText('Выбрано позиций: 2 из 2').waitFor();
+    assert.equal(await checks.count(), 2);
+    await stock.click();
+    const modal = page.locator('.modal');
+    await modal.getByText('Проверьте позиции без складской связи').waitFor();
+    assert.equal(await modal.getByRole('link').count(), 1);
+    assert.ok((await modal.getByRole('link').getAttribute('href')).includes(line.id));
+    await shot(page, 'c335-review-' + theme);
+    await button(modal, 'Вернуться к счёту').click();
+    await checks.first().uncheck();
+    await checks.last().uncheck();
+    await panel.getByText(/Выбрано позиций: 0 из 2.*Отметьте/).waitFor();
+    assert.ok(await stock.isDisabled() && await direct.isDisabled());
+    await shot(page, 'c335-empty-' + theme);
+    await checks.last().check();
+    await panel.getByText('Выбрано позиций: 1 из 2').waitFor();
+    await shot(page, 'c335-selected-' + theme);
+    await stock.click();
+    await modal.getByText(/Выбрано позиций: 1\. Первая приёмка/).waitFor();
+    await button(modal, 'Отмена').click();
+    await direct.click();
+    await modal.getByText(/Позиций: 1\. На склад они не поступят/).waitFor();
+    await button(modal, 'Отмена').click();
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
+
+  test('C335: в карточке нет движений, открыты заявки в разных единицах — ' + theme, async t => {
+    const { page, writes, errors } = await fixture(t, { stockReceipt: true, theme, width });
+    const open = [{ ...stockRequest, statusLabel: 'В работе' },
+      { ...formationRequest, qty: 6, unit: 'м', statusLabel: 'Формировать' }];
+    await page.route('**/stock/items/' + stockItem.id + '/ordered', route =>
+      route.fulfill({ json: { open, inTransit: 16, suppliers: [] } }));
+    await page.goto(app + '#stock?open=' + stockItem.id);
+    const panel = panelOf(page);
+    const moves = panel.locator('details').filter({ hasText: 'Движений нет.' });
+    await moves.waitFor();
+    assert.equal(await moves.getAttribute('open'), null);
+    const orders = panel.locator('details').filter({ has: page.getByText('Открытые заявки', { exact: true }) });
+    await orders.getByText('10 шт', { exact: true }).waitFor({ state: 'attached' });
+    await orders.locator('summary').click();
+    await orders.getByText('6 м', { exact: true }).waitFor();
+    assert.doesNotMatch(await orders.innerText(), /В пути|Уже заказано|16 шт/);
+    assert.equal(await button(orders, 'Принять на склад').count(), 1);
+    await shot(page, 'c335-stock-' + theme);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test('C309: открытая заявка на складе принимает 4 из 10 с тем же ключом при повторе и открывает исходную заявку', async t => {
   const { page, reads, writes, errors, receiptAttempts } = await fixture(t, { stockReceipt: true });
   await page.goto(app + '#stock?open=' + stockItem.id);
   const panel = panelOf(page);
-  const orders = panel.locator('details').filter({ has: page.getByText('Заказано', { exact: true }) });
-  await orders.getByText('В пути 10 шт', { exact: true }).waitFor({ state: 'attached' });
+  const orders = panel.locator('details').filter({ has: page.getByText('Открытые заявки', { exact: true }) });
+  await orders.getByText('10 шт', { exact: true }).waitFor({ state: 'attached' });
   await orders.locator('summary').click();
-  await orders.getByText('В пути 10 шт', { exact: true }).waitFor();
+  await orders.getByText('10 шт', { exact: true }).waitFor();
   await button(orders, 'Принять на склад').click();
   const modal = page.locator('.modal');
   const amount = modal.locator('input[inputmode="decimal"]');
@@ -460,7 +543,7 @@ test('C309: складское «Заказано» принимает 4 из 10
   await save.click();
   await modal.waitFor({ state: 'hidden' });
   assert.deepEqual(receiptAttempts, [receiptAttempts[0], receiptAttempts[0]]);
-  await orders.getByText('В пути 6 шт', { exact: true }).waitFor();
+  await orders.getByText('6 шт', { exact: true }).waitFor();
   await shot(page, 'c309-stock-partial-6-remain');
   await link(orders, '№' + stockRequest.num).click();
   await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('open') === stockRequest.id).catch(error => {
@@ -471,7 +554,7 @@ test('C309: складское «Заказано» принимает 4 из 10
   assert.ok(reads.includes(requests + '/' + stockRequest.id));
   await page.goBack();
   await page.waitForURL(url => url.hash === '#stock?open=' + stockItem.id);
-  await orders.getByText('В пути 6 шт', { exact: true }).waitFor({ state: 'attached' });
+  await orders.getByText('6 шт', { exact: true }).waitFor({ state: 'attached' });
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
 });

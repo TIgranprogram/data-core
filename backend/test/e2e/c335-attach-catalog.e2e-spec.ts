@@ -60,7 +60,10 @@ describe('C335: каталожные строки в существующий ч
     const final = await read(`${base}/${target.id}`);
     expect(final.rows).toMatchObject([raw, mixed]);
     expect(final.linkedRequests.map((row: { id: string }) => row.id)).toEqual([linked.id]);
-    expect((await read(`${base}/${origin.id}`)).rows).toEqual([]);
+    await http().get(base + '/' + origin.id).set(auth).expect(404);
+    const closed = await db.collection('supplybaskets').findOne({ _id: new Types.ObjectId(origin.id) });
+    expect(closed).toMatchObject({ state: 'removed', rows: [], materialIds: [], name: null });
+    expect(closed!.moveHashes).toHaveLength(1);
     expect(await db.collection('supplyrequests').countDocuments()).toBe(count);
   });
 
@@ -172,20 +175,21 @@ describe('C335: каталожные строки в существующий ч
       expect(row.basketOrder).not.toHaveProperty('productId');
       expect(row).not.toHaveProperty('purchaseProductId');
     }
-    await http().post(base + '/' + target.id + '/return-order').set(auth).send({ operationId }).expect(200);
-    const returned = await get(target.id);
+    const restored = await http().post(base + '/' + target.id + '/return-order').set(auth).send({ operationId }).expect(200);
+    expect(restored.body.basketId).not.toBe(target.id);
+    const returned = await get(restored.body.basketId);
     expect(returned.linkedRequests).toHaveLength(5);
     expect((await db.collection('supplyrequests').findOne({ invoiceId: null, materialId: new Types.ObjectId(a.id), qty: 7 }))?.purchaseProductId)
       .toEqual(new Types.ObjectId(product.id));
     const assignment = returned.linkedRequests.find((row: { materialId: string }) => row.materialId === a.id);
-    const reordered = (await order(target.id, { revision: returned.revision, operationId: randomUUID(),
+    const reordered = (await order(returned.id, { revision: returned.revision, operationId: randomUUID(),
       selection: 'requests', requestIds: [assignment.id], items: [] }).expect(200)).body;
     const invoicePath = invoices + '/' + reordered.invoiceIds[0];
     const currentInvoice = await read(invoicePath);
     const sourceNow = await get(source.id);
     const returnOne = { sourceVersion: currentInvoice.version, operationId: randomUUID(),
       sourceRequestIds: [assignment.id], moveRequestIds: [assignment.id], targetBasketId: source.id, targetRevision: sourceNow.revision,
-      sourceBasketId: target.id, sourceOperationId: reordered.operationId };
+      sourceBasketId: returned.id, sourceOperationId: reordered.operationId };
     expect((await http().post(invoicePath + '/return-basket-lines').set(auth).send(returnOne).expect(200)).body.basketId).toBe(source.id);
     const completed = await get(source.id);
     expect(completed.rows).toMatchObject([{ supplierId: otherSupplier }]);

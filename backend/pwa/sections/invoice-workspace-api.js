@@ -43,19 +43,38 @@ export function writeInvoice(invoice, rights, operation, body = {}, lineId) {
   if (operation === 'issue') return api(base, { noWait: true, method: 'PATCH', body: { issue: true } });
   return api(`${base}/${operation}`, { noWait: true, method: 'POST', body });
 }
-/** Пакет сохраняется прежним контрактом по одной строке; при неизвестном исходе не повторяем записи. */
+// Пересчёт итога тоже может поднять версию. Сверяем ответ записи с перечитанным счётом,
+// а остальные строки — с теми, которые пользователь видел до записи.
+function checkAmountWrite(before, result, after, lineId) {
+  const version = result?.invoice?.version;
+  const rows = new Map((after.requests || []).map(row => [row.id, row]));
+  const unchanged = ['id', 'status', 'supplierId', 'payerCompanyId', 'currency', 'vatMode', 'vatRate', 'receiptBoundaryAt'];
+  const sameRows = before.requests.length === rows.size && before.requests.every(original => {
+    const row = rows.get(original.id);
+    return row && ['qty', 'status', 'deletedAt', 'unit', 'materialId', 'article', 'title'].every(key => row[key] === original[key])
+      && (row.id === lineId || (row.lineAmount ?? row.priceHint) === (original.lineAmount ?? original.priceHint));
+  });
+  if (!Number.isSafeInteger(version) || version <= Number(before.version ?? 0) || version !== after.version
+    || !unchanged.every(key => before[key] === after[key]) || !sameRows) {
+    throw new Error('Счёт изменился во время сохранения.');
+  }
+}
+
+/** Пакет сохраняется прежним контрактом по одной строке. При неизвестном исходе не повторяем записи. */
 export async function writeInvoiceAmounts(invoice, rights, changes) {
   let fresh = invoice, saved = 0;
   try {
     for (const { lineId, body } of changes) {
-      await writeInvoice(fresh, rights, 'line', { ...body, version: Number(fresh.version ?? 0) }, lineId);
+      const result = await writeInvoice(fresh, rights, 'line', { ...body, version: Number(fresh.version ?? 0) }, lineId);
       saved++;
-      fresh = { ...await getInvoice(invoice.id), _draftLines: invoice._draftLines };
+      const next = await getInvoice(invoice.id);
+      checkAmountWrite(fresh, result, next, lineId);
+      fresh = { ...next, _draftLines: invoice._draftLines };
     }
     return fresh;
   } catch (error) {
     if (saved) {
-      const partial = new Error(`Запись прервалась после ${saved} из ${changes.length} строк. Обновите счёт, чтобы увидеть сохранённые суммы; не повторяйте отправку без сверки.`);
+      const partial = new Error(`Запись прервалась после ${saved} из ${changes.length} строк. ${error.message || ''} Обновите счёт и сверьте сохранённые суммы. Повторная отправка этой формы заблокирована.`);
       partial.partialAmounts = true;
       throw partial;
     }

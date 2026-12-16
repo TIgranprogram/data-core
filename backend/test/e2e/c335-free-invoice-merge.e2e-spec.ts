@@ -199,8 +199,8 @@ describe('C335 · самостоятельные черновики без ут�
       const group = from.locator('.request-basket-group > summary');
       await group.click();
       expect(await group.evaluate((el: HTMLElement) => (el.parentElement as HTMLDetailsElement).open)).toBe(false);
-      const inner = theme === 'light' ? to.locator('[data-basket-order] > .k-headbar').first()
-        : theme === 'dark' ? to.locator('[data-basket-order] .request-basket-position-head').first()
+      const inner = theme === 'light' ? to.locator('.request-basket-group > summary').first()
+        : theme === 'dark' ? to.locator('.request-basket-group .request-basket-position-head').first()
           : to.locator(':scope > .t-meta');
       await group.scrollIntoViewIfNeeded();
       await inner.scrollIntoViewIfNeeded();

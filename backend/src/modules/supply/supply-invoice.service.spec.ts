@@ -90,6 +90,28 @@ function makeSvc(opts: { invoices: Record<string, Doc>; lines?: Doc[]; prices?: 
   return { svc, model, requests, prices };
 }
 
+describe('C335: новая заявка в черновике', () => {
+  const line = { _id: new Types.ObjectId(), supplierId: new Types.ObjectId(), qty: 6, unit: 'шт' };
+
+  it.each(['requested', 'in_progress', 'ordered'])('отклоняет %s с полями приёмки до записи', async status => {
+    for (const fields of [{ receivedQty: 4 }, { receivedTo: 'direct' }, { receivedAt: new Date() }, { receiptOrderedQty: 10 }]) {
+      const { svc, requests } = makeSvc({ invoices: {}, lines: [{ ...line, status, ...fields }] });
+      await expect(svc.create([String(line._id)])).rejects.toThrow('с действующей приёмкой');
+      expect(requests.updateMany).not.toHaveBeenCalled();
+    }
+  });
+
+  it.each(['requested', 'in_progress', 'ordered'])('проверяет живой приход по %s без полей приёмки', async status => {
+    const conn = connection(), collection = conn.db.collection();
+    const findOne = jest.fn(async () => ({ _id: new Types.ObjectId() }));
+    conn.db.collection = () => ({ ...collection, findOne });
+    const { svc, requests } = makeSvc({ connection: conn, invoices: {}, lines: [{ ...line, status, receivedQty: 0 }] });
+    await expect(svc.create([String(line._id)])).rejects.toThrow('действующей приёмкой');
+    expect(findOne).toHaveBeenCalledWith({ documentRef: { $in: [`SupplyRequest:${line._id}`] }, type: 'in', deletedAt: null, cancelledAt: null }, expect.objectContaining({ session: expect.anything() }));
+    expect(requests.updateMany).not.toHaveBeenCalled();
+  });
+});
+
 describe('Смена поставщика оплаченного счёта', () => {
   const invoiceId = new Types.ObjectId();
   const oldSupplier = new Types.ObjectId();
@@ -731,6 +753,17 @@ describe('ЗЯ-1: администратор правит сумму строк�
     return { ...makeSvc({ invoices: { [String(invId)]: inv }, lines: [line], audit }), inv, line, lineId, audit };
   };
   const admin = { id: String(new Types.ObjectId()), role: 'admin', username: 'boss' };
+
+  it('C335: устаревшая версия при корректировке оплаченной строки отклоняется до записи', async () => {
+    const { svc, inv, line, lineId, model, requests, audit } = mk('paid', { paymentAccountingVersion: 1, paidAmount: 30, version: 1 });
+    await expect(svc.updateLine(String(inv._id), String(lineId), {
+      version: 0, lineAmount: 50, reason: 'Исправление суммы по документу',
+    }, admin.id, admin)).rejects.toThrow('Счёт изменился');
+    expect(model.updateOne).not.toHaveBeenCalled();
+    expect(requests.updateOne).not.toHaveBeenCalled();
+    expect(audit.log).not.toHaveBeenCalled();
+    expect(line.priceHint).toBe(30);
+  });
 
   it.each(['issued', 'paid'])('счёт %s без приёмки: сумма и amount пересчитаны, журнал было/стало', async (status) => {
     const { svc, inv, line, lineId, audit } = mk(status);

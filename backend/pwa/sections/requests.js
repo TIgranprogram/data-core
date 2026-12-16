@@ -122,9 +122,8 @@ async function changeStatus(r, ctx) {
   }
 }
 
-/** Ранее заказанное + склад для подсказок в новой заявке (З.7): одно наименование — одна строка. */
-let pastCache = null;
-let pastAt = 0;
+/** Ранее заказанное + склад для подсказок в новой заявке. Совпадение названий не связывает товары. */
+let pastCache = null, pastAt = 0;
 export function pastItems() {
   if (Date.now() - pastAt > 120000) pastCache = null; // кэш на 2 мин: список в форме не должен стареть надолго
   if (!pastCache) pastAt = Date.now();
@@ -141,13 +140,15 @@ async function loadPast() {
     stockLookup().catch(() => []), // короткий список склада (/stock/lookup, SK-8d) — общий кэш (core/stock-list.js); pastItems зовут по действию
   ]);
   const by = new Map();
-  const key = (s) => normSearch(s);
+  // У одного материала могут быть варианты с разными артикулами и единицами.
+  const key = (id, row) => id ? JSON.stringify([String(id), String(row.article || '').trim(), String(row.unit || '').trim()]) : row;
   for (const it of stockRes) {
-    by.set(key(it.name), { label: it.name, cat: it.categoryName || '', stock: it, values: { title: it.invoiceName || it.name, unit: it.unit, categoryName: it.categoryName, article: it.article, materialId: it.materialId || it.id } }); // Н-1: «в счёте», если есть, иначе короткое
+    const materialId = it.materialId || it.id;
+    by.set(key(materialId, it), { label: it.name, cat: it.categoryName || '', stock: it, values: { title: it.invoiceName || it.name, unit: it.unit, categoryName: it.categoryName, article: it.article, materialId } });
   }
   for (const r of reqs.items) {
     if (!r.title) continue;
-    const k = key(r.title);
+    const k = key(r.materialId, r);
     const x = by.get(k) || { label: r.title, cat: r.categoryName || '', values: { title: r.title } };
     if (!x.last) {
       x.last = r;
@@ -157,11 +158,10 @@ async function loadPast() {
     x.n = (x.n || 0) + (r.count || 1); // lookup — одна строка на название, count = сколько раз заказывали
     by.set(k, x);
   }
-  const dup = new Map(); for (const x of by.values()) { const k = key(x.label); dup.set(k, (dup.get(k) || 0) + 1); }
   return [...by.values()].map((x) => ({
     ...x,
-    search: normSearch([x.label, x.cat, x.values.article, x.last?.supplierName].filter(Boolean).join(' ')),
-    sub: dup.get(key(x.label)) > 1 && x.values.article ? 'арт. ' + x.values.article : '',
+    search: normSearch([x.label, x.values.title, x.last?.title, x.cat, x.values.article, x.values.unit, x.last?.supplierName].filter(Boolean).join(' ')),
+    sub: [x.values.article && 'арт. ' + x.values.article, x.values.unit, x.last?.supplierName, !x.stock && 'из заявки'].filter(Boolean).join(' · '),
   }));
 }
 
@@ -369,7 +369,7 @@ export const requests = {
       mount: mountRequestBoard,
       groupOpen: (_column, key) => key.startsWith('supplier:'),
       // карточки одного счёта — рядом, своим цветом (как заказы на доске «Проектирование»)
-      group: (r) => orderedInvoiceGroup(r) || paidInvoiceGroup(r, invoiceHref) || basketOrderGroup(r, stepFoot) || orderedFreeGroup(r) || ((!r.invoiceId && !r.invoiceNo && supplyKey(r) === 'requested') ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
+      group: (r) => orderedInvoiceGroup(r, invoiceHref) || paidInvoiceGroup(r, invoiceHref) || basketOrderGroup(r, stepFoot) || orderedFreeGroup(r) || ((!r.invoiceId && !r.invoiceNo && supplyKey(r) === 'requested') ? supplierGroup(r) : (r.invoiceId || r.invoiceNo) ? { key: String(r.invoiceId || 'n:' + r.invoiceNo), label: r.invoiceNo ? 'Счёт № ' + r.invoiceNo : 'Счёт без номера', sub: r.supplierName || '', date: r.invoiceDate ? 'от ' + date(r.invoiceDate) : '', details: r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' || r.invoiceDeliveryDate || r.invoiceNote ? h('div', { class: 'muted small' }, r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required' ? h('p', { class: 'hint' }, 'Оплата подтверждена — заполнить дату') : null,         r.invoiceDeliveryDate ? h('div', null, 'Доставка ' + date(r.invoiceDeliveryDate)) : null,         r.invoiceNote ? h('div', null, r.invoiceNote) : null) : null, ...(r.invoiceId ? { open: { href: invoiceHref(r.invoiceId) } } : {}) } : null),
       groupActions: (rows) => {
         const collect = collectBasketAction(rows);
         return collect ? [{ ...collect, icon: '⊞' }] : invoiceActions(rows, { standalone: true });

@@ -84,7 +84,9 @@ describe('C304: исходные заявки в общих корзинах', (
     const back = { source: endpoint(target), requestIds: [a.id] };
     await move(back).expect(200);
     await move(back).expect(200);
-    expect((await get(destination.id)).linkedRequests).toEqual([]);
+    await http().get(baskets + '/' + destination.id).set(admin).expect(404);
+    expect((await http().get(baskets).set(admin).expect(200)).body.items.map((row: { id: string }) => row.id)).not.toContain(destination.id);
+    await move({ ...back, requestIds: [c.id] }).expect(404);
     expect(await Promise.all([snapshot(a.id), snapshot(b.id), snapshot(c.id)])).toEqual([
       { ...before[0], basketPlacementVersion: 3 }, { ...before[1], basketPlacementVersion: 1 }, before[2],
     ]);

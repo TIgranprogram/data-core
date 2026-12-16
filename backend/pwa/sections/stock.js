@@ -228,8 +228,8 @@ export const stock = {
       return [
         // C022: воронка — сначала категория и ед., затем названия; металл только у трубы/листа
         { section: 'Что за позиция', tone: 'main', fixed: true },
-        { key: 'categoryName', label: 'Категория', type: 'combo', required: !row, options: lk.categories.map((c) => c.name), max: 100, hint: 'От категории зависят поля трубы или листа' },
-        { key: 'unit', label: 'Ед. изм.', type: 'combo', required: true, options: unitList(lk), max: 30, hint: ' ' },
+        { key: 'categoryName', label: 'Категория', type: 'combo', required: !row, options: lk.categories.map((c) => c.name), max: 100 },
+        { key: 'unit', label: 'Ед. изм.', type: 'combo', required: true, options: unitList(lk), max: 30 },
         ...stockCreateName(row ? null : onUseExisting, initial),
         { key: 'article', label: 'Артикул номенклатуры', max: 100, span: 1, hint: 'Общий артикул позиции. Артикулы поставщиков хранятся в прайсах.' },
         { section: 'Ещё названия', tone: 'info', collapsed: !namesOpen },
@@ -256,7 +256,7 @@ export const stock = {
             } }]),
         ...metal,
         { section: 'Фото и примечание', tone: 'main' },
-        { key: 'photos', label: 'Фото', type: 'photos', hint: 'Перетащите, вставьте Ctrl+V или выберите файл' },
+        { key: 'photos', label: 'Фото', type: 'photos' },
         { key: 'notes', label: 'Примечание', type: 'textarea', wide: true },
         { section: 'Склад', tone: 'info', collapsed: !stockOpen },
         { key: 'minQuantity', label: 'Минимальный остаток', type: 'number', min: 0, hint: 'Станет меньше — позиция попадёт в «К закупке»' },

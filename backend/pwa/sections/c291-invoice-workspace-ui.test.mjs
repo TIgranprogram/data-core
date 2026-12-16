@@ -131,11 +131,19 @@ test('C291: карточка запроса — одна кнопка Excel у �
   assert.equal(toasts.filter((message) => message === 'Файл для поставщика скачан').length, 2);
 });
 
-test('C291: в позициях кнопка Excel выключена, если живых строк нет', () => {
+test('C335: без действующих строк нет выгрузки под таблицей, в меню и следующем шаге', () => {
+  for (const lines of [[], [{ ...liveLine, deletedAt: '2026-12-11' }], [{ ...liveLine, status: 'cancelled' }]]) {
+    const invoice = draft(lines);
+    const view = harness.workspace.invoiceCard.card.top(invoice, ctx);
+    assert.equal(excelButtons(view).length, 0);
+    assert.doesNotMatch(view.textContent, /Excel/);
+    assert.ok(!harness.workspace.invoiceCard.card.actions(invoice, ctx).some(action => action.label.includes('Excel')));
+  }
+});
+
+test('C291: отменённая позиция по-прежнему ведёт к заявке', () => {
   const invoice = draft([{ id: 'req-dead', num: 1145, title: 'Отменённая', qty: 1, unit: 'шт', status: 'cancelled' }]);
   const view = harness.workspace.invoiceCard.card.top(invoice, ctx);
-  const ghost = excelButtons(view).find((button) => button.dataset.kind === 'ghost');
-  assert.ok(ghost); assert.equal(ghost.disabled, true);
   const link = view.querySelectorAll('a').find((node) => node.attrs.href === '#requests?open=req-dead');
   assert.ok(link);
 });

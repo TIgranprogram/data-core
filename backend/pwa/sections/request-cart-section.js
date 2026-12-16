@@ -152,13 +152,13 @@ export function requestCartSection(makeForm, numberOf, storageKey, { catalogEntr
       editLabel: 'Редактировать', editable: editableBasket,
       extra: (basket, ctx) => basket.orderedEditor
         ? stack(basket.orderedEditable ? null : hint(basket.orderSource
-          ? 'В счёте остались позиции одной корзины. Откройте её для редактирования.'
+          ? 'Состав счёта изменился. Откройте текущие позиции.'
           : 'Правка состава недоступна. Уточните состояние в карточке счёта.'),
           renderBasketLines(basket, { movable: false, showInvoice: false }))
         : basketLines(basket, Infinity, ctx, numberOf),
       actions: basket => basket.orderedEditor
         ? [
-          basket.orderSource && { label: 'Открыть исходную корзину', run: () => patch(orderedBasketRoute(basket.orderSource, basket.invoiceId), { replace: false }) },
+          basket.orderSource && { label: 'Открыть текущий состав', run: () => patch(orderedBasketRoute(basket.orderSource, basket.invoiceId), { replace: false }) },
           { label: 'Открыть счёт', run: () => patch({ of: 'invoicecard', open: basket.invoiceId, fill: undefined, draftLines: undefined }, { replace: false }) },
         ].filter(Boolean)
         : basketActions(basket, numberOf),

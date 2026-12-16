@@ -209,7 +209,7 @@ export function invoiceMergeGroup(members, invoiceRows, columnRows, changed) {
     };
     await postExact(invoicePath(first.invoiceId) + '/return-basket-lines', body, response =>
       response?.sourceInvoiceId === first.invoiceId && response.operationId === body.operationId &&
-      response.basketId === (target?.id || origin?.id || null) &&
+      (target || !origin ? response.basketId === (target?.id || null) : response.basketId === origin.id || /^[a-f\d]{24}$/iu.test(response.basketId)) &&
       matches(response.requestIds, moveRequestIds) && (free ? response.revision === null : Number.isInteger(response.revision)));
     basketDropNotice('Возвращено в «Формировать»: ' + moveRequestIds.length);
   }

@@ -26,6 +26,14 @@ function normalizedRows(rows: BasketRowDto[]): BasketRowDto[] {
   }));
 }
 
+// Квитанции защищают повтор команды. Пустая корзина больше не является местом назначения.
+function emptied(basket: Basket) {
+  const submitted = basketOrderPackets(basket).some(packet =>
+    !basket.returnReceipts?.some(receipt => receipt.operationId === packet.operationId));
+  return { state: submitted ? 'submitted' as const : 'removed' as const, rows: [], materialIds: [], name: null,
+    ...(submitted ? {} : { productId: null, salesOrderLineId: null, templateId: null }) };
+}
+
 /** Строки с разной длиной остаются в черновике, но дают одну заявку на материал. */
 function basketOrder(rows: BasketRowDto[]) {
   const result = new Map<string, { qty: number; supplierId?: string }>();
@@ -170,7 +178,8 @@ export class SupplyBasketService implements OnModuleInit {
   }
 
   async list(scope: StockScope | null, money: boolean, organizationId?: string | null, showProduct = true) {
-    const { baskets, byBasket } = await this.links.visible(scope, organizationId);
+    const { baskets: drafts, byBasket } = await this.links.visible(scope, organizationId);
+    const baskets = drafts.filter(basket => basket.rows.length || byBasket.get(String(basket._id))?.length);
     const rows = baskets.flatMap(basket => byBasket.get(String(basket._id)) ?? []);
     const details = loadBasketLineDetails(this.connection.db!, rows, baskets.flatMap(basket => basket.materialIds));
     const [{ byMaterial }, requests, products] = await Promise.all([
@@ -247,15 +256,25 @@ export class SupplyBasketService implements OnModuleInit {
           else await this.supply.editBasketRequest(row, edit, session);
         }
         const current = (await this.links.byBasket([basket._id], session)).get(String(basket._id)) ?? [];
+        if (!next.rows.length && !current.length) {
+          const close = emptied(basket);
+          const result = await this.model.updateOne({ _id: next._id, revision: next.revision, state: 'draft' },
+            { $set: close }, { session }).exec();
+          if (!result.modifiedCount) throw conflict();
+          await this.links.release(basket._id, session);
+          Object.assign(next, close);
+        }
         return { next, current };
       });
       this.supply.invalidateBasketReturn();
       return this.presentOne(resolved.next, resolved.current, money, organizationId, showProduct);
     }
-    const { basket: { _id, organizationId: owner, rows: previousRows }, linked } = await this.draft(id, scope, organizationId, dto.revision);
+    const { basket: before, linked } = await this.draft(id, scope, organizationId, dto.revision);
+    const { _id, organizationId: owner, rows: previousRows } = before;
     const [data, metadata] = await Promise.all([dto.rows === undefined ? {} : this.data(dto.rows, scope, previousRows), this.metadata(dto, organizationId, owner)]);
     const basket = await this.model.findOneAndUpdate({ _id, revision: dto.revision, state: 'draft' }, {
-      $set: { ...data, ...metadata, updatedBy: oid(actor, 'сотрудника') }, $inc: { revision: 1 },
+      $set: { ...data, ...metadata, updatedBy: oid(actor, 'сотрудника'),
+        ...(previousRows.length && dto.rows?.length === 0 && !linked.length ? emptied(before) : {}) }, $inc: { revision: 1 },
     }, { new: true }).lean().exec();
     if (!basket) throw conflict();
     return this.presentOne(basket, linked, money, organizationId, showProduct);
@@ -271,7 +290,7 @@ export class SupplyBasketService implements OnModuleInit {
       const filter = { _id, revision, state: 'draft' };
       // Сохраняем ключи и квитанции для запоздалых повторов команд.
       const changed = createHash || moveHash || orderReceipts?.length || templateOrderReceipt || returnReceipts?.length
-        ? (await this.model.updateOne(filter, { $set: { state: 'removed', rows: [], materialIds: [] } }, { session }).exec()).modifiedCount
+        ? (await this.model.updateOne(filter, { $set: { state: 'removed', rows: [], materialIds: [], name: null, productId: null, salesOrderLineId: null, templateId: null, moveHashes: [] } }, { session }).exec()).modifiedCount
         : (await this.model.deleteOne(filter, { session }).exec()).deletedCount;
       if (!changed) throw conflict();
       await this.links.release(_id, session);
@@ -299,13 +318,17 @@ export class SupplyBasketService implements OnModuleInit {
     const uid = dto.newBasketUid?.toLowerCase();
     const newBasketId = uid ? new Types.ObjectId(hash(`C304:move:${actorId}:${uid}`).slice(0, 24)) : undefined;
     const targetId = explicitTarget ?? newBasketId?.toString();
-    const moveHash = hash(JSON.stringify({ sourceId, sourceRevision: dto.source?.revision, targetId, targetRevision: dto.target?.revision,
+    const moveHash = hash(JSON.stringify({ actorId, sourceId, sourceRevision: dto.source?.revision, targetId, targetRevision: dto.target?.revision,
       requestIds: [...requestIds].sort(), ...(hasRaw ? { rowIndexes } : {}),
       ...(wholeGroup ? { supplierId: supplierKey(dto.supplierId) } : {}) }));
     const result = { ...(sourceId ? { sourceId } : {}), ...(targetId ? { targetId } : {}), requestIds, ...(hasRaw ? { rowIndexes } : {}) };
     const run = () => this.connection.transaction(async session => {
-      const sourceData = sourceId ? await this.draft(sourceId, scope, organizationId, undefined, session) : undefined;
-      const source = sourceData?.basket;
+      const source = sourceId ? await this.model.findOne({ _id: oid(sourceId, 'корзины'),
+        ...basketOrganizationFilter(organizationId) }).session(session).lean().exec() : undefined;
+      if (sourceId && (!source || (source.state !== 'draft' && !source.moveHashes?.includes(moveHash)))) {
+        throw new NotFoundException('Корзина не найдена');
+      }
+      const linked = source ? await this.assertBasket(source, scope, session) : [];
       const target = explicitTarget ? (await this.draft(explicitTarget, scope, organizationId, undefined, session)).basket
         : newBasketId ? await this.model.findOne({ _id: newBasketId, ...basketOrganizationFilter(organizationId) }).session(session).lean().exec() : undefined;
       if (newBasketId && target) {
@@ -324,7 +347,7 @@ export class SupplyBasketService implements OnModuleInit {
         if (newBasketId ? target?.moveHash === moveHash : receiptOwner?.moveHashes?.includes(moveHash)) return result;
         throw conflict();
       }
-      if (newBasketId && target) throw conflict();
+      if ((source && source.state !== 'draft') || (newBasketId && target)) throw conflict();
       if ((source && source.revision !== dto.source?.revision) || (target && target.revision !== dto.target?.revision)) throw conflict();
       if (!requestIds.every(id => byId.get(id) === sourceId)) throw new ConflictException('Позиции уже переместили — обновите доску');
       const movedRows = source?.rows.filter((_, index) => selected.has(index)) ?? [];
@@ -332,10 +355,11 @@ export class SupplyBasketService implements OnModuleInit {
       if ((hasRaw || wholeGroup) && new Set([...movedRows, ...active].map(row => supplierKey(row.supplierId))).size !== 1) {
         throw new ConflictException('Выберите позиции одного поставщика');
       }
-      if (wholeGroup && sourceData) {
-        const key = supplierKey(dto.supplierId), wanted = new Set(requestIds);
-        if (sourceData.basket.rows.some((row, i) => (supplierKey(row.supplierId) === key) !== selected.has(i))
-          || sourceData.linked.some(row => (supplierKey(row.supplierId) === key) !== wanted.has(String(row._id)))) {
+      const wanted = new Set(requestIds);
+      if (wholeGroup && source) {
+        const key = supplierKey(dto.supplierId);
+        if (source.rows.some((row, i) => (supplierKey(row.supplierId) === key) !== selected.has(i))
+          || linked.some(row => (supplierKey(row.supplierId) === key) !== wanted.has(String(row._id)))) {
           throw new ConflictException('Состав группы изменился — обновите корзину');
         }
       }
@@ -353,12 +377,14 @@ export class SupplyBasketService implements OnModuleInit {
         basketOrder(targetRows);
       }
 
+      const close = source && !sourceRows.length && linked.every(row => wanted.has(String(row._id)));
       for (const basket of [source, target]) {
         if (!basket) continue;
         const rows = basket === source ? sourceRows : targetRows;
         const changed = await this.model.updateOne({ _id: basket._id, revision: basket.revision, state: 'draft' },
-          { $set: { updatedBy: actorId, ...(hasRaw ? { rows, materialIds: basketMaterialIds(rows) } : {}) }, $inc: { revision: 1 },
-            ...(!newBasketId && basket === receiptOwner ? { $push: { moveHashes: moveHash } } : {}) }, { session }).exec();
+          { $set: { updatedBy: actorId, ...(hasRaw ? { rows, materialIds: basketMaterialIds(rows) } : {}),
+            ...(basket === receiptOwner ? { moveHashes: [moveHash] } : {}),
+            ...(basket === source && close ? emptied(basket) : {}) }, $inc: { revision: 1 } }, { session }).exec();
         if (!changed.modifiedCount) throw conflict();
       }
       if (newBasketId) {
@@ -376,6 +402,7 @@ export class SupplyBasketService implements OnModuleInit {
         }
         await this.links.transfer(ids, source?._id, target?._id ?? newBasketId, session);
       }
+      if (source && close) await this.links.release(source._id, session);
       return result;
     });
     try {
@@ -555,7 +582,7 @@ export class SupplyBasketService implements OnModuleInit {
       await this.links.assertScope(ids, scope, session);
       if (saved) {
         if (saved.detachHash !== detachHash) throw new ConflictException('Партия уже возвращена по другому подтверждению');
-        return { result: { basketId: String(_id), operationId, requestIds: saved.requestIds }, changed: false };
+        return { result: { basketId: saved.destinationId || String(_id), operationId, requestIds: saved.requestIds }, changed: false };
       }
       if (draftOrderChange(basket, operationId)) throw new ConflictException(DRAFT_BASKET_RETURN_BLOCK);
       if (basket.state === 'removed') throw new ConflictException('Исходная корзина удалена — возврат невозможен');
@@ -563,20 +590,27 @@ export class SupplyBasketService implements OnModuleInit {
       if ((await this.links.membership(ids, session)).length) throw new ConflictException('Заявки уже находятся в корзине — обновите доску');
       await this.links.assertOrderOrigin(_id, packet, session);
       const returnedAt = new Date();
+      const destination = basket.state === 'draft' ? _id : new Types.ObjectId();
+      if (!destination.equals(_id)) {
+        const { organizationId: owner, productId, salesOrderLineId, templateId, templateRevision, templateQty, templateScale } = basket;
+        await this.model.create([{ _id: destination, state: 'draft', rows: [], materialIds: [], revision: 1,
+          organizationId: owner, productId, salesOrderLineId, templateId, templateRevision, templateQty, templateScale,
+          createdBy: actorId, updatedBy: actorId }], { session });
+      }
       const changed = await this.model.updateOne({ _id, revision: basket.revision, state: basket.state,
         'returnReceipts.operationId': { $ne: operationId } }, {
-        $set: { state: 'draft', updatedBy: actorId, materialIds: basketMaterialIds(basket.rows) },
+        $set: { updatedBy: actorId },
         $inc: { revision: 1 },
-        $push: { returnReceipts: { operationId, requestIds: packet.requestIds, returnedAt, returnedBy: actorId, ...(detachHash ? { detachHash } : {}) } },
+        $push: { returnReceipts: { operationId, destinationId: String(destination), requestIds: packet.requestIds, returnedAt, returnedBy: actorId, ...(detachHash ? { detachHash } : {}) } },
       }, { session }).exec();
       if (changed.modifiedCount !== 1) throw conflict();
       await this.orderWriter.returnToDraft(packet, ids, session, detachInvoice);
-      await this.links.transfer(ids, undefined, _id, session);
+      await this.links.transfer(ids, undefined, destination, session);
       if (detachInvoice) await this.audit.log({ action: 'supply.invoice.deleted', entityType: 'SupplyInvoice', entityId: detachInvoice.id, userId: actor,
         details: { meta: { operationId, basketId: String(_id), invoiceVersion: detachInvoice.version, requestIds: packet.requestIds } } }, session);
       await this.audit.log({ action: 'supply.basket.order.returned', entityType: 'SupplyBasket', entityId: _id, userId: actor,
         details: { meta: { operationId, requestIds: packet.requestIds, invoiceIds: packet.invoiceIds } } }, session);
-      return { result: { basketId: String(_id), operationId, requestIds: packet.requestIds }, changed: true };
+      return { result: { basketId: String(destination), operationId, requestIds: packet.requestIds }, changed: true };
     });
     if (outcome.changed) this.supply.invalidateBasketReturn();
     return outcome.result;

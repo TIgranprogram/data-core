@@ -289,7 +289,7 @@ describe('C335: объединение черновиков двух корзи�
     expect((await read(baskets + '/' + pending.id)).linkedRequests.map((row: { id: string }) => row.id)).toEqual([untouched]);
   });
 
-  it('переносит одну строку между черновиками, затем возвращает только её в исходную корзину', async () => {
+  it('после переноса между счетами возвращает строку в новую корзину и сохраняет назначение', async () => {
     const movedId = await line('назад-3', 3, materialA, supplierA, true);
     const remainsId = await line('назад-5', 5, materialA, supplierA, true);
     const deliversId = await line('назад-1', 1, materialA, supplierA);
@@ -325,12 +325,28 @@ describe('C335: объединение черновиков двух корзи�
       http().post(invoices + '/' + target.invoiceId + '/return-basket-lines').set(admin).send(data);
     await returnLine({ ...body, sourceVersion: body.sourceVersion + 1 }).expect(409);
     const inferred = { ...body, sourceBasketId: undefined, sourceOperationId: undefined };
-    await returnLine(inferred).expect(200);
-    await returnLine(inferred).expect(200);
+    const [closed] = await rowsOf('supplybaskets', [source.basketId]);
+    expect(closed.state).toBe('submitted');
+    await returnLine({ ...inferred, targetBasketId: source.basketId, targetRevision: closed.revision }).expect(409);
+    const count = await db().collection('supplybaskets').countDocuments();
+    const { body: returned } = await returnLine(inferred).expect(200);
+    expect(returned).toMatchObject({ revision: 1, remaining: 1, requestIds: [movedId] });
+    expect(returned.basketId).not.toBe(source.basketId);
+    expect((await returnLine(inferred).expect(200)).body).toEqual(returned);
+    expect(await db().collection('supplybaskets').countDocuments()).toBe(count + 1);
     const rest = await read(invoices + '/' + target.invoiceId);
     expect(rest.requests.map((row: { id: string }) => row.id)).toEqual([deliversId]);
-    const original = await read(baskets + '/' + source.basketId);
-    expect(original.linkedRequests.map((row: { id: string }) => row.id)).toEqual([movedId]);
+    await http().get(baskets + '/' + source.basketId).set(admin).expect(404);
+    expect((await rowsOf('supplybaskets', [source.basketId]))[0]).toMatchObject({
+      state: 'submitted', orderReceipts: closed.orderReceipts,
+    });
+    expect(await read(baskets + '/' + returned.basketId)).toMatchObject({
+      state: 'draft', name: null, productId, rows: [], linkedRequests: [{ id: movedId, qty: 3 }],
+    });
+    const [fresh] = await rowsOf('supplybaskets', [returned.basketId]);
+    for (const field of ['orderReceipts', 'orderDraftChanges', 'returnReceipts', 'createHash', 'moveHashes']) {
+      expect(fresh).not.toHaveProperty(field);
+    }
     expect(await db().collection('supplyrequests').findOne({ _id: oid(movedId) })).toMatchObject({
       status: 'requested', salesOrderId: oid(salesOrderId), qty: 3,
     });
@@ -347,6 +363,31 @@ describe('C335: объединение черновиков двух корзи�
     const toBasket = await read(baskets + '/' + chosen.id);
     expect(toBasket.linkedRequests.map((row: { id: string }) => row.id).sort()).toEqual([existing, remainsId].sort());
     expect((await read(invoices + '/' + target.invoiceId)).requests.map((row: { id: string }) => row.id)).toEqual([deliversId]);
+  });
+
+  it('отказывает в явном возврате в удалённую корзину и заменяет пустой черновик с сохранением заказа и организации', async () => {
+    const id = await line('возврат-пустой', 2, materialA, supplierA, true);
+    const source = await origin(await basket('возврат-пустой', [id], [id], true), id);
+    const path = invoices + '/' + source.invoiceId;
+    const cmd = { sourceVersion: (await read(path)).version, operationId: randomUUID(),
+      sourceRequestIds: [id], moveRequestIds: [id] };
+    const store = db().collection('supplybaskets');
+    const assignment = { salesOrderLineId: new Types.ObjectId(), organizationId: oid(payer) };
+    // У старых данных встречался пустой черновик с квитанцией отправки.
+    await store.updateOne({ _id: oid(source.basketId) }, { $set: { state: 'draft', ...assignment } });
+    const removed = (await http().post(baskets).set(admin).send({ rows: [] }).expect(201)).body;
+    await store.updateOne({ _id: oid(removed.id) }, { $set: { state: 'removed' } });
+    const restore = (extra = {}) => http().post(path + '/return-basket-lines').set(admin).send({ ...cmd, ...extra });
+    await restore({ targetBasketId: removed.id, targetRevision: removed.revision }).expect(403);
+    expect((await read(path)).requests).toMatchObject([{ id, qty: 2 }]);
+    const { body: result } = await restore().expect(200);
+    expect(result.basketId).not.toBe(source.basketId);
+    expect(result.remaining).toBe(0);
+    expect((await restore().expect(200)).body).toEqual(result);
+    expect(await store.findOne({ _id: oid(result.basketId) })).toMatchObject({ ...assignment, productId: oid(productId), state: 'draft' });
+    expect(await store.findOne({ _id: oid(source.basketId) })).toMatchObject({ state: 'submitted' });
+    expect(await store.findOne({ _id: oid(removed.id) })).toMatchObject({ state: 'removed' });
+    expect((await read(baskets + '/' + result.basketId)).linkedRequests).toMatchObject([{ id, qty: 2 }]);
   });
 
   it('передаёт два выбранных ID в query предпросмотра и сохраняет третий в исходном счёте', async () => {
@@ -613,11 +654,12 @@ describe('C335: объединение черновиков двух корзи�
     expect((await read(path)).requests).toMatchObject([{ id: free, qty: 2 }]);
     const targetPath = invoices + '/' + target.invoiceId;
     const moved = await read(targetPath);
-    await http().post(targetPath + '/return-basket-lines').set(admin).send({
+    const { body: returned } = await http().post(targetPath + '/return-basket-lines').set(admin).send({
       sourceVersion: moved.version, sourceRequestIds: [sourceLine, targetLine], moveRequestIds: [sourceLine],
       sourceBasketId: source.basketId, sourceOperationId: source.operationId, operationId: randomUUID(),
     }).expect(200);
-    expect((await read(baskets + '/' + source.basketId)).linkedRequests).toMatchObject([{ id: sourceLine, qty: 3 }]);
+    expect(returned.basketId).not.toBe(source.basketId);
+    expect((await read(baskets + '/' + returned.basketId)).linkedRequests).toMatchObject([{ id: sourceLine, qty: 3 }]);
     expect((await read(targetPath)).requests).toMatchObject([{ id: targetLine, qty: 1 }]);
   });
 

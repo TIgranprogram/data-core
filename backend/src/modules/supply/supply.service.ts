@@ -1198,26 +1198,12 @@ export class SupplyService {
     if (protectedRow && ('materialId' in fields || 'categoryId' in fields)) {
       await assertDocInScope(this.connection, guard?.scope, { ...protectedRow, ...fields }, undefined, session);
     }
-    // «Получено» без прихода на склад запрещено — иначе товар «висит в воздухе» (решение 2026-10-20)
-    let resetReceipt = false;
-    if (fields.status) {
-      const cur = await this.model.findById(id, { status: 1 }, options).lean().exec();
-      if (cur && fields.status === 'received' && cur.status !== 'received') throw new BadRequestException('«Получено» ставится только кнопкой «Принять» — так товар приходует на склад и ничего не теряется');
-      // принятая заявка не откатывается правкой статуса: приход на складе остался бы без заявки (HARDEN-1 п.3)
-      if (cur && cur.status === 'received' && fields.status !== 'received') {
-        // откат разрешён, только когда приход по заявке уже отменён в «Движениях»; формат ссылки — SupplyRequest:<id>
-        const active = await this.connection.db!.collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${id}`, type: 'in', cancelledAt: null, deletedAt: null }, options);
-        if (active) throw new BadRequestException('Сначала отмените приход в Движениях');
-        resetReceipt = true;
-      }
-    }
     const prev = fields.status ? await this.model.findOne({ _id: id, deletedAt: null }, { status: 1, createdBy: 1, num: 1, title: 1, salesOrderId: 1, paid: 1 }, options).lean().exec() as Record<string, unknown> | null : null;
     const prevResp = dto.responsibleId !== undefined ? ((await this.model.findOne({ _id: id, deletedAt: null }, { responsibleId: 1 }, options).lean().exec()) as { responsibleId?: unknown } | null)?.responsibleId : undefined;
     const photoIds = dto.photoIds ? await this.photoOids(dto.photoIds) : undefined;
     const set: Record<string, unknown> = {}, unset: Record<string, ''> = {};
     for (const [k, v] of Object.entries(fields)) (v === undefined ? (unset[k] = '') : (set[k] = v));
     set.editedInApp = true;
-    if (resetReceipt) Object.assign(unset, { receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', privateReceiveReplay: '', receiptSupplier: '', receiptOrderedQty: '' });
     if (fields.paid === false) unset.paidAt = '';
     const analyticsWrite = analytics.some(k => dto[k] !== undefined) || dto.categoryName !== undefined;
     const guardedSourceWrite = analyticsWrite || financial || dto.statusLabel !== undefined;
@@ -1225,17 +1211,27 @@ export class SupplyService {
     const write = async (session?: ClientSession) => {
       await this.claimRequest(id, session!, fields);
       const row = session && (guardedSourceWrite || 'materialId' in fields)
-        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1, materialId: 1 }).session(session).lean().exec()
+        ? await this.model.findOne({ _id: id, deletedAt: null }, { invoiceId: 1, status: 1, paid: 1, qty: 1, priceHint: 1, materialId: 1, receivedTo: 1, receiptOrderedQty: 1 }).session(session).lean().exec()
         : null;
+      // Проверяем в той же транзакции, что и запись: приёмка могла завершиться после открытия формы.
+      if (row && fields.status === 'received' && row.status !== 'received') throw new BadRequestException('«Получено» ставится только кнопкой «Принять» — так товар приходует на склад и ничего не теряется');
+      const resetReceipt = row?.status === 'received' && !!fields.status && fields.status !== 'received';
+      if (resetReceipt) {
+        if (row.receivedTo === 'direct') throw new BadRequestException('Прямую приёмку может отменить администратор действием «Откатить приёмку»');
+        const active = await this.connection.db!.collection('stockmovements').countDocuments({ documentRef: `SupplyRequest:${row._id}`, type: 'in', cancelledAt: null, deletedAt: null }, { session });
+        if (active) throw new BadRequestException('Сначала отмените приход в Движениях');
+      }
       if (row?.invoiceId && (guardedSourceWrite || String(fields.materialId ?? '') !== String(row.materialId ?? ''))) {
         if (financial) throw new BadRequestException('Финансовые поля позиции уже относятся к счёту — откройте счёт');
-        const rollback = row.status === 'received' && fields.status === 'ordered' && !!fields.paid === !!row.paid;
+        const rollback = resetReceipt && fields.status === 'ordered' && !!fields.paid === !!row.paid;
         if (dto.statusLabel !== undefined && !rollback && ((fields.status !== undefined && fields.status !== row.status) || (fields.paid !== undefined && !!fields.paid !== !!row.paid))) throw new ConflictException('Статус позиции уже ведёт счёт — обновите карточку');
         const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, maxHistory: { $ne: true }, ...(guardedSourceWrite ? { 'undatedPaymentEvidence.state': { $ne: 'pending' } } : {}) }, { $inc: { version: 1 } }, { session });
         if (!touched.matchedCount) throw new ConflictException('Счёт изменился или оплата подтверждена без даты — перечитайте карточку');
       }
       if (photoIds) set.photoIds = photoIds;
-      const written = await this.model.updateOne(filter, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session, ...(photoIds ? { strict: false } : {}) }).exec();
+      const clear = resetReceipt ? { ...unset, receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '', privateReceiveReplay: '', receiptSupplier: '', receiptOrderedQty: '' } : unset;
+      const values = resetReceipt && Number(row.receiptOrderedQty) > 0 && !('qty' in fields) ? { ...set, qty: row.receiptOrderedQty } : set;
+      const written = await this.model.updateOne(filter, { ...(Object.keys(values).length ? { $set: values } : {}), ...(Object.keys(clear).length ? { $unset: clear } : {}) }, { session, ...(photoIds ? { strict: false } : {}) }).exec();
       if (guard && !written.matchedCount) throw staleError('Заявку');
       if (written.matchedCount && row?.status === 'received' && !row.invoiceId) {
         const changed = auditFields.filter(field => (row[field] ?? null) !== (fields[field] ?? null));
@@ -1435,7 +1431,7 @@ export class SupplyService {
   private async receiveRaw(id: string, dto: SupplyReceiveInput, userId: string | undefined, scope: StockScope | null, actor?: SupplyReceiveActor,
     batch?: { session: ClientSession; invoiceId: string; warehouseId: string }): Promise<'applied' | 'replay'> {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Некорректный id заявки');
-    const query = this.model.findOne({ _id: id, deletedAt: null }).select(actor ? '+receiveUid +privateReceiveReplay' : '+receiveUid');
+    const query = this.model.findOne({ _id: id, deletedAt: null }).select('+receiveUid +privateReceiveReplay');
     if (batch) query.session(batch.session);
     const doc = await query.exec();
     if (!doc) throw new NotFoundException('Заявка не найдена');
@@ -1445,11 +1441,12 @@ export class SupplyService {
       throw new ConflictException('Проверьте привязку товара и непринятый остаток по счёту');
     }
     const assertMatchingReplay = async (
-      row: Pick<SupplyRequest, 'invoiceId' | 'receivedTo' | 'privateReceiveReplay' | 'materialId'>,
+      row: Pick<SupplyRequest, 'receivedTo' | 'privateReceiveReplay' | 'materialId'>,
       session?: ClientSession,
     ) => {
-      if (!actor || (!row.privateReceiveReplay && (row.invoiceId || row.receivedTo === 'direct'))) return;
-      assertReceiptReplay(row.privateReceiveReplay, actor.userId, dto);
+      if (!userId) throw new ConflictException('Не удалось подтвердить автора приёмки');
+      assertReceiptReplay(row.privateReceiveReplay, userId, dto);
+      if (row.receivedTo === 'direct' && dto.toStock === false) return;
       const live = await this.connection.db!.collection('stockmovements').findOne({
         clientUid: dto.clientUid, materialId: row.materialId, type: 'in', cancelledAt: null, deletedAt: null,
       }, { projection: { documentRef: 1 }, ...(session ? { session } : {}) });
@@ -1457,19 +1454,42 @@ export class SupplyService {
         throw new ConflictException('Приход по этой заявке не подтверждён или отменён — обновите карточку заявки');
       }
     };
-    const prevUid = doc.receiveUid;
-    if (doc.status === 'received') {
-      if (dto.clientUid && prevUid === dto.clientUid) {
-        await assertMatchingReplay(doc);
-        return 'replay';
-      }
-      throw new ConflictException('Заявка уже отмечена как полученная');
-    }
     if (doc.status === 'cancelled') throw new BadRequestException('Заявка отменена — принять её нельзя. Верните статус «Заказать» или создайте новую заявку');
+    // У прежней части в заявке уже другой ключ. Проверяем движение до ограничения по уменьшившемуся остатку.
+    const earlierPart = async () => {
+      if (!dto.partial || dto.toStock === false || !dto.clientUid || !doc.materialId || !userId || !dto.qty) return false;
+      const live = await this.connection.db!.collection('stockmovements').findOne({
+        documentRef: `SupplyRequest:${doc._id}`, materialId: doc.materialId, type: 'in', clientUid: dto.clientUid, cancelledAt: null, deletedAt: null,
+      }, { projection: { createdBy: 1, qty: 1 }, session: batch?.session });
+      if (!live) return false;
+      if (String(live.createdBy) !== userId || live.qty !== dto.qty) {
+        throw new ConflictException('Количество или автор не совпадает с исходной приёмкой');
+      }
+      return true;
+    };
+    if (dto.clientUid && doc.receiveUid === dto.clientUid) {
+      // Старые незакрытые части ещё не имели квитанции. Автор и количество должны совпасть в движении.
+      if (!doc.privateReceiveReplay && doc.status !== 'received' && Number(doc.receivedQty) > 0 && await earlierPart()) return 'replay';
+      await assertMatchingReplay(doc);
+      return 'replay';
+    }
+    if (Number(doc.receivedQty) > 0 && await earlierPart()) return 'replay';
+    if (doc.status === 'received') throw new ConflictException('Заявка уже отмечена как полученная');
     const qty = Number(dto.qty ?? doc.qty);
-    if (!(qty > 0)) throw new BadRequestException('Укажите количество');
+    if (!Number.isFinite(qty) || !(qty > 0)) throw new BadRequestException('Укажите количество');
 
-    if (dto.partial && dto.clientUid && prevUid === dto.clientUid) return 'replay';
+    const assertRemaining = (row: Pick<SupplyRequest, 'qty' | 'receivedQty' | 'receiptOrderedQty'>) => {
+      const received = Number(row.receivedQty) || 0;
+      if (dto.toStock === false && (received > 0 || row.receiptOrderedQty != null || qty !== Number(row.qty))) {
+        throw new ConflictException('Прямой поставкой можно принять только целую позицию без складского прихода');
+      }
+      // Разовая складская поставка допускает расхождение с планом. При приёмке частями qty уже хранит остаток.
+      if ((dto.partial || received > 0) && (qty > Number(row.qty) ||
+        (row.receiptOrderedQty != null && Number((received + qty).toPrecision(15)) > row.receiptOrderedQty))) {
+        throw new ConflictException('Количество превышает непринятый остаток по заявке');
+      }
+    };
+    assertRemaining(doc);
     const initial = doc as unknown as { invoiceId?: Types.ObjectId; costCenter?: string; costObject?: string };
     const assertPendingBasis = (invoice: Record<string, unknown>, source: { qty?: number; costCenter?: string; costObject?: string }) => {
       if (!hasUndatedPayment(invoice)) return;
@@ -1482,7 +1502,7 @@ export class SupplyService {
     }
     const linkedMaterialId = dto.materialId && Types.ObjectId.isValid(dto.materialId) ? dto.materialId : String(doc.materialId ?? '');
     const writeReceipt = async (session: ClientSession, materialId?: Types.ObjectId): Promise<'applied' | 'replay'> => {
-      const fresh = await this.model.findOne({ _id: doc._id, deletedAt: null }).select(actor ? '+receiveUid +privateReceiveReplay' : '+receiveUid').session(session).lean().exec();
+      const fresh = await this.model.findOne({ _id: doc._id, deletedAt: null }).select('+receiveUid +privateReceiveReplay').session(session).lean().exec();
       if (!fresh) throw new NotFoundException('Заявка не найдена');
       await assertDocInScope(this.connection, scope, fresh, undefined, session);
       assertOperational(fresh);
@@ -1501,12 +1521,15 @@ export class SupplyService {
       if (materialId && (String(fresh.materialId ?? '') !== String(doc.materialId ?? '') || fresh.unit !== doc.unit || (!linkedMaterialId && (
         fresh.title !== doc.title || fresh.article !== doc.article || String(fresh.categoryId ?? '') !== String(doc.categoryId ?? '')
       )))) throw new ConflictException('Материал заявки изменился во время приёмки — обновите карточку');
-      if (dto.partial && dto.clientUid && fresh.receiveUid === dto.clientUid) throw new ConflictException('Эта часть уже принята — обновите карточку');
+      if (dto.clientUid && fresh.receiveUid === dto.clientUid) throw new ConflictException('Эта часть уже принята — обновите карточку');
+      assertRemaining(fresh);
+      if (dto.toStock === false && await this.connection.db!.collection('stockmovements').findOne({
+        documentRef: `SupplyRequest:${fresh._id}`, type: 'in', cancelledAt: null, deletedAt: null,
+      }, { session, projection: { _id: 1 } })) {
+        throw new ConflictException('По заявке есть действующий складской приход. Проверьте движения до прямой приёмки');
+      }
       const header = fresh.invoiceId ? await this.connection.db!.collection('supplyinvoices').findOne({ _id: fresh.invoiceId, deletedAt: null }, { session }) : null;
       if (fresh.invoiceId && !header) throw new BadRequestException('Связанный счёт не найден — приёмка отменена');
-      if (header && dto.toStock === false && Number(fresh.receivedQty) > 0) {
-        throw new ConflictException('Позиция уже частично принята на склад. Для прямой поставки остатка нужна отдельная позиция');
-      }
       if (header) {
         assertPendingBasis(header, fresh);
         await this.markInvoiceReceiptBoundary(fresh.invoiceId, session);
@@ -1514,25 +1537,24 @@ export class SupplyService {
       const partial = dto.toStock !== false && !!dto.partial && qty < Number(fresh.qty);
       const previouslyReceived = dto.toStock !== false ? Number(fresh.receivedQty) || 0 : 0;
       const receivedQty = partial || previouslyReceived > 0
-        ? Math.round((previouslyReceived + qty) * 1000) / 1000
+        ? Number((previouslyReceived + qty).toPrecision(15))
         : qty;
       const costCenter = dto.costCenter || fresh.costCenter || (fresh.salesOrderId ? 'order' : 'workshop');
       const costObject = dto.costObject?.trim() || fresh.costObject;
-      const standaloneFullStock = !!actor && !fresh.invoiceId && !partial && dto.toStock !== false;
-      const receiveReplay = actor && standaloneFullStock && dto.clientUid
-        ? receiptEvidence(actor.userId, dto, qty)
+      const receiveReplay = userId && dto.clientUid
+        ? receiptEvidence(userId, dto, qty)
         : undefined;
       const receivedTo = dto.toStock === false ? 'direct' : 'stock';
       const set = {
         ...(!header || !hasUndatedPayment(header) ? { costCenter, ...(costObject ? { costObject } : {}) } : {}),
         ...(materialId ? { materialId } : {}),
         receivedQty,
-        ...(header ? { receiptOrderedQty: fresh.receiptOrderedQty ?? Number((Number(fresh.qty) + previouslyReceived).toPrecision(15)) } : {}),
-        ...(partial ? { qty: Math.round((Number(fresh.qty) - qty) * 1000) / 1000 } : { status: 'received', receivedAt: new Date(), receivedTo }),
+        ...(header || partial || previouslyReceived > 0 ? { receiptOrderedQty: fresh.receiptOrderedQty ?? Number((Number(fresh.qty) + previouslyReceived).toPrecision(15)) } : {}),
+        ...(partial ? { qty: Number((Number(fresh.qty) - qty).toPrecision(15)) } : { status: 'received', receivedAt: new Date(), receivedTo }),
         editedInApp: true, ...(dto.clientUid ? { receiveUid: dto.clientUid } : {}),
         ...(receiveReplay ? { privateReceiveReplay: receiveReplay } : {}),
       };
-      const unset = standaloneFullStock && !dto.clientUid ? { receiveUid: '', privateReceiveReplay: '' } : undefined;
+      const unset = receiveReplay ? undefined : { ...(!dto.clientUid ? { receiveUid: '' } : {}), privateReceiveReplay: '' };
       // Пишем саму заявку в той же транзакции: attach/detach тоже пишет её и получает write-conflict.
       const written = await this.model.updateOne({ _id: fresh._id, deletedAt: null, invoiceId: fresh.invoiceId || null, qty: fresh.qty, status: fresh.status },
         { $set: set, ...(unset ? { $unset: unset } : {}) }, { session }).exec();
@@ -1592,21 +1614,13 @@ export class SupplyService {
     } catch (error) {
       if (!(error instanceof ConflictException) || !dto.clientUid) throw error;
       const filter = { _id: doc._id, deletedAt: null, receiveUid: dto.clientUid };
-      if (actor) {
-        const ownReceipt = await this.model.findOne(filter).select('+privateReceiveReplay').lean().exec();
-        if (ownReceipt) {
-          await assertDocInScope(this.connection, scope, ownReceipt);
-          if (ownReceipt.status === 'received') await assertMatchingReplay(ownReceipt);
-          return 'replay';
-        }
-      } else if (await this.model.exists(filter)) {
+      const ownReceipt = await this.model.findOne(filter).select('+privateReceiveReplay').lean().exec();
+      if (ownReceipt) {
+        await assertDocInScope(this.connection, scope, ownReceipt);
+        await assertMatchingReplay(ownReceipt);
         return 'replay';
       }
-      // У более ранней части в заявке уже новый ключ. Годится только её живое движение по этой же заявке и позиции.
-      const ownPartial = dto.partial && doc.materialId && await this.connection.db!.collection('stockmovements').findOne({
-        documentRef: movement.documentRef, materialId: doc.materialId, type: 'in', clientUid: dto.clientUid, cancelledAt: null, deletedAt: null,
-      }, { projection: { _id: 1 } });
-      if (ownPartial) return 'replay';
+      if (await earlierPart()) return 'replay';
       throw error;
     }
     if (!partial && doc.article) await this.stock.adoptArticle(materialId, doc.article, `заявка${doc.num ? ' №' + doc.num : ''}`, scope).catch(() => undefined);

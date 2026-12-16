@@ -550,6 +550,19 @@ describe('SupplyService', () => {
   });
 
   describe('HARDEN-1 п.3', () => {
+    it.each([null, new Types.ObjectId()])('C335: правка статуса не снимает прямую приёмку (счёт %s)', async invoiceId => {
+      current = reqDoc({ status: 'received', receivedQty: 10, receivedTo: 'direct', invoiceId });
+      await expect(service.update(String(current._id), { statusLabel: 'В работе' })).rejects.toThrow('Откатить приёмку');
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('C335: прямая приёмка между открытием формы и транзакцией сохраняется', async () => {
+      current = reqDoc({ status: 'received', receivedTo: 'direct' });
+      model.findById.mockReturnValueOnce(chain({ ...current, status: 'requested', receivedTo: undefined }));
+      await expect(service.update(String(current._id), { statusLabel: 'В работе' })).rejects.toThrow('Откатить приёмку');
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
     it('update: статус «Получено» не откатывается правкой статуса', async () => {
       current = reqDoc({ status: 'received' });
       colls.stockmovements = [{ type: 'in' }]; // активный приход
@@ -562,8 +575,13 @@ describe('SupplyService', () => {
       expect(model.updateOne.mock.calls[0][1].$unset).toMatchObject({ receivedQty: '', receivedAt: '', receivedTo: '', receiveUid: '' });
     });
     it('receive partial: повтор того же clientUid не меняет заявку и не делает второй приход', async () => {
-      current = reqDoc({ materialId: new Types.ObjectId(), qty: 10, receiveUid: 'p1' });
-      await service.receive(String(current._id), { qty: 3, partial: true, clientUid: 'p1' });
+      const command = { qty: 3, partial: true, clientUid: 'p1' };
+      current = reqDoc({ materialId: new Types.ObjectId(), qty: 2, receivedQty: 3, receiveUid: 'p1',
+        privateReceiveReplay: receiptEvidence('worker', command, 3) });
+      colls.stockmovements = [{ documentRef: 'SupplyRequest:' + String(current._id) }];
+      await service.receive(String(current._id), command, 'worker');
+      await expect(service.receive(String(current._id), { ...command, qty: 2 }, 'worker')).rejects.toThrow(ConflictException);
+      await expect(service.receive(String(current._id), command, 'other')).rejects.toThrow(ConflictException);
       expect(stock.move).not.toHaveBeenCalled();
       expect(model.updateOne).not.toHaveBeenCalled();
     });
@@ -755,8 +773,10 @@ describe('SupplyService', () => {
     });
 
     it('повтор с тем же clientUid идемпотентен — возвращает заявку', async () => {
-      current = reqDoc({ status: 'received', receiveUid: 'r1' });
-      const res = await service.receive(String(current._id), { clientUid: 'r1' });
+      const command = { clientUid: 'r1' };
+      current = reqDoc({ status: 'received', receiveUid: 'r1', privateReceiveReplay: receiptEvidence('worker', command, 10) });
+      colls.stockmovements = [{ documentRef: 'SupplyRequest:' + String(current._id) }];
+      const res = await service.receive(String(current._id), command, 'worker');
       expect(res.id).toBe(String(current._id));
       expect(stock.move).not.toHaveBeenCalled();
     });
@@ -837,6 +857,81 @@ describe('SupplyService', () => {
       expect(stock.move).not.toHaveBeenCalled();
       expect(stock.receiveWithItem).not.toHaveBeenCalled();
       expect(setOf()).toMatchObject({ status: 'received', receivedTo: 'direct', receivedQty: 10 });
+    });
+
+    it.each([2, 12])('разовый приход %s из 10 фиксирует фактическое расхождение', async qty => {
+      current = reqDoc({ materialId: new Types.ObjectId() });
+      await service.receive(String(current._id), { qty });
+      expect(setOf()).toMatchObject({ status: 'received', receivedTo: 'stock', receivedQty: qty });
+    });
+
+    it.each([{ qty: 2 }, { qty: 2, partial: true }, { qty: 12 }])('C335: прямой приём только целой строки %j', async dto => {
+      current = reqDoc();
+      await expect(service.receive(String(current._id), { ...dto, toStock: false })).rejects.toThrow(ConflictException);
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('C335: прямой приём не затирает складской приход старой заявки без полученного количества', async () => {
+      current = reqDoc();
+      colls.stockmovements = [{ type: 'in', documentRef: 'SupplyRequest:' + String(current._id) }];
+      await expect(service.receive(String(current._id), { toStock: false })).rejects.toThrow('складской приход');
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('C335: остаток после небольшой дробной поставки сохраняется до последней части', async () => {
+      current = reqDoc({ materialId: new Types.ObjectId(), qty: 1 });
+      const id = String(current._id);
+      await service.receive(id, { qty: 0.0004, partial: true });
+      expect(setOf()).toMatchObject({ qty: 0.9996, receivedQty: 0.0004 });
+      current = { ...current, ...setOf() };
+      await expect(service.receive(id, { qty: 1 })).rejects.toThrow(ConflictException);
+      await service.receive(id, { qty: 0.9996 });
+      expect(setOf(1)).toMatchObject({ status: 'received', receivedQty: 1 });
+    });
+
+    it.each([{ qty: 10, partial: true }, { qty: 10 }, { qty: 6, toStock: false }])('C335: после прихода 4 из 10 нельзя принять %j', async dto => {
+      current = reqDoc({ materialId: new Types.ObjectId(), qty: 6, receivedQty: 4 });
+      await expect(service.receive(String(current._id), dto)).rejects.toThrow(ConflictException);
+      expect(stock.move).not.toHaveBeenCalled();
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it('C335: первая часть не может превышать количество, остаток закрывается без нового флага', async () => {
+      current = reqDoc({ materialId: new Types.ObjectId() });
+      const id = String(current._id);
+      await expect(service.receive(id, { qty: 11, partial: true })).rejects.toThrow(ConflictException);
+      await service.receive(id, { qty: 4, partial: true });
+      expect(setOf()).toMatchObject({ qty: 6, receivedQty: 4, receiptOrderedQty: 10 });
+      current = { ...current, ...setOf() };
+      await service.receive(id, {});
+      expect(setOf(1)).toMatchObject({ status: 'received', receivedQty: 10, receiptOrderedQty: 10 });
+      expect(stock.move).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(['first', 'second'])('C335: повтор давней части больше остатка требует того же автора и количества движения (последняя %s)', async receiveUid => {
+      current = reqDoc({ materialId: new Types.ObjectId(), qty: 1, receivedQty: 9, receiveUid });
+      colls.stockmovements = [{ createdBy: 'worker', qty: 7 }];
+      const command = { qty: 7, partial: true, clientUid: 'first' };
+      const id = String(current._id);
+      await service.receive(id, command, 'worker');
+      await expect(service.receive(id, command, 'other')).rejects.toThrow(ConflictException);
+      await expect(service.receive(id, { ...command, qty: 1 }, 'worker')).rejects.toThrow(ConflictException);
+      expect(stock.move).not.toHaveBeenCalled();
+      expect(model.updateOne).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])('C335: повтор приёмки строки счёта на склад=%s сверяет автора и команду', async toStock => {
+      current = reqDoc({ invoiceId: new Types.ObjectId(), materialId: new Types.ObjectId(), status: 'ordered' });
+      const id = String(current._id), command = { toStock, clientUid: 'line', qty: 10 };
+      colls.supplyinvoices = [{ _id: current.invoiceId, status: 'issued' }];
+      await service.receive(id, command, 'worker');
+      current = { ...current, ...setOf() };
+      if (toStock) colls.stockmovements = [{ documentRef: 'SupplyRequest:' + id }];
+      await service.receive(id, command, 'worker');
+      await expect(service.receive(id, { ...command, qty: 9 }, 'worker')).rejects.toThrow(ConflictException);
+      await expect(service.receive(id, command, 'other')).rejects.toThrow(ConflictException);
+      expect(stock.move).toHaveBeenCalledTimes(toStock ? 1 : 0);
+      expect(model.updateOne).toHaveBeenCalledTimes(1);
     });
 
     it('частичный приход: заявка остаётся открытой на остаток', async () => {

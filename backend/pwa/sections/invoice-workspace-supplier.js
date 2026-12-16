@@ -1,7 +1,7 @@
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { exportInvoiceForSupplier, liveSupplierLines } from './request-cart-output.js';
-import { stack, button, actions, toast, toastError, buildForm } from '../ui/kit/index.js';
+import { button, actions, toast, toastError, buildForm } from '../ui/kit/index.js';
 import { adminAction } from './admin-override.js';
 
 export const CORRECT_SUPPLIER_LABEL = 'Исправить поставщика';
@@ -54,6 +54,7 @@ export async function buildSupplierCorrection(invoice, { suppliers, refresh }) {
 }
 
 const supplierExports = new WeakMap();
+export const canExportSupplierExcel = invoice => liveSupplierLines(invoice).length > 0;
 
 export function downloadSupplierExcel(invoice) {
   if (!supplierExports.has(invoice)) {
@@ -85,28 +86,22 @@ export const invoiceCardSub = (invoice, date) => [
 
 /** Главный шаг для черновика без номера: скачать запрос поставщику. */
 export function draftSupplierNext(invoice) {
-  if (!(invoice.status === 'draft' && !invoice.no)) return null;
+  if (!canExportSupplierExcel(invoice)) return null;
   return {
     text: 'Скачайте Excel для поставщика, затем внесите номер и дату полученного счёта.',
   };
 }
 
-/** Кнопка Excel под позициями + приёмка; подсказка, если строк нет. */
+/** Выгрузка и приёмка доступны независимо друг от друга. */
 export function supplierExcelBar(invoice, receiveButtons = []) {
-  const hasLines = liveSupplierLines(invoice).length > 0;
-  return stack(
-    actions(
-      button({
-        label: 'Скачать Excel для поставщика',
-        kind: 'ghost',
-        disabled: !hasLines,
-        title: hasLines ? 'Скачать состав счёта для поставщика' : 'Добавьте позицию — тогда можно скачать файл для поставщика',
-        onClick: () => downloadSupplierExcel(invoice),
-      }),
-      ...receiveButtons,
-    ),
-    !hasLines ? h('p', { class: 'hint' }, 'Пока нет позиций — файл для поставщика скачать нельзя.') : null,
-  );
+  const excel = canExportSupplierExcel(invoice) ? button({
+    label: 'Скачать Excel для поставщика',
+    kind: 'ghost',
+    title: 'Скачать состав счёта для поставщика',
+    onClick: () => downloadSupplierExcel(invoice),
+  }) : null;
+  const receive = receiveButtons.length ? actions(...receiveButtons) : null;
+  return excel || receive ? actions(excel, receive) : null;
 }
 
 /** Администратор: снять оплату или откатить приёмку позиции. */

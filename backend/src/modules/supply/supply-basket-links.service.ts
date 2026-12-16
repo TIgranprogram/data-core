@@ -411,9 +411,11 @@ export class SupplyBasketLinksService implements OnModuleInit {
     targetBasketId?: string, targetRevision?: number) {
     const target = await this.returnLineBasket(targetBasketId || String(source.basket._id), scope, organizationId, session);
     const same = target.basket._id.equals(source.basket._id);
-    if (targetBasketId && (target.basket.revision !== targetRevision || (!same && target.basket.state !== 'draft'))) {
+    if (targetBasketId && (target.basket.revision !== targetRevision || target.basket.state !== 'draft')) {
       throw new ConflictException('Корзина назначения изменилась — обновите доску');
     }
+    // Закрытая корзина хранит квитанции заказа. Возвращать в неё строки нельзя.
+    const fresh = !targetBasketId && (target.basket.state !== 'draft' || (!target.basket.rows.length && !target.linked.length));
     const ids = chosen.map(id => oid(id, 'заявки'));
     if (!same && String(target.basket.salesOrderLineId ?? '') !== String(source.basket.salesOrderLineId ?? '')) {
       throw new ConflictException('Корзина назначения относится к другому заказу');
@@ -432,19 +434,24 @@ export class SupplyBasketLinksService implements OnModuleInit {
       ...(previous?.adoptedInvoiceIds ? { adoptedInvoiceIds: previous.adoptedInvoiceIds } : {}),
       removedRequestIds: [...new Set([...(previous?.removedRequestIds ?? []), ...chosen])] });
     const updatedBy = oid(actor, 'сотрудника');
-    const state = { state: 'draft', materialIds: [...new Set(target.basket.rows.map(row => row.materialId))].map(id => oid(id, 'позиции')) };
     const changed = await this.baskets.updateOne({ _id: source.basket._id, revision: source.basket.revision }, {
-      $set: { orderDraftChanges: changes, updatedBy, ...(same ? state : {}) }, $inc: { revision: 1 },
+      $set: { orderDraftChanges: changes, updatedBy, ...(fresh ? { state: 'submitted' } : {}) }, $inc: { revision: 1 },
     }, { session }).exec();
     if (!changed.matchedCount) throw new ConflictException('Исходная корзина изменилась — обновите доску');
-    if (!same) {
+    const destinationId = fresh ? new Types.ObjectId() : target.basket._id;
+    if (fresh) {
+      const { productId, salesOrderLineId, organizationId: owner } = source.basket;
+      await this.baskets.create([{ _id: destinationId, state: 'draft', revision: 1, rows: [], materialIds: [],
+        createdBy: updatedBy, updatedBy, productId, salesOrderLineId,
+        organizationId: owner ?? (organizationId ? oid(organizationId, 'организации') : undefined) }], { session });
+    } else if (!same) {
       const received = await this.baskets.updateOne({ _id: target.basket._id, revision: target.basket.revision, state: 'draft' }, {
         $set: { updatedBy }, $inc: { revision: 1 },
       }, { session }).exec();
       if (!received.matchedCount) throw new ConflictException('Корзина назначения изменилась — обновите доску');
     }
-    await this.transfer(ids, undefined, target.basket._id, session);
-    return { basketId: String(target.basket._id), revision: target.basket.revision + 1 };
+    await this.transfer(ids, undefined, destinationId, session);
+    return { basketId: String(destinationId), revision: fresh ? 1 : target.basket.revision + 1 };
   }
 
   async invoiceOrigin(invoiceId: string, requestIds: string[], scope: StockScope | null, organizationId?: string | null) {

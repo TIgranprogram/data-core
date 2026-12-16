@@ -485,6 +485,79 @@ for (const scenario of [
   });
 }
 
+for (const theme of ['light', 'dark']) test(`C335: удаление закрытого договора не предлагает создать копию (${theme})`, async t => {
+  const { page, errors, declined } = await fixture(t, theme, { role: 'admin' });
+  const calls = [];
+  await page.route('**/api/supply/contracts**', route => {
+    calls.push(route.request().method());
+    return route.fulfill({ json: { id: 'contract', no: '21', date: '2026-01-11', status: 'closed', supplierName: 'Учебный поставщик' } });
+  });
+  await page.evaluate(async () => {
+    const { contract } = await import('/app/sections/contracts.js');
+    const { openCard } = await import('/app/ui/kit/card.js');
+    openCard(contract, { id: 'contract' }, { close() {}, changed() {} });
+  });
+  const drawer = page.locator('aside[data-k="drawer"]');
+  await drawer.getByRole('button', { name: 'Ещё действия' }).click();
+  await drawer.getByRole('menuitem', { name: 'Удалить' }).click();
+  await page.getByText(/Отменить удаление нельзя/).waitFor();
+  assert.equal(await page.getByText(/Можно восстановить из корзины/).count(), 0);
+  await screenshot(page, 'c335-contract-delete-' + theme);
+  await page.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await page.getByText('Удалено', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Отменить', exact: true }).count(), 0);
+  assert.deepEqual(calls, ['GET', 'DELETE']);
+  assert.deepEqual([...errors, ...declined], []);
+});
+
+test('C335: поставщик остаётся у точного варианта товара', async t => {
+  const { page, errors, writes } = await fixture(t, 'light');
+  const row = { name: 'Колпачок', unit: 'шт', article: 'A' };
+  const stock = [{ ...row, id: 'a' }, { ...row, id: 'b' }, { ...row, id: 'a', article: 'B' }, { ...row, id: 'a', unit: 'кг' }];
+  const request = { title: row.name, unit: row.unit, article: row.article, materialId: 'a', supplierName: 'Первый' };
+  await page.route('**/api/stock/lookup*', route => route.fulfill({ json: { items: stock } }));
+  await page.route('**/api/supply/requests/lookup*', route => route.fulfill({ json: { items: [
+    request, { ...request, materialId: null, supplierName: 'Без связи' },
+  ] } }));
+  const items = await page.evaluate(async () => (await (await import('/app/sections/requests.js')).pastItems()).map(x =>
+    [x.values.materialId ?? null, x.values.article, x.values.unit, x.values.supplierName ?? null]));
+  assert.deepEqual(items, [['a', 'A', 'шт', 'Первый'], ['b', 'A', 'шт', null], ['a', 'B', 'шт', null], ['a', 'A', 'кг', null], [null, 'A', 'шт', 'Без связи']]);
+  assert.deepEqual([...errors, ...writes], []);
+});
+
+for (const theme of ['light', 'dark']) test(`C335: чужая правка второй позиции блокирует продолжение и повтор (${theme})`, async t => {
+  const requests = ['Болт', 'Гайка'].map((title, i) => ({ id: 'row-' + i, title, qty: 3, unit: 'шт', status: 'ordered', priceHint: 0 }));
+  const { page, writes, currentInvoice, errors } = await fixture(t, theme, { role: 'admin', canMoney: true, initialInvoice: { version: 3, requests, amount: 0 } });
+  await page.route('**' + invoicePath, route => {
+    const invoice = currentInvoice();
+    if (writes.length && invoice.version === 4) {
+      invoice.version++;
+      invoice.requests[1].priceHint = 777;
+      invoice.requests[1].qty = 8;
+      invoice.amount = 877;
+    }
+    return route.fulfill({ json: invoice });
+  });
+  await page.goto(origin + '/app/#requests?of=invoicecard&open=c275-invoice');
+  const drawer = page.getByRole('dialog');
+  await drawer.getByRole('button', { name: 'Ещё действия' }).click();
+  await drawer.getByRole('menuitem', { name: 'Внести суммы позиций' }).click();
+  const fields = drawer.getByRole('table', { name: 'Ввод сумм позиций счёта' }).locator('input');
+  await fields.first().fill('100');
+  await fields.last().fill('200');
+  const save = drawer.getByRole('button', { name: 'Сохранить суммы' });
+  await save.click();
+  await drawer.getByText(/после 1 из 2 строк/).waitFor();
+  assert.equal(await save.isDisabled(), true);
+  await screenshot(page, 'c335-amount-conflict-' + theme);
+  await drawer.getByRole('button', { name: 'Обновить счёт' }).click();
+  await page.getByRole('button', { name: 'Выйти', exact: true }).click();
+  await drawer.getByText(/777.*₽/).first().waitFor();
+  assert.equal(writes.length, 1);
+  assert.equal(currentInvoice().requests[1].qty, 8);
+  assert.deepEqual(errors, []);
+});
+
 for (const theme of ['light', 'dark']) test(`рублёвый счёт: суммы 13 строк вводятся в одной форме и повторно открываются (${theme})`, async t => {
   const rows = Array.from({ length: 13 }, (_, i) => ({ id: 'line-' + i, title: 'Позиция ' + (i + 1), qty: i + 1, unit: 'шт', status: 'ordered', priceHint: 0 }));
   const { page, writes, currentInvoice, errors, declined } = await fixture(t, theme, { role: 'admin', canMoney: true,
@@ -504,10 +577,11 @@ for (const theme of ['light', 'dark']) test(`рублёвый счёт: сумм
   await drawer.getByRole('button', { name: 'Сохранить суммы' }).click();
   await drawer.getByText('123,45 ₽').first().waitFor();
   assert.deepEqual(writes.filter(w => w.path.includes('/lines/')).map(w => ({ id: w.path.split('/').at(-1), ...w.body })), [
-    { id: 'line-0', qty: 1, lineAmount: 123.45, version: 3 },
-    { id: 'line-1', qty: 2, lineAmount: 50, version: 4 },
+    { id: 'line-0', lineAmount: 123.45, version: 3 },
+    { id: 'line-1', lineAmount: 50, version: 4 },
   ]);
   assert.equal(currentInvoice().amount, 173.45);
+  assert.deepEqual(currentInvoice().requests.map(row => row.qty), rows.map(row => row.qty));
   await drawer.getByRole('button', { name: 'Ещё действия' }).click();
   await drawer.getByRole('menuitem', { name: 'Внести суммы позиций' }).click();
   const reopened = drawer.getByRole('table', { name: 'Ввод сумм позиций счёта' }).locator('input[type="number"]');

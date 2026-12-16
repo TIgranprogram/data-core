@@ -34,6 +34,7 @@ export interface BasketReturnReceipt {
   returnedAt: Date;
   returnedBy: Types.ObjectId;
   detachHash?: string;
+  destinationId?: string;
 }
 
 /** Корзины Data Core: подтверждения храним отдельно от редактируемого содержимого. */

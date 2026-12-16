@@ -9,11 +9,11 @@ import { receiptReviewLink } from './request-receipt-stock.js';
 import { modal } from '../ui/kit/dialog.js';
 import { date, dateTime, money, qty } from '../core/format.js';
 import { stack, section, table, button, actions, link, badge, INVOICE_STATUS, SUPPLY_STATUS, confirmDlg, failBlock, toast, toastError } from '../ui/kit/index.js';
-import { permissions, canStartInvoiceEdit, lineAmount, pendingLines, assertOperation, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
+import { permissions, canStartInvoiceEdit, lineAmount, assertOperation, takeInvoiceOperation, sourceMoney, foreignInvoice, paymentStateLabel, invoiceWarnings, needsPaymentDate } from './invoice-workspace-state.js';
 import { askReason } from './admin-override.js';
 import { getInvoice, getCandidates, getPayers, getContracts, getSuppliers, writeInvoice, writeInvoiceAmounts } from './invoice-workspace-api.js';
 import { buildWorkspaceForm } from './invoice-workspace-forms.js';
-import { CORRECT_SUPPLIER_LABEL, buildSupplierCorrection, draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
+import { CORRECT_SUPPLIER_LABEL, buildSupplierCorrection, canExportSupplierExcel, draftSupplierNext, downloadSupplierExcel, invoiceCardSub, invoiceCardTitle, overrideInvoice, supplierExcelBar } from './invoice-workspace-supplier.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { orderedBasketRoute } from './request-ordered-basket.js';
 import { positionsTable } from '../ui/kit/screens/blocks.js';
@@ -86,7 +86,7 @@ async function command(invoice, ctx, operation, lineId, body = {}) {
   try {
   assertOperation(invoice, session, operation, lineId);
   const titles = { remove: 'Убрать позицию из счёта?', issue: 'Выставить счёт?', pay: 'Отметить счёт оплаченным?', receive: 'Принять отмеченные позиции на склад?' };
-  const notes = { remove: 'Заявка останется и вернётся в «Формировать». Сумма счёта пересчитается.', issue: 'Нужны №, дата, сумма и наша компания. Это выставление без оплаты.', pay: 'Нужна наша компания — иначе расход не попадёт в «Деньги». Реквизиты эта команда не сохраняет.', receive: 'Будут приняты только отмеченные позиции. Первая приёмка зафиксирует финансы всего счёта.' };
+  const notes = { remove: 'Заявка останется и вернётся в «Формировать». Сумма счёта пересчитается.', issue: 'Нужны №, дата, сумма и наша компания. Это выставление без оплаты.', pay: 'Нужна наша компания — иначе расход не попадёт в «Деньги». Реквизиты эта команда не сохраняет.', receive: `Выбрано позиций: ${body.requestIds?.length}. Первая приёмка зафиксирует финансы всего счёта.` };
   if (operation === 'receive' && !body.requestIds?.length) { toast('Отметьте позиции, которые приехали', { error: true }); return; }
   const direct = !!(body.directOrderId || body.directCostCenter);
   if (operation === 'receive' && !direct) {
@@ -115,13 +115,25 @@ function addPicker(invoice, ctx) {
 }
 
 /** Обе команды приёмки используют один набор отмеченных позиций счёта. */
-const checksOf = new WeakMap();
-const markedIds = invoice => [...(checksOf.get(invoice) || [])].filter(([, cb]) => cb.checked).map(([id]) => id);
+function receiveActions(invoice, ctx, checks) {
+  if (!checks?.size) return [];
+  const markedIds = () => [...checks].filter(([, cb]) => cb.checked).map(([id]) => id);
+  const summary = h('span', { class: 'hint', role: 'status' });
+  const stock = button({ label: 'Принять на склад', onClick: () => command(invoice, ctx, 'receive', null, { requestIds: markedIds() }) });
+  const direct = button({ label: 'Принять на объект', onClick: () => receiveOnObject(invoice, ctx, markedIds()) });
+  const update = () => {
+    const count = markedIds().length;
+    stock.disabled = direct.disabled = !count;
+    summary.textContent = `Выбрано позиций: ${count} из ${checks.size}` + (count ? '' : '. Отметьте полученные позиции.');
+  };
+  for (const cb of checks.values()) cb.addEventListener('change', update);
+  update();
+  return [summary, stock, direct];
+}
 
-async function receiveOnObject(invoice, ctx) {
+async function receiveOnObject(invoice, ctx, requestIds) {
   try {
     assertOperation(invoice, session, 'receive');
-    const requestIds = markedIds(invoice);
     if (!requestIds.length) { toast('Отметьте позиции, которые получил объект', { error: true }); return; }
     const target = await chooseDirectReceipt(invoice.requests.filter(row => requestIds.includes(row.id)));
     if (target) await command(invoice, ctx, 'receive', null, { requestIds, ...target });
@@ -193,18 +205,15 @@ function body(invoice, ctx, notes = []) {
       ] }));
   }
   const checks = p.receive ? new Map() : null;
-  checksOf.set(invoice, checks);
+  const lines = positions(invoice, ctx, { receiveChecks: checks });
   const adjustments = session.canMoney ? invoice.paymentAdjustments || [] : [];
   const orders = (invoice.orders || []).map((order) => typeof order === 'object' ? order : { productionNo: order });
   const delivery = deliveryBlock(invoice, () => refreshInvoice(invoice, ctx));
   return h('div', { 'data-invoice-workspace': invoice.id, class: 'iw-screen' },
     invoice._draftLines ? null : delivery,
     section({ title: 'Позиции', count: (invoice.requests || []).length, open: true, body: [
-      positions(invoice, ctx, { receiveChecks: checks }),
-      supplierExcelBar(invoice, checks ? [
-        button({ label: 'Принять на склад', onClick: () => command(invoice, ctx, 'receive', null, { requestIds: markedIds(invoice) }) }),
-        button({ label: 'Принять на объект', onClick: () => receiveOnObject(invoice, ctx) }),
-      ] : []),
+      lines,
+      supplierExcelBar(invoice, receiveActions(invoice, ctx, checks)),
       addPicker(invoice, ctx),
       newRequestBar(invoice, ctx, refreshInvoice),
     ] }),
@@ -272,8 +281,7 @@ export const invoiceCard = {
       },
       next: (invoice, ctx) => {
         if (invoice._refreshError || (invoice._draftLines && !permissions(invoice, session).draftEditable)) return null;
-        const draft = draftSupplierNext(invoice);
-        if (draft) return draft;
+        if (invoice.status === 'draft' && !invoice.no) return draftSupplierNext(invoice);
         const { main } = steps(invoice, ctx);
         return main ? { text: main.text, primary: { label: main.label, run: main.run } } : null; // нет шага — «Что дальше» не показываем
       },
@@ -282,8 +290,8 @@ export const invoiceCard = {
       menu: (invoice, ctx) => {
         if (invoice._refreshError) return [{ label: 'Обновить', run: () => ctx.reload() }];
         const p = permissions(invoice, session);
-        const menu = [{ label: 'Обновить', run: () => ctx.reload() },
-          { label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) }];
+        const menu = [{ label: 'Обновить', run: () => ctx.reload() }];
+        if (canExportSupplierExcel(invoice)) menu.push({ label: 'Скачать Excel для поставщика', run: () => downloadSupplierExcel(invoice) });
         if (invoice._draftLines && !p.draftEditable) return menu;
         return [...menu,
           p.editLine && !foreignInvoice(invoice) && (invoice.requests || []).some(line => !line.deletedAt && line.status !== 'cancelled') ? { label: 'Внести суммы позиций', run: () => ctx.edit({ _operation: 'amounts' }) } : null,

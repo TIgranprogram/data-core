@@ -24,9 +24,12 @@ const negCls = (m) => (m.type === 'out' ? NEG : '');
 /** Последние 5 записей истории позиции (GET /stock/items/:id/history?limit=5) и «Вся история» — без ограничения. */
 function recentMoves(r) {
   const list = stack(busyBlock('История движений')); const more = h('div', { class: 'actions' }); const box = h('div');
-  const paint = (count) => box.replaceChildren(section({ tone: 'gold', title: 'Последние записи', count, open: box.querySelector('details.k-sec')?.open ?? true, body: [list, more] })); paint(null);
+  const paint = (count) => box.replaceChildren(section({ tone: 'gold', title: 'Движения', count,
+    open: count !== 0 && (box.querySelector('details.k-sec')?.open ?? true), body: [list, more] }));
+  paint(null);
   const show = (res, full) => {
-    paint(res.total ?? res.items.length); if (!res.items.length) { list.replaceChildren(hint('Движений нет. Приход и списание — кнопки в карточке позиции.')); more.replaceChildren(); return; }
+    paint(res.total ?? res.items.length);
+    if (!res.items.length) { list.replaceChildren(hint('Движений нет.')); more.replaceChildren(); return; }
     list.replaceChildren(...res.items.map((m) => { const target = targetNote(m); return row({ lead: date(m.date), title: HIST[m.type] || m.type,
       side: h('span', { class: 'num' + negCls(m) }, (m.type === 'in' ? '+' : m.type === 'out' ? '−' : '') + qty(m.qty)),
       below: target || m.note ? h('span', null, target, target && m.note ? ' · ' : null, m.note || null) : null }); }));
@@ -55,7 +58,7 @@ export const stockCard = {
         const open = (kind) => ({ run: async () => { openStockOp(kind, r.id); } });
         if (r.reservedQty > 0) return { text: `В брони ${qty(r.reservedQty)} ${unit(r)} — можно выдать под заказ.`, primary: { label: 'Выдать из брони', title: 'Количество и объект — из брони', ...open('fromres') } };
         if (r.status === 'none' || r.status === 'low') return { tone: 'warn', text: r.status === 'none' ? 'Закончилось — примите поставку или закажите.' : 'Ниже минимума — пора принять поставку или заказать.', primary: { label: '+ Принять', title: 'Поступление на склад', ...open('in') } };
-        return { text: 'Хватает. Нужно выдать — «− Выдать»; поступило — «+ Принять» в «⋯».', primary: { label: '− Выдать', title: 'Кому и под что выдано — в правой панели', ...open('out') } };
+        return { primary: { label: '− Выдать', title: 'Кому и под что выдано — в правой панели', ...open('out') } };
       },
       facts: (r) => [
         ['Остаток', `${qty(r.quantity)} ${unit(r)}`],
@@ -92,7 +95,7 @@ export const stockCard = {
         { label: 'Заказать (новая заявка)', run: (row) => orderItem(row) },
         qrPrintAction('S'),
       ]; },
-      // C119 шаг 3: без вкладок — последние движения сразу под шапкой, «Заказано» и «Для паспорта» — блоками ниже
+      // C119 шаг 3: последние движения под шапкой, заявки и сведения для паспорта ниже.
       body: (r) => stack(recentMoves(r), orderedBlock(r), materialOfferSection(r), materialRequestLinks(r), passportSpecView(r)),
     }),
     editable: () => false, // «Изменить» — в «⋯»: внизу панели главная — в «Что дальше»
