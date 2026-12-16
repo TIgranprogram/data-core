@@ -1,4 +1,4 @@
-import { materialOfferSection, materialRequestLinks } from './material-card-sources.js';
+import { materialOfferSection, materialRequestLinks, materialPhotoFallback } from './material-card-sources.js';
 import { stockCopyAction } from './stock-copy.js';
 import { api } from '../core/api.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
@@ -46,6 +46,8 @@ function recentMoves(r) {
 export const stockCard = {
     ...screenCard({
       title: stockPositionName,
+      photoInOverview: true,
+      photoFallback: materialPhotoFallback,
       sub: (r) => [r.categoryName, stockPositionCode(r)].filter(Boolean).join(' · '),
       stage: (r) => badge(STOCK_STATUS, r.status),
       warns: (r) => [r.hangingQty > 0 && { tone: 'warn', title: `Висит в брони: ${qty(r.hangingQty)} ${unit(r)}`, sub: 'Заказ уже отгружен, закрыт или аннулирован, а материал всё ещё в брони.', label: 'Снять бронь', run: () => { openStockOp('unreserve', r.id); } }],

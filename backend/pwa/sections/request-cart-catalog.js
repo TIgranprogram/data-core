@@ -1,4 +1,5 @@
 import { normSearch } from '../core/facets.js';
+import { basketArticleKey, basketMaterialIndex } from './basket-line-facts.js';
 import { api } from '../core/api.js';
 import { addPurchasePipe } from './request-cart-pipes.js';
 import { requestCatalogType } from './request-cart-types.js';
@@ -75,4 +76,41 @@ export function catalogRows(items) {
   }
   for (const { row } of pipes.values()) rows.push(row);
   return rows.sort((a, b) => a.name.localeCompare(b.name, 'ru', { numeric: true }) || (a.pipe?.lengthM ?? 0) - (b.pipe?.lengthM ?? 0));
+}
+
+// Сохранённая копия фотографии в черновике могла устареть. Заявки и отдельные варианты
+// имеют собственные изображения. Сверяем только обычные строки по ID и артикулу.
+export function syncCatalogPhotos(rows, fresh) {
+  const sources = basketMaterialIndex(fresh);
+  let changed = false;
+  for (const row of rows) {
+    if (row.linked || row.variantOnly || row.pipe || !row.materialId) continue;
+    const source = sources.get(String(row.materialId));
+    if (!source || !('photos' in source || 'photo' in source)) continue;
+    const article = basketArticleKey(row.article);
+    if (article && article !== basketArticleKey(source.article)) continue;
+    const photos = source.photos ?? [];
+    const photo = source.photo ?? photos[0] ?? null;
+    const same = (a, b) => (a?.url || a?.thumb) === (b?.url || b?.thumb) && a?.thumb === b?.thumb;
+    if (same(row.photo, photo) && photos.length === (row.photos?.length || 0)
+        && photos.every((p, i) => same(row.photos[i], p)) && !row.photoThumb && !row.materialPhoto) continue;
+    Object.assign(row, { photo, photos });
+    delete row.materialPhoto;
+    delete row.photoThumb;
+    changed = true;
+  }
+  return changed;
+}
+
+export function cartSupplierPicker(basket, currentDraft, currentItems) {
+  const supplierFor = row => {
+    if (basket?.orderedEditor) return { supplierId: basket.supplierId, supplierName: basket.supplierName };
+    const saved = currentDraft().rows.find(item => item.materialId === row.materialId && Object.hasOwn(item, 'supplierId'));
+    const source = saved || currentItems().find(item => String(item.materialId || item.id) === row.materialId);
+    return source ? { supplierId: source.supplierId || null, supplierName: source.supplierName || '' } : {};
+  };
+  if (!currentDraft().pending) for (const row of currentDraft().rows) {
+    if (!Object.hasOwn(row, 'supplierId')) Object.assign(row, supplierFor(row));
+  }
+  return supplierFor;
 }

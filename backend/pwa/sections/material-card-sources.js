@@ -6,6 +6,8 @@ import { actions, button, hint, link, row, section, stack } from '../ui/kit/inde
 import { busyBlock, failBlock } from '../ui/kit/busy.js';
 import { openCard } from '../ui/kit/card.js';
 import { toastError } from '../ui/kit/toast.js';
+import { gallery } from '../ui/kit/card-gallery.js';
+import { ordered } from './item-orders.js';
 import { productLink } from './product-link.js';
 
 const ENTRY_COUNT = 20;
@@ -93,4 +95,34 @@ export function materialRequestLinks(material) {
       });
     },
   });
+}
+
+const photoKey = value => String(value ?? '').trim().toLocaleUpperCase('ru');
+
+// Фото заявки остаётся иллюстрацией источника, без управления фото склада.
+// Одновременный GET с блоком «Заказано» объединяется в core/api.
+export function materialPhotoFallback(material) {
+  const box = stack(hint('Фото товара не добавлено'));
+  if (!canOpen(session, 'requests')) return box;
+  ordered(material.id).then(async ({ open }) => {
+    if (!box.isConnected || open.length !== 1) return;
+    const [order] = open;
+    const name = photoKey(material.name);
+    if (!order.id || !order.num || !name || photoKey(order.title) !== name) return;
+    const id = encodeURIComponent(order.id);
+    const request = await api('/supply/requests/' + id, { fresh: true });
+    if (!box.isConnected || request.id !== order.id || request.materialId !== material.id
+        || !['in_progress', 'requested', 'ordered'].includes(request.status)
+        || request.num !== order.num || photoKey(request.title) !== name
+        || photoKey(request.unit) !== photoKey(material.unit)
+        || (request.article && photoKey(request.article) !== photoKey(material.article))
+        || (request.color && photoKey(request.color) !== photoKey(material.color))) return;
+    const photos = request.photos?.filter(photo => photo?.url);
+    if (photos?.length) box.replaceChildren(
+      link({ label: 'Из заявки №' + request.num, href: '#requests?open=' + id }),
+      gallery(photos));
+  }).catch(error => {
+    if (box.isConnected && error.status !== 403 && error.status !== 404) box.append(hint('Не удалось проверить фото заявки'));
+  });
+  return box;
 }

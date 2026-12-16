@@ -107,6 +107,9 @@ async function fixture(t, { role = 'manager', requestCartCreate = true, theme = 
       const item = catalog.find(row => path.endsWith(`/${row.id}/move`));
       return route.fulfill({ json: item });
     }
+    if (/^\/api\/stock\/items\/[^/]+\/ordered$/.test(path) && req.method() === 'GET') {
+      return route.fulfill({ json: { open: [], inTransit: 0, suppliers: [] } });
+    }
     const stockItem = /^\/api\/stock\/items\/([^/]+)$/.exec(path);
     if (stockItem && req.method() === 'GET') {
       const item = catalog.find(row => (row.materialId || row.id) === stockItem[1]);
@@ -5075,6 +5078,184 @@ test('C309: один поставщик в двух корзинах, непол
   assert.deepEqual(errors, []);
 });
 
+test('C321: карточка обновляет миниатюру в открытом подборе и черновике без потери количества', async t => {
+  const picture = key => ({ url: '/uploads/c321-' + key + '.svg', thumb: '/uploads/c321-' + key + '.svg' });
+  const a = { ...material(8, 'Саморез потайной 5х30 DIN 7982', 'шт', 'СКЛ-2026-126', 'Крепёж'),
+    quantity: 500, free: 500, status: 'ok', internalCode: 'СКЛ-2026-126', photo: picture('washer') };
+  const b = { ...material(9, 'Саморез потайной 6х140 DIN 7982', 'шт', 'СКЛ-2026-125', 'Крепёж'), photo: picture('long') };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [a, b] });
+  const reads = [];
+  page.on('request', req => { const path = new URL(req.url()).pathname; if (/^\/api\/stock\/items\/[^/]+$/.test(path)) reads.push(path); });
+  await page.route('**/uploads/c321-*.svg', route => {
+    const key = route.request().url().split('c321-').at(-1).split('.')[0];
+    const shape = key === 'washer' ? '<circle cx="36" cy="36" r="15" stroke-width="8" fill="none"/>'
+      : '<path d="M10 56L' + (key === 'long' ? '57 9l6 6L16 62' : '41 25l6 6L16 62') + 'Z"/>';
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" stroke="#345" fill="#789">' + shape + '</svg>' });
+  });
+  const panel = await enter(page);
+  await panel.getByRole('button', { name: /^Крепёж/ }).click();
+  await btn(panel, 'Все позиции категории').click();
+  const row = name => page.getByRole('row').filter({ has: btn(page, name) });
+  const image = (name, key) => row(name).locator('img[src="' + picture(key).url + '"]').waitFor();
+  await image(a.name, 'washer');
+  await assertCatalogFits(panel, panel.getByRole('table', { name: 'Товары каталога' }),
+    [quantity(panel, a), row(a.name).getByRole('button', { name: /В корзину/ })]);
+  await quantity(panel, a).fill('7');
+  await add(panel, a);
+  await btn(panel, a.name).click();
+  await shot(page, 'c321-before');
+  assert.deepEqual(reads, []);
+  delete a.photo;
+  a.photos = [picture('short')];
+  const link = page.getByRole('link', { name: 'Открыть товар', exact: true });
+  assert.equal(await link.getAttribute('href'), '#stock?open=' + a.id);
+  await link.click();
+  await page.getByRole('heading', { name: a.name, exact: true }).waitFor();
+  await page.locator('.k-card-summary img.g-big').evaluate(img => img.decode());
+  assert.equal(await page.locator('.k-card-summary img.g-big').getAttribute('src'), picture('short').url);
+  await shot(page, 'c321-card');
+  await page.keyboard.press('Escape');
+  await image(a.name, 'short');
+  await image(b.name, 'long');
+  assert.equal(await btn(panel, a.name).getAttribute('aria-expanded'), 'true');
+  assert.deepEqual(reads, ['/api/stock/items/' + a.id]);
+  await shot(page, 'c321-after');
+  await btn(panel, 'Корзина (1)').click();
+  await panel.locator('img[src="' + picture('short').url + '"]').waitFor();
+  assert.equal(await panel.locator('img[src="' + picture('washer').url + '"]').count(), 0);
+  assert.equal(await quantity(panel, a).inputValue(), '7');
+  await shot(page, 'c321-cart');
+  await page.reload();
+  const reopened = await enter(page);
+  await reopened.locator('img[src="' + picture('short').url + '"]').waitFor();
+  assert.equal(await quantity(reopened, a).inputValue(), '7');
+  await page.goto(origin + '/app/#stock?open=' + a.id);
+  await page.getByRole('heading', { name: a.name, exact: true }).waitFor();
+  await page.locator('.k-card-summary img.g-big').evaluate(img => img.decode());
+  assert.equal(await page.locator('.k-card-summary img.g-big').getAttribute('src'), picture('short').url);
+  await page.getByText('Открытых заявок нет.', { exact: false }).waitFor({ state: 'attached' });
+  await shot(page, 'c321-stock');
+  assert.deepEqual(errors, []);
+});
+
+test('C321: медленный список не откатывает просмотренное фото и обновляет соседнее', async t => {
+  const { page } = await fixture(t);
+  let release, started;
+  const held = new Promise(resolve => { release = resolve; });
+  const ready = new Promise(resolve => { started = resolve; });
+  t.after(() => release());
+  await page.route('**/api/stock/lookup?*', async route => {
+    started();
+    await held;
+    await route.fulfill({ json: items([{ materialId: 'a', photo: { url: 'old' } }, { materialId: 'b', photo: { url: 'next' } }]) });
+  });
+  const response = page.evaluate(async () => {
+    const { catalogCardEvents } = await import('/app/sections/request-catalog-position.js');
+    let result;
+    const flow = catalogCardEvents({ active: () => true, viewed() {}, loaded: rows => { result = rows; }, failed: e => { throw e; } });
+    const waiting = flow.refreshed();
+    flow.viewed({ materialId: 'a', photos: [{ url: 'new' }] });
+    await waiting;
+    return result.map(row => row.photo.url);
+  });
+  await Promise.race([ready, response]);
+  release();
+  assert.deepEqual(await response, ['new', 'next']);
+});
+
+test('C321: удаление фото очищает старый черновик только при точном соответствии', async t => {
+  const { page } = await fixture(t);
+  const result = await page.evaluate(async () => {
+    const { syncCatalogPhotos } = await import('/app/sections/request-cart-catalog.js');
+    const saved = { materialId: 'm', article: 'A', photo: { url: 'old' }, photoThumb: 'old', materialPhoto: 'old' };
+    const rows = [{ ...saved }, { ...saved, linked: true }, { ...saved, variantOnly: true },
+      { ...saved, article: 'B' }, { ...saved, materialId: 'another' }];
+    const fresh = [{ id: 'm', article: 'A', photos: [] }];
+    syncCatalogPhotos(rows, fresh);
+    return [rows[0], rows.slice(1).map(row => row.photo.url), syncCatalogPhotos(rows, fresh)];
+  });
+  assert.deepEqual(result, [{ materialId: 'm', article: 'A', photos: [], photo: null }, Array(4).fill('old'), false]);
+});
+
+test('C321: фото единственной точной заявки подписано и доступно только для просмотра', async t => {
+  const item = { ...material(6, 'Саморез 6×35', 'шт', 'СКЛ-2026-636', 'Крепёж'),
+    quantity: 0, free: 0, status: 'none', internalCode: 'СКЛ-2026-636', photos: [] };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock'], catalog: [item] });
+  const image = '/uploads/c321-request.svg';
+  const order = { id: 'q636', num: 1172, title: item.name, qty: 500, unit: 'шт', status: 'in_progress' };
+  const request = { ...order, materialId: item.id, photos: [{ url: image }] };
+  let reads = 0, listReads = 0;
+  const open = [order];
+  await page.route('**/api/stock/items/*/ordered', route => {
+    listReads++;
+    return route.fulfill({ json: { open, inTransit: 500, suppliers: [] } });
+  });
+  await page.route('**/api/supply/requests/q636', route => {
+    reads++;
+    return route.fulfill({ json: request });
+  });
+  await page.route('**/uploads/c321-request.svg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><path d="M12 57L48 21L42 11L60 29L51 25Z" fill="#627d98"/></svg>' }));
+  await page.goto(origin + '/app/#stock?open=' + item.id);
+  const overview = page.locator('.k-card-summary');
+  const source = overview.getByRole('link', { name: 'Из заявки №1172' });
+  await source.waitFor();
+  assert.equal(await source.getAttribute('href'), '#requests?open=q636');
+  await overview.locator('img.g-big').evaluate(img => img.decode());
+  assert.equal(await overview.locator('.pf-main,.g-del').count(), 0);
+  assert.equal(listReads, 1);
+  assert.equal(reads, 1);
+  await shot(page, 'c321-request');
+  request.article = 'ДРУГОЙ';
+  const finished = page.waitForResponse('**/api/supply/requests/q636');
+  await page.reload();
+  await (await finished).finished();
+  await overview.getByText('Фото товара не добавлено').waitFor();
+  assert.equal(await source.count(), 0);
+  assert.equal(await overview.locator('img').count(), 0);
+  assert.equal(reads, 2);
+  delete request.article;
+  request.status = 'received';
+  const closed = page.waitForResponse('**/api/supply/requests/q636');
+  await page.reload();
+  await (await closed).finished();
+  await overview.getByText('Фото товара не добавлено').waitFor();
+  assert.equal(await overview.locator('img').count(), 0);
+  assert.equal(reads, 3);
+  request.status = order.status;
+  open.push({ ...order, id: 'q637', num: 1173 });
+  await page.reload();
+  await page.getByText('№1173', { exact: true }).waitFor({ state: 'attached' });
+  assert.equal(await overview.locator('img').count(), 0);
+  assert.equal(reads, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('C321: товар без фото имеет одно место для снимка в складе и подборе', async t => {
+  const item = { ...material(6, 'Саморез 6×35', 'шт', 'СКЛ-2026-636', 'Крепёж'),
+    quantity: 0, free: 0, status: 'none', internalCode: 'СКЛ-2026-636', photos: [] };
+  const { page, errors } = await fixture(t, { sections: ['requests', 'stock', 'suppliercatalog'], catalog: [item] });
+  const verify = async name => {
+    await page.getByRole('heading', { name: item.name, exact: true }).waitFor();
+    const overview = page.locator('.k-card-summary');
+    await overview.getByText('Фото товара не добавлено', { exact: true }).waitFor();
+    await overview.getByText('Остаток', { exact: true }).waitFor();
+    assert.equal(await overview.locator('img').count(), 0);
+    await page.getByText('Открытых заявок нет.', { exact: false }).waitFor({ state: 'attached' });
+    await shot(page, name);
+  };
+  await page.getByRole('link', { name: 'Каталог номенклатуры', exact: true }).click();
+  await page.getByRole('button', { name: /^Крепёж/ }).click();
+  await btn(page, 'Все позиции категории').click();
+  await btn(page, item.name).click();
+  await page.getByRole('link', { name: 'Открыть товар', exact: true }).click();
+  await verify('c321-empty-catalog');
+  await page.keyboard.press('Escape');
+  await page.goto(origin + '/app/#stock?open=' + item.id);
+  await verify('c321-empty-stock');
+  assert.deepEqual(errors, []);
+});
+
 test('C309: обычная строка каталога показывает фото точного товара после reload', async t => {
   const item = { ...material(8, 'Коуш контрольный', 'шт', 'С13-16СС', 'Крепёж'),
     photo: { url: '/uploads/catalog-exact.svg', thumb: '/uploads/catalog-exact.svg' }, color: 'Серый' };
@@ -5187,7 +5368,7 @@ test('C309: повторное открытие корзины после сме
   const img = name => '/uploads/c309-fresh-' + name + '.svg';
   const picture = name => ({ url: img(name), thumb: img(name) });
   const item = { ...material(3, 'Позиция с новым фото', 'шт', '001245', 'Комплектующие'), photo: picture('before') };
-  const draft = { rows: [{ name: item.name, materialId: item.id, qty: 1, unit: 'шт' }], pending: null };
+  const draft = { rows: [{ name: item.name, materialId: item.id, qty: 1, unit: 'шт', article: item.article, photo: item.photo }], pending: null };
   const { page } = await fixture(t, { sections: ['requests', 'stock'], catalog: [item] });
   let holdNext = false;
   let observed, release;

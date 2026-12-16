@@ -5,7 +5,7 @@ import { actions, button, catalogShelves, hint, link, searchBox, select, stack }
 import { openCard } from '../ui/kit/card.js';
 import { materialCardLink } from './material-card-link.js';
 import { stock } from './stock.js';
-import { lookupRequestCatalog, opensMetalList } from './request-cart-catalog.js';
+import { lookupRequestCatalog, opensMetalList, syncCatalogPhotos } from './request-cart-catalog.js';
 import { cartPosition, cartToolbar } from './request-cart-layout.js';
 
 function openCatalogPosition(event, { id, copy = false, category, refreshed, closed, useExisting }) {
@@ -37,19 +37,19 @@ export function catalogCreatePosition(category, { refreshed, opened, closed, use
     } });
 }
 
-export function catalogPositionActions(row, { alternatives, refreshed, useExisting }) {
+export function catalogPositionActions(row, { alternatives, useExisting, cardEvents }) {
   if (!canOpen(session, 'stock') || !row.materialId) return null;
   const editable = canEditSection(stock);
   const sources = alternatives.flatMap(variant => (variant.pipe?.sourceMaterials || [variant]).map(item => ({ ...item, length: variant.pipe?.lengthM })));
   const choose = sources.length > 1;
   let id = choose ? '' : row.materialId;
-  const open = (copy, event) => openCatalogPosition(event, { id, copy, refreshed, useExisting });
-  const view = h('span', null, materialCardLink(id));
+  const open = (copy, event) => openCatalogPosition(event, { id, copy, refreshed: cardEvents.refreshed, useExisting });
+  const view = h('span', null, materialCardLink(id, undefined, cardEvents));
   const edit = editable ? button({ label: 'Редактировать', size: 'S', disabled: !id, onClick: event => open(false, event) }) : null;
   const copy = editable ? button({ label: 'Создать похожую', size: 'S', disabled: !id, onClick: event => open(true, event) }) : null;
   const source = choose ? select({ label: 'Конкретная позиция склада', options: [
     ['', 'Выберите позицию'], ...sources.map(item => [item.materialId, [item.name, item.length && item.length + ' м', item.article, item.unit].filter(Boolean).join(' · ') || item.materialId]),
-  ], value: '', onChange: value => { id = value; view.replaceChildren(...(id ? [materialCardLink(id)] : [])); if (editable) edit.disabled = copy.disabled = !id; } }) : null;
+  ], value: '', onChange: value => { id = value; view.replaceChildren(...(id ? [materialCardLink(id, undefined, cardEvents)] : [])); if (editable) edit.disabled = copy.disabled = !id; } }) : null;
   return h('div', null, source, actions(view, edit, copy));
 }
 
@@ -79,6 +79,31 @@ export async function refreshCatalogItems(onLoaded, onError) {
     const { items = [] } = await lookupRequestCatalog();
     onLoaded(items);
   } catch (error) { onError(error); }
+}
+
+// Поздний ответ списка сохраняет более свежие фото открытых за это время
+// карточек, но не теряет изменения остальных позиций.
+export function catalogCardEvents({ active, loaded, viewed, failed }) {
+  let pending;
+  return {
+    async refreshed() {
+      const previews = pending = new Map();
+      try {
+        await refreshCatalogItems(items => {
+          if (pending !== previews || !active()) return;
+          if (previews.size) syncCatalogPhotos(items, [...previews.values()]);
+          loaded(items);
+        }, error => { if (pending === previews && active()) failed(error); });
+      } finally {
+        if (pending === previews) pending = null;
+      }
+    },
+    viewed(item) {
+      if (!active()) return;
+      pending?.set(String(item.materialId || item.id), item);
+      viewed(item);
+    },
+  };
 }
 
 export function supplierPricesLink() {

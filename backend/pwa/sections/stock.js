@@ -146,7 +146,7 @@ export const stock = {
   newTitle: 'Новая позиция склада',
   entityType: 'Material',
   historyLabels: { 'stock.item.created': 'Создана', 'stock.item.updated': 'Изменена', 'stock.item.deleted': 'Удалена', 'stock.item.restored': 'Восстановлена', 'stock.item.moved': 'Движение по складу' },
-  get: (id) => api(`/stock/items/${id}`),
+  get: (id) => api(`/stock/items/${id}`, { fresh: true }),
 
   list: {
     path: '/stock/items',

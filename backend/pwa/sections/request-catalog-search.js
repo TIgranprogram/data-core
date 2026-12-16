@@ -16,7 +16,7 @@ function variantProductName(lines) {
   return title && lines.every(line => line.productTitle === title) ? title : null;
 }
 
-export function catalogSearch(items, linkedRows) {
+export function catalogSearch(items, linkedRows, cardEvents) {
   const sources = basketMaterialIndex(items);
   const aliases = new Map();
   const linkedByMaterial = new Map();
@@ -123,7 +123,7 @@ export function catalogSearch(items, linkedRows) {
       const label = basketLineTitle(basketLineIdentity(row));
       if (!id) return h('span', null, label, h('small', { class: 'muted' }, ' · Нет связи с товаром'));
       if (!sources.has(id)) return h('span', null, label, h('small', { class: 'muted' }, ' · Товар недоступен в подборе'));
-      return materialCardLink(id, label) || label;
+      return materialCardLink(id, label, cardEvents) || label;
     },
   };
 }
