@@ -47,7 +47,7 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   };
   el.addEventListener('click', clickGuard, true);
 
-  const moveGhost = (d, x, y) => {
+  const moveGhost = (d, x, y, scroll = true) => {
     if (d.caption) {
       const { clientWidth, clientHeight } = document.documentElement;
       const left = Math.max(0, Math.min(x + 16, clientWidth - d.captionWidth - 8));
@@ -59,6 +59,7 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     d.rejected = t && !canDrop(t) ? t : null;
     if (d.rejected) t = null;
     if (d.over !== t) { setTarget(d.over, false); setTarget(t, true); d.over = t; }
+    if (!scroll) return;
     const scrollNode = typeof scroller === 'function' ? scroller() : scroller;
     if (scrollNode) {
       const b = scrollNode.getBoundingClientRect();
@@ -87,20 +88,29 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     } else el.classList.add(sourceClass);
     document.body.classList.add('dragging');
     d.started = true;
+    // Захватываем указатель после порога, чтобы простой щелчок по ссылке остался щелчком.
+    if (!d.touch && el.isConnected) {
+      try { el.setPointerCapture(d.pointerId); } catch { /* событие уже завершилось */ }
+    }
     if (navigator.vibrate && d.touch) navigator.vibrate(15);
     moveGhost(d, e.clientX, e.clientY);
   };
+  const preventNative = e => e.preventDefault();
   const finish = (commit) => {
     const d = active; active = null;
     if (!d) return;
     clearTimeout(d.timer);
+    document.removeEventListener('selectstart', preventNative, true);
+    document.removeEventListener('dragstart', preventNative, true);
+    window.removeEventListener('blur', onCancel);
+    el.removeEventListener('lostpointercapture', onCancel);
+    if (el.hasPointerCapture?.(d.pointerId)) el.releasePointerCapture(d.pointerId);
     document.removeEventListener('pointermove', onMove);
     document.removeEventListener('pointerup', onUp);
     document.removeEventListener('pointercancel', onCancel);
     document.removeEventListener('keydown', onEsc, true);
     if (frame) {
       document.removeEventListener('pointerout', onExit, true);
-      window.removeEventListener('blur', onCancel);
     }
     if (!d.started) { flushDeferred(); return; }
     lastEnd = Date.now();
@@ -132,14 +142,18 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     const step = dragStep({ touch: d.touch, started: d.started, dist });
     if (step === 'cancel') { finish(false); return; }
     if (step === 'wait') return;
-    if (step === 'start') start(d, e);
     e.preventDefault();
-    moveGhost(d, e.clientX, e.clientY);
+    if (step === 'start') start(d, e);
+    else moveGhost(d, e.clientX, e.clientY);
   }
   const insideViewport = (e) => e.clientX >= 0 && e.clientY >= 0 &&
     e.clientX < document.documentElement.clientWidth && e.clientY < document.documentElement.clientHeight;
-  const onUp = (e) => { if (active && e.pointerId === active.pointerId) finish(!frame || insideViewport(e)); };
-  const onCancel = () => finish(false);
+  const onUp = e => {
+    if (!active || e.pointerId !== active.pointerId) return;
+    if (active.started && insideViewport(e)) moveGhost(active, e.clientX, e.clientY, false);
+    finish(insideViewport(e));
+  };
+  const onCancel = e => { if (e.pointerId == null || e.pointerId === active?.pointerId) finish(false); };
   const onExit = (e) => {
     if (e.pointerId === active?.pointerId && !e.relatedTarget) finish(false);
   };
@@ -148,9 +162,9 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
   const down = (e) => {
     e.stopPropagation(); // вложенные перетаскиваемые (позиция внутри карточки заказа) не мешают друг другу
     if (active || !canStart() || (e.pointerType === 'mouse' && e.button !== 0)) return;
-    if (frame && lastSource === el) lastSource = null;
+    if (lastSource === el) lastSource = null;
     if (handleSel && !e.target.closest?.(handleSel)) return;
-    if (e.target.closest?.('button, a:not([data-drag-link]), input, select, textarea')) return;
+    if (e.target.closest?.('button, a:not([data-drag-link]), input, select, textarea, [contenteditable=true], [role=separator]')) return;
     if (!handleSel && e.target.closest?.('summary')) return; // summary перетаскивается только через явную ручку
     const d = { over: null, started: false, x0: e.clientX, y0: e.clientY, pointerId: e.pointerId, touch: e.pointerType !== 'mouse', ghost: null };
     active = d;
@@ -159,10 +173,14 @@ export function draggable(el, { canStart = () => true, canDrop = () => true, onD
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onCancel);
     document.addEventListener('keydown', onEsc, true);
-    if (frame) {
-      document.addEventListener('pointerout', onExit, true);
-      window.addEventListener('blur', onCancel);
+    if (!d.touch) {
+      // До первого движения браузер уже может начать выделять текст или тянуть картинку.
+      document.addEventListener('selectstart', preventNative, true);
+      document.addEventListener('dragstart', preventNative, true);
+      el.addEventListener('lostpointercapture', onCancel);
     }
+    window.addEventListener('blur', onCancel);
+    if (frame) document.addEventListener('pointerout', onExit, true);
   };
   const touchMove = (e) => { if (active?.started) e.preventDefault(); };
   const ctx = (e) => { if (active) e.preventDefault(); };

@@ -205,7 +205,7 @@ export function mountBoard(board, path, initialQuery, { onOpen, onChanged, onTot
       const stateKey = g.stateKey?.(rs) || k;
       if (!col.gkeys.includes(stateKey)) col.gkeys.push(stateKey);
       return [groupCard(k, g, rs, () => rs.map((row) => cardEl(row, c)), col, stateKey)];
-    });
+    }, groupPrefs);
     syncTog(col);
   }
   /** Карточка группы (счёт): клик по корпусу ▸/▾ раскрывает позиции; № счёта — отдельный чип (открыть счёт), не ссылка в тексте. */
