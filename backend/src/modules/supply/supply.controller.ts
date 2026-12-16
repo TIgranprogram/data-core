@@ -1,3 +1,4 @@
+import { SupplyImportsService } from './supply-imports.service';
 import { canReadBasketProduct } from './basket-product-access';
 import { invoiceFieldScope } from './invoice-extra-fields';
 import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-invoice';
@@ -57,6 +58,7 @@ export class SupplyController {
     private readonly excel: SupplierExcelService,
     private readonly catalog: SupplierCatalogService,
     private readonly invoices: SupplyInvoiceService,
+    private readonly imports: SupplyImportsService,
   ) {}
 
 // ───────── Счета поставщиков: заявки группой → черновик счёта (по поставщику) → выставлен → оплачен ─────────
@@ -549,18 +551,21 @@ export class SupplyController {
   @ApiQuery({ name: 'sort', required: false, description: 'num | requestDate | title | qty | priceHint | status | requestedBy | createdAt | updatedAt | deletedAt; «-» — по убыванию (умолч. -requestDate)' })
   @ApiQuery({ name: 'status', required: false, description: 'через запятую: in_progress, requested, ordered, paid, received, cancelled' })
   @ApiQuery({ name: 'excludeBaskets', required: false, description: '1 — для status=requested исключить заявки видимых корзин' })
+  @ApiQuery({ name: 'orderedBoard', required: false, description: '1 — в колонке «Заказать» исключить доступные подтверждённые номерные счета MAX, кроме отмеченных «В работе»' })
   @ApiQuery({ name: 'basketOrigins', required: false, description: '1 — добавить basketOrder для заявок из переводов корзин в «Заказать» и «Оплачено»' })
   @ApiQuery({ name: 'supplierId', required: false }) @ApiQuery({ name: 'categoryId', required: false }) @ApiQuery({ name: 'materialId', required: false })
   @ApiQuery({ name: 'requestedBy', required: false }) @ApiQuery({ name: 'priority', required: false })
   @ApiQuery({ name: 'from', required: false, description: 'ГГГГ-ММ-ДД' }) @ApiQuery({ name: 'to', required: false, description: 'ГГГГ-ММ-ДД' })
   @ApiQuery({ name: 'deleted', required: false, description: '1 — только удалённые (корзина)' })
-  list(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+  async list(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     if (!sectionOpen(openSectionsFor(user), 'requests')) {
       return this.supply.list({ ...q, excludeBaskets: undefined, basketOrigins: undefined }, scope, user?.organizationId);
     }
     const canReturn = canCreateRequestCart(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
     const allowAttach = canSeeMoney(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
-    return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach, canReadBasketProduct(user));
+    const excluded = q.orderedBoard === '1' && q.status === 'ordered' && q.deleted !== '1' && user
+      ? await this.imports.orderedExclusions(user, scope) : [];
+    return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach, canReadBasketProduct(user), excluded);
   }
 
   @AppSection('requests', 'stock')

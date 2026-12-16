@@ -12,7 +12,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, theme, role = 'manager') {
+async function fixture(t, theme, role = 'manager', sampleOrders = false) {
   const width = 1450, height = 900, id = 905;
   const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
@@ -35,6 +35,17 @@ async function fixture(t, theme, role = 'manager') {
       try { return await route.fulfill({ contentType: mime[extname(file)] || 'application/octet-stream',
         body: await readFile(new URL(file, app)) }); }
       catch (error) { if (error.code !== 'ENOENT') throw error; return route.fulfill({ status: 404 }); }
+    }
+    if (path === '/api/supply/requests') {
+      reads.push(url.searchParams);
+      if (sampleOrders && url.searchParams.get('status') === 'ordered') {
+        const items = [1,2,3].map(n => ({
+          id: oid(500+n), num: 1600+n, title: 'Позиция ' + n, qty: 1, unit: 'шт', status: 'ordered',
+          supplierId: oid(750+n), supplierName: n === 3 ? 'ПРОММЕТИЗ' : 'Поставщик ' + n,
+          invoiceId: oid(600+n), invoiceStatus: 'draft', orderInWork: n === 3, priceHint: n === 3 ? 7500 : 0,
+        }));
+        return route.fulfill({ json: { items, total: items.length, sum: 7500 } });
+      }
     }
     if (path === '/api/auth/me') return route.fulfill({ json: user });
     const data = Array.from({ length: 26 }, (_,i) => ({
@@ -64,8 +75,31 @@ async function fixture(t, theme, role = 'manager') {
     return route.fulfill({ json: {items:[],total:0} });
   });
   await page.goto(origin + '/app/#requests?view=board');
-  return { page, errors, writes };
+  return { page, errors, writes, reads };
 }
+test('C284 — отдельный фильтр MAX только для «Заказать», переход к счёту справа и обратно', async t => {
+  const { page, errors, writes, reads } = await fixture(t, 'soft', 'manager', true);
+  const column = page.locator('.col[data-key="ordered"]').first();
+  await column.getByText('ПРОММЕТИЗ', { exact: false }).first().waitFor();
+  assert.equal(await column.locator('.col-head .n').textContent(), '3');
+  assert.match((await column.locator('.col-head .col-sum').textContent()).replace(/\s/g, ''), /^7500/);
+  assert.equal(await column.getByText('Счёт без номера', { exact: true }).count(), 3);
+  assert.equal(await column.getByText('30/11-02', { exact: false }).count(), 0);
+  const tab = page.locator('#requests-status-tab-imports');
+  await tab.click();
+  const panel = page.locator('.import-view');
+  await panel.getByText('30/11-02', { exact: false }).first().click();
+  await panel.getByText('Строка 1', { exact: true }).first().waitFor();
+  await tab.click();
+  await page.locator('.col[data-key="ordered"]').first().waitFor();
+  const orders = reads.filter(q => q.get('status') === 'ordered' && q.has('basketOrigins'));
+  assert.ok(orders.length && orders.every(q => q.get('orderedBoard') === '1'));
+  assert.ok(reads.some(q => q.get('status') === 'paid' && !q.has('orderedBoard')));
+  assert.ok(reads.every(q => !q.has('orderedBoard') || q.get('status') === 'ordered'));
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
+
 for (const theme of ['soft','dark','light']) test('C284 — реестр, выбор и подтверждение, ' + theme, async t => {
   const { page, errors, writes } = await fixture(t,theme);
   const tab = page.locator('#requests-status-tab-imports');

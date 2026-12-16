@@ -236,6 +236,52 @@ describe('C284 — оригиналы в истории, подтвержден�
     expect(await facts()).toEqual(before);
   });
 
+  it('доска исключает только сверенный MAX до пагинации и подсчётов, таблица и «В работе» его сохраняют', async () => {
+    const title = 'Сверкадоски';
+    const list = async (q: object = {}, actor = admin) => (await http().get('/api/supply/requests')
+      .set(authHeader(actor)).query({ status: 'ordered', basketOrigins: '1', orderedBoard: '1', search: title, ...q }).expect(200)).body;
+    const header = { vatMode: 'included', vatRate: 22, declaredVatAmount: 22 };
+    const source = (n: string) => input(n, undefined, [title]);
+    const seed = async (data: Source, props = {}) => invoice(data, { ...header, ...props }, { invoiceNo: data.number });
+    const data = source('110306');
+    const target = await seed(data);
+    const candidate = await prepare(data);
+    const free = await seed(source(''));
+    const other = { ...source('5615'), source: 'MAIL' };
+    const mail = await seed(other);
+    const otherRow = await prepare(other);
+    await post(otherRow.id + '/link', { invoiceId: mail, version: otherRow.version }).expect(200);
+    expect(await list()).toMatchObject({ total: 3, sum: 366 });
+    await post(candidate.id + '/link', { invoiceId: target, version: candidate.version }).expect(200);
+    const before = await facts();
+    const first = await list({ limit: 1 }), second = await list({ limit: 1, page: 2 });
+    expect(first).toMatchObject({ total: 2, sum: 244, counts: { ordered: 2 } });
+    expect(second).toMatchObject({ total: 2, sum: 244, counts: { ordered: 2 } });
+    expect([first.items[0].invoiceId, second.items[0].invoiceId].sort()).toEqual([mail, free].sort());
+    expect(await list({ orderedBoard: '0' })).toMatchObject({ total: 3, sum: 366 });
+    const reader = { username: 'test-c284-board', password: 'local-c284-reader' };
+    await http().post('/api/admin/users').set(authHeader(admin)).send({ ...reader, role: 'user' }).expect(201);
+    const token = (await http().post('/api/auth/login').send(reader).expect(200)).body.access;
+    await http().get(base).set(authHeader(token)).expect(403);
+    expect(await list({}, token)).toMatchObject({ total: 3 });
+    expect(await list({}, manager)).toMatchObject({ total: 2 });
+    const badge = (await http().get(base).set(authHeader(admin)).query({ badge: '1' }).expect(200)).body;
+    expect(Object.keys(badge)).toEqual(['counts']);
+    expect((await page(data, 'all')).items).toMatchObject([{ id: target }]);
+    expect(await facts()).toEqual(before);
+    const work = (orderInWork: boolean) => http().patch('/api/supply/requests/order-in-work')
+      .set(authHeader(admin)).send({ invoiceId: target, orderInWork }).expect(200);
+    await work(true);
+    expect((await list()).items).toContainEqual(expect.objectContaining({ invoiceId: target, orderInWork: true }));
+    await work(false);
+    expect(await list()).toMatchObject({ total: 2 });
+    await db().collection('supplyrequests').updateOne({ invoiceId: new Types.ObjectId(target) }, { $set: { paid: true } });
+    expect(await list({ status: 'paid' })).toMatchObject({ total: 1, sum: 122 });
+    await db().collection('supplyrequests').updateOne({ invoiceId: new Types.ObjectId(target) },
+      { $set: { paid: false, priceHint: 99 } });
+    expect(await list({}, manager)).toMatchObject({ total: 3, sum: 343 });
+  });
+
   it('подтверждение услуги не скрывает удалённую карточку', async () => {
     const data = input('Удалённая карточка', undefined, ['Услуга']);
     const materialId = new Types.ObjectId();

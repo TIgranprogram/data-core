@@ -7547,6 +7547,13 @@
             "schema": {}
           },
           {
+            "name": "orderedBoard",
+            "required": false,
+            "in": "query",
+            "description": "1 — в колонке «Заказать» исключить доступные подтверждённые номерные счета MAX, кроме отмеченных «В работе»",
+            "schema": {}
+          },
+          {
             "name": "excludeBaskets",
             "required": false,
             "in": "query",

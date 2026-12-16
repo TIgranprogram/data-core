@@ -300,6 +300,8 @@ describe('C284 — отдельный реестр источников', () => 
     const admin = { id: 'a', username: 'admin', role: 'admin' };
     await expect(service.register(source, admin, scope)).rejects.toThrow(ForbiddenException);
     await expect(service.register(source, { ...admin, organizationId: 'other' }, null)).rejects.toThrow(ForbiddenException);
+    await expect(service.orderedExclusions({ ...admin, role: 'user' }, null)).resolves.toEqual([]);
+    await expect(service.orderedExclusions({ ...admin, keyScope: {} as never }, null)).resolves.toEqual([]);
     await expect(service.list({}, { ...admin, role: 'user' }, null)).rejects.toThrow(ForbiddenException);
     await expect(service.list({}, { ...admin, keyScope: {} as never }, null)).rejects.toThrow(ForbiddenException);
   });

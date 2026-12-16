@@ -27,8 +27,12 @@ const kindNames: Record<string, string> = {
   goods: 'товар', service: 'услуга', advance: 'аванс', rent: 'аренда', delivery: 'доставка',
 };
 
+function canReadRegistry(user: AuthenticatedUser) {
+  return canSeeMoney(user) && effectiveRoles(user.role).includes('manager') && !user.keyScope;
+}
+
 function access(user: AuthenticatedUser) {
-  if (!canSeeMoney(user) || !effectiveRoles(user.role).includes('manager') || user.keyScope) {
+  if (!canReadRegistry(user)) {
     throw new ForbiddenException('Для реестра требуется вход сотрудника с доступом к суммам счетов');
   }
 }
@@ -69,14 +73,8 @@ export class SupplyImportsService implements OnModuleInit {
       if (Object.values(query).filter(v => v !== undefined).length !== 1) {
         throw new BadRequestException('Счётчик доски запрашивается отдельно от фильтров');
       }
-      const zones = scope?.zones.map(z => [z.id, [...z.categoryIds], [...z.includeIds], [...z.excludeIds], z.noCategory]);
-      const sections = openSectionsFor(user);
-      const key = legalHash([user.id, user.role, user.organizationId, sections && [...sections], scope?.categoryIds, scope?.noCategory, zones]);
-      const count = () => this.badge(user, scope);
-      return this.versions ? this.versions.cached('supply.imports.badge', [
-        'supplyimports', 'supplyinvoices', 'supplyrequests', 'supplyinvoicepayments', 'organizations',
-        'settings', 'materials', 'photos', 'roles', 'stockzones', 'categories',
-      ], key, count) : count();
+      const { counts } = await this.board(user, scope);
+      return { counts };
     }
     const views = await readImports(this.models, user, scope);
     const page = importPage(views, query);
@@ -86,9 +84,32 @@ export class SupplyImportsService implements OnModuleInit {
     return page;
   }
 
+  // Доска и счётчик разделяют одну проверку доступа и сверку источников.
+  private board(user: AuthenticatedUser, scope: StockScope | null) {
+    const zones = scope?.zones.map(z => [z.id, [...z.categoryIds], [...z.includeIds], [...z.excludeIds], z.noCategory]);
+    const sections = openSectionsFor(user);
+    const key = legalHash([user.id, user.role, user.organizationId, sections && [...sections], scope?.categoryIds, scope?.noCategory, zones]);
+    const count = () => this.boardSummary(user, scope);
+    return this.versions ? this.versions.cached('supply.imports.badge', [
+      'supplyimports', 'supplyinvoices', 'supplyrequests', 'supplyinvoicepayments', 'organizations',
+      'settings', 'materials', 'photos', 'roles', 'stockzones', 'categories',
+    ], key, count) : count();
+  }
+
+  async orderedExclusions(user: AuthenticatedUser, scope: StockScope | null) {
+    if (!canReadRegistry(user)) return [];
+    const { maxIds } = await this.board(user, scope);
+    if (!maxIds.length) return [];
+    // Состояние «В работе» берём с актуальной шапки, даже при повторном чтении сводки.
+    const hidden = await this.invoices.find({
+      _id: { $in: maxIds }, deletedAt: null, orderInWork: { $ne: true }, no: /\S/,
+    }).select('_id').lean().exec();
+    return hidden.map(row => oid(String(row._id)));
+  }
+
   /** В памяти между порциями остаются только уникальные идентификаторы. Непривязанные источники
    * участвуют в проверке конфликтов по ключу и SHA, но не попадают в кандидаты на подсчёт. */
-  private async badge(user: AuthenticatedUser, scope: StockScope | null) {
+  private async boardSummary(user: AuthenticatedUser, scope: StockScope | null) {
     const companies = [...(await allowedCompanies(this.db, user)).keys()];
     const ids = new Set<string>();
     const links = this.queue.find({ invoiceId: { $type: 'objectId' }, 'input.companyId': { $in: companies } })
@@ -97,17 +118,22 @@ export class SupplyImportsService implements OnModuleInit {
     const native = this.invoices.find({ deletedAt: null, intakeUid: { $type: 'string' },
       payerCompanyId: { $in: companies.map(id => oid(id)) } }).select('_id').lean().cursor();
     for await (const invoice of native) ids.add(String(invoice._id));
-    const batch: string[] = [];
+    const ordered = [...ids];
+    const maxIds: Types.ObjectId[] = [];
     let all = 0;
-    for (const id of ids) {
-      batch.push(id);
-      if (batch.length === 64) {
-        all += (await this.forActions(batch, user, scope)).size;
-        batch.length = 0;
+    for (let i = 0; i < ordered.length; i += 64) {
+      const batch = ordered.slice(i, i + 64);
+      const views = await readImports(this.models, user, scope, undefined, batch);
+      const seen = new Set<string>(), max = new Set<string>();
+      for (const row of views.all) {
+        if (!batch.includes(row.id)) continue;
+        seen.add(row.id);
+        if (row.source === 'MAX' && row.number.trim()) max.add(row.id);
       }
+      all += seen.size;
+      for (const id of max) maxIds.push(oid(id));
     }
-    if (batch.length) all += (await this.forActions(batch, user, scope)).size;
-    return { counts: { all } };
+    return { counts: { all }, maxIds };
   }
 
   async forActions(ids: string[], user: AuthenticatedUser, scope: StockScope | null, session?: ClientSession) {

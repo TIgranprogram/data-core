@@ -386,7 +386,7 @@ export const requests = {
       default: true, // доска — вид по умолчанию; «Таблица» — переключатель, выбор запоминается (viewKey)
       columns: STATUS_ORDER.map((k) => ({
         key: k, label: requestStages[k].label,
-        tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate', ...(k === 'requested' ? { excludeBaskets: 1 } : ['ordered', 'paid'].includes(k) ? { basketOrigins: 1 } : {}) },
+        tone: SUPPLY_STATUS[k].tone, query: { status: k, sort: '-requestDate', ...(k === 'requested' ? { excludeBaskets: 1 } : ['ordered', 'paid'].includes(k) ? { basketOrigins: 1, ...(k === 'ordered' ? { orderedBoard: 1 } : {}) } : {}) },
         hint: COLUMN_HINT[k], emptyText: COLUMN_EMPTY[k], money: true, freshRead: ['requested', 'ordered', 'paid'].includes(k),
         ...(k === 'ordered' ? { portion: true, partition: { label: 'В работе', includes: isOrderInWork } } : {}),
         get multi() { return k === 'requested' && session.canEdit ? requestBulk : undefined; }, // роль известна после входа

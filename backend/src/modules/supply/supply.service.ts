@@ -389,10 +389,15 @@ export class SupplyService {
    * Список (CANON §4): страницы, поиск, сортировка, фильтры; `sum` — сумма «Цены с НДС» по всему фильтру.
    * status — через запятую; `paid` — подпись «Оплачено» (status=ordered + paid). deleted=1 — корзина.
    */
-  async list(q: Record<string, unknown> = {}, scope: StockScope | null = null, organizationId?: string | null, allowBasketReturn = false, allowAttach = false, showBasketProduct = false) {
+  async list(q: Record<string, unknown> = {}, scope: StockScope | null = null, organizationId?: string | null, allowBasketReturn = false, allowAttach = false, showBasketProduct = false, excludedInvoices: Types.ObjectId[] = []) {
     const p = parseList(q, { sortable: SUPPLY_SORT, defaultSort: '-requestDate', defaultLimit: 1000 });
     const filter: Record<string, unknown> = { deletedAt: p.deleted ? { $ne: null } : null };
     const excludeBaskets = !p.deleted && q.excludeBaskets === '1' && q.status === 'requested';
+    // Исключаем только неоплаченный этап до подсчётов, пагинации и группировки доски.
+    const orderedBoard = !p.deleted && q.orderedBoard === '1' && q.status === 'ordered';
+    if (orderedBoard && excludedInvoices.length) {
+      filter.$nor = [{ status: 'ordered', paid: { $ne: true }, invoiceId: { $in: excludedInvoices } }];
+    }
     if (excludeBaskets && this.basketLinks) {
       const { baskets, byBasket } = await this.basketLinks.visible(scope, organizationId);
       const ids = baskets.flatMap(basket => (byBasket.get(String(basket._id)) ?? []).map(row => row._id));
@@ -462,7 +467,7 @@ export class SupplyService {
     const [docs, total, [agg, byStatus]] = await Promise.all([
       this.model.find(filter).setOptions({ includeSoftDeleted: true }).sort(sort).allowDiskUse(true).skip(p.skip).limit(p.limit).lean().exec(), // без индекса под сортировку Mongo 4.4 упирается в 32 МБ памяти («Sort operation used more than…») — разрешаем диск
       this.model.countDocuments(filter).setOptions({ includeSoftDeleted: true }).exec(),
-      this.versions && !excludeBaskets ? this.versions.cached('supply.totals', ['supplyrequests', 'organizations'], JSON.stringify(pure), totals) : totals(),
+      this.versions && !excludeBaskets && !orderedBoard ? this.versions.cached('supply.totals', ['supplyrequests', 'organizations'], JSON.stringify(pure), totals) : totals(),
     ]);
     const counts: Record<string, number> = { all: 0 };
     for (const g of byStatus as Array<{ _id: { s: string; p: boolean }; n: number }>) {

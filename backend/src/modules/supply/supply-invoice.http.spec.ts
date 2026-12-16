@@ -1,3 +1,4 @@
+import { SupplyImportsService } from './supply-imports.service';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { Test } from '@nestjs/testing';
@@ -47,6 +48,7 @@ describe('Снабжение: HTTP-контракт без Mongo', () => {
       providers: [
         { provide: APP_GUARD, useClass: RolesGuard },
         { provide: SupplyService, useValue: supply },
+        { provide: SupplyImportsService, useValue: {} },
         { provide: SupplierExcelService, useValue: {} },
         { provide: SupplierCatalogService, useValue: {} },
         { provide: SupplyInvoiceService, useValue: invoices },
