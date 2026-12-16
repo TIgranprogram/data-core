@@ -438,6 +438,24 @@ describe('C284 — оригиналы в истории, подтвержден�
     await post(row.id + '/link', { invoiceId, version: row.version }).expect(409);
   });
 
+  it('привязка оплаченной и принятой аренды без НДС сохраняет оригинал отдельно от учёта', async () => {
+    const data = { ...input('Аренда-без-НДС', '2026-11-03', ['Аренда']), vatMode: 'none', vatRate: 0, vatAmount: 0 };
+    const invoiceId = await invoice(data, { status: 'paid' }, { status: 'received', receivedQty: 2 });
+    const before = await facts();
+    const row = await prepare(data, ['rent']);
+    expect(row).toMatchObject({ historicalLinkable: true, linkable: false, canArchiveOriginal: false });
+    const link = { invoiceId, version: row.version };
+    await post(row.id + '/link', link).expect(409);
+    await post(row.id + '/link', { ...link, historicalVat: true }).expect(200);
+    await post(row.id + '/link', { ...link, historicalVat: true }).expect(409);
+    const confirmed = (await page(data, 'all')).items;
+    expect(confirmed).toHaveLength(1);
+    expect(confirmed[0]).toMatchObject({ id: invoiceId, status: 'paid', receivedQty: 2, paidAmount: 122,
+      originalVat: { mode: 'none', rate: 0, amount: 0 }, vatAmount: null, calculatedVatAmount: null });
+    expect((await read(data, row.id)).lines[0].vat).toBeUndefined();
+    expect(await facts()).toEqual(before);
+  });
+
   it('принятый черновик с номером и без НДС требует отдельного подтверждения, налог остаётся только в источнике', async () => {
     const data = input('Черновик', undefined, ['Аренда', 'Доставка']);
     const invoiceId = await invoice(data, { status: 'draft' }, { status: 'received', receivedQty: 2 });

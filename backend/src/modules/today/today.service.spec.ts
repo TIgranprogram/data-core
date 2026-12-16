@@ -157,7 +157,7 @@ describe('TodayService', () => {
     setRoleStockScope(role, { stockCategoryIds: [String(categoryId)] });
     setRoleSections(role, ['requests']);
     try {
-      const filter = { deletedAt: null, $and: [{ $or: [
+      const filter = { deletedAt: null, maxHistory: { $ne: true }, $and: [{ $or: [
         { materialId: { $in: [materialId] } },
         { materialId: null, categoryId: { $in: [categoryId, String(categoryId)] } },
       ] }] };

@@ -207,7 +207,7 @@ for (const theme of ['soft','dark','light']) test('C284 — отдельный �
       all: linked ? [{ ...invoice, ...source, ...linkedTax }] : [],
       review: [...(linked ? [] : [{ ...candidate, reason: 'В счёте не указан НДС', historicalLinkable: true }]),
         { ...candidate, id: oid(74), number: 'УЧ-74', existingInvoiceId: oid(75), reason: 'Нет номенклатуры' },
-        { ...candidate, id: oid(78), number: 'УЧ-78', existingInvoiceId: undefined, existing: undefined, reason: 'Счёт не найден' }],
+        { ...candidate, id: oid(78), number: 'УЧ-78', vatMode: 'none', vatRate: 0, vatAmount: 0, existingInvoiceId: undefined, existing: undefined, reason: 'Счёт не найден' }],
       log: linked ? [{ ...candidate, ...linkedTax, invoiceId: invoice.id }] : [],
       duplicates: [{ ...candidate, id: oid(76), number: 'УЧ-76', linkable: true, existingInvoiceId: oid(77) }],
     };
@@ -232,6 +232,10 @@ for (const theme of ['soft','dark','light']) test('C284 — отдельный �
   await click('На сверку · 3');
   await click('№ УЧ-78');
   await detail.getByText('НДС оригинала').waitFor();
+  const noTax = await detail.locator('.im-row').filter({ hasText: 'НДС оригинала' }).innerText();
+  assert.match(noTax, /без НДС/);
+  assert.doesNotMatch(noTax, /0%/);
+  await capture('none');
   assert.equal(await detail.getByText('НДС в учёте').count(), 0);
   await click('№ УЧ-78');
   await click('№ УЧ-74');

@@ -62,6 +62,21 @@ describe('C284 — отдельный реестр источников', () => 
     expect(historical(input, { declaredVatAmount: 0 }, linkedRows, true).all).toHaveLength(0);
   });
 
+  it('сохраняет явный режим без НДС только при пустых налоговых полях и полной оплате и приёмке', () => {
+    const input = { ...source, vatMode: 'none' as const, vatRate: 0, vatAmount: 0 };
+    expect(historical(input).review[0]).toMatchObject({ historicalLinkable: true, linkable: false });
+    expect(historical(input, {}, linkedRows, true).all[0]).toMatchObject({
+      originalVat: { mode: 'none', rate: 0, amount: 0 }, vatAmount: null, calculatedVatAmount: null,
+    });
+    for (const fields of [{ status: 'draft' }, { status: 'issued' }, { vatMode: 'included' }, { vatRate: 0 },
+      { declaredVatAmount: 0 }, { financialLines: { [String(rows[0]._id)]: { declaredVatAmount: 0 } } }]) {
+      expect(historical(input, fields).review[0].historicalLinkable).toBe(false);
+    }
+    for (const fields of [{ vatMode: undefined }, { vatRate: 22 }, { vatAmount: 1 }]) {
+      expect(historical({ ...input, ...fields }).review[0].historicalLinkable).toBe(false);
+    }
+  });
+
   it('не заменяет записанный налог, неопределённую оплату, незавершённую приёмку и несовпадающие позиции', () => {
     for (const fields of [{ vatMode: 'none' }, { vatRate: 0 }, { declaredVatAmount: 0 },
       { declaredVatAmount: 30475.40 }, { financialLines: { [String(rows[0]._id)]: { declaredVatAmount: 10 } } },

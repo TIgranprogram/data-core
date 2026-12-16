@@ -140,7 +140,7 @@ function compare(r, controls) {
 function originalTax(r) {
   const vat = r.originalVat ?? { mode: r.vatMode, rate: r.vatRate, amount: r.vatAmount };
   const mode = { included: 'включён', excluded: 'сверх суммы', none: 'без НДС' }[vat.mode];
-  return row(h('strong', null, 'НДС оригинала'), mode, vat.rate != null && vat.rate + '%', amountText(vat.amount, r.currency));
+  return row(h('strong', null, 'НДС оригинала'), mode, vat.mode !== 'none' && vat.rate != null && vat.rate + '%', amountText(vat.amount, r.currency));
 }
 
 function details(r, side, controls) {

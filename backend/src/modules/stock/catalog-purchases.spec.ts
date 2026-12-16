@@ -23,7 +23,7 @@ describe('История закупок в витрине', () => {
     });
     expect(requests).toHaveBeenCalledTimes(1);
     expect(headers).toHaveBeenCalledTimes(1);
-    expect(requests).toHaveBeenCalledWith({ materialId: { $in: [materialId] }, deletedAt: null, status: { $in: ['requested', 'in_progress', 'ordered', 'received'] } }, expect.anything());
+    expect(requests).toHaveBeenCalledWith({ materialId: { $in: [materialId] }, deletedAt: null, maxHistory: { $ne: true }, status: { $in: ['requested', 'in_progress', 'ordered', 'received'] } }, expect.anything());
   });
   it('принятый заказ попадает в историю по дате поставщику, дата заявки и приёмка не заменяют её', async () => {
     const { db } = database([

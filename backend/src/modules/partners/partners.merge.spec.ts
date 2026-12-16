@@ -24,7 +24,7 @@ describe('HARDEN-1 п.16: объединение поставщиков', () => 
     const request = new Types.ObjectId();
     const t = setup(from => ({ supplyrequests: [{ _id: request, supplierId: from }] }));
     await t.svc.merge(String(t.from), String(t.to));
-    expect(t.upd['supplyrequests.many']).toHaveBeenCalledWith({ _id: { $in: [request] }, supplierId: t.from }, { $set: expect.objectContaining({ supplierId: t.to }) }, expect.anything());
+    expect(t.upd['supplyrequests.many']).toHaveBeenCalledWith({ _id: { $in: [request] }, supplierId: t.from, maxHistory: { $ne: true } }, { $set: expect.objectContaining({ supplierId: t.to }) }, expect.anything());
     for (const c of ['supplyinvoices', 'suppliercontracts', 'supplieritems']) {
       expect(t.upd[`${c}.many`]).toHaveBeenCalledWith({ supplierId: t.from }, { $set: expect.objectContaining({ supplierId: t.to }) }, expect.anything());
     }

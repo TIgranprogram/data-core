@@ -184,10 +184,15 @@ export function classifiedInvoice(d: SupplyImportRegisterDto, current: ImportInv
 /** После полной проверки источника и бизнес-ключа допускаются только пропуски.
  * Даже ноль и явно заданное «без НДС» считаются заполненными значениями. */
 export function historicalVatCheck(d: SupplyImportRegisterDto, current: ImportInvoice, inv: FinancialRecord) {
+  // Без НДС — явный режим оригинала. Пустая ставка или ставка 0 сами по себе его не подтверждают.
+  const none = d.vatMode === 'none';
+  if (none && (current.status !== 'paid' || current.payment !== 'paid' || current.balance !== 0 ||
+      current.paidAmount !== current.amount || inv.vatMode != null || inv.vatRate != null ||
+      inv.declaredVatAmount != null || current.calculatedVatAmount != null)) return;
   if (!current.onlyMissingVat || !['draft', 'issued', 'paid'].includes(current.status) || current.receipt !== 'received'
       || !normInvoiceNo(current.number) || inv.intakeUid || inputIssue(d) || invoiceKey(inv) !== businessKey(d)
       || current.currency !== d.currency || current.amount !== d.amount || !d.lines?.length
-      || d.lines.length !== current.lines.length || !['included', 'excluded'].includes(d.vatMode || '')
+      || d.lines.length !== current.lines.length || !['included', 'excluded', 'none'].includes(d.vatMode || '')
       || d.vatRate == null || d.vatAmount == null || inv.deliveryAmount) return;
   if ((inv.vatMode != null && inv.vatMode !== d.vatMode) || (inv.vatRate != null && inv.vatRate !== d.vatRate)
       || (current.vatAmount != null && current.vatAmount !== d.vatAmount)
@@ -201,6 +206,8 @@ export function historicalVatCheck(d: SupplyImportRegisterDto, current: ImportIn
     if (index < 0) return;
     const [row] = left.splice(index, 1);
     const declared = inv.financialLines?.[row.id]?.declaredVatAmount;
+    if (none && (row.vatMode != null || row.vatRate != null || row.vat != null || declared != null ||
+        clean(row.article) !== clean(l.article))) return;
     if (row.status !== 'received' || row.receivedQty !== row.quantity
         || (!row.materialId && (!row.kind || row.kind === 'goods' || row.sourceLine !== i + 1))) return;
     if ((row.vatMode != null && row.vatMode !== d.vatMode)
