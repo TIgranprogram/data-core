@@ -1,0 +1,383 @@
+{
+  "commit": "975fa8f9faab3db17b1f64dabd37dec9dfa3c899",
+  "mongoVersion": "4.4.30",
+  "expectedSuites": 152,
+  "passedSuites": 152,
+  "passedTests": 1280,
+  "skippedTests": 0,
+  "failedTests": 0,
+  "missingSuites": 0,
+  "unexpectedSuites": 0,
+  "duplicateSuites": 0,
+  "groups": [
+    {
+      "name": "c507306d87a84664bf7bd55f-2-night-part-0",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 127,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/admin-users-id.e2e-spec.ts",
+        "backend/test/e2e/audit-logs.e2e-spec.ts",
+        "backend/test/e2e/c169-photo-intake.e2e-spec.ts",
+        "backend/test/e2e/c178-issued-passport-editing.e2e-spec.ts",
+        "backend/test/e2e/c188-order-archive.e2e-spec.ts",
+        "backend/test/e2e/c195-module-release.e2e-spec.ts",
+        "backend/test/e2e/c284-source-history.e2e-spec.ts",
+        "backend/test/e2e/c287-receive-replay.e2e-spec.ts",
+        "backend/test/e2e/c291-supply-workflow.e2e-spec.ts",
+        "backend/test/e2e/c304-request-basket-moves.e2e-spec.ts",
+        "backend/test/e2e/c307-basket-invoice-flow.e2e-spec.ts",
+        "backend/test/e2e/c310-product-requests.e2e-spec.ts",
+        "backend/test/e2e/c329-admin-security.e2e-spec.ts",
+        "backend/test/e2e/c335-free-invoice-merge.e2e-spec.ts",
+        "backend/test/e2e/catalog-composition.e2e-spec.ts",
+        "backend/test/e2e/chain-stock-race.e2e-spec.ts",
+        "backend/test/e2e/collections-admin-docs.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "9ca9d4ad01540d2a628429b373206a2077bdd3511612328ab45aa2113bd69d3e"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-2-night-part-17",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 160,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/control.e2e-spec.ts",
+        "backend/test/e2e/dicts.e2e-spec.ts",
+        "backend/test/e2e/financial-operations.e2e-spec.ts",
+        "backend/test/e2e/key-scopes.e2e-spec.ts",
+        "backend/test/e2e/materials.e2e-spec.ts",
+        "backend/test/e2e/offers-kp2.e2e-spec.ts",
+        "backend/test/e2e/offers.e2e-spec.ts",
+        "backend/test/e2e/organization-assets.e2e-spec.ts",
+        "backend/test/e2e/passport-text-edit.e2e-spec.ts",
+        "backend/test/e2e/permissions-admin.e2e-spec.ts",
+        "backend/test/e2e/production-orders.e2e-spec.ts",
+        "backend/test/e2e/roles-money.e2e-spec.ts",
+        "backend/test/e2e/showcase.e2e-spec.ts",
+        "backend/test/e2e/stock-zones.e2e-spec.ts",
+        "backend/test/e2e/supply-import-action.e2e-spec.ts",
+        "backend/test/e2e/supply-invoices.e2e-spec.ts",
+        "backend/test/e2e/trash-lists.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "745c03b92164d292650f0e3545cad66fea8a6a4ab919416c0d655b8df326e988"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-2-night-part-34",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 19,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/worker-stock-context.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "d0e4bd0d43f0ba3e2e7339d8f07ab6b50b9ea92b3243b441bd374d3924de811f"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-3-night-part-0",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 171,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/app-data.e2e-spec.ts",
+        "backend/test/e2e/auth.e2e-spec.ts",
+        "backend/test/e2e/c169-supplier-invoice.e2e-spec.ts",
+        "backend/test/e2e/c178-passport-name-source.e2e-spec.ts",
+        "backend/test/e2e/c189-app-keys.e2e-spec.ts",
+        "backend/test/e2e/c197-passport-registry.e2e-spec.ts",
+        "backend/test/e2e/c287-draft-access.e2e-spec.ts",
+        "backend/test/e2e/c287-request-qty.e2e-spec.ts",
+        "backend/test/e2e/c296-invoice-amount-grid.e2e-spec.ts",
+        "backend/test/e2e/c305-product-purchase-baskets.e2e-spec.ts",
+        "backend/test/e2e/c308-attachment-browser.e2e-spec.ts",
+        "backend/test/e2e/c324-short-passport-modules.e2e-spec.ts",
+        "backend/test/e2e/c330-get-business-readonly.e2e-spec.ts",
+        "backend/test/e2e/c335-merge-invoice-drafts.e2e-spec.ts",
+        "backend/test/e2e/chain-materials-to-passport.e2e-spec.ts",
+        "backend/test/e2e/chain-supply-to-stock.e2e-spec.ts",
+        "backend/test/e2e/collections-admin-drop.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "75c63c47bbb532bbfaccabd90118fa6848320f3b7bd4bcb35ffe9f5f9eff7e12"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-3-night-part-17",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 95,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/custom-roles.e2e-spec.ts",
+        "backend/test/e2e/fill-audit.e2e-spec.ts",
+        "backend/test/e2e/financial-operations.qa.e2e-spec.ts",
+        "backend/test/e2e/manager-zones-auth.e2e-spec.ts",
+        "backend/test/e2e/me-versions.e2e-spec.ts",
+        "backend/test/e2e/offers-last.e2e-spec.ts",
+        "backend/test/e2e/order-line-plan.e2e-spec.ts",
+        "backend/test/e2e/owner-invariant.e2e-spec.ts",
+        "backend/test/e2e/passport-traits.e2e-spec.ts",
+        "backend/test/e2e/personal-desk.e2e-spec.ts",
+        "backend/test/e2e/products-attach-modules.e2e-spec.ts",
+        "backend/test/e2e/salesorders.e2e-spec.ts",
+        "backend/test/e2e/stock-items-bulk.e2e-spec.ts",
+        "backend/test/e2e/supplier-catalog-ux.e2e-spec.ts",
+        "backend/test/e2e/supply-imports.e2e-spec.ts",
+        "backend/test/e2e/supply-undated-payments.e2e-spec.ts",
+        "backend/test/e2e/user-organizationId.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "a56a7bfd485d98b32c8909537e9f9988e25bfcce2b17c3d3d58e18f5bda950a9"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-3-night-part-34",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 22,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/reset-password.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "051c11135b41b186a9e401d1048d97adc8bbfb91d5ea2b67c7c5f71adcb67edc"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-4-night-part-0",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 115,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/app-sections.e2e-spec.ts",
+        "backend/test/e2e/c164-contract-source.e2e-spec.ts",
+        "backend/test/e2e/c171-reviewed-invoice.e2e-spec.ts",
+        "backend/test/e2e/c179-mounting-applicability.e2e-spec.ts",
+        "backend/test/e2e/c191-stock-balance.e2e-spec.ts",
+        "backend/test/e2e/c274-writer-handoff.e2e-spec.ts",
+        "backend/test/e2e/c287-idempotency.e2e-spec.ts",
+        "backend/test/e2e/c287-stock-openapi.e2e-spec.ts",
+        "backend/test/e2e/c301-request-baskets.e2e-spec.ts",
+        "backend/test/e2e/c307-basket-board-return.e2e-spec.ts",
+        "backend/test/e2e/c308-extra-fields.e2e-spec.ts",
+        "backend/test/e2e/c327-section-import.e2e-spec.ts",
+        "backend/test/e2e/c335-attach-catalog.e2e-spec.ts",
+        "backend/test/e2e/c336-order-in-work.e2e-spec.ts",
+        "backend/test/e2e/chain-order-to-ship.e2e-spec.ts",
+        "backend/test/e2e/chat.e2e-spec.ts",
+        "backend/test/e2e/control-questions.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "b39b22ae75946cda0c81b49ca73b15eda57f4fc7a4a241522427c9d3ec67a3cb"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-4-night-part-17",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 147,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/design.e2e-spec.ts",
+        "backend/test/e2e/finance.e2e-spec.ts",
+        "backend/test/e2e/income-attachments.e2e-spec.ts",
+        "backend/test/e2e/matching-assign.e2e-spec.ts",
+        "backend/test/e2e/meta.e2e-spec.ts",
+        "backend/test/e2e/offers-legal.e2e-spec.ts",
+        "backend/test/e2e/order-lines.e2e-spec.ts",
+        "backend/test/e2e/partners.e2e-spec.ts",
+        "backend/test/e2e/passports-ready.e2e-spec.ts",
+        "backend/test/e2e/product-module-photos.e2e-spec.ts",
+        "backend/test/e2e/products-order.e2e-spec.ts",
+        "backend/test/e2e/search-empty.e2e-spec.ts",
+        "backend/test/e2e/stock-scope.e2e-spec.ts",
+        "backend/test/e2e/supplier-contracts.e2e-spec.ts",
+        "backend/test/e2e/supply-invoice-payments.e2e-spec.ts",
+        "backend/test/e2e/task-conversation.e2e-spec.ts",
+        "backend/test/e2e/work-facts.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "adcb60ac45c71186ec6a26c9c782547a7cd9b3dbcaa05dbd6a00fc0ae3ced023"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-1-night-part-0",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 119,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/audit-context.e2e-spec.ts",
+        "backend/test/e2e/c164-legal-access.e2e-spec.ts",
+        "backend/test/e2e/c176-product-identification.e2e-spec.ts",
+        "backend/test/e2e/c188-archive-writers.e2e-spec.ts",
+        "backend/test/e2e/c192-request-catalog.e2e-spec.ts",
+        "backend/test/e2e/c276-warehouse-default.e2e-spec.ts",
+        "backend/test/e2e/c287-ordered-editors.e2e-spec.ts",
+        "backend/test/e2e/c287-supply-openapi.e2e-spec.ts",
+        "backend/test/e2e/c303-basket-order.e2e-spec.ts",
+        "backend/test/e2e/c307-basket-detach-return.e2e-spec.ts",
+        "backend/test/e2e/c308-invoice-attachment.e2e-spec.ts",
+        "backend/test/e2e/c327-section-pdf-flow.e2e-spec.ts",
+        "backend/test/e2e/c335-draft-editor.e2e-spec.ts",
+        "backend/test/e2e/canonical-material.e2e-spec.ts",
+        "backend/test/e2e/chain-payment-form.e2e-spec.ts",
+        "backend/test/e2e/client-errors.e2e-spec.ts",
+        "backend/test/e2e/control-switch.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "5ed5fca7625b4568de5e9ff0ac21ac974dbb98e56c16342eef593a2d2cecd861"
+    },
+    {
+      "name": "c507306d87a84664bf7bd55f-1-night-part-17",
+      "exitCode": 0,
+      "suites": 17,
+      "passed": 133,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/device-enrollment.e2e-spec.ts",
+        "backend/test/e2e/financial-articles.e2e-spec.ts",
+        "backend/test/e2e/income-version.e2e-spec.ts",
+        "backend/test/e2e/material-summary.e2e-spec.ts",
+        "backend/test/e2e/my-tasks.e2e-spec.ts",
+        "backend/test/e2e/offers-pack.e2e-spec.ts",
+        "backend/test/e2e/orders-cancel.e2e-spec.ts",
+        "backend/test/e2e/passport-presentation.e2e-spec.ts",
+        "backend/test/e2e/pdm-import.e2e-spec.ts",
+        "backend/test/e2e/product-modules.e2e-spec.ts",
+        "backend/test/e2e/products.e2e-spec.ts",
+        "backend/test/e2e/shipments.e2e-spec.ts",
+        "backend/test/e2e/stock-supply.e2e-spec.ts",
+        "backend/test/e2e/supply-catalog-bulk.e2e-spec.ts",
+        "backend/test/e2e/supply-invoice-payments.qa.e2e-spec.ts",
+        "backend/test/e2e/trash-docs-orders.e2e-spec.ts",
+        "backend/test/e2e/work.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "17f9540fab58c67987b9de14d0d97effd0d27126ab0d1906225943c1915f248d"
+    },
+    {
+      "name": "c172-release-part-0",
+      "exitCode": 0,
+      "suites": 5,
+      "passed": 111,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c170-passport-source.e2e-spec.ts",
+        "backend/test/e2e/composition-meaning.e2e-spec.ts",
+        "backend/test/e2e/new-endpoints-1101.e2e-spec.ts",
+        "backend/test/e2e/passport-import.e2e-spec.ts",
+        "backend/test/e2e/passports.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "f498c1d0844e0a7668f9454cdc96a31e2c686ad9a347405e485f4efa5163de8e"
+    },
+    {
+      "name": "c188-external-part-0",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 6,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c188-external-writers.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "ad1be60c523a8de39d2336f7724bc1e72fee3b91fc80a664f74eb1f70368757d"
+    },
+    {
+      "name": "c198-acts-part-0",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 3,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c198-order-acts.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "e1e073da2e7297eea56c867b6f5a97a2da09000d9b5dc0e308470cbc9a9735d0"
+    },
+    {
+      "name": "c240-c242-part-0",
+      "exitCode": 0,
+      "suites": 2,
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c240-stock-views.e2e-spec.ts",
+        "backend/test/e2e/c242-stock-catalog-http.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "b4d049174685936a01918a6da8d528363124cef115090c357c8172b5243dcaae"
+    },
+    {
+      "name": "c244-photo-part-0",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 4,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c244-order-product-photo.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "1ccbef0f78af5a68642533cf4fa4890185b47ff4676a014acf6263cf75b895bc"
+    },
+    {
+      "name": "c274-stock-part-0",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 7,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c274-stock-coordinate.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "0ef44e6ed7f8cd363a1d08d0706b992ceb40cfa3f9fe410598b69b7c731b4ef9"
+    },
+    {
+      "name": "c318-c507306d87a84664bf7bd55f-part-0",
+      "exitCode": 0,
+      "suites": 2,
+      "passed": 11,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/c318-stock-catalog.e2e-spec.ts",
+        "backend/test/e2e/c318-supplier-catalog.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "0fa5d563543ea884018242ba23420f8835b6969fa33f7e55ec0a304a7eced81e"
+    },
+    {
+      "name": "t26-c507306d87a84664bf7bd55f-part-0",
+      "exitCode": 0,
+      "suites": 1,
+      "passed": 16,
+      "skipped": 0,
+      "failed": 0,
+      "files": [
+        "backend/test/e2e/stock-catalog-atomicity.e2e-spec.ts"
+      ],
+      "DC_NIGHT_E2E": "1",
+      "logSha256": "e1e67c702a1fa6618083abfdd9a83b379e8954d14d15674a328256ba1bd48012"
+    }
+  ],
+  "retried": []
+}
