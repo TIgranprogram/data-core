@@ -197,6 +197,10 @@ export class MergeInvoicesDto {
 }
 
 export class AttachFreeInvoiceDraftDto {
+  @ApiPropertyOptional({ description: 'Исходная корзина заказанных позиций без счёта' })
+  @ValidateIf(o => o.sourceBasketId !== undefined || o.sourceOperationId !== undefined) @IsMongoId() sourceBasketId?: string;
+  @ApiPropertyOptional({ description: 'Операция заказа из этой корзины' })
+  @ValidateIf(o => o.sourceBasketId !== undefined || o.sourceOperationId !== undefined) @IsUUID() sourceOperationId?: string;
   @ApiProperty() @IsInt() @Min(0) version!: number;
   @ApiProperty() @IsUUID() operationId!: string;
   @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsMongoId({ each: true }) requestIds!: string[];

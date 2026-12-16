@@ -5927,3 +5927,54 @@ for (const theme of ['light', 'dark']) test('C335: смена поставщик
   assert.deepEqual(requestPatches, []);
   assert.deepEqual(errors, []);
 });
+
+for (const [theme, grip] of [['soft', 'summary'], ['dark', 'line'], ['light', 'header']]) test('C335 заказано без счёта → смешанный черновик · ' + grip, async t => {
+  const origin = { id: 'basket-DE2484', operationId: c307Op.active, name: 'Корзина', requestCount: 1, canReturn: false };
+  const draft = { invoiceId: '000000000000000000000335', invoiceStatus: 'draft', invoiceCanAttach: true };
+  const supplier = { ...orderSuppliers[0], supplierName: 'Все инструменты.ру' };
+  const source = { ...purchasedRow(1210, 3, 'ordered', 0, origin), ...supplier, title: 'Термометр-часы', priceHint: null };
+  const start = [{ ...purchasedRow(1209, 1, 'ordered', 0), ...supplier, ...draft, title: 'Весы', priceHint: 5817, freeDraftOrigin: true },
+    { ...purchasedRow(1169, 2, 'ordered', 0, { ...origin, id: 'basket-DE0DB4', operationId: c307Op.split }), ...supplier, ...draft }];
+  const other = { ...start[0], id: 'other', num: 1222, invoiceId: 'other-invoice', ...orderSuppliers[1] };
+  const invoice = { id: draft.invoiceId, status: 'draft', version: 3, ...supplier, requests: [...start] };
+  const writes = [];
+  const { page, requests, errors, returns } = await fixture(t, { theme, canMoney: true, invoiceMocks: new Map([[invoice.id, invoice]]),
+    initialRequests: [source, ...start, other], invoiceMerge: {
+      match: path => path.endsWith('/attach-free-draft'),
+      run: ({ route, req, path, requests }) => {
+        writes.push({ path, ...req.postDataJSON() });
+        const moved = { ...source, ...draft };
+        requests.set(source.id, moved);
+        invoice.requests.push(moved);
+        return route.fulfill({ json: { targetInvoiceId: invoice.id, requestIds: [source.id], version: ++invoice.version } });
+      } } });
+  await page.setViewportSize({ width: 1700, height: 1260 });
+  const from = page.locator('[data-basket-order="' + origin.operationId + '"]');
+  const to = page.locator('[data-ordered-invoice="' + invoice.id + '"]');
+  const summary = from.locator('.request-basket-group summary');
+  const line = from.getByRole('link', {name:'№1210', exact:true});
+  await summary.waitFor();
+  if ((await line.isVisible()) !== (grip === 'line')) await summary.click();
+  const grab = grip === 'line' ? line : grip === 'header' ? from.locator(':scope > .k-headbar') : summary;
+  assert.ok(await grab.evaluate(e => !!e.closest('[data-basket-drag]')), 'Нет обработчика переноса');
+  await dragBetween(page, grab, to.locator('.request-basket-group summary'), { during: async () => {
+    assert.equal(await page.locator('[data-drag-frame-source]').count(), 1);
+    assert.equal(await page.evaluate(() => getSelection().toString()), '');
+    if (process.env.C335_HANDOFF) await page.screenshot({path:process.env.C335_HANDOFF + '/' + grip + '.png'});
+  } });
+  await to.getByRole('link', {name:'№1210',exact:true}).waitFor({ timeout: 5000 });
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0], { path: '/api/supply/invoices/' + invoice.id + '/attach-free-draft', version: 3,
+    requestIds: [source.id], targetRequestIds: writes[0].targetRequestIds, sourceBasketId: origin.id, sourceOperationId: origin.operationId, operationId: writes[0].operationId });
+  assert.deepEqual([...writes[0].targetRequestIds].sort(), start.map(r => r.id).sort());
+  assert.equal(returns.length, 0);
+  assert.equal(requests.get(other.id).invoiceId, other.invoiceId);
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.reload();
+  await to.getByRole('link', {name:'№1210',exact:true}).waitFor({ timeout: 5000 });
+  assert.equal(await to.locator('.request-basket-group').count(), 1);
+  assert.equal(await to.getByRole('link', {name:/^№[0-9]+$/}).count(), 3);
+  assert.equal(await from.count(), 0);
+  if (process.env.C335_HANDOFF) await page.screenshot({path:process.env.C335_HANDOFF + '/result-' + grip + '.png'});
+  assert.deepEqual(errors, []);
+});

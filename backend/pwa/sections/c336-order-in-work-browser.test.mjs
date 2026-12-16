@@ -29,7 +29,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { theme = 'light', width = 1440, height = 900, flags = new Map(), data = rows, role = 'manager', reject, id = 900 } = {}) {
+async function fixture(t, { theme = 'light', width = 1440, height = 900, flags = new Map(), data = rows, role = 'manager', reject, id = 900, profiles = new Map() } = {}) {
   const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -52,7 +52,11 @@ async function fixture(t, { theme = 'light', width = 1440, height = 900, flags =
         body: await readFile(new URL(file, app)) }); }
       catch (error) { if (error.code !== 'ENOENT') throw error; return route.fulfill({ status: 404 }); }
     }
-    if (path === '/api/auth/me') return route.fulfill({ json: user });
+    if (path === '/api/auth/me') return route.fulfill({ json: { ...user, uiPrefs: profiles.get(user.id) || {} } });
+    if (path === '/api/auth/me/prefs' && request.method() === 'PATCH') {
+      profiles.set(user.id, { ...profiles.get(user.id), ...request.postDataJSON() });
+      return route.fulfill({ json: { uiPrefs: profiles.get(user.id) } });
+    }
     if (path === workPath && request.method() === 'PATCH') {
       const body = request.postDataJSON();
       writes.push(body);
@@ -269,4 +273,42 @@ test('C336: отмеченный счёт по прежнему жесту от�
   await page.waitForURL(url => url.hash.includes('of=invoicecard') && url.hash.includes('open=' + invoice.a));
   assert.deepEqual(writes, []);
   assert.deepEqual(otherWrites, []);
+});
+
+test('C336 высота очереди запоминается у каждого сотрудника на разных ПК', async t => {
+  const profiles = new Map(), flags = new Map([[invoice.a, true]]);
+  const a = await fixture(t, { profiles, flags, theme: 'soft' });
+  const grip = divider(a.ordered);
+  await grip.waitFor();
+  const box = await grip.boundingBox();
+  const x = box.x + box.width / 2, y = box.y + box.height / 2;
+  const before = (await a.zone('queue').boundingBox()).height;
+  await a.page.mouse.move(x, y);
+  await a.page.mouse.down();
+  await a.page.mouse.move(x, y + 80, { steps: 10 });
+  const saved = a.page.waitForResponse(r => r.url().endsWith('/auth/me/prefs') && r.request().method() === 'PATCH');
+  await a.page.mouse.up();
+  const after = (await a.zone('queue').boundingBox()).height;
+  assert.ok(Math.abs(after-before-80) < 6, JSON.stringify({before,after}));
+  await evidence(a.page, 'C336-height');
+  const value = await grip.getAttribute('aria-valuenow');
+  await saved;
+  assert.equal(profiles.get(oid(900))['bgrp:split:requests:ordered'], value);
+  await a.page.reload();
+  await grip.waitFor();
+  assert.equal(await grip.getAttribute('aria-valuenow'), value);
+  for (const id of [901, 900]) {
+    const peer = await fixture(t, { profiles, flags, id, height: 1100 });
+    const sep = divider(peer.ordered);
+    await sep.waitFor();
+    assert.equal(await sep.getAttribute('aria-valuenow'), id === 900 ? value : '50');
+    await sep.press('ArrowDown');
+    assert.equal(Number(await sep.getAttribute('aria-valuenow')), (id === 900 ? Number(value) : 50) + 5);
+    await sep.dblclick();
+    assert.equal(await sep.getAttribute('aria-valuenow'), '50');
+    assert.deepEqual(peer.writes, []);
+    assert.deepEqual(peer.errors, []);
+  }
+  assert.deepEqual(a.writes, []);
+  assert.deepEqual(a.errors, []);
 });

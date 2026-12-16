@@ -265,12 +265,12 @@ export class SupplyController {
   @HttpCode(200)
   @Roles('admin', 'manager')
   @OwnerIdempotency()
-  @ApiOperation({ summary: 'Добавить свободные заявки без корзины в черновик одного поставщика' })
+  @ApiOperation({ summary: 'Добавить свободные заявки или заказанные позиции корзины без счёта в черновик одного поставщика' })
   async attachFreeInvoiceDraft(@Param('id') id: string, @Body() dto: AttachFreeInvoiceDraftDto,
     @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     if (!user?.id || !canSeeMoney(user)) throw new ForbiddenException('Для изменения состава счёта нужен доступ к деньгам');
     return this.invoices.attachFreeInvoiceDraft(id, dto, { scope, organizationId: user.organizationId,
-      fieldScope: invoiceFieldScope(user), actorId: user.id });
+      fieldScope: invoiceFieldScope(user), actorId: user.id, showProduct: canReadBasketProduct(user) });
   }
 
   @Post('invoices/:id/return-basket-lines')

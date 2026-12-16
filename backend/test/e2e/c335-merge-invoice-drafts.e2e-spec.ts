@@ -460,6 +460,139 @@ describe('C335: объединение черновиков двух корзи�
     expect(await db().collection('supplybaskets').countDocuments()).toBe(basketCount);
   });
 
+  async function unlinkedOrder(tag: string) {
+    // Как в №1210 — сначала «Заказать» без поставщика, затем поставщик назначен в карточке.
+    const moved = await line(tag + '-1210', 3, materialB, undefined, true);
+    const neighbour = await line(tag + '-остаток', 7, materialA, supplierB);
+    const source = await basket(tag + '-DE2484', [moved, neighbour], [moved], true);
+    await http().patch(requests + '/' + moved).set(admin).send({ supplierId: supplierA }).expect(200);
+    const original = await line(tag + '-1169', 1, materialA, supplierA);
+    const target = await origin(await basket(tag + '-DE0DB4', [original], [original]), original);
+    const free = await line(tag + '-1209', 5, materialA, supplierA);
+    const path = invoices + '/' + target.invoiceId;
+    const submit = (body: object, auth = admin) => http().post(path + '/attach-free-draft').set(auth).send(body);
+    await submit({ operationId: randomUUID(), version: (await read(path)).version,
+      requestIds: [free], targetRequestIds: [original] }).expect(200);
+    const board = async () => (await http().get(requests).set(admin).query({
+      status: 'ordered', basketOrigins: '1', orderedBoard: '1', search: tag,
+    }).expect(200)).body;
+    const initial = await board();
+    expect(initial).toMatchObject({ total: 3, sum: 1125 });
+    const row = initial.items.find((item: { id: string }) => item.id === moved);
+    expect(row).toMatchObject({ status: 'ordered', supplierId: supplierA, materialId: materialB, qty: 3,
+      basketOrder: { id: source.basketId, operationId: source.operationId, requestCount: 1, canReturn: false } });
+    expect(row.invoiceId).toBeFalsy();
+    expect(initial.items.find((item: { id: string }) => item.id === free))
+      .toMatchObject({ invoiceId: target.invoiceId, freeDraftOrigin: true });
+    const destination = await read(path);
+    expect(destination).toMatchObject({ status: 'draft', amount: 750 });
+    expect(destination.no).toBeFalsy();
+    const command = { operationId: randomUUID(), version: destination.version, requestIds: [moved],
+      targetRequestIds: [original, free], sourceBasketId: row.basketOrder.id, sourceOperationId: row.basketOrder.operationId };
+    const state = async () => ({
+      source: (await rowsOf('supplyrequests', [moved]))[0],
+      neighbours: await rowsOf('supplyrequests', [original, free, neighbour]),
+      baskets: await rowsOf('supplybaskets', [source.basketId, target.basketId]),
+      target: (await rowsOf('supplyinvoices', [target.invoiceId]))[0],
+      counts: await Promise.all(['supplyrequests', 'supplyinvoices', 'supplybaskets', 'stockmovements',
+        'supplyinvoicepayments'].map(name => db().collection(name).countDocuments())),
+    });
+    return { command, board, state, submit, path, source, target, original, free, neighbour, moved };
+  }
+
+  it('в «Заказать» присоединяет заявку без счёта к смешанному черновику и возвращает только её', async () => {
+    const { command, board, state, submit, path, source, target, original, free, neighbour, moved } =
+      await unlinkedOrder('переносбезсчёта');
+    const before = await state();
+    expect(before.source.companyId).toBeFalsy();
+    expect(before.source.article).toBe('C335-переносбезсчёта-1210');
+    const commands = [command, { ...command, operationId: randomUUID() }];
+    const attempts = await Promise.all(commands.map(body => submit(body)));
+    expect(attempts.map(r => r.status).sort()).toEqual([200, 409]);
+    const winner = attempts.findIndex(r => r.status === 200);
+    const accepted = await state();
+    expect(attempts[winner].body).toMatchObject({ targetInvoiceId: target.invoiceId, requestIds: [moved],
+      version: accepted.target.version });
+    expect((await submit(commands[winner]).expect(200)).body).toEqual(attempts[winner].body);
+    await submit({ ...commands[winner], sourceOperationId: randomUUID() }).expect(409);
+    expect(await state()).toEqual(accepted);
+    expect(accepted.neighbours).toEqual(before.neighbours);
+    expect(accepted.counts).toEqual(before.counts);
+    expect(accepted.baskets.map(b => b.orderReceipts)).toEqual(before.baskets.map(b => b.orderReceipts));
+    const facts = { num: before.source.num, materialId: oid(materialB), article: before.source.article,
+      supplierId: oid(supplierA), salesOrderId: oid(salesOrderId), qty: 3, priceHint: 375 };
+    expect(accepted.source).toMatchObject({ ...facts, invoiceId: oid(target.invoiceId), status: 'ordered' });
+    expect(accepted.source.freeDraftOriginInvoiceId).toBeFalsy();
+    expect(accepted.source.companyId).toBeFalsy();
+    const reopened = await read(path);
+    expect(reopened).toMatchObject({ status: 'draft', amount: 1125, requests: expect.arrayContaining([
+      expect.objectContaining({ id: moved, qty: 3, salesOrderId, basketOrder: expect.objectContaining({
+        id: source.basketId, operationId: source.operationId, productId }) }),
+      expect.objectContaining({ id: original, qty: 1, basketOrder: expect.objectContaining({
+        id: target.basketId, operationId: target.operationId }) }),
+      expect.objectContaining({ id: free, qty: 5, freeDraftOrigin: true }),
+    ]) });
+    expect(reopened.requests).toHaveLength(3);
+    const ordered = await board();
+    expect(ordered).toMatchObject({ total: 3, sum: 1125 });
+    expect(ordered.items.map((row: { invoiceId: string }) => row.invoiceId)).toEqual(Array(3).fill(target.invoiceId));
+    expect(ordered.items.find((row: { id: string }) => row.id === moved).basketOrder)
+      .toMatchObject({ id: source.basketId, operationId: source.operationId, canReturn: false });
+    await http().post(baskets + '/' + source.basketId + '/return-order').set(admin)
+      .send({ operationId: source.operationId }).expect(409);
+    const undo = { operationId: randomUUID(), sourceVersion: reopened.version,
+      sourceRequestIds: [moved, original, free], moveRequestIds: [moved],
+      sourceBasketId: source.basketId, sourceOperationId: source.operationId };
+    const restore = () => http().post(path + '/return-basket-lines').set(admin).send(undo).expect(200);
+    expect((await restore()).body.basketId).toBe(source.basketId);
+    await restore();
+    const restored = await state();
+    expect(restored.source).toMatchObject({ ...facts, status: 'requested' });
+    expect(restored.source.invoiceId).toBeFalsy();
+    expect(restored.neighbours).toEqual(before.neighbours);
+    expect(restored.counts).toEqual(before.counts);
+    const contents = await read(baskets + '/' + source.basketId);
+    expect(contents.linkedRequests.map((item: { id: string }) => item.id).sort()).toEqual([moved, neighbour].sort());
+    const remaining = await read(path);
+    expect(remaining.amount).toBe(750);
+    expect(remaining.requests.map((item: { id: string }) => item.id).sort()).toEqual([original, free].sort());
+  });
+
+  it('отказывает без точной пары источника, при чужом складе, смене состава и признаках проведённых операций', async () => {
+    const { command, submit, state, moved, target, original, neighbour } = await unlinkedOrder('запретбезсчёта');
+    const before = await state();
+    await submit(command, restricted).expect(403);
+    await submit({ ...command, sourceBasketId: undefined }).expect(400);
+    await submit({ ...command, sourceOperationId: undefined }).expect(400);
+    await submit({ ...command, sourceBasketId: String(new Types.ObjectId()) }).expect(403);
+    for (const change of [{ sourceOperationId: randomUUID() }, { sourceBasketId: target.basketId },
+      { sourceBasketId: undefined, sourceOperationId: undefined }, { version: command.version + 1 },
+      { targetRequestIds: [original] }, { requestIds: [moved, neighbour] }]) {
+      await submit({ ...command, ...change }).expect(409);
+    }
+    expect(await state()).toEqual(before);
+    const lines = db().collection('supplyrequests');
+    for (const change of [{ supplierId: oid(supplierB) }, { maxHistory: true }, { paid: true }, { receivedQty: 1 },
+      { orderInWork: true }]) {
+      await lines.updateOne({ _id: oid(moved) }, { $set: change });
+      const current = await state();
+      await submit(command).expect(409);
+      expect(await state()).toEqual(current);
+      await lines.replaceOne({ _id: oid(moved) }, before.source);
+    }
+    const otherCompany = (await db().collection('organizations').insertOne({
+      name: 'Другой учебный плательщик C335', isOurCompany: true, inn: '9900033514',
+    })).insertedId;
+    await lines.updateOne({ _id: oid(moved) }, { $set: { companyId: otherCompany } });
+    await lines.updateOne({ _id: oid(original) }, { $set: { companyId: oid(payer) } });
+    const conflict = await state();
+    await submit(command).expect(409);
+    expect(await state()).toEqual(conflict);
+    await lines.replaceOne({ _id: oid(moved) }, before.source);
+    await lines.replaceOne({ _id: oid(original) }, before.neighbours.find(row => String(row._id) === original)!);
+    expect(await state()).toEqual(before);
+  });
+
   it.each(['requests', 'attach-free-draft'])('сохраняет перенос соседней строки после добавления из карточки (%s)', async (method) => {
     const sourceLine = await line('соседняя корзинная', 3, materialA, supplierA);
     const targetLine = await line('цель соседней корзинной', 1, materialA, supplierA);

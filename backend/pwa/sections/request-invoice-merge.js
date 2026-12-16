@@ -33,7 +33,7 @@ export function registerMergeTarget(element, rows, changed) {
   }
 }
 
-export async function attachFreeDraft({ targetId, supplierId, requestIds, expectedTarget }) {
+export async function attachFreeDraft({ targetId, supplierId, requestIds, expectedTarget, origin }) {
   const fresh = await api(invoicePath(targetId), { fresh: true });
   const active = (fresh.requests || []).filter(row => !row.deletedAt && row.status !== 'cancelled');
   const targetRequestIds = active.map(row => row.id);
@@ -42,29 +42,38 @@ export async function attachFreeDraft({ targetId, supplierId, requestIds, expect
       !Number.isInteger(fresh.version) || fresh.version < 0) {
     throw Object.assign(new Error('Счёт изменился. Обновите список позиций.'), { status: 409 });
   }
-  const body = { version: fresh.version, operationId: basketCommandId(), requestIds, targetRequestIds };
+  const body = { version: fresh.version, operationId: basketCommandId(), requestIds, targetRequestIds,
+    ...(origin ? { sourceBasketId: origin.id, sourceOperationId: origin.operationId } : {}) };
   return postExact(invoicePath(targetId) + '/attach-free-draft', body, response =>
     response?.targetInvoiceId === targetId && matches(response.requestIds, requestIds) && Number.isInteger(response.version));
 }
 
-export function freeInvoiceDrop(rows) {
+export function freeInvoiceDrop(rows, origin) {
   const supplierId = rows[0]?.supplierId;
   if (!session.canEdit || !session.canMoney || !supplierId || rows.some(row => row.supplierId !== supplierId || row.invoiceId)) return null;
+  if (origin && (!origin.id || !origin.operationId || rows.some(row =>
+    row.basketOrder?.id !== origin.id || row.basketOrder?.operationId !== origin.operationId ||
+    supplyKey(row) !== 'ordered' || row.invoiceNo || row.invoiceDate || row.invoicePartial || row.maxHistory ||
+    row.paid || row.paidAt || Number(row.receivedQty) > 0 || Number(row.receiptOrderedQty) > 0))) return null;
+  const inWork = target => origin && target?.supplierId === supplierId &&
+    (rows.some(row => row.orderInWork) || target.rows.some(row => row.orderInWork));
   const targetFor = element => {
     const target = dropTargets.get(element);
-    return target?.supplierId === supplierId ? target : null;
+    return target?.supplierId === supplierId && !inWork(target) ? target : null;
   };
   let busy = false;
   return {
     selector: mergeInvoiceTarget,
     canDrop: element => !busy && targetFor(element) !== null,
-    onReject: invoiceDropRejected,
+    onReject: element => inWork(dropTargets.get(element))
+      ? basketDropNotice('Сначала снимите отметку «В работе».', { tone: 'warn', notice: false, ms: 2200 })
+      : invoiceDropRejected(),
     async onDrop(element) {
       const target = targetFor(element);
       if (!target || busy) return;
       busy = true;
       try {
-        await attachFreeDraft({ targetId: target.id, supplierId, requestIds: rows.map(row => row.id),
+        await attachFreeDraft({ targetId: target.id, supplierId, origin, requestIds: rows.map(row => row.id),
           expectedTarget: target.rows.map(row => row.id) });
         basketDropNotice('Добавлено в счёт: ' + rows.length);
       } catch (error) {

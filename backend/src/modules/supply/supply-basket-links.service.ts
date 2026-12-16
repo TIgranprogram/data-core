@@ -322,6 +322,36 @@ export class SupplyBasketLinksService implements OnModuleInit {
     return output;
   }
 
+  /** Для переноса достаточно действующей операции заказа. Возможность вернуть всю
+   * партию не требуется: у отдельных заявок уже мог появиться поставщик. */
+  async orderedInvoiceSource(
+    basketId: string, operationId: string, requestIds: string[], scope: StockScope | null,
+    organizationId: string | null | undefined, session: ClientSession, replayInvoiceId?: string,
+  ) {
+    const basket = await this.baskets.findOne({ _id: oid(basketId, 'корзины'), state: { $ne: 'removed' },
+      ...basketOrganizationFilter(organizationId) }).session(session).lean().exec();
+    if (!basket) throw new ForbiddenException('Исходная корзина недоступна');
+    const packets = currentBasketOrderPackets(basket).filter(packet => packet.operationId === operationId);
+    if (packets.length !== 1 || basket.returnReceipts?.some(receipt => receipt.operationId === operationId)
+      || requestIds.some(id => !packets[0].requestIds.includes(id))) {
+      throw new ConflictException('Исходная операция или её состав изменились — обновите доску');
+    }
+    const [packet] = packets;
+    const rows = await this.orderRows(packet, session);
+    const selected = new Set(requestIds);
+    if (rows.some(row => selected.has(String(row._id)) && (row.status !== 'ordered'
+      || (replayInvoiceId ? String(row.invoiceId) !== replayInvoiceId : row.invoiceId != null)))) {
+      throw new ConflictException('Позиции уже перемещены или перестали быть заказанными');
+    }
+    if (scope) {
+      const linked = (await this.byBasket([basket._id], session)).get(String(basket._id)) ?? [];
+      await this.assertOrderScope({ ...packet, materialIds: [...(basket.materialIds ?? []), ...packet.materialIds] },
+        [...rows, ...linked], scope, session);
+    }
+    await this.assertOrderOrigin(basket._id, packet, session);
+    return { basket, operationId };
+  }
+
   async markBasketInvoiceMerge(
     source: { basket: BasketDocument; operationId: string }, targets: Array<{ basket: BasketDocument; operationId: string }>,
     targetInvoiceId: string, actor: string, session: ClientSession,

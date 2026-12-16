@@ -93,10 +93,11 @@ export function compactBasketLine(row, { showInvoice, lineMoney, rowFoot, bindDr
   const name = row.materialId && session.sees('stock')
     ? link({ label: facts.name, href: '#stock?open=' + encodeURIComponent(row.materialId) })
     : h('strong', null, facts.name);
-  if (name.matches('a')) { name.dataset.dragLink = ''; name.draggable = false; }
-  const title = h('span', null,
-    facts.number ? link({ label: facts.number, href: requestHref(row) }) : null,
-    facts.number ? ' · ' : null, name);
+  const number = facts.number ? link({ label: facts.number, href: requestHref(row) }) : null;
+  for (const anchor of [number, name]) {
+    if (anchor?.matches('a')) { anchor.dataset.dragLink = ''; anchor.draggable = false; }
+  }
+  const title = h('span', null, number, number ? ' · ' : null, name);
   const line = stack(...requestPositionBody(row, {
     title, quantity, showSupplier: false, showInvoice, moneyText: lineMoney?.(row), details: facts,
   }));

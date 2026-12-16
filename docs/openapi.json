@@ -6500,7 +6500,7 @@
     "/api/supply/invoices/{id}/attach-free-draft": {
       "post": {
         "operationId": "SupplyController_attachFreeInvoiceDraft",
-        "summary": "Добавить свободные заявки без корзины в черновик одного поставщика",
+        "summary": "Добавить свободные заявки или заказанные позиции корзины без счёта в черновик одного поставщика",
         "parameters": [
           {
             "name": "id",
@@ -28671,6 +28671,14 @@
       "AttachFreeInvoiceDraftDto": {
         "type": "object",
         "properties": {
+          "sourceBasketId": {
+            "type": "string",
+            "description": "Исходная корзина заказанных позиций без счёта"
+          },
+          "sourceOperationId": {
+            "type": "string",
+            "description": "Операция заказа из этой корзины"
+          },
           "version": {
             "type": "number"
           },

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { assertOperational } from './supply-max-history';
-import { ACTIVE_BASKET_REQUEST, SupplyBasketLinksService } from './supply-basket-links.service';
+import { assertOrderedTransfer, attachDraftCommand } from './basket-ordered-attach';
+import { ACTIVE_BASKET_REQUEST, type BasketDocument, SupplyBasketLinksService } from './supply-basket-links.service';
 import { supplyOrderedQty } from '../../common/supply-ordered-qty';
 import { prepareInvoiceExtras, visibleInvoiceExtras } from './invoice-extra-fields';
 import { attachmentFinancialLines, attachmentQuantities, attachmentReceipt, checkAttachment } from './invoice-attachment';
@@ -39,6 +40,7 @@ import { hasStoredCutting } from './template-cutting';
 
 type Lean = Record<string, unknown>;
 type DraftMergeContext = { scope: StockScope | null; organizationId?: string | null; fieldScope?: string; actorId: string; showProduct?: boolean };
+type OrderedSource = { basket: BasketDocument; operationId: string; showProduct?: boolean };
 export type DraftLineEdit = { version: number; scope: StockScope | null; fieldScope?: string };
 
 
@@ -1201,7 +1203,7 @@ export class SupplyInvoiceService {
   async attachFormationRequests(
     dto: Pick<OrderBasketDto, 'targetInvoiceId' | 'targetVersion' | 'targetRequestIds' | 'supplierId'>,
     requestIds: Types.ObjectId[], actor: string, scope: StockScope | null,
-    organizationId: string | null | undefined, sourceBasketId: string | undefined, session: ClientSession,
+    organizationId: string | null | undefined, sourceBasketId: string | undefined, session: ClientSession, ordered?: OrderedSource,
   ) {
     const basketLinks = this.basketLinks;
     if (!basketLinks || !dto.targetInvoiceId || dto.targetVersion === undefined || !dto.targetRequestIds?.length) {
@@ -1227,7 +1229,11 @@ export class SupplyInvoiceService {
         || row.invoiceNo || row.invoiceDate)) {
       throw new ConflictException('Состав черновика изменился — обновите карточку');
     }
-    const incoming = await this.requests.find({ _id: { $in: requestIds }, ...ACTIVE_BASKET_REQUEST }).session(session).lean().exec() as Lean[];
+    const filter = { _id: { $in: requestIds }, ...ACTIVE_BASKET_REQUEST, ...(ordered ? {
+      status: 'ordered', orderInWork: { $ne: true }, maxHistory: { $ne: true }, freeDraftOriginInvoiceId: null,
+      receiptOrderedQty: null, receiptSupplier: null, receiveUid: null, privateReceiveReplay: null,
+    } : {}) };
+    const incoming = await this.requests.find(filter).session(session).lean().exec() as Lean[];
     if (!requestIds.length || incoming.length !== requestIds.length || incoming.some(row => String(row.supplierId).toLowerCase() !== supplier)) {
       throw new ConflictException('Состав группы или поставщик изменился — обновите доску');
     }
@@ -1242,16 +1248,39 @@ export class SupplyInvoiceService {
     const freeIds = await this.freeDraftLineIds(current, invoice, session);
     const fromBasket = current.map(row => String(row._id)).filter(id => !freeIds.has(id));
     const origins = await basketLinks.basketMergeOrigins(String(invoiceId), fromBasket, scope, organizationId, session);
+    if (ordered) await this.assertOrderedAccess(invoice, [...current, ...incoming], ordered, origins, organizationId, session);
     await this.claimRequests({ $or: [{ invoiceId }, { _id: { $in: requestIds } }] }, session);
     await this.touchLineEdit(invoice, session, draft, requestIds);
-    const result = await this.requests.updateMany({ _id: { $in: requestIds }, ...ACTIVE_BASKET_REQUEST },
+    const result = await this.requests.updateMany(filter,
       { $set: { status: 'ordered', invoiceId, editedInApp: true, ...(payer ? { companyId: payer } : {}),
         ...(!sourceBasketId ? { freeDraftOriginInvoiceId: invoiceId } : {}) },
         ...(sourceBasketId ? { $unset: { freeDraftOriginInvoiceId: '' } } : {}) }, { session }).exec();
     if (result.matchedCount !== requestIds.length) throw new ConflictException('Состав группы изменился — обновите доску');
-    await basketLinks.markTargetBasketInvoiceMerge(origins, actor, session, sourceBasketId);
+    if (ordered) await basketLinks.markBasketInvoiceMerge(ordered, origins, String(invoiceId), actor, session);
+    else await basketLinks.markTargetBasketInvoiceMerge(origins, actor, session, sourceBasketId);
     await this.recalcAmount(invoice, session);
     return String(invoiceId);
+  }
+
+  /** Перенос между заказанными группами не создаёт строк и не меняет назначение изделий. */
+  private async assertOrderedAccess(invoice: Lean, rows: Lean[], source: OrderedSource, targets: OrderedSource[],
+    organizationId: string | null | undefined, session: ClientSession) {
+    assertOrderedTransfer(invoice, rows, organizationId);
+    const materialIds = [...new Set(rows.flatMap(row => row.materialId ? [String(row.materialId)] : []))];
+    if (materialIds.length && await this.connection.db!.collection('materials').countDocuments({
+      _id: { $in: materialIds.map(id => oid(id, 'номенклатуры')) }, deletedAt: null,
+    }, { session }) !== materialIds.length) throw new ForbiddenException('Часть номенклатуры недоступна');
+    const productIds = new Set([...rows.map(row => row.purchaseProductId),
+      ...[source, ...targets].map(origin => origin.basket.productId)].filter(Boolean).map(String));
+    if (productIds.size) {
+      if (!source.showProduct || !this.basketLinks) throw new ForbiddenException('Нет доступа к изделиям корзины');
+      const products = await this.basketLinks.productSummaries([...productIds].map(id => ({ productId: oid(id, 'изделия') })), organizationId);
+      if (products.size !== productIds.size) throw new ForbiddenException('Часть изделий недоступна');
+    }
+    const refs = rows.map(row => 'SupplyRequest:' + row._id);
+    const movement = await this.connection.db!.collection('stockmovements').findOne({ type: 'in', documentRef: { $in: refs } },
+      { session, collation: { locale: 'en', strength: 2 }, projection: { _id: 1 } });
+    if (movement) throw new ConflictException('По заявкам уже началась приёмка');
   }
 
   private async freeDraftLineIds(lines: Lean[], invoice: Lean, session?: ClientSession) {
@@ -1300,28 +1329,31 @@ export class SupplyInvoiceService {
     await this.supply.assertBasketReturnAllowed();
     const basketLinks = this.basketLinks;
     if (!basketLinks) throw new ConflictException('Проверка происхождения заявок недоступна');
-    const invoiceId = oid(id, 'счёта'), operationId = dto.operationId.toLowerCase();
-    const requestIds = dto.requestIds.map(value => value.toLowerCase()).sort();
-    const targetIds = dto.targetRequestIds.map(value => value.toLowerCase()).sort();
-    if (new Set(requestIds).size !== requestIds.length || !Number.isSafeInteger(dto.version)) {
-      throw new BadRequestException('Укажите уникальные позиции и текущую версию черновика');
-    }
-    const hash = createHash('sha256').update(JSON.stringify(['freeDraft', context.actorId, String(invoiceId),
-      operationId, dto.version, requestIds, targetIds])).digest('hex');
+    const invoiceId = oid(id, 'счёта');
+    const { operationId, requestIds, targetIds, source, hash } = attachDraftCommand(String(invoiceId), dto, context.actorId);
     const ids = requestIds.map(value => oid(value, 'заявки'));
     const version = await this.tx(async (session) => {
       const invoice = await this.model.findOne({ _id: invoiceId, deletedAt: null }).select('+basketDraftTransfers').session(session).lean().exec();
       if (!invoice) throw new NotFoundException('Счёт не найден');
       const replay = invoice.basketDraftTransfers?.find(row => row.operationId === operationId);
+      if (replay && (replay.hash !== hash || replay.resultVersion === undefined)) throw new ConflictException('Команда уже применена к другому составу');
+      const ordered = source ? { ...await basketLinks.orderedInvoiceSource(source.basketId, source.operationId,
+        requestIds, context.scope, context.organizationId, session, replay ? String(invoiceId) : undefined), showProduct: context.showProduct } : undefined;
       if (replay) {
-        if (replay.hash !== hash || replay.resultVersion === undefined) throw new ConflictException('Команда уже применена к другому составу');
         await this.assertFormationReplay(id, context.scope, session);
         await basketLinks.assertScope(ids, context.scope, session);
+        if (ordered) {
+          const current = await this.requests.find({ invoiceId, deletedAt: null }).session(session).lean().exec() as Lean[];
+          const free = await this.freeDraftLineIds(current, invoice, session);
+          const origins = await basketLinks.basketMergeOrigins(String(invoiceId), current.map(row => String(row._id)).filter(key => !free.has(key)),
+            context.scope, context.organizationId, session);
+          await this.assertOrderedAccess(invoice, current, ordered, origins, context.organizationId, session);
+        }
         return replay.resultVersion;
       }
-      await basketLinks.assertFreeInvoiceRequests(ids, session);
+      if (!ordered) await basketLinks.assertFreeInvoiceRequests(ids, session);
       await this.attachFormationRequests({ targetInvoiceId: id, targetVersion: dto.version, targetRequestIds: targetIds,
-        supplierId: String(invoice.supplierId ?? '') }, ids, context.actorId, context.scope, context.organizationId, undefined, session);
+        supplierId: String(invoice.supplierId ?? '') }, ids, context.actorId, context.scope, context.organizationId, source?.basketId, session, ordered);
       const current = await this.model.findOne({ _id: invoiceId }, { version: 1 }).session(session).lean().exec();
       if (!current) throw new ConflictException('Счёт изменился — обновите карточку');
       await this.model.updateOne({ _id: invoiceId }, {

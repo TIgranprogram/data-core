@@ -338,7 +338,22 @@ test('C335: доска без опции рамки сохраняет штат�
     draggable(from, { targetSel: '#plain-drag-target', onDrop: () => { to.dataset.received = '1'; } });
   });
   const from = page.locator('#plain-drag-source:not(.drag-ghost)'), to = page.locator('#plain-drag-target');
-  await startDrag(page, from, to);
+  await from.evaluate(el => {
+    const img = document.createElement('img');
+    img.src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>';
+    el.append(img, document.createElement('input'));
+  });
+  const input = from.locator('input');
+  await input.fill('Описание');
+  await input.selectText();
+  assert.equal(await input.evaluate(el => el.selectionEnd - el.selectionStart), 8);
+  await startDrag(page, from.locator('strong'), to);
+  assert.equal(await page.evaluate(() => getSelection().toString()), '');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await page.mouse.up();
+  await noFrames(page);
+  assert.equal(await to.getAttribute('data-received'), null);
+  await startDrag(page, from.locator('img'), to);
   assert.equal(await page.locator('.drag-ghost.tcard strong').textContent(), 'Учебная карточка');
   assert.equal(await from.evaluate(el => el.classList.contains('placeholder')), true);
   assert.equal(await to.evaluate(el => el.classList.contains('drop')), true);

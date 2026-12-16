@@ -12,7 +12,7 @@ import { basketDragHandle, basketPath, basketShell, toFormation } from './reques
 import { basketCode } from './request-basket-moves.js';
 import { requestInvoiceOperation } from './invoice-workspace-state.js';
 import { invoiceActions, invoiceBasketAction } from './request-invoice-actions.js';
-import { invoiceMergeGroup, registerMergeTarget } from './request-invoice-merge.js';
+import { freeInvoiceDrop, invoiceMergeGroup, registerMergeTarget } from './request-invoice-merge.js';
 import { requestDragCaption, requestDragFrame } from './request-drag-frame.js';
 import { orderInWorkBox } from './request-order-in-work.js';
 
@@ -121,18 +121,21 @@ function returnControl(origin, changed, detach) {
   };
 }
 
-function bindStageDrag(el, routes, handleSel) {
+function bindStageDrag(el, routes, handleSel, invoiceDrop) {
   const keys = Object.keys(routes);
   const targetSelectors = keys.map(key => '.col[data-key="' + key + '"]');
   if (routes.received) targetSelectors.push('#requests-status-tab-received');
-  if (!keys.length) return;
+  if (invoiceDrop) targetSelectors.push(invoiceDrop.selector);
+  if (!targetSelectors.length) return;
   el.dataset.basketDrag = '1';
   draggable(el, {
     frame: requestDragFrame(el),
     handleSel, targetSel: targetSelectors.join(', '),
     scroller: () => el.closest('.board'), scrollAxis: 'x',
-    canDrop: target => el.closest('.design-board-area')?.contains(target),
-    onDrop: target => routes[target.id === 'requests-status-tab-received' ? 'received' : target.dataset.key](),
+    canDrop: target => el.closest('.design-board-area')?.contains(target) &&
+      (!invoiceDrop || !target.matches(invoiceDrop.selector) || invoiceDrop.canDrop(target)),
+    onReject: target => { if (invoiceDrop && target.matches(invoiceDrop.selector)) invoiceDrop.onReject(target); },
+    onDrop: target => invoiceDrop && target.matches(invoiceDrop.selector) ? invoiceDrop.onDrop(target) : routes[target.id === 'requests-status-tab-received' ? 'received' : target.dataset.key](),
   });
 }
 
@@ -337,13 +340,14 @@ export function basketOrderGroup(row, rowFoot) {
       const notice = canMoveBack && !returnable ? returnNotice(rows, detachable, origin.returnBlockedReason) : null;
       const returnAction = returnable || detachable ? returnControl(origin, changed, detachable) : null;
       const heading = productHeader(origin, rows);
+      const drop = entries => column.key === 'ordered' && boardReturn() ? freeInvoiceDrop(entries, origin) : null;
       const shell = basketShell(heading, { column: column.key, entries: rows, count: rows.length, total: origin.requestCount, metaDetail: notice,
         foldScope: flag ? 'work:' + rows[0].id : '',
         headAction: column.key === 'ordered' ? orderInWorkBox(rows, refresh) : null,
         body: renderBasketLines(origin, {
           entries: rows.map(item => ({ ...item, linked: true })), movable: false, showInvoice: false, compactBoard: true,
           groupInvoice: group => supplierInvoices(group, changed),
-          stageDrag: (element, entries, handleSel) => bindStageDrag(element, invoiceRoutes(entries, column.key), handleSel),
+          stageDrag: (element, entries, handleSel) => bindStageDrag(element, invoiceRoutes(entries, column.key), handleSel, drop(entries)),
           rowFoot: item => stack(rowProduct(item, heading), !item.invoiceId && session.canEdit ? rowFoot(item, { changed }) : null),
         }),
       });
@@ -351,7 +355,7 @@ export function basketOrderGroup(row, rowFoot) {
       bindStageDrag(shell, {
         ...(rows.length === origin.requestCount ? invoiceRoutes(rows, column.key) : {}),
         ...(returnAction ? { requested: returnAction } : {}),
-      }, basketDragHandle);
+      }, basketDragHandle, rows.length === origin.requestCount ? drop(rows) : null);
       shell.dataset.basketOrder = origin.operationId;
       return shell;
     },
