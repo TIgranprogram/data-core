@@ -245,14 +245,14 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
   async function doRemove() {
     const removed = row, removingId = id, why = section.remove.blocked?.(row);
     if (why) { toast(why, { error: true }); return; }
-    if (!(await confirmDlg('Удалить?', section.remove.text(removed) + (section.remove.noTrash ? ' Вернуть можно сразу: кнопка «Отменить» после удаления.' : ' Можно восстановить из корзины.'), { okText: 'Удалить', danger: true }))) return;
+    const hint = !section.remove.restore ? '' : section.remove.noTrash ? ' Вернуть можно сразу: кнопка «Отменить» после удаления.' : ' Можно восстановить из корзины.';
+    if (!(await confirmDlg('Удалить?', section.remove.text(removed) + hint, { okText: 'Удалить', danger: true }))) return;
     try {
-      // ТИ-4: не-админ вводит свой пароль (раздел помечен remove.password)
       if (section.remove.password) { if ((await withConfirm(async () => { await section.remove.run(removed); return true; }, { text: 'Удаление требует вашего пароля.' })) === null) return; }
       else await section.remove.run(removed);
       if (!disposed && id === removingId) { destroy(); ctx.close({ removed: true }); }
       ctx.changed();
-      toast('Удалено', { undo: async () => { try { await (section.remove.password ? withConfirm(() => section.remove.restore(removed), { text: 'Восстановление требует вашего пароля.' }) : section.remove.restore(removed)); toast('Восстановлено'); ctx.changed(); } catch (e) { toastError(e); } } });
+      toast('Удалено', !section.remove.restore ? {} : { undo: async () => { try { await (section.remove.password ? withConfirm(() => section.remove.restore(removed), { text: 'Восстановление требует вашего пароля.' }) : section.remove.restore(removed)); toast('Восстановлено'); ctx.changed(); } catch (e) { toastError(e); } } });
     } catch (e) { toastError(e); }
   }
   async function showForm(m, init, revert) {
