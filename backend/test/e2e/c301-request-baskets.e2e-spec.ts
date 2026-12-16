@@ -48,7 +48,7 @@ describe('C301: общие корзины заявок', () => {
     const photoId = (await db.collection('photos').insertOne({ storageUrl: '/uploads/c301-material.png', variant: 'original' })).insertedId;
     await db.collection('materials').updateOne({ _id: materialKey }, { $set: { photoIds: [photoId] } });
     const { body: a } = await http().post(base).set(admin).send({ rows: [row()] }).expect(201);
-    const { body: b } = await http().post(base).set(staff).send({ rows: [] }).expect(201);
+    const { body: b } = await http().post(base).set(staff).send({ rows: [row(7)] }).expect(201);
     const { body: list } = await http().get(base).set(staff).expect(200);
     expect(list).toMatchObject({ total: 2 });
     expect(list.items.map((item: { id: string }) => item.id)).toEqual(expect.arrayContaining([a.id, b.id]));
@@ -64,8 +64,21 @@ describe('C301: общие корзины заявок', () => {
     await http().delete(`${path}?revision=${a.revision}`).set(admin).expect(409);
     await http().delete(`${path}?revision=${winner.revision}`).set(staff).expect(204);
     await http().get(path).set(admin).expect(404);
-    expect((await http().get(`${base}/${b.id}`).set(admin).expect(200)).body.rows).toEqual([]);
+    expect((await http().get(`${base}/${b.id}`).set(admin).expect(200)).body.rows).toMatchObject([row(7)]);
     await http().delete(`${base}/${b.id}?revision=${b.revision}`).set(staff).expect(204);
+  });
+
+  it('не показывает пустую заготовку и закрывает корзину после удаления последней позиции', async () => {
+    const { body: empty } = await http().post(base).set(staff).send({ rows: [] }).expect(201);
+    const path = `${base}/${empty.id}`;
+    const list = async () => (await http().get(base).set(staff).expect(200)).body.items.map((item: { id: string }) => item.id);
+    expect(await list()).not.toContain(empty.id);
+    const { body: filled } = await http().patch(path).set(staff).send({ revision: empty.revision, rows: [row()] }).expect(200);
+    expect(await list()).toContain(empty.id);
+    await http().patch(path).set(staff).send({ revision: filled.revision, rows: [] }).expect(200);
+    expect(await list()).not.toContain(empty.id);
+    await http().get(path).set(admin).expect(404);
+    await http().patch(path).set(staff).send({ revision: filled.revision, rows: [row()] }).expect(404);
   });
 
   it('создание по ключу не дублирует корзину и не воскрешает удалённую', async () => {
