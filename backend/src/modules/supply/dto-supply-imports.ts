@@ -51,6 +51,13 @@ export class SupplyImportVersionDto {
   @ApiProperty() @Matches(digest) version!: string;
 }
 
+export class SupplyMaxHistoryDto extends SupplyImportVersionDto {
+  @ApiProperty({ description: 'Подтверждаю, что счёт был оплачен и принят ранее' })
+  @IsIn([true]) confirmHistory!: boolean;
+  @ApiProperty({ description: 'Основание сверки без ссылок и переписки' })
+  @Matches(label) @MaxLength(500) basis!: string;
+}
+
 export class SupplyImportClassifyDto extends SupplyImportVersionDto {
   @ApiProperty({ enum: IMPORT_LINE_KINDS, isArray: true, description: 'Подтверждённый вид каждой строки в порядке оригинала' })
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsIn(IMPORT_LINE_KINDS, { each: true })
@@ -88,8 +95,8 @@ export class SupplyImportQueryDto {
   @ApiPropertyOptional() @optional() @Matches(day) to?: string;
   @ApiPropertyOptional() @optional() @IsString() @MaxLength(200) supplier?: string;
   @ApiPropertyOptional() @optional() @IsString() @MaxLength(200) number?: string;
-  @ApiPropertyOptional() @optional() @IsIn(['paid', 'partial', 'unpaid']) payment?: string;
-  @ApiPropertyOptional() @optional() @IsIn(['received', 'partial', 'pending']) receipt?: string;
+  @ApiPropertyOptional() @optional() @IsIn(['paid', 'partial', 'unpaid', 'historical']) payment?: string;
+  @ApiPropertyOptional() @optional() @IsIn(['received', 'partial', 'pending', 'historical']) receipt?: string;
   @ApiPropertyOptional() @optional() @IsIn(['1']) selection?: string;
   @ApiPropertyOptional() @optional() @IsIn(['1']) badge?: string;
 }

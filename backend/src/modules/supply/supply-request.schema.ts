@@ -31,6 +31,11 @@ export type SupplyRequestDocument = HydratedDocument<SupplyRequest>;
 @Schema({ collection: 'supplyrequests', timestamps: true })
 export class SupplyRequest {
   @Prop({ type: Boolean }) orderInWork?: boolean;
+  /** Сверка MAX записана в одной транзакции со счётом, без изменения paid и status. */
+  @Prop({ type: Boolean }) maxHistory?: boolean;
+  @Prop({ type: Date }) maxHistoryAt?: Date;
+  @Prop({ type: Types.ObjectId, select: false }) maxHistoryBy?: Types.ObjectId;
+  @Prop({ type: String, select: false }) maxHistoryBasis?: string;
 
   /** Свободное наименование — обязательно, когда нет materialId. */
   @Prop({ trim: true })

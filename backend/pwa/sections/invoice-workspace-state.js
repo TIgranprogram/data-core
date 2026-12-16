@@ -6,11 +6,11 @@ export function invoiceTypeSummary(invoice) {
     .map(r => String(r.invoiceType ?? r.sheetExtra?.invoiceType ?? '').trim()));
   return { value: values.size === 1 ? [...values][0] : '', mixed: values.size > 1 };
 }
-export const pendingLines = (invoice) => (invoice.requests || []).filter((r) => !r.deletedAt && !['received', 'cancelled'].includes(r.status));
+export const pendingLines = (invoice) => invoice.maxHistory ? [] : (invoice.requests || []).filter((r) => !r.deletedAt && !['received', 'cancelled'].includes(r.status));
 export const needsPaymentDate = (invoice) => invoice.requiresPaymentDate === true || invoice.paymentState === 'date_required';
 export function permissions(invoice, rights) {
   const whole = !invoice.partial;
-  const live = invoice.status !== 'cancelled';
+  const live = !invoice.maxHistory && invoice.status !== 'cancelled';
   const boundary = !!(invoice.receiptBoundaryAt || invoice.lockReason || (invoice.requests || []).some((r) => r.status === 'received'));
   const meta = !!rights.canEdit && whole && live;
   const dateRequired = needsPaymentDate(invoice);
@@ -30,6 +30,7 @@ export function permissions(invoice, rights) {
   const correctSupplierBlock = canCorrectSupplier && pendingLines(invoice).some(r => Number(r.receivedQty) > 0)
     ? 'Завершите приёмку частично принятой позиции, чтобы исправить поставщика' : '';
   const reason = !whole ? 'Часть строк скрыта другим складом. Доступен только просмотр видимых позиций.'
+    : invoice.maxHistory ? 'Оплачено и принято ранее по оригиналу MAX. Доступен только просмотр.'
     : !live ? 'Счёт отменён. Доступен только просмотр.'
       : dateRequired ? 'Оплата подтверждена — заполнить дату. Сумма, плательщик и состав зафиксированы до уточнения даты или отзыва подтверждения.'
       : reconciliation ? invoice.reconciliationReason || 'Требуется сверка старой оплаты. Новая оплата недоступна до проверки источника.'
@@ -135,7 +136,7 @@ export function takeInvoiceOperation(id) { const op = invoiceOperations.get(Stri
 export const invoiceCurrency = (invoice) => invoice.currency === 'UE' ? (invoice.currencyName || 'у.е.') : (invoice.currency || 'RUB');
 export const foreignInvoice = (invoice) => !!invoice.currency && invoice.currency !== 'RUB';
 export function sourceMoney(value, invoice) { return value == null ? 'Не указано' : `${Number(value).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${invoiceCurrency(invoice)}`; }
-export function paymentStateLabel(invoice) { if (needsPaymentDate(invoice)) return 'Оплата подтверждена — заполнить дату'; if (invoice.reconciliationRequired || invoice.paymentState === 'reconciliation') return 'Требует сверки'; return ({ unpaid: 'Не оплачен', partial: 'Частично оплачен', paid: 'Оплачен' })[invoice.paymentState] || (invoice.status === 'paid' ? 'Оплачен' : 'Не оплачен'); }
+export function paymentStateLabel(invoice) { if (invoice.maxHistory) return 'Оплачено и принято ранее'; if (needsPaymentDate(invoice)) return 'Оплата подтверждена — заполнить дату'; if (invoice.reconciliationRequired || invoice.paymentState === 'reconciliation') return 'Требует сверки'; return ({ unpaid: 'Не оплачен', partial: 'Частично оплачен', paid: 'Оплачен' })[invoice.paymentState] || (invoice.status === 'paid' ? 'Оплачен' : 'Не оплачен'); }
 export function businessToday() { const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()); const pick = k => parts.find(p => p.type === k).value; return `${pick('year')}-${pick('month')}-${pick('day')}`; }
 const numeric = (v, label, { positive = false, precision = 2 } = {}) => {
   const raw = String(v ?? '').trim().replace(',', '.'); const n = Number(raw);

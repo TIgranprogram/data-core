@@ -16,7 +16,7 @@ export async function catalogPurchases(db: mongo.Db, materials: { materialId: st
   const units = new Map(materials.map((m) => [m.materialId, m.unit || '']));
   const rows = await db.collection('supplyrequests').find({
     materialId: { $in: materials.map((m) => new Types.ObjectId(m.materialId)) }, deletedAt: null,
-    status: { $in: ['requested', 'in_progress', 'ordered', 'received'] },
+    maxHistory: { $ne: true }, status: { $in: ['requested', 'in_progress', 'ordered', 'received'] },
   }, { projection: { materialId: 1, num: 1, status: 1, paid: 1, qty: 1, unit: 1, invoiceId: 1, supplierOrderDate: 1, invoiceDate: 1 } }).toArray();
   const invoiceIds = [...new Set(rows.filter((r) => r.invoiceId).map((r) => String(r.invoiceId)))].filter(Types.ObjectId.isValid);
   const headers = invoiceIds.length ? await db.collection('supplyinvoices').find({

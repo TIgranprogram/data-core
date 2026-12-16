@@ -30,7 +30,7 @@ export class StockSummaryService {
     const mat = await db.collection('materials').findOne({ _id: id, deletedAt: null }, { projection: { name: 1, article: 1, unit: 1, categoryId: 1 } });
     if (!mat) throw new NotFoundException('Позиция не найдена');
     const since = new Date(now.getTime() - YEAR_MS);
-    const reqProj = { num: 1, qty: 1, status: 1, paid: 1, priceHint: 1, supplierId: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1, createdAt: 1 };
+    const reqProj = { maxHistory: 1, num: 1, qty: 1, status: 1, paid: 1, priceHint: 1, supplierId: 1, receivedAt: 1, invoiceDate: 1, requestDate: 1, createdAt: 1 };
 
     // независимые чтения — разом; всё с ограничением по materialId (индексы materialId есть у заявок, движений, остатков, предложений)
     const [cat, stocks, got, latest, year, total, open, offers, outsAll, outTotal, reserved, products, modules] = await Promise.all([
@@ -40,7 +40,7 @@ export class StockSummaryService {
       db.collection('supplyrequests').find({ deletedAt: null, materialId: id }, { projection: reqProj }).sort({ createdAt: -1 }).limit(LIST).toArray(),
       db.collection('supplyrequests').find({ deletedAt: null, materialId: id, createdAt: { $gte: since } }, { projection: reqProj }).limit(2000).toArray(),
       db.collection('supplyrequests').countDocuments({ deletedAt: null, materialId: id }),
-      db.collection('supplyrequests').countDocuments({ deletedAt: null, materialId: id, status: { $in: OPEN } }),
+      db.collection('supplyrequests').countDocuments({ deletedAt: null, materialId: id, maxHistory: { $ne: true }, status: { $in: OPEN } }),
       db.collection('supplieritems').find({ deletedAt: null, materialId: id }, { projection: { supplierId: 1, priceHint: 1, priceDate: 1, priceHistory: 1 } }).limit(200).toArray(),
       // выдачи: расход, не отменённый; отмена — обратное движение прихода, оно сюда не попадает
       db.collection('stockmovements').find({ deletedAt: null, materialId: id, type: 'out', cancelledAt: null }, { projection: { date: 1, qty: 1, salesOrderId: 1, salesOrderLineId: 1 } }).sort({ date: -1 }).limit(1000).toArray(),
@@ -91,7 +91,7 @@ export class StockSummaryService {
       prices: buildPrices(gotRows, offerRows, nameOf, canMoney),
       requests: {
         total, open, lastDate: latest[0] ? requestDateOf(latest[0] as unknown as RequestRow) : null,
-        items: (latest as unknown as RequestRow[]).map((r) => ({ id: String(r._id), num: r.num ?? null, date: requestDateOf(r), qty: Number(r.qty) || 0, statusLabel: requestLabel(r),
+        items: (latest as unknown as (RequestRow & { maxHistory?: boolean })[]).map((r) => ({ id: String(r._id), num: r.num ?? null, date: requestDateOf(r), qty: Number(r.qty) || 0, statusLabel: r.maxHistory ? 'Принято ранее' : requestLabel(r),
           supplierName: r.supplierId ? nameOf(r.supplierId) ?? null : null })),
       },
       issued: {

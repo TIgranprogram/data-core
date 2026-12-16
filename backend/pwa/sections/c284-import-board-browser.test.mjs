@@ -57,6 +57,11 @@ async function fixture(t, theme, role = 'manager', sampleOrders = false) {
         price: 650, amount: 650 * quantity, vat: '22%',
       })),
     }));
+    if (sampleOrders === 'history') {
+      const confirmed = writes.some(x => x.path.endsWith('/confirm-history'));
+      data[0].canConfirmHistory = !confirmed;
+      data[0].maxHistory = confirmed;
+    }
     if (path === '/api/stock/warehouses') return route.fulfill({ json:{defaultId:oid(31),items:[{id:oid(31),name:'Основной'},{id:oid(32),name:'Соседний'}]} });
     if (path === '/api/supply/imports') {
       const q = url.searchParams, view = q.get('view') || 'all';
@@ -439,4 +444,30 @@ test('C284 — длинный список, нулевая проверка, п�
   assert.deepEqual(writes.filter(w => w.path.endsWith('/confirm')).map(w => w.body), [initial]);
   assert.equal(await save.count(), 0);
   assert.deepEqual(errors,[]);
+});
+
+for (const theme of ['soft','dark','light']) test('C284 — подтверждение истории MAX отдельно от оплаты и склада, ' + theme, async t => {
+  const { page, errors, writes } = await fixture(t, theme, 'admin', 'history');
+  const panel = page.locator('.import-view');
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  await page.locator('#requests-status-tab-imports').click();
+  await click('№ 30/11-02');
+  await click('Отметить оплату и приёмку в прошлом');
+  await click('Подтвердить отметку');
+  await panel.getByText('Укажите, чем подтверждены оплата и приёмка.').waitFor();
+  assert.equal(writes.length, 0);
+  const basis = 'Сверено по учебной выписке и акту';
+  await panel.getByLabel('Основание подтверждения').fill(basis);
+  assert.equal(await panel.getByText('Укажите, чем подтверждены оплата и приёмка.').count(),0);
+  if (process.env.C284_EVIDENCE) await page.screenshot({path:join(process.env.C284_EVIDENCE, 'max-basis-' + theme + '.png')});
+  await click('Подтвердить отметку');
+  await panel.getByRole('cell', {name:'Оплачено ранее',exact:true}).waitFor();
+  await panel.getByRole('cell', {name:'Принято ранее',exact:true}).waitFor();
+  await click('Выбрать страницу');
+  await panel.getByText('Выбрано · 24').waitFor();
+  await click('№ 30/11-02');
+  assert.equal(await panel.getByText('Отметить оплату и приёмку в прошлом').count(),0);
+  if (process.env.C284_EVIDENCE) await page.screenshot({path:join(process.env.C284_EVIDENCE, 'max-result-' + theme + '.png')});
+  assert.deepEqual(writes, [{path:'/api/supply/imports/' + oid(1) + '/confirm-history', body:{version:'b'.repeat(64),confirmHistory:true,basis}}]);
+  assert.deepEqual(errors, []);
 });

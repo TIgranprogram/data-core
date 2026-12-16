@@ -210,6 +210,10 @@ export class StockMovementsService {
    */
   async batch(dto: { type: 'in' | 'out' | 'count'; lines: { materialId: string; qty: number; note?: string; expected?: number }[]; note?: string; documentRef?: string; clientUid?: string; salesOrderId?: string; salesOrderLineId?: string; personId?: string; issuedTo?: string; reason?: string; writeOff?: boolean; isReturn?: boolean; force?: boolean }, userId?: string) {
     await this.assertMoveApi();
+    // Связь со строкой заявки создаётся только при штатной приёмке в общей транзакции.
+    if (dto.type === 'in' && /^SupplyRequest:/i.test(dto.documentRef?.trim() || '')) {
+      throw new BadRequestException('Приход по заявке оформите в разделе «Заявки»');
+    }
     if (dto.clientUid) {
       const prev = await this.movements.findOne({ clientUid: dto.clientUid, batchId: { $ne: null } }).lean().exec();
       if (prev) return this.batchResult(String((prev as { batchId?: Types.ObjectId }).batchId), dto.type);

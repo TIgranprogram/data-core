@@ -9,7 +9,7 @@ import { OwnerIdempotency } from '../../common/idempotency/owner-idempotency.dec
 import type { StockScope } from '../../common/stock-scope';
 import {
   SupplyImportArchiveDto, SupplyImportClassifyDto, SupplyImportLinkDto, SupplyImportQueryDto,
-  SupplyImportRegisterDto, SupplyImportSelectionDto, SupplyImportVersionDto,
+  SupplyImportRegisterDto, SupplyImportSelectionDto, SupplyImportVersionDto, SupplyMaxHistoryDto,
 } from './dto-supply-imports';
 import { SupplyImportsService } from './supply-imports.service';
 
@@ -44,6 +44,16 @@ export class SupplyImportsController {
   @AuditAction({ action: 'supply.import.register', entityType: 'SupplyImport' })
   register(@Body() dto: SupplyImportRegisterDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
     return this.imports.register(dto, user, scope);
+  }
+
+  @Post(':id/confirm-history')
+  @OwnerIdempotency()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Roles('admin')
+  @AuditAction({ action: 'supply.import.confirm-history', entityType: 'SupplyInvoice', idParam: 'id' })
+  confirmHistory(@Param('id') id: string, @Body() dto: SupplyMaxHistoryDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
+    return this.imports.confirmHistory(id, dto, user, scope);
   }
 
   @Post(':id/classify')

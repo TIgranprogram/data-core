@@ -666,3 +666,15 @@ test('C165 design: форма не дублирует тип, header сохра�
   assert.equal(header.classList.contains('actions'), true); assert.equal(header.classList.contains('k-head-meta'), false);
   const after = m.workspace.invoiceCard.card.headStats({ ...invoice, requiresPaymentDate: false, paymentState: 'paid', status: 'paid' }); assert.match(after.textContent, /50076 ₽/);
 });
+
+test('C284 — счёт из истории MAX можно открыть без новых действий', () => {
+  for (const status of ['draft', 'issued']) {
+    const invoice = base({ status, maxHistory: true });
+    const flags = pure.permissions(invoice, rights);
+    assert.deepEqual(pure.pendingLines(invoice), []);
+    assert.match(flags.reason, /принято ранее/);
+    assert.equal(pure.paymentStateLabel(invoice), 'Оплачено и принято ранее');
+    for (const action of ['pay','issue','receive','unpay','rollback','correctSupplier','deleteInvoice','meta','editLine','confirmUndated'])
+      assert.equal(flags[action], false, action);
+  }
+});

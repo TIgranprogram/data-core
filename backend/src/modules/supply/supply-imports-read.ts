@@ -10,6 +10,7 @@ import { cents, type FinancialRecord } from './invoice-financials';
 import { intakeLineUid, prepareInvoiceIntake, restoreIntakeMaterialPlan } from './supply-invoice-intake-values';
 import { invoiceKey, invoiceSnapshot, wholeInvoice, type ImportInvoice } from './supply-imports-match';
 import { addQueue, nativeImport, newImportViews } from './supply-imports-views';
+import { historyAllowed, prepareMaxHistory } from './supply-max-history';
 import type { SupplyImport } from './supply-imports.schema';
 import type { SupplyInvoice } from './supply-invoice.schema';
 import type { SupplyRequest } from './supply-request.schema';
@@ -70,7 +71,7 @@ export function verifiedReceipt(inv: FinancialRecord, requests: FinancialRecord[
 }
 
 export async function readImports(models: Models, user: AuthenticatedUser, scope: StockScope | null,
-  session?: ClientSession, ids?: string[], sourceId?: string) {
+  session?: ClientSession, ids?: string[], sourceId?: string, summaryOnly = false) {
   const { db, invoices, requests, queue } = models;
   const views = newImportViews();
   const companies = await allowedCompanies(db, user);
@@ -103,7 +104,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   if (!sourceId) alternatives.push({ intakeUid: { $type: 'string' }, ...(ids ? { _id: { $in: ids.map(id => oid(id)) } } : {}) });
   const headers = await invoices.find({ payerCompanyId: { $in: payers }, $or: alternatives })
     .setOptions({ includeSoftDeleted: true }).session(session || null)
-    .select('no date createdAt createdBy updatedAt supplierId payerCompanyId amount currency exchangeRate confirmedAmountRub vatMode vatRate declaredVatAmount financialLines deliveryAmount status version fileIds paymentAccountingVersion paymentSnapshot reconciliationRequired reconciliationReason undatedPaymentEvidence deletedAt +intakeUid +intakeSourceSha256 +intakeLines +intakePayloadHash +intakeBusinessKey')
+    .select('no date createdAt createdBy updatedAt supplierId payerCompanyId amount currency exchangeRate confirmedAmountRub vatMode vatRate declaredVatAmount financialLines deliveryAmount status version fileIds paymentAccountingVersion paymentSnapshot reconciliationRequired reconciliationReason undatedPaymentEvidence deletedAt +intakeUid +intakeSourceSha256 +intakeLines +intakePayloadHash +intakeBusinessKey maxHistory orderInWork paidAt paidAmount sourcePaidAmount receiptBoundaryAt paymentAdjustments.operation undatedPaymentCommands.action')
     .lean().exec();
   const wanted = new Set(keys);
   const needed = new Set(initial.map(q => String(q.invoiceId)));
@@ -125,7 +126,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   const hashes = new Map(photos.map(p => [String(p._id), String(p.sha256 || '')]));
   const originalsLive = new Map(photos.filter(p => !p.deletedAt).map(p => [String(p._id), String(p.sha256 || '')]));
   const rows = invoiceIds.length ? await requests.find({ deletedAt: null, invoiceId: { $in: invoiceIds } })
-    .select('invoiceId invoiceNo invoiceDate companyId supplierId materialId article color title unit qty priceHint categoryId status receiptOrderedQty receivedQty updatedAt clientUid')
+    .select('invoiceId invoiceNo invoiceDate companyId supplierId materialId article color title unit qty priceHint categoryId status receiptOrderedQty receivedQty receivedAt updatedAt clientUid maxHistory orderInWork paid paidAt receivedTo +receiveUid')
     .sort({ _id: 1 }).session(session || null).lean().exec() : [];
   const lines = byInvoice(rows);
   const materialIds = rows.flatMap(r => r.materialId ? [new Types.ObjectId(String(r.materialId))] : []);
@@ -138,11 +139,14 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   }, { projection: { invoiceId: 1, state: 1, amount: 1, sourceAmount: 1, updatedAt: 1 }, session }).sort({ _id: 1 }).toArray() : []);
   const visible = new Map<string, ImportInvoice>();
   const canReadGoods = sectionOpen(openSectionsFor(user), 'stock');
+  const historyCandidates = new Set<string>();
   for (const inv of live) {
     const id = String(inv._id);
     const positions = lines.get(id) || [];
     if (!canReadGoods && inv.intakeLines?.some(line => line.plan)) continue;
     if (!wholeInvoice(inv, positions, cards, scope)) continue;
+    if (!summaryOnly && !sourceId && canReadGoods && !scope && user.role === 'admin'
+        && historyAllowed(inv, positions, payments.get(id) || [])) historyCandidates.add(id);
     const current = invoiceSnapshot(inv, positions, cards, payments.get(id) || [],
       companies.get(String(inv.payerCompanyId))!, names.get(String(inv.supplierId)) || '');
     // Недействительная квитанция блокирует и повторную привязку через очередь другого источника.
@@ -178,5 +182,6 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
     }
   }
   addQueue(views, entries, relevant, visible, companies, names, !scope, hashes, !scope && user.role === 'admin', unavailable, unavailableKeys);
+  if (historyCandidates.size) await prepareMaxHistory(db, views, historyCandidates, session);
   return views;
 }

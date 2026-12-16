@@ -1,3 +1,5 @@
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
+import { SupplyImportsService } from '../supply/supply-imports.service';
 import { BadRequestException, ConflictException, Injectable, Optional } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import type { Connection } from 'mongoose';
@@ -35,6 +37,7 @@ export class TodayService {
     private readonly finance: FinanceService,
     private readonly stock: StockService,
     @Optional() private readonly zones?: ZonesService,
+    @Optional() private readonly imports?: SupplyImportsService,
   ) {}
 
   async get(user: { id?: string; role?: string; isOwner?: boolean } | undefined, q: { days?: unknown; scope?: unknown }, now = new Date()) {
@@ -86,7 +89,7 @@ export class TodayService {
    * Числа на пунктах меню одним запросом (GET /api/me/counters). Те же значения, что давали списки с limit=1.
    * Ключ раздела, закрытого роли, в ответе отсутствует; «ждём оплату» — только денежным ролям.
    */
-  async counters(user: { id?: string; role?: string; isOwner?: boolean } | undefined) {
+  async counters(user: Partial<AuthenticatedUser> | undefined) {
     const open = openSectionsFor(user);
     const see = (id: string) => sectionOpen(open, id);
     const db = this.connection.db!;
@@ -95,8 +98,11 @@ export class TodayService {
     const out: Record<string, number> = {};
     await Promise.all([
       see('requests') && this.supplyFilter(stockScopeFor(user)).then(async (filter) => {
+        const excluded = this.imports && user?.id && user.role && user.username
+          ? await this.imports.orderedExclusions({ ...user, id: user.id, role: user.role, username: user.username }, stockScopeFor(user)) : [];
         out.requests = await sharedCount(db.collection('supplyrequests'), 'supplyrequests', {
           ...filter, status: { $in: ['requested', 'in_progress', 'ordered', null] },
+          ...(excluded.length ? { $nor: [{ status: 'ordered', paid: { $ne: true }, invoiceId: { $in: excluded } }] } : {}),
         }) as number;
       }),
       see('stock') && this.stockCounts(user).then((c) => { if (c) out.stockLow = c.low; }),
@@ -131,7 +137,7 @@ export class TodayService {
   }
 
   private async supplyFilter(scope: StockScope | null): Promise<Record<string, unknown>> {
-    const base = { deletedAt: null };
+    const base = { deletedAt: null, maxHistory: { $ne: true } };
     return scope ? { ...base, $and: [await docScopeMatch(this.connection, scope)] } : base;
   }
 

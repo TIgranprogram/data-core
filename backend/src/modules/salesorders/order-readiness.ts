@@ -112,7 +112,7 @@ export async function loadReadinessFacts(db: Db, groups: Map<string, ObjectId[]>
     }),
     count('worktasks', 'orderId', { status: { $ne: 'cancelled' } }, 'workTotal'),
     count('worktasks', 'orderId', { status: { $in: ['waiting', 'work'] } }, 'openWork'),
-    count('supplyrequests', 'salesOrderId', { status: { $nin: ['received', 'cancelled'] } }, 'openRequests'),
+    count('supplyrequests', 'salesOrderId', { maxHistory: { $ne: true }, status: { $nin: ['received', 'cancelled'] } }, 'openRequests'),
     count('reservations', 'salesOrderId', { status: 'active' }, 'activeReservations'),
     // «выдано»: исполненные брони и расход со склада под заказ (C068-1)
     count('reservations', 'salesOrderId', { status: 'fulfilled' }, 'issued'),

@@ -71,7 +71,7 @@ export function linkedInvoiceNext(r) {
   const attach = canWrite && r.invoiceCanAttach === true && r.invoiceStatus === 'draft';
   const operation = pendingDate ? 'payment' : attach ? 'attach' : null;
   const label = pendingDate ? 'Заполнить дату' : attach ? 'Привязать счёт' : 'Открыть счёт';
-  const status = pendingDate ? 'Оплата подтверждена без даты'
+  const status = r.maxHistory ? 'Оплачено и принято ранее' : pendingDate ? 'Оплата подтверждена без даты'
     : session.canMoney && r.invoicePaymentState === 'partial' ? 'Внесён аванс'
     : session.canMoney && r.invoiceStatus === 'paid' ? 'Оплата внесена'
     : ({ draft: 'Черновик счёта', issued: 'Счёт выставлен', cancelled: 'Счёт отменён' })[r.invoiceStatus] || 'Счёт';

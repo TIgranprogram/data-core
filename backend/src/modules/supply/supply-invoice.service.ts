@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { assertOperational } from './supply-max-history';
 import { ACTIVE_BASKET_REQUEST, SupplyBasketLinksService } from './supply-basket-links.service';
 import { supplyOrderedQty } from '../../common/supply-ordered-qty';
 import { prepareInvoiceExtras, visibleInvoiceExtras } from './invoice-extra-fields';
@@ -89,11 +90,12 @@ export class SupplyInvoiceService {
     return new Map(docs.map((d) => [String(d._id), String(d.shortName || d.name)]));
   }
 
-  private async load(id: string, withAttachment = false): Promise<Lean> {
+  private async load(id: string, withAttachment = false, readOnly = false): Promise<Lean> {
     const query = this.model.findOne({ _id: oid(id, 'счёта'), deletedAt: null });
     if (withAttachment) query.select('+attachmentReceipt');
     const inv = await query.lean().exec();
     if (!inv) throw new NotFoundException('Счёт не найден');
+    if (!readOnly) assertOperational(inv);
     return inv as Lean;
   }
 
@@ -102,6 +104,7 @@ export class SupplyInvoiceService {
    * фиксирует весь счёт. Оплата сама по себе не блокирует редактирование до приёмки.
    */
   private async lockReason(inv: Lean, session?: ClientSession): Promise<string | null> {
+    assertOperational(inv);
     if (hasUndatedPayment(inv)) return 'Оплата подтверждена без даты — сначала заполните дату или снимите подтверждение';
     if (inv.paymentAccountingVersion === 1 && Number(inv.paidAmount) > 0) return 'По счёту есть фактические платежи — финансовая база зафиксирована';
     if (inv.receiptBoundaryAt) return 'По счёту уже началась приёмка на склад — финансовые поля заблокированы';
@@ -117,13 +120,14 @@ export class SupplyInvoiceService {
   /** Пишет тот же invoice-документ в транзакции, что и первая приёмка; Mongo конфликт сериализует операции. */
   private async touchFinancialInvoice(invoiceId: unknown, session: ClientSession, expectedVersion?: unknown) {
     const result = await this.model.updateOne(
-      { _id: invoiceId, deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' }, ...(expectedVersion !== undefined ? { version: Number(expectedVersion) } : {}), $and: [{ $or: [{ receiptBoundaryAt: null }, { receiptBoundaryAt: { $exists: false } }] }, { $or: [{ paymentAccountingVersion: { $ne: 1 } }, { paidAmount: { $lte: 0 } }] }] },
+      { _id: invoiceId, deletedAt: null, maxHistory: { $ne: true }, 'undatedPaymentEvidence.state': { $ne: 'pending' }, ...(expectedVersion !== undefined ? { version: Number(expectedVersion) } : {}), $and: [{ $or: [{ receiptBoundaryAt: null }, { receiptBoundaryAt: { $exists: false } }] }, { $or: [{ paymentAccountingVersion: { $ne: 1 } }, { paidAmount: { $lte: 0 } }] }] },
       { $inc: { version: 1 } }, { session },
     ).exec();
     if (!result.matchedCount) throw new BadRequestException('По счёту уже началась приёмка — финансовые поля заблокированы');
   }
 
   private assertDraftVersion(inv: Lean, draft?: DraftLineEdit) {
+    assertOperational(inv);
     if (!draft) return;
     if (Number(inv.version ?? 0) !== draft.version) throw new ConflictException('Счёт изменился — обновите карточку');
     if (inv.status !== 'draft') {
@@ -159,7 +163,7 @@ export class SupplyInvoiceService {
     if (!draft) return this.touchFinancialInvoice(inv._id, session, inv.version);
     const current = await this.assertLineEditAllowed(inv, session, draft, added);
     const touched = await this.model.updateOne({
-      _id: inv._id, deletedAt: null, status: 'draft', no: current.no ?? null,
+      _id: inv._id, deletedAt: null, status: 'draft', no: current.no ?? null, maxHistory: { $ne: true },
       version: current.version ?? null, receiptBoundaryAt: null,
     }, { $set: { version: draft.version + 1 } }, { session }).exec();
     if (!touched.matchedCount) throw new ConflictException('Счёт изменился — обновите карточку');
@@ -343,7 +347,7 @@ export class SupplyInvoiceService {
       const partial = mine.length < full.length;
       const nos = [...new Set(mine.map((x) => orders.get(String(x.salesOrderId))).filter(Boolean).map((o) => o!.productionNo || o!.orderNo).filter(Boolean))] as string[];
       const summary = this.ledger?.summary(r, mine, summaries.get(String(r._id)), partial, false, full);
-      return { ...summary, requests: undefined, id: String(r._id), no: r.no ?? null, date: r.date ?? null, partial, amount: partial ? (summary?.deliveryAmountRub || 0) + mine.reduce((s, x) => s + (Number(x.priceHint) || 0), 0) : r.amount ?? 0, status: r.status, paidAt: r.paidAt ?? null,
+      return { ...summary, requests: undefined, id: String(r._id), maxHistory: r.maxHistory, no: r.no ?? null, date: r.date ?? null, partial, amount: partial ? (summary?.deliveryAmountRub || 0) + mine.reduce((s, x) => s + (Number(x.priceHint) || 0), 0) : r.amount ?? 0, status: r.status, paidAt: r.paidAt ?? null,
         supplierId: r.supplierId ? String(r.supplierId) : null, supplierName: r.supplierName ?? null,
         payerName: r.payerCompanyId ? names.get(String(r.payerCompanyId)) ?? null : null,
         contractId: r.contractId ? String(r.contractId) : null, contractNo: contracts.get(String(r.contractId))?.contractNo ?? null, contractDate: contracts.get(String(r.contractId))?.contractDate ?? null, requestsCount: mine.length, orders: nos };
@@ -354,7 +358,7 @@ export class SupplyInvoiceService {
 
   /** Счёт + его заявки (с № заказа/договора), файлы с адресами, цепочка заказы → договоры. */
   async get(id: string, scope: StockScope | null = null, fieldScope?: string, readOrigin?: { organizationId?: string | null; showProduct?: boolean }) {
-    const inv = await this.load(id);
+    const inv = await this.load(id, false, true);
     const [all, names, contracts] = await Promise.all([this.supply.byInvoice(inv._id as Types.ObjectId), this.orgNames([inv.payerCompanyId]), this.contractInfo([inv.contractId])]);
     const vis = await this.visibleRequests((all as Lean[]).map((x) => new Types.ObjectId(String(x._id ?? x.id))), scope);
     const items = vis ? (all as Lean[]).filter((x) => vis.has(String(x._id ?? x.id))) : all;
@@ -601,6 +605,7 @@ export class SupplyInvoiceService {
     await this.tx(async (session) => {
       const inv = await this.model.findOne({ _id: invoiceId, deletedAt: null }).session(session).lean().exec() as Lean | null;
       if (!inv) throw new NotFoundException('Счёт не найден');
+      assertOperational(inv);
       const filter = { invoiceId, deletedAt: null };
       const lines = await this.requests.find(filter).session(session).lean().exec() as Lean[];
       if (scope) {
@@ -1908,7 +1913,7 @@ export class SupplyInvoiceService {
   }
   async listPayments(id: string, q: Record<string, string | undefined>, scope: StockScope | null = null) {
     if (!this.ledger) throw new BadRequestException('Учёт платежей не подключён');
-    const inv = await this.load(id), lines = await this.linesOf(inv);
+    const inv = await this.load(id, false, true), lines = await this.linesOf(inv);
     const visible = await this.visibleRequests(lines.map((x) => x._id as Types.ObjectId), scope);
     if (visible && !visible.size) throw new ForbiddenException('Этот счёт не из вашего склада');
     return this.ledger.list(id, q, visible || undefined);
@@ -1934,7 +1939,8 @@ export class SupplyInvoiceService {
       await this.claimRequests({ invoiceId: inv._id }, session);
       const lines = await this.paymentLines(inv, session);
       const paymentSnapshot = { amount: sum, paidAt: now, ...(by ? { paidBy: by } : {}), lines };
-      await this.model.updateOne({ _id: inv._id, status: 'issued' }, { $set: { status: 'paid', paidAt: now, paymentSnapshot }, $inc: { version: 1 } }, { session }).exec();
+      const saved = await this.model.updateOne({ _id: inv._id, status: 'issued', maxHistory: { $ne: true } }, { $set: { status: 'paid', paidAt: now, paymentSnapshot }, $inc: { version: 1 } }, { session }).exec();
+      if (!saved.matchedCount) throw new ConflictException('Счёт уже изменился — повторите сверку');
       // «Получено» оплата не откатывает в «Заказано» — только отметка оплаты (HARDEN-1 п.3)
       await this.requests.updateMany({ invoiceId: inv._id, deletedAt: null, status: { $nin: ['cancelled', 'received'] } },
         { $set: { paid: true, paidAt: now, status: 'ordered', editedInApp: true } }, { session }).exec();

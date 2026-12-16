@@ -5,9 +5,11 @@ import type { SupplyImportQueryDto, SupplyImportItemDto } from './dto-supply-imp
 import type { FinancialRecord } from './invoice-financials';
 import { businessKey, classifiedInvoice, compareImport, historicalVatCheck, inputIssue, invoiceKey, sourceFacts, type ImportInvoice } from './supply-imports-match';
 import { completeKinds, originalIssue } from './supply-imports-original';
+import { MAX_HISTORY_LOCK } from './supply-max-history';
 import type { SupplyImport } from './supply-imports.schema';
 
 type Origin = {
+  maxHistory?: boolean; canConfirmHistory?: boolean;
   source: string; group?: string; importedAt: Date; fileName?: string;
   history: { date: Date; result: string; actor?: string; actorName?: string; kinds?: string[] }[];
   periodFrom?: string; periodTo?: string;
@@ -23,7 +25,8 @@ export type Entry = Origin & {
 };
 type Confirmed = ImportInvoice & Origin & { result: string };
 export function newImportViews() {
-  return { all: [] as Confirmed[], review: [] as Entry[], duplicates: [] as Entry[], log: [] as Entry[] };
+  return { all: [] as Confirmed[], review: [] as Entry[], duplicates: [] as Entry[], log: [] as Entry[],
+    maxSources: new Map<string, { id: string; version: string }[]>() };
 }
 export type ImportViews = ReturnType<typeof newImportViews>;
 
@@ -102,24 +105,25 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
     const archiveError = error || originalIssue(q, companies, suppliers);
     const archived = q.archivedOriginal ? q : !archiveError && !conflict ? peersList.find(p => p.archivedOriginal) : undefined;
     const canClassify = canConfirm && !!d.companyId && companies.has(d.companyId) && !!d.lines?.length
-      && !q.invoiceId && !archived && d.issue !== 'skipped';
+      && !q.invoiceId && !archived && !current?.maxHistory && d.issue !== 'skipped';
     const canArchiveOriginal = canClassify && !archiveError && !conflict && candidates.size === 0
       && completeKinds(q.kinds, d.lines?.length || 0) && !peersList.some(p => p.invoiceId || p.archivedOriginal);
     const blocked = error || (conflict ? 'Противоречивые реквизиты, позиции, НДС или контрольные суммы в журнале'
       : archived && candidates.size ? 'У исторического оригинала появился счёт. Требуется сверка'
       : candidates.size > 1 ? 'Несколько счетов с тем же ключом или оригиналом'
       : inv?.deletedAt ? 'Счёт в архиве. Требуется сверка'
+      : current?.maxHistory && !q.invoiceId ? MAX_HISTORY_LOCK
       : !current ? archiveError || (archived ? undefined : 'Не найден рабочий счёт. Проверьте реквизиты и повторите поиск')
       : key !== invoiceKey(inv) || (knownHashes.size && !knownHashes.has(d.sha256!)) ? 'Реквизиты или контрольная сумма не совпадают'
       : undefined);
     const matching = !blocked && current ? compareImport(d, current) : undefined;
     const historical = matching && current ? historicalVatCheck(d, current, inv) : undefined;
-    const historicalLinkable = !q.invoiceId && !!historical?.fits;
+    const historicalLinkable = !q.invoiceId && !current?.maxHistory && !!historical?.fits;
     const stored = !!q.invoiceId && q.historicalVat === true;
     const reason = blocked || (stored && historical?.fits ? undefined
       : [matching, historical?.conflict].filter(Boolean).join('. ') || undefined);
     const confirmed = !!q.invoiceId && !!current && String(q.invoiceId) === current.id && !reason;
-    const linkable = !q.invoiceId && !!current && !reason;
+    const linkable = !q.invoiceId && !!current && !current.maxHistory && !reason;
     const result = archived && !reason ? (archived.historicalReceived ? 'Исторический оригинал. Получено' : 'Исторический оригинал')
       : confirmed ? (stored ? 'Привязан оригинал. НДС только в источнике' : 'Привязка подтверждена')
       : linkable ? 'Возможный дубль' : 'На сверку';
@@ -130,7 +134,7 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
     const version = legalHash([q._id, q.history, q.kinds, current?.version, reason, historicalLinkable,
       peersList.map(v => legalHash([v._id, categories(v), v.invoiceId, v.archivedOriginal])).sort()]);
     const item = {
-      ...origin, id: String(q._id), version, reason, result, linkable, historicalLinkable,
+      ...origin, id: String(q._id), version, reason, result, linkable, historicalLinkable, maxHistory: current?.maxHistory,
       canClassify, canArchiveOriginal, archivedOriginal: !!archived,
       ...(archived ? { archivedOriginalId: String(archived._id), historicalReceived: !!archived.historicalReceived } : {}),
       retryable: !error && !conflict && candidates.size === 0 && !q.invoiceId && !archived,
@@ -142,6 +146,11 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1), kind: q.kinds?.[i] })),
     };
     views.log.push(item);
+    if (canConfirm && confirmed && current && !archiveError && !stored && !current.maxHistory && d.source === 'MAX') {
+      const sources = views.maxSources.get(current.id) || [];
+      sources.push({ id: item.id, version });
+      views.maxSources.set(current.id, sources);
+    }
     if (archived && !reason) continue;
     if (confirmed && current) views.all.push({ ...current, ...origin, result, reason });
     else if (linkable) views.duplicates.push(item);
@@ -166,16 +175,18 @@ export function importPage(views: ImportViews, q: SupplyImportQueryDto) {
   for (const item of sorted(views.all)) {
     const previous = unique.get(item.id);
     if (!previous) unique.set(item.id, { ...item });
+    else if (item.canConfirmHistory && !previous.canConfirmHistory) unique.set(item.id, { ...item, history: [...previous.history, ...item.history] });
     else previous.history = [...previous.history, ...item.history];
   }
   const pages = { all: [...unique.values()], review: sorted(views.review), duplicates: sorted(views.duplicates), log: sorted(views.log) };
   const selected = pages[q.view || 'all'];
   const { page, limit, skip } = parseList({ page: q.page, limit: q.limit }, { sortable: ['date'], defaultSort: '-date', maxLimit: 100 });
-  const items: (Entry | SupplyImportItemDto)[] = q.selection === '1' ? selected.map(({ id, version }) => ({ id, version })) : selected.slice(skip, skip + limit);
+  const selectable = q.selection === '1' ? selected.filter(row => !row.maxHistory) : selected;
+  const items: (Entry | SupplyImportItemDto)[] = q.selection === '1' ? selectable.map(({ id, version }) => ({ id, version })) : selected.slice(skip, skip + limit);
   const companies = new Map<string, string>();
   for (const row of views.log) if (row.companyId && row.companyName) companies.set(row.companyId, row.companyName);
   return {
-    items, total: selected.length, page, limit,
+    items, total: selectable.length, page, limit,
     counts: { all: pages.all.length, review: pages.review.length, duplicates: pages.duplicates.length, log: pages.log.length },
     companies: [...companies].map(([id, name]) => ({ id, name })),
     groups: [...new Set(views.log.flatMap(row => row.group ? [row.group] : []))].sort(),

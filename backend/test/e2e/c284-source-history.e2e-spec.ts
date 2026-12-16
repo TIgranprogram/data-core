@@ -1,5 +1,6 @@
 import { Types } from 'mongoose';
 import request from 'supertest';
+import { moscowToday } from '../../src/common/moscow-today';
 import { businessKey } from '../../src/modules/supply/supply-imports-match';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { createTestApp, type TestContext } from '../setup/test-db';
@@ -13,6 +14,8 @@ describe('C284 — оригиналы в истории, подтвержден�
   const base = '/api/supply/imports';
   const post = (path: string, data: object, actor = admin) =>
     http().post(base + '/' + path).set(authHeader(actor)).send(data);
+  const countRequests = async (actor = admin): Promise<number> =>
+    (await http().get('/api/me/counters').set(authHeader(actor)).expect(200)).body.requests;
   const digest = () => String(new Types.ObjectId()).padStart(64, '0');
   const input = (number: string, date = '2026-11-15', titles = ['Доставка']) => ({
     source: 'MAX', sourceId: digest(), sha256: digest(), group: 'Учебная группа', kind: 'incoming-invoice',
@@ -243,6 +246,7 @@ describe('C284 — оригиналы в истории, подтвержден�
     const header = { vatMode: 'included', vatRate: 22, declaredVatAmount: 22 };
     const source = (n: string) => input(n, undefined, [title]);
     const seed = async (data: Source, props = {}) => invoice(data, { ...header, ...props }, { invoiceNo: data.number });
+    const initial = await countRequests();
     const data = source('110306');
     const target = await seed(data);
     const candidate = await prepare(data);
@@ -252,7 +256,9 @@ describe('C284 — оригиналы в истории, подтвержден�
     const otherRow = await prepare(other);
     await post(otherRow.id + '/link', { invoiceId: mail, version: otherRow.version }).expect(200);
     expect(await list()).toMatchObject({ total: 3, sum: 366 });
+    expect(await countRequests()).toBe(initial + 3);
     await post(candidate.id + '/link', { invoiceId: target, version: candidate.version }).expect(200);
+    expect(await countRequests()).toBe(initial + 2);
     const before = await facts();
     const first = await list({ limit: 1 }), second = await list({ limit: 1, page: 2 });
     expect(first).toMatchObject({ total: 2, sum: 244, counts: { ordered: 2 } });
@@ -272,14 +278,153 @@ describe('C284 — оригиналы в истории, подтвержден�
     const work = (orderInWork: boolean) => http().patch('/api/supply/requests/order-in-work')
       .set(authHeader(admin)).send({ invoiceId: target, orderInWork }).expect(200);
     await work(true);
+    expect(await countRequests()).toBe(initial + 3);
     expect((await list()).items).toContainEqual(expect.objectContaining({ invoiceId: target, orderInWork: true }));
     await work(false);
+    expect(await countRequests()).toBe(initial + 2);
     expect(await list()).toMatchObject({ total: 2 });
     await db().collection('supplyrequests').updateOne({ invoiceId: new Types.ObjectId(target) }, { $set: { paid: true } });
     expect(await list({ status: 'paid' })).toMatchObject({ total: 1, sum: 122 });
     await db().collection('supplyrequests').updateOne({ invoiceId: new Types.ObjectId(target) },
       { $set: { paid: false, priceHint: 99 } });
     expect(await list({}, manager)).toMatchObject({ total: 3, sum: 343 });
+  });
+
+  describe('Оплачено и принято ранее по оригиналу MAX', () => {
+    let warehouseId: string;
+    beforeAll(async () => {
+      await http().put('/api/feature-flags/c265.supply.receive.api').set(authHeader(admin))
+        .send({ enabledByDefault: true }).expect(200);
+      warehouseId = (await http().get('/api/stock/warehouses').set(authHeader(admin)).expect(200)).body.defaultId;
+    });
+
+    const basis = 'Сверено по учебной выписке и акту приёмки';
+    const confirm = ({ id, version }: Ref, change = {}, actor = admin) =>
+      post(id + '/confirm-history', { version, confirmHistory: true, basis, ...change }, actor);
+    async function linked(number: string, status = 'issued', source = 'MAX') {
+      const data = { ...input(number, undefined, ['Гайка ' + number]), source };
+      const materialId = new Types.ObjectId();
+      await db().collection('materials').insertOne({ _id: materialId, name: data.lines[0].title, unit: 'шт', isActive: true });
+      const id = await invoice(data, {
+        status, vatMode: 'included', vatRate: 22, declaredVatAmount: 22,
+        ...(status === 'issued' ? { paymentAccountingVersion: 1 } : {}),
+      }, { materialId, invoiceNo: number, invoiceDate: new Date(data.date), paid: false });
+      const candidate = await register(data);
+      expect(candidate.linkable).toBe(true);
+      await post(candidate.id + '/link', { invoiceId: id, version: candidate.version }).expect(200);
+      const current = async () => (await page(data, 'all')).items.find((item: Ref) => item.id === id);
+      const row = await current();
+      expect(row).toMatchObject({ id, status, payment: 'unpaid', receipt: 'pending', balance: 122, remainingQty: 2 });
+      return { data, id, row, current, lineId: row.lines[0].id as string };
+    }
+
+    it.each(['draft', 'issued'])('%s — сверка закрывает долг без новых операций и повторных действий', async status => {
+      const { data, id, row, current, lineId } = await linked('Ранее-' + status, status);
+      expect(row.canConfirmHistory).toBe(true);
+      const debt = async () => {
+        const { body } = await http().get('/api/finance/cashflow').set(authHeader(admin))
+          .query({ from: data.date, to: data.date, org: data.companyId }).expect(200);
+        type Op = { id: string; amount: number };
+        expect(body.days.flatMap((day: { ops: Op[] }) => day.ops).filter((op: Op) => op.id === lineId)).toEqual([]);
+        return body.pending.invoices.items.filter((op: Op) => op.id === lineId).map((op: Op) => op.amount);
+      };
+      expect(await debt()).toEqual([122]);
+      const direct = await http().post('/api/stock/batch').set(authHeader(admin))
+        .send({ type: 'in', documentRef: 'supplyrequest:' + lineId, lines: [{ materialId: row.lines[0].materialId, qty: 2 }] })
+        .expect(400);
+      expect(JSON.stringify(direct.body)).toContain('Приход по заявке');
+      const before = await facts();
+      const managerRow = (await http().get(base).set(authHeader(manager)).query({ view: 'all', number: data.number })
+        .expect(200)).body.items[0];
+      expect(managerRow.id).toBe(id);
+      expect(managerRow.canConfirmHistory).not.toBe(true);
+      await confirm(row, {}, manager).expect(403);
+      await confirm(row, { version: digest() }).expect(409);
+      for (const change of [{ basis: '   ' }, { basis: 'я'.repeat(501) }, { confirmHistory: false }, { confirmHistory: 'true' }]) {
+        await confirm(row, change).expect(400);
+      }
+      expect(await facts()).toEqual(before);
+      const payment = { action: 'payment', date: moscowToday(), basis };
+      const preview = (version: string) => post('preview', { ...payment, items: [{ id, version, amount: 122 }] }).expect(200);
+      const plan = status === 'issued' ? (await preview(row.version)).body : undefined;
+      if (plan) expect(plan.items[0].reason).toBeFalsy();
+      const attempts = await Promise.all([confirm(row), confirm(row, { basis: 'Другой акт' })]);
+      expect(attempts.map(r => r.status).sort()).toEqual([200, 409]);
+      const winner = attempts.find(r => r.status === 200)!;
+      expect(winner.body).toMatchObject({ id, repeated: false, maxHistory: true });
+      const savedBasis = attempts[0] === winner ? basis : 'Другой акт';
+      const after = await facts();
+      expect((await confirm(row, { basis: savedBasis }).expect(200)).body).toMatchObject({ id, repeated: true, maxHistory: true });
+      expect(await facts()).toEqual(after);
+      const saved = await current();
+      expect(saved).toMatchObject({ id, maxHistory: true, status, paidAmount: 0, receivedQty: 0,
+        payment: 'historical', receipt: 'historical', balance: 0, remainingQty: 0 });
+      expect(saved.canConfirmHistory).not.toBe(true);
+      expect(saved.history).toHaveLength(row.history.length + 1);
+      expect(saved.history.at(-1)).toMatchObject({ actorName: expect.any(String), date: expect.any(String) });
+      expect(await debt()).toEqual([]);
+      const marked = { maxHistory: true, maxHistoryBasis: savedBasis, maxHistoryBy: expect.any(Types.ObjectId), maxHistoryAt: expect.any(Date) };
+      const header = after[0].find(doc => String(doc._id) === id)!;
+      const line = after[1].find(doc => String(doc._id) === lineId)!;
+      expect(header).toMatchObject({ ...marked, status, amount: 122 });
+      expect(line).toMatchObject({ ...marked, status: 'ordered', paid: false, qty: 2, priceHint: 122 });
+      expect(header.paidAt).toBeUndefined();
+      expect(line.receivedQty).toBeUndefined();
+      expect(line.paidAt).toBeUndefined();
+      // Неизменные соседние документы, справочник, остатки, движения и платежи.
+      const neighbours = (snapshot: typeof before) => snapshot.slice(0, 6)
+        .map(rows => rows.filter(doc => ![id, lineId].includes(String(doc._id))));
+      expect(neighbours(after)).toEqual(neighbours(before));
+      const url = '/api/supply/invoices/' + id;
+      const card = (await http().get(url).set(authHeader(admin)).expect(200)).body;
+      expect(card).toMatchObject({ id, maxHistory: true, status, paymentState: 'historical', balanceDue: 0, paidAmount: 0 });
+      expect(card.maxHistoryBasis).toBeUndefined();
+      expect(card.maxHistoryBy).toBeUndefined();
+      const requestUrl = '/api/supply/requests/' + lineId;
+      const requestCard = (await http().get(requestUrl).set(authHeader(admin)).expect(200)).body;
+      expect(requestCard).toMatchObject({ id: lineId, maxHistory: true, status: 'ordered', invoicePaymentState: 'historical' });
+      expect(requestCard.maxHistoryBasis).toBeUndefined();
+      expect(requestCard.maxHistoryBy).toBeUndefined();
+      for (const action of [
+        () => http().post(url + '/pay'),
+        () => http().post(url + '/payments').send({ clientUid: 'max-test-' + id, date: moscowToday(), amount: 122 }),
+        () => http().post(url + '/receive').send({ requestIds: [lineId] }),
+        () => http().post(requestUrl + '/receive').send({ qty: 2 }),
+        () => http().patch(requestUrl).send({ qty: 3, reason: 'Учебное изменение количества' }),
+        () => http().patch('/api/supply/requests/order-in-work').send({ invoiceId: id, orderInWork: true }),
+      ]) {
+        expect((await action().set(authHeader(admin)).expect(409)).body.message).toMatch(/MAX/);
+      }
+      const filtered = await http().get(base).set(authHeader(admin))
+        .query({ view: 'all', number: data.number, payment: 'historical', receipt: 'historical' }).expect(200);
+      expect(filtered.body.items).toMatchObject([{ id, maxHistory: true }]);
+      const all = await http().get(base).set(authHeader(admin)).query({ view: 'all', number: data.number, selection: '1' }).expect(200);
+      expect(all.body.items).toEqual([]);
+      const item = { id, version: saved.version };
+      expect((await post('selection', { items: [item] }).expect(200)).body.items[0].reason).toBeTruthy();
+      expect((await preview(saved.version)).body.items[0].reason).toMatch(/MAX/);
+      for (const command of [{ action: 'direct', directCostCenter: 'smr', destination: 'Учебная площадка' },
+        { action: 'stock', warehouseId }]) {
+        const receipt = await post('preview', { ...command, date: moscowToday(),
+          items: [{ ...item, lines: [{ id: lineId, quantity: 2 }] }] }).expect(200);
+        expect(receipt.body.items[0].reason).toMatch(/MAX/);
+      }
+      if (plan) expect((await post('confirm', { token: plan.token }).expect(200)).body.items).toMatchObject([{ id, ok: false }]);
+      expect((await facts()).slice(0, 6)).toEqual(after.slice(0, 6));
+    });
+
+    it('не подтверждает другой источник и повторно проверяет движение, появившееся после выбора', async () => {
+      const mail = await linked('Почтовый', 'issued', 'MAIL');
+      expect(mail.row.canConfirmHistory).not.toBe(true);
+      await confirm(mail.row).expect(404);
+      const { row, current, lineId } = await linked('Учебный-приход');
+      expect(row.canConfirmHistory).toBe(true);
+      await db().collection('stockmovements').insertOne({ type: 'in', documentRef: 'SupplyRequest:' + lineId, quantity: 2 });
+      const before = await facts();
+      expect((await current()).canConfirmHistory).not.toBe(true);
+      await confirm(row).expect(409);
+      expect(await facts()).toEqual(before);
+    });
   });
 
   it('подтверждение услуги не скрывает удалённую карточку', async () => {

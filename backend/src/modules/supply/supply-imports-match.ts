@@ -89,10 +89,11 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
     companyName, companyId: String(inv.payerCompanyId), supplierName,
     currency: String(f?.currency || inv.currency || 'RUB'), amount: f?.sourceAmount ?? null,
     vatAmount: f?.declaredVatAmount, calculatedVatAmount: f?.calculatedVatAmount,
-    paidAmount: totals?.sourcePaidAmount ?? null, balance: totals?.sourceBalance ?? null,
-    payment: totals?.paymentState,
-    receipt: remainingQty <= 1e-8 ? 'received' : receivedQty > 0 ? 'partial' : 'pending',
-    receivedQty: Number(receivedQty.toPrecision(15)), remainingQty: Number(remainingQty.toPrecision(15)), lines,
+    maxHistory: inv.maxHistory === true,
+    paidAmount: totals?.sourcePaidAmount ?? null, balance: inv.maxHistory ? 0 : totals?.sourceBalance ?? null,
+    payment: inv.maxHistory ? 'historical' : totals?.paymentState,
+    receipt: inv.maxHistory ? 'historical' : remainingQty <= 1e-8 ? 'received' : receivedQty > 0 ? 'partial' : 'pending',
+    receivedQty: Number(receivedQty.toPrecision(15)), remainingQty: inv.maxHistory ? 0 : Number(remainingQty.toPrecision(15)), lines,
   };
   const reason = [missingCards, ...issues].filter(Boolean).join('. ') || undefined;
   const snapshot = { ...result, version: legalHash([result, inv.updatedAt, inv.supplierId, payments]), reason };

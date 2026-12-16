@@ -1,4 +1,5 @@
 import { allowsMaterialAppearance, materialPhotoIds } from '../../common/catalog/purchase-line-details';
+import { assertOperational } from './supply-max-history';
 import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { productUrl } from './product-url';
 import { prepareDocumentLine, storeDocumentLine } from './supply-document-line';
@@ -179,8 +180,9 @@ export class SupplyService {
   }
 
   private async claimRequest(id: unknown, session: ClientSession, next: { salesOrderId?: unknown; salesOrderLineId?: unknown } = {}) {
-    const row = await this.model.findOne({ _id: id }, { salesOrderId: 1, salesOrderLineId: 1 })
+    const row = await this.model.findOne({ _id: id }, { salesOrderId: 1, salesOrderLineId: 1, maxHistory: 1 })
       .setOptions({ includeSoftDeleted: true }).session(session).lean().exec();
+    assertOperational(row);
     await claimStockLinks(this.connection.db!, session, row ? [row, next] : [next]);
   }
 
@@ -220,14 +222,15 @@ export class SupplyService {
     const invoices = this.connection.db!.collection('supplyinvoices');
     const id = typeof invoiceId === 'string' ? oid(invoiceId, 'счёта') : invoiceId as Types.ObjectId;
     const result = await invoices.updateOne(
-      { _id: id, deletedAt: null, $or: [{ receiptBoundaryAt: null }, { receiptBoundaryAt: { $exists: false } }] },
+      { _id: id, deletedAt: null, maxHistory: { $ne: true }, $or: [{ receiptBoundaryAt: null }, { receiptBoundaryAt: { $exists: false } }] },
       { $set: { receiptBoundaryAt: new Date() }, $inc: { version: 1 } }, { session },
     );
     if (result.matchedCount) return;
-    const existing = await invoices.findOne({ _id: id, deletedAt: null }, { projection: { receiptBoundaryAt: 1 }, session });
+    const existing = await invoices.findOne({ _id: id, deletedAt: null }, { projection: { receiptBoundaryAt: 1, maxHistory: 1 }, session });
+    assertOperational(existing);
     if (!existing) throw new BadRequestException('Связанный счёт не найден — приёмка отменена');
     if (!existing.receiptBoundaryAt) throw new ConflictException('Счёт изменился во время приёмки — обновите карточку и повторите');
-    await invoices.updateOne({ _id: id, deletedAt: null }, { $inc: { version: 1 } }, { session });
+    await invoices.updateOne({ _id: id, deletedAt: null, maxHistory: { $ne: true } }, { $inc: { version: 1 } }, { session });
   }
 
   private async names(coll: string, ids: unknown[]) {
@@ -325,7 +328,7 @@ export class SupplyService {
         priorityLabel: labelFromPriority(d.priority as string),
         invoiceAmount: hiddenInvoices.has(String(d.invoiceId)) ? null : inv.get(String(d.invoiceId))?.amount ?? null,
         invoiceRequiresPaymentDate: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending',
-        invoicePaymentState: inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required'
+        invoicePaymentState: d.maxHistory ? 'historical' : inv.get(String(d.invoiceId))?.undatedPaymentEvidence?.state === 'pending' ? 'date_required'
           : inv.get(String(d.invoiceId))?.status === 'issued' && Number(inv.get(String(d.invoiceId))?.paidAmount) > 0 ? 'partial' : undefined,
         invoiceStatus: inv.get(String(d.invoiceId))?.status,
         orderInWork: d.deletedAt == null && d.status === 'ordered' && !d.paid &&
@@ -333,8 +336,8 @@ export class SupplyService {
         invoiceNote: inv.get(String(d.invoiceId))?.note ?? null,
         invoiceDeliveryDate: inv.get(String(d.invoiceId))?.deliveryDate ?? null,
         ...(boardReceipt && d.invoiceId ? { ...(hiddenInvoices.has(String(d.invoiceId)) ? { invoicePartial: true } : {}),
-          invoiceCanAttach: d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
-          invoiceCanReceive: d.deletedAt == null && d.status === 'ordered'
+          invoiceCanAttach: !d.maxHistory && d.deletedAt == null && d.status === 'ordered' && drafts.has(String(d.invoiceId)),
+          invoiceCanReceive: !d.maxHistory && d.deletedAt == null && d.status === 'ordered'
           && !hiddenInvoices.has(String(d.invoiceId)) && ['issued', 'paid'].includes(inv.get(String(d.invoiceId))?.status ?? '') } : {}),
         invoiceType: (d.sheetExtra as { invoiceType?: string } | undefined)?.invoiceType ?? null,
         /** Свои фото заявки: [{ id, url, thumb }] — их можно добавлять и убирать. */
@@ -395,6 +398,7 @@ export class SupplyService {
     const excludeBaskets = !p.deleted && q.excludeBaskets === '1' && q.status === 'requested';
     // Исключаем только неоплаченный этап до подсчётов, пагинации и группировки доски.
     const orderedBoard = !p.deleted && q.orderedBoard === '1' && q.status === 'ordered';
+    if (q.needsFill || String(q.status || '').split(',').some(s => s.trim() === 'ordered')) filter.maxHistory = { $ne: true };
     if (orderedBoard && excludedInvoices.length) {
       filter.$nor = [{ status: 'ordered', paid: { $ne: true }, invoiceId: { $in: excludedInvoices } }];
     }
@@ -525,7 +529,7 @@ export class SupplyService {
       await session.withTransaction(async () => {
         const criteria = invoice ? { invoiceId: invoice } : { _id: { $in: ids } };
         const active = { ...criteria, deletedAt: null };
-        const rows = await this.model.find(active, { status: 1, paid: 1, invoiceId: 1, orderInWork: 1 }).session(session).lean().exec();
+        const rows = await this.model.find(active, { status: 1, paid: 1, invoiceId: 1, orderInWork: 1, maxHistory: 1 }).session(session).lean().exec();
         if (!rows.length || (!invoice && rows.length !== ids.length)) {
           throw new NotFoundException('Заявки для отметки не найдены');
         }
@@ -535,6 +539,7 @@ export class SupplyService {
             throw new ForbiddenException('Нет доступа ко всем заявкам карточки');
           }
         }
+        rows.forEach(assertOperational);
         const eligible = rows.filter(row => row.status === 'ordered' && !row.paid);
         if (invoice ? !eligible.length : eligible.length !== rows.length || rows.some(row => row.invoiceId != null)) {
           throw new ConflictException('Карточка изменилась или вышла из колонки «Заказать»');
@@ -543,7 +548,8 @@ export class SupplyService {
         let headerStatus: string | undefined;
         let changed = rows.filter(row => (row.orderInWork === true) !== orderInWork).map(row => row._id);
         if (invoice) {
-          const header = await invoices.findOne({ _id: invoice, deletedAt: null }, { projection: { status: 1, orderInWork: 1 }, session });
+          const header = await invoices.findOne({ _id: invoice, deletedAt: null }, { projection: { status: 1, orderInWork: 1, maxHistory: 1 }, session });
+          assertOperational(header);
           if (!header) throw new NotFoundException('Счёт для отметки не найден');
           if (!['draft', 'issued'].includes(header.status)) {
             throw new ConflictException('Счёт вышел из колонки «Заказать»');
@@ -555,7 +561,7 @@ export class SupplyService {
 
         if (invoice) {
           // Штатные пути смены состава, этапа и области строки также пишут шапку.
-          const written = await invoices.updateOne({ _id: invoice, deletedAt: null, status: headerStatus },
+          const written = await invoices.updateOne({ _id: invoice, deletedAt: null, status: headerStatus, maxHistory: { $ne: true } },
             { $set: { orderInWork } }, { session });
           if (!written.matchedCount) throw new ConflictException('Счёт изменился — обновите список заявок');
         } else {
@@ -763,7 +769,7 @@ export class SupplyService {
   async listStockRequests(id: string, { page, limit }: { page: number; limit: number }, scope: StockScope | null) {
     const materialId = oid(id, 'позиции');
     await this.stock.activeItem(id, scope);
-    const filter = { materialId, deletedAt: null, status: { $in: ['requested', 'in_progress', 'ordered'] } };
+    const filter = { materialId, deletedAt: null, maxHistory: { $ne: true }, status: { $in: ['requested', 'in_progress', 'ordered'] } };
     const projection = { num: 1, qty: 1, unit: 1, status: 1, paid: 1, supplierId: 1, invoiceId: 1, invoiceNo: 1 };
     const [docs, total] = await Promise.all([
       this.model.find(filter, projection).sort({ requestDate: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean().exec(),
@@ -1117,7 +1123,7 @@ export class SupplyService {
   }
 
   private async writeRequestPatch(id: string, dto: SupplyInput, actor?: OverrideActor, session?: ClientSession, guard?: RequestQuantityGuard) {
-    const filter = { _id: id, deletedAt: null, ...(guard ? {
+    const filter = { _id: id, deletedAt: null, maxHistory: { $ne: true }, ...(guard ? {
       invoiceId: null,
       // Не даём Mongoose привести историческое '' к null по типу Number.
       $expr: { $eq: [{ $ifNull: ['$qty', ''] }, { $literal: guard.expectedQty ?? '' }] },
@@ -1143,7 +1149,8 @@ export class SupplyService {
     // Финансовая блокировка учитывает приёмку любой строки счёта, а не только текущей заявки.
     const financial = ['priceHint', 'qty', 'invoiceNo', 'invoiceDate', 'supplierName', 'supplierId', 'companyName'].some((k) => k in dto);
     if (financial || dto.statusLabel !== undefined) {
-      const cur = await this.model.findById(id, { invoiceId: 1, status: 1, paid: 1, invoiceNo: 1, invoiceDate: 1, supplierName: 1, supplierId: 1, companyId: 1 }, options).lean().exec() as (Record<string, unknown> & { invoiceId?: unknown; status?: string; paid?: boolean }) | null;
+      const cur = await this.model.findById(id, { invoiceId: 1, status: 1, paid: 1, maxHistory: 1, invoiceNo: 1, invoiceDate: 1, supplierName: 1, supplierId: 1, companyId: 1 }, options).lean().exec() as (Record<string, unknown> & { invoiceId?: unknown; status?: string; paid?: boolean }) | null;
+      assertOperational(cur);
       if (cur?.invoiceId) {
         // строка счёта — часть счёта: сумма и количество идут через правку строки (контроллер), реквизиты — общие для счёта
         if ('priceHint' in dto || 'qty' in dto) throw new BadRequestException('Сумма и количество позиции счёта меняются в самом счёте — откройте счёт');
@@ -1217,7 +1224,7 @@ export class SupplyService {
         if (financial) throw new BadRequestException('Финансовые поля позиции уже относятся к счёту — откройте счёт');
         const rollback = row.status === 'received' && fields.status === 'ordered' && !!fields.paid === !!row.paid;
         if (dto.statusLabel !== undefined && !rollback && ((fields.status !== undefined && fields.status !== row.status) || (fields.paid !== undefined && !!fields.paid !== !!row.paid))) throw new ConflictException('Статус позиции уже ведёт счёт — обновите карточку');
-        const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, ...(guardedSourceWrite ? { 'undatedPaymentEvidence.state': { $ne: 'pending' } } : {}) }, { $inc: { version: 1 } }, { session });
+        const touched = await this.connection.db!.collection('supplyinvoices').updateOne({ _id: row.invoiceId as Types.ObjectId, deletedAt: null, maxHistory: { $ne: true }, ...(guardedSourceWrite ? { 'undatedPaymentEvidence.state': { $ne: 'pending' } } : {}) }, { $inc: { version: 1 } }, { session });
         if (!touched.matchedCount) throw new ConflictException('Счёт изменился или оплата подтверждена без даты — перечитайте карточку');
       }
       if (photoIds) set.photoIds = photoIds;
@@ -1306,6 +1313,7 @@ export class SupplyService {
       const db = this.connection.db!;
       const invoice = await db.collection('supplyinvoices').findOne({ _id: invoiceKey, deletedAt: null }, { session });
       if (!invoice) throw new NotFoundException('Счёт не найден');
+      assertOperational(invoice);
       if (invoice.status === 'cancelled') throw new BadRequestException('Счёт отменён');
       await beforeWrite?.(session);
       const rows = await this.model.find({ _id: { $in: ids }, invoiceId: invoiceKey, deletedAt: null, status: { $ne: 'cancelled' } }).session(session).lean().exec();
@@ -1425,6 +1433,7 @@ export class SupplyService {
     const doc = await query.exec();
     if (!doc) throw new NotFoundException('Заявка не найдена');
     await assertDocInScope(this.connection, scope, doc, undefined, batch?.session);
+    assertOperational(doc);
     if (batch && (!doc.materialId || String(doc.invoiceId) !== batch.invoiceId || !(Number(doc.qty) >= Number(dto.qty)))) {
       throw new ConflictException('Проверьте привязку товара и непринятый остаток по счёту');
     }
@@ -1469,6 +1478,7 @@ export class SupplyService {
       const fresh = await this.model.findOne({ _id: doc._id, deletedAt: null }).select(actor ? '+receiveUid +privateReceiveReplay' : '+receiveUid').session(session).lean().exec();
       if (!fresh) throw new NotFoundException('Заявка не найдена');
       await assertDocInScope(this.connection, scope, fresh, undefined, session);
+      assertOperational(fresh);
       if (linkedMaterialId && materialId && String(fresh.materialId ?? '') !== String(materialId)) {
         await assertDocInScope(this.connection, scope, { materialId }, 'Эта позиция не из вашего склада', session);
       }

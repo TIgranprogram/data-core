@@ -389,7 +389,7 @@ async function refreshCounts(only) {
     } catch (e) { if (e?.status === 404) noCounters = true; /* иное — пробуем по-старому */ }
   }
   try {
-    const [r, s, o, so, dz, wk] = await Promise.all([get('requests', '/supply/requests'), get('stock', '/stock/items', { held: '1' }), get('money', '/incomes'), get('salesorders', '/production-orders'), get('design', '/design-tasks'), get('work', '/work-tasks')]);
+    const [r, s, o, so, dz, wk] = await Promise.all([get('requests', '/supply/requests', {status: 'ordered', orderedBoard: 1}), get('stock', '/stock/items', { held: '1' }), get('money', '/incomes'), get('salesorders', '/production-orders'), get('design', '/design-tasks'), get('work', '/work-tasks')]);
     if (o) set('money', o.counts?.awaiting || 0); // «ждём оплату» — на пункте «Платёжный календарь»
     if (so) set('salesorders', so.counts?.active || 0); // заказы производства, не договоры
     if (dz) set('design', (dz.counts?.queue || 0) + (dz.counts?.work || 0));
@@ -767,7 +767,7 @@ let lastRow = null;       // запись из ответа последней �
 let rowsMixed = false;    // за окно склейки было больше одной записи — обновляем всё
 const countsOf = new Set();
 const LOOKUP_PATH = /^\/(partners|dicts|materials|supply\/catalog|supply\/lookups)(\/|$|\?)/;
-const COUNT_SECTION = [[/^\/supply\/(requests|invoices)/, 'requests'], [/^\/stock/, 'stock'], [/^\/incomes/, 'money'], [/^\/(salesorders|production-orders)/, 'salesorders'], [/^\/design-tasks/, 'design'], [/^\/work-tasks/, 'work']];
+const COUNT_SECTION = [[/^\/supply\/(requests|invoices|imports)/, 'requests'], [/^\/stock/, 'stock'], [/^\/incomes/, 'money'], [/^\/(salesorders|production-orders)/, 'salesorders'], [/^\/design-tasks/, 'design'], [/^\/work-tasks/, 'work']];
 function onDataChanged(e) {
   const d = e?.detail;
   const path = d?.path || '';

@@ -78,6 +78,6 @@ import { SupplyBasketOrderWriter } from './supply-basket-order.writer';
   ],
   controllers: [SupplyImportsController, SupplyImportActionController, SupplyBasketController, SupplyBasketTemplateController, SupplyStockRequestController, SupplyIntakeReviewController, SupplyInvoiceIntakeController, SupplyController, SupplierContractController],
   providers: [SupplyImportsService, SupplyImportActionService, IntakeMaterialService, SupplyBasketService, SupplyBasketLinksService, SupplyBasketTemplateService, SupplyBasketOrderWriter, SupplyUndatedPaymentsService, SupplyInvoicePaymentsService, SupplyService, SupplyReceiveAccessGuard, SupplyDraftBasketReplayGuard, SupplyDraftMergeReplayGuard, SupplierExcelService, SupplierCatalogService, SupplyInvoiceService, SupplyInvoiceIntakeService, SupplyIntakeReviewService, ReviewUploadGuard, SupplierContractService],
-  exports: [SupplyService],
+  exports: [SupplyService, SupplyImportsService],
 })
 export class SupplyModule {}

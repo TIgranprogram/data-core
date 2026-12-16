@@ -1,4 +1,5 @@
 import { claimStockLinks } from '../../common/order-archive/write';
+import { assertOperational, MAX_HISTORY_LOCK } from './supply-max-history';
 import { hasUndatedPayment, undatedBasis, undatedLocked } from './undated-payment';
 import { ExpenseArticlesService } from '../expense-articles/expense-articles.service';
 import { originalClassification } from '../../common/financial-classification';
@@ -27,10 +28,11 @@ export class SupplyInvoicePaymentsService {
     @InjectModel(SupplyRequest.name) private readonly requests: Model<SupplyRequestDocument>,
     @InjectModel(SupplyInvoicePayment.name) private readonly payments: Model<SupplyInvoicePaymentDocument>, private readonly articles: ExpenseArticlesService) {}
 
-  private async load(id: string, session?: ClientSession): Promise<Row> {
+  private async load(id: string, session?: ClientSession, readOnly = false): Promise<Row> {
     const q = this.invoices.findOne({ _id: oid(id, 'счёта'), deletedAt: null });
     const row = await (session ? q.session(session) : q).lean().exec();
     if (!row) throw new NotFoundException('Счёт не найден');
+    if (!readOnly) assertOperational(row);
     return row as Row;
   }
   private async lines(inv: Row, session?: ClientSession): Promise<Row[]> {
@@ -70,7 +72,9 @@ export class SupplyInvoicePaymentsService {
       f.requests = f.requests.map((x) => ({ ...x, accountingLineAmountRub: Number((x as Row).priceHint) || 0 }));
     }
     const totals = paymentTotals(scopedInv, f, aggregate ? [{ state: 'active', amount: aggregate.paidAmount, sourceAmount: aggregate.sourcePaidAmount }] : []);
-    return { ...f, ...totals, undatedPaymentCommands: undefined, undatedPaymentEvidence: partial ? undefined : inv.undatedPaymentEvidence ? Object.fromEntries(Object.entries(inv.undatedPaymentEvidence).filter(([k]) => ['state', 'amountRub', 'sourceAmount', 'currency', 'payerCompanyId', 'reason', 'fileIds', 'confirmedAt', 'resolvedAt', 'resolvedPaymentId', 'revokedAt', 'revokeReason'].includes(k))) : undefined, ...(partial && hasUndatedPayment(inv) ? { requiresPaymentDate: true, paymentState: 'date_required', undatedConfirmedAmountRub: null, paidAmount: null, sourcePaidAmount: null, sourceBalance: null, balanceDue: null } : {}), warnings: totals.reconciliationRequired ? [...f.warnings, totals.reconciliationReason!] : f.warnings, ...(partial ? { confirmedAmountRub: null, declaredVatAmount: null, ...(includeHistory ? { financialLines: scopedInv.financialLines, legacyClassifications: scopedInv.legacyClassifications, paymentSnapshot: scopedInv.paymentSnapshot, paymentAdjustments: scopedInv.paymentAdjustments } : {}) } : {}), paymentsTotal: aggregate?.paymentsTotal || 0, paymentAccountingVersion: inv.paymentAccountingVersion ?? null, financialLocked: hasUndatedPayment(inv) || (inv.paymentAccountingVersion === 1 && Number(totals.paidAmount) > 0), financialLockReason: hasUndatedPayment(inv) ? 'Оплата подтверждена без даты — сначала заполните дату или снимите подтверждение' : inv.paymentAccountingVersion === 1 && Number(totals.paidAmount) > 0 ? 'Фактические платежи зафиксировали финансовую базу' : null };
+    const historical = inv.maxHistory ? { paymentState: 'historical', sourceBalance: 0, balanceDue: 0,
+      financialLocked: true, financialLockReason: MAX_HISTORY_LOCK, maxHistory: true } : {};
+    return { ...f, ...totals, undatedPaymentCommands: undefined, undatedPaymentEvidence: partial ? undefined : inv.undatedPaymentEvidence ? Object.fromEntries(Object.entries(inv.undatedPaymentEvidence).filter(([k]) => ['state', 'amountRub', 'sourceAmount', 'currency', 'payerCompanyId', 'reason', 'fileIds', 'confirmedAt', 'resolvedAt', 'resolvedPaymentId', 'revokedAt', 'revokeReason'].includes(k))) : undefined, ...(partial && hasUndatedPayment(inv) ? { requiresPaymentDate: true, paymentState: 'date_required', undatedConfirmedAmountRub: null, paidAmount: null, sourcePaidAmount: null, sourceBalance: null, balanceDue: null } : {}), warnings: totals.reconciliationRequired ? [...f.warnings, totals.reconciliationReason!] : f.warnings, ...(partial ? { confirmedAmountRub: null, declaredVatAmount: null, ...(includeHistory ? { financialLines: scopedInv.financialLines, legacyClassifications: scopedInv.legacyClassifications, paymentSnapshot: scopedInv.paymentSnapshot, paymentAdjustments: scopedInv.paymentAdjustments } : {}) } : {}), paymentsTotal: aggregate?.paymentsTotal || 0, paymentAccountingVersion: inv.paymentAccountingVersion ?? null, financialLocked: hasUndatedPayment(inv) || (inv.paymentAccountingVersion === 1 && Number(totals.paidAmount) > 0), financialLockReason: hasUndatedPayment(inv) ? 'Оплата подтверждена без даты — сначала заполните дату или снимите подтверждение' : inv.paymentAccountingVersion === 1 && Number(totals.paidAmount) > 0 ? 'Фактические платежи зафиксировали финансовую базу' : null, ...historical };
   }
   /** Для частичного складского доступа возвращаются только суммы видимых allocations. */
   present(inv: Row, lines: Row[], facts: Row[], partial = false, aggregate?: Row, take = 100, allLines = lines): Row {
@@ -85,7 +89,7 @@ export class SupplyInvoicePaymentsService {
     return { ...result, payments: shown.slice(0, take).map((p) => ({ ...p, id: String(p._id), effectiveRate: p.sourceAmount ? p.amount / p.sourceAmount : null, files: p.files || [] })) };
   }
   async list(id: string, q: Record<string, string | undefined>, visible?: Set<string>) {
-    const inv = await this.load(id), lines = await this.lines(inv), scoped = visible ? lines.filter((x) => visible.has(String(x._id))) : lines;
+    const inv = await this.load(id, undefined, true), lines = await this.lines(inv), scoped = visible ? lines.filter((x) => visible.has(String(x._id))) : lines;
     const page = Math.max(1, Number(q.page) || 1), limit = Math.min(200, Math.max(1, Number(q.limit) || 50));
     const ids = visible ? scoped.map((x) => x._id) : undefined;
     const [summaries, facts] = await Promise.all([invoicePaymentSummaries(this.connection, [inv._id], ids), this.facts([inv._id], limit, ids, (page - 1) * limit)]);

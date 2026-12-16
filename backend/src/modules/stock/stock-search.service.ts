@@ -240,7 +240,7 @@ export class StockSearchService {
     const out = new Map<string, { id: string; num: number | null; title: string; qty: number; unit: string; status: string; paid: boolean; invoiceDate: Date | null; requestDate: Date | null; requestedBy: string | null; supplierId: Types.ObjectId | null }[]>();
     if (!mats.length) return out;
     const ids = mats.map((m) => m._id);
-    const docs = await this.connection.db!.collection('supplyrequests').find({ deletedAt: null, status: { $in: ['in_progress', 'requested', 'ordered'] },
+    const docs = await this.connection.db!.collection('supplyrequests').find({ deletedAt: null, maxHistory: { $ne: true }, status: { $in: ['in_progress', 'requested', 'ordered'] },
       materialId: { $in: ids } },
     { projection: { num: 1, title: 1, qty: 1, unit: 1, status: 1, paid: 1, invoiceDate: 1, requestDate: 1, requestedBy: 1, supplierId: 1, materialId: 1 } }).toArray();
     for (const d of docs) {

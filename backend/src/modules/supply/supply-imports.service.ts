@@ -9,13 +9,14 @@ import { oid } from '../../common/list-query';
 import { canSeeMoney, effectiveRoles } from '../../common/roles-hierarchy';
 import type { StockScope } from '../../common/stock-scope';
 import type {
-  SupplyImportArchiveDto, SupplyImportClassifyDto, SupplyImportItemDto, SupplyImportQueryDto, SupplyImportRegisterDto,
+  SupplyImportArchiveDto, SupplyImportClassifyDto, SupplyImportItemDto, SupplyImportQueryDto, SupplyImportRegisterDto, SupplyMaxHistoryDto,
 } from './dto-supply-imports';
 import { lockInvoiceIdentity } from './supply-invoice-identity';
 import { SupplyInvoice } from './supply-invoice.schema';
 import { SupplyRequest } from './supply-request.schema';
 import { businessKey, type ImportInvoice } from './supply-imports-match';
 import { completeKinds } from './supply-imports-original';
+import { MAX_HISTORY_LOCK } from './supply-max-history';
 import { allowedCompanies, readImports } from './supply-imports-read';
 import { SupplyImport } from './supply-imports.schema';
 import { visibleImportHistory } from './supply-imports-history';
@@ -123,7 +124,7 @@ export class SupplyImportsService implements OnModuleInit {
     let all = 0;
     for (let i = 0; i < ordered.length; i += 64) {
       const batch = ordered.slice(i, i + 64);
-      const views = await readImports(this.models, user, scope, undefined, batch);
+      const views = await readImports(this.models, user, scope, undefined, batch, undefined, true);
       const seen = new Set<string>(), max = new Set<string>();
       for (const row of views.all) {
         if (!batch.includes(row.id)) continue;
@@ -147,6 +148,7 @@ export class SupplyImportsService implements OnModuleInit {
       const item: ImportInvoice & { history?: unknown } = { ...row };
       // Связь с первичкой не снимает ограничений учёта и групповых действий.
       if (row.originalVat && row.onlyMissingVat) item.reason = row.result;
+      if (row.maxHistory) item.reason = MAX_HISTORY_LOCK;
       delete item.history;
       result.set(row.id, item);
     }
@@ -166,6 +168,7 @@ export class SupplyImportsService implements OnModuleInit {
     return { items: items.map(({ id, version }) => {
       const row = current.get(id);
       if (!row) return { id, version, reason: 'Счёт больше недоступен или требует сверки' };
+      if (row.maxHistory) return { id, version, reason: MAX_HISTORY_LOCK };
       if (row.version !== version) return { id, version, reason: 'Счёт изменился после выбора' };
       return row;
     }) };
@@ -183,6 +186,46 @@ export class SupplyImportsService implements OnModuleInit {
     } finally {
       await session.endSession();
     }
+  }
+
+  async confirmHistory(id: string, dto: SupplyMaxHistoryDto, user: AuthenticatedUser, scope: StockScope | null) {
+    access(user);
+    if (user.role !== 'admin' || scope) throw new ForbiddenException('Для сверки MAX нужен администратор без ограничений склада');
+    const basis = dto.basis?.trim();
+    if (dto.confirmHistory !== true || !basis) throw new BadRequestException('Укажите основание и подтвердите оплату и приёмку в прошлом');
+    const invoiceId = oid(id, 'счёта');
+    const digest = legalHash([id, user.id, dto.version, basis]);
+    const result = await this.transaction(async session => {
+      const views = await readImports(this.models, user, scope, session, [id]);
+      const invoice = views.all.find(row => row.id === id && row.source === 'MAX');
+      if (!invoice || (user.organizationId && user.organizationId !== invoice.companyId)) throw missing();
+      if (invoice.maxHistory) {
+        const replay = await this.invoices.exists({ _id: invoiceId, maxHistory: true, maxHistoryDigest: digest }).session(session);
+        if (!replay) throw new ConflictException(MAX_HISTORY_LOCK);
+        return { id, repeated: true, maxHistory: true };
+      }
+      const source = views.maxSources.get(id)?.[0];
+      if (!invoice.canConfirmHistory || !source || invoice.version !== dto.version) throw changed();
+      const date = new Date();
+      const mark = { maxHistory: true, maxHistoryAt: date, maxHistoryBy: oid(user.id, 'автора'), maxHistoryBasis: basis };
+      const header = await this.invoices.updateOne({
+        _id: invoiceId, deletedAt: null, maxHistory: { $ne: true }, orderInWork: { $ne: true },
+        status: invoice.status, payerCompanyId: oid(invoice.companyId),
+        $or: [{ version: invoice.invoiceVersion }, ...(invoice.invoiceVersion ? [] : [{ version: { $exists: false } }])],
+      }, { $set: { ...mark, maxHistoryDigest: digest }, $inc: { version: 1 } }, { session }).exec();
+      if (header.matchedCount !== 1) throw changed();
+      const ids = invoice.lines.map(line => oid(line.id, 'строки'));
+      const rows = await this.requests.updateMany({ _id: { $in: ids }, invoiceId, deletedAt: null, status: 'ordered',
+        paid: { $ne: true }, maxHistory: { $ne: true }, orderInWork: { $ne: true },
+      }, { $set: { ...mark, editedInApp: true } }, { session }).exec();
+      if (rows.matchedCount !== ids.length) throw changed();
+      const history = { date, actor: user.id, operation: 'confirm-history', digest, basis, result: 'По MAX подтверждено, что счёт оплачен и принят ранее' };
+      const saved = await this.queue.updateOne({ _id: oid(source.id), invoiceId, 'input.source': 'MAX' }, { $push: { history } }, { session }).exec();
+      if (saved.matchedCount !== 1) throw changed();
+      return { id, repeated: false, maxHistory: true };
+    });
+    this.versions?.invalidate(['supplyinvoices', 'supplyrequests']);
+    return result;
   }
 
   async register(dto: SupplyImportRegisterDto, user: AuthenticatedUser, scope: StockScope | null) {

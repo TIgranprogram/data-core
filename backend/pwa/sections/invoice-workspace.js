@@ -243,7 +243,7 @@ const invoiceFacts = (invoice) => [
 ].filter(Boolean);
 
 const workspaceTitle = invoice => invoice._draftLines ? 'Позиции счёта' : invoiceCardTitle(invoice);
-const invoiceStage = (invoice) => invoice._refreshError ? null : needsPaymentDate(invoice) ? badge('Требует даты оплаты', 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? badge('Требует сверки', 'warn') : badge(INVOICE_STATUS, invoice.status);
+const invoiceStage = (invoice) => invoice._refreshError ? null : invoice.maxHistory ? badge(paymentStateLabel(invoice), 'ok') : needsPaymentDate(invoice) ? badge('Требует даты оплаты', 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? badge('Требует сверки', 'warn') : badge(INVOICE_STATUS, invoice.status);
 const invoiceAmount = (invoice) => session.canMoney && !invoice._refreshError ? h('b', null, invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount)) : null;
 
 export const invoiceCard = {

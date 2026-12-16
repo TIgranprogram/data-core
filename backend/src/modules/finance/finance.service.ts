@@ -102,7 +102,7 @@ export class FinanceService {
   /** Непогашенное обязательство периода. Неизвестные RUB — отдельный список, никогда не сумма0. */
   private async invoiceObligations(from: string, to: string, companyIds: Types.ObjectId[], overdueBefore = false, today = iso(new Date()), scope: StockScope | null = null) {
     const db = this.connection.db!, lower = overdueBefore && invoiceStaleSince(today) < from ? invoiceStaleSince(today) : from;
-    const invoices = await db.collection('supplyinvoices').find({ deletedAt: null, 'undatedPaymentEvidence.state': { $ne: 'pending' }, payerCompanyId: { $in: companyIds }, status: { $in: ['issued', 'paid'] }, date: { $gte: new Date(lower + 'T00:00:00Z'), $lt: new Date(Date.parse(to + 'T00:00:00Z') + 86400000) }, $or: [{ paymentAccountingVersion: 1 }, { currency: { $in: FOREIGN_INVOICE_CURRENCIES } }] },
+    const invoices = await db.collection('supplyinvoices').find({ deletedAt: null, maxHistory: { $ne: true }, 'undatedPaymentEvidence.state': { $ne: 'pending' }, payerCompanyId: { $in: companyIds }, status: { $in: ['issued', 'paid'] }, date: { $gte: new Date(lower + 'T00:00:00Z'), $lt: new Date(Date.parse(to + 'T00:00:00Z') + 86400000) }, $or: [{ paymentAccountingVersion: 1 }, { currency: { $in: FOREIGN_INVOICE_CURRENCIES } }] },
       { projection: { no: 1, date: 1, status: 1, payerCompanyId: 1, amount: 1, currency: 1, currencyName: 1, deliveryAmount: 1, financialLines: 1, exchangeRate: 1, confirmedAmountRub: 1, vatMode: 1, vatRate: 1, declaredVatAmount: 1, paymentAccountingVersion: 1, paymentSnapshot: 1 } }).toArray();
     const ids = invoices.map((x) => x._id);
     const [rows, summaries, companies] = await Promise.all([
@@ -155,7 +155,7 @@ export class FinanceService {
     const [reqs, incs, shipped, payroll, cats, orgs, paidInvoices, tree, otherExpenses] = await Promise.all([
       // оплаченные — по дате оплаты (paidAt, нет — дата счёта); неоплаченные с датой счёта в периоде — «счета к оплате»;
       // раньше периода (не старше 90 дней) — те же просроченные, что прогноз ставит на сегодня
-      includeSupply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { ...(factsOnly ? { paid: true } : {}), ...(onlySource === 'request' ? { invoiceId: null } : onlySource === 'invoice' ? { invoiceId: { $ne: null } } : {}), deletedAt: null, status: { $ne: 'cancelled' }, priceHint: { $gt: 0 }, companyId: { $in: companyIds }, $or: [
+      includeSupply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { ...(factsOnly ? { paid: true } : {}), ...(onlySource === 'request' ? { invoiceId: null } : onlySource === 'invoice' ? { invoiceId: { $ne: null } } : {}), deletedAt: null, maxHistory: { $ne: true }, status: { $ne: 'cancelled' }, priceHint: { $gt: 0 }, companyId: { $in: companyIds }, $or: [
         { paid: true, $or: [{ paidAt: range }, { paidAt: null, invoiceDate: range }] }, { paid: { $ne: true }, invoiceDate: range }, ...overdueClause] },
         { projection: { num: 1, title: 1, priceHint: 1, invoiceDate: 1, invoiceNo: 1, companyId: 1, categoryId: 1, supplierId: 1, legacyPaymentSupplier: 1, costCenter: 1, costObject: 1, salesOrderId: 1, salesOrderLineId: 1, articleId: 1, photoIds: 1, paid: 1, paidAt: 1, invoiceId: 1 } }).toArray() : [],
       includeIncome ? db.collection('incomes').find({ deletedAt: null, cancelledAt: null, amount: { $gt: 0 }, $and: [{ $or: [{ companyId: { $in: companyIds } }, { 'payments.companyId': { $in: companyIds } }, { 'legacyPaymentMetadata.companyId': { $in: companyIds } }] }], $or: [{ 'payments.date': range }, { paidDate: range }] },
@@ -324,7 +324,7 @@ export class FinanceService {
     const noCompany = { $or: [{ companyId: null }, { companyId: { $exists: false } }, { companyId: { $nin: ours } }] };
     const tree = await this.articles.tree();
     const [reqs, incs, paidNoArticle] = await Promise.all([
-      access.supply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { deletedAt: null, status: { $ne: 'cancelled' }, ...requestMatch, $or: [
+      access.supply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { deletedAt: null, maxHistory: { $ne: true }, status: { $ne: 'cancelled' }, ...requestMatch, $or: [
         { invoiceDate: { $ne: null }, $or: [{ priceHint: null }, { priceHint: { $exists: false } }, { priceHint: { $lte: 0 } }] },
         { priceHint: { $gt: 0 }, $or: [{ invoiceDate: null }, { invoiceDate: { $exists: false } }] }, { paid: true, $or: [{ priceHint: null }, { priceHint: { $exists: false } }, { priceHint: { $lte: 0 } }] }, // оплачено без суммы — в календарь не попало
         { invoiceDate: { $ne: null }, priceHint: { $gt: 0 }, ...noCompany },
@@ -332,10 +332,10 @@ export class FinanceService {
       access.income ? db.collection('incomes').find({ deletedAt: null, cancelledAt: null, $or: [{ amount: { $lte: 0 } }, { reportDate: null }, { reportDate: { $exists: false } }, ...noCompany.$or] },
         { projection: { orderNo: 1, title: 1, amount: 1, reportDate: 1, companyId: 1 } }).limit(limit).toArray() : [],
       // оплачено, а статья не определилась ни заявкой, ни категорией
-      access.supply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { deletedAt: null, status: { $ne: 'cancelled' }, ...requestMatch, paid: true, priceHint: { $gt: 0 }, articleId: null },
+      access.supply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { deletedAt: null, maxHistory: { $ne: true }, status: { $ne: 'cancelled' }, ...requestMatch, paid: true, priceHint: { $gt: 0 }, articleId: null },
         { projection: { num: 1, title: 1, priceHint: 1, paidAt: 1, invoiceDate: 1, invoiceNo: 1, categoryId: 1 } }).sort({ paidAt: -1, num: -1 }).toArray() : [],
     ]);
-    const undatedFilter: FinancialRecord = { deletedAt: null, payerCompanyId: { $in: ours }, 'undatedPaymentEvidence.state': 'pending' };
+    const undatedFilter: FinancialRecord = { deletedAt: null, maxHistory: { $ne: true }, payerCompanyId: { $in: ours }, 'undatedPaymentEvidence.state': 'pending' };
     if (scope && access.supply) {
       const match = requestMatch.$and![0];
       // distinct мимо слоя: sharedFind/sharedCount его не берут. Фильтр уже с deletedAt: null.
@@ -421,7 +421,7 @@ export class FinanceService {
     const stale = new Date(invoiceStaleSince(today) + 'T00:00:00Z'); // старые неоплаченные счета — не прогноз, а чистка данных
     const requestMatch = scope ? { $and: [await docScopeMatch(this.connection, scope)] } : {};
     const [reqs, incs, orgs, payDue] = await Promise.all([
-      access.supply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { deletedAt: null, status: { $ne: 'cancelled' }, paid: { $ne: true }, priceHint: { $gt: 0 }, companyId: { $in: ids }, ...requestMatch,
+      access.supply ? sharedFind(db.collection('supplyrequests'), 'supplyrequests', { deletedAt: null, maxHistory: { $ne: true }, status: { $ne: 'cancelled' }, paid: { $ne: true }, priceHint: { $gt: 0 }, companyId: { $in: ids }, ...requestMatch,
         $or: [{ invoiceDate: { $gte: stale } }, { invoiceDate: null, status: { $in: ['in_progress', 'requested', 'ordered'] } }, { invoiceDate: { $exists: false }, status: { $in: ['in_progress', 'requested', 'ordered'] } }] },
       { projection: { num: 1, title: 1, priceHint: 1, invoiceDate: 1, invoiceNo: 1, companyId: 1, supplierId: 1, status: 1, photoIds: 1, invoiceId: 1 } }).toArray() : [],
       access.income ? db.collection('incomes').find({ deletedAt: null, cancelledAt: null, amount: { $gt: 0 }, companyId: { $in: ids }, paidDate: null },

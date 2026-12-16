@@ -9,6 +9,17 @@ const actor = String(new Types.ObjectId());
 const chain = (value: unknown) => ({ setOptions() { return this; }, lean() { return this; }, exec: async () => value });
 
 describe('C271 — намерение закупки', () => {
+  it('C284 — склад не ждёт повторной поставки по уже сверенной заявке MAX', async () => {
+    const cursor = { sort() { return this; }, skip() { return this; }, limit() { return this; }, ...chain([]) };
+    const model = { find: jest.fn().mockReturnValue(cursor), countDocuments: jest.fn().mockReturnValue(chain(0)) };
+    const stock = { activeItem: jest.fn() };
+    const service = new SupplyService({ db: {} } as never, model as never, stock as never, null!, null!, null!);
+    await expect(service.listStockRequests(id, { page: 1, limit: 10 }, null)).resolves.toMatchObject({ items: [], total: 0 });
+    const filter = model.find.mock.calls[0][0];
+    expect(filter).toMatchObject({ maxHistory: { $ne: true } });
+    expect(model.countDocuments).toHaveBeenCalledWith(filter);
+  });
+
   const make = () => {
     let saved: Record<string, unknown> | null = null;
     const model = { findOne: jest.fn(() => chain(saved)) };

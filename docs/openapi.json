@@ -4704,6 +4704,39 @@
         ]
       }
     },
+    "/api/supply/imports/{id}/confirm-history": {
+      "post": {
+        "operationId": "SupplyImportsController_confirmHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyMaxHistoryDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/supply/imports/{id}/classify": {
       "post": {
         "operationId": "SupplyImportsController_classify",
@@ -26663,6 +26696,27 @@
           "source",
           "sourceId",
           "group"
+        ]
+      },
+      "SupplyMaxHistoryDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "confirmHistory": {
+            "type": "boolean",
+            "description": "Подтверждаю, что счёт был оплачен и принят ранее"
+          },
+          "basis": {
+            "type": "string",
+            "description": "Основание сверки без ссылок и переписки"
+          }
+        },
+        "required": [
+          "version",
+          "confirmHistory",
+          "basis"
         ]
       },
       "SupplyImportClassifyDto": {

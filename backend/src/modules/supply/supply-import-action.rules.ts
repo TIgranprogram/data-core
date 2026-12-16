@@ -3,6 +3,7 @@ import type { DirectReceiptTarget } from './cost-center';
 import { factDate, moscowToday, roundMoney } from './invoice-financials';
 import type { ImportActionItemDto, ImportActionPreviewDto } from './supply-import-action.dto';
 import type { ImportInvoice } from './supply-imports-match';
+import { MAX_HISTORY_LOCK } from './supply-max-history';
 
 export type ActionOptions = Omit<ImportActionPreviewDto, 'items'>;
 
@@ -40,6 +41,7 @@ export function validateAction({ items, ...options }: ImportActionPreviewDto) {
 /** Исключённую строку не возвращаем в набор даже при устранении причины после просмотра. */
 export function exclusion(options: ActionOptions, item: ImportActionItemDto, invoice: ImportInvoice) {
   const { action, companyId } = options;
+  if (invoice.maxHistory) return MAX_HISTORY_LOCK;
   if (invoice.id !== item.id || invoice.version !== item.version) return 'Счёт изменился. Обновите список';
   if (!invoice.companyId || (companyId && companyId !== invoice.companyId)) return 'Проверьте нашу компанию';
   if (invoice.reason || invoice.amount == null) return 'Счёт требует сверки';

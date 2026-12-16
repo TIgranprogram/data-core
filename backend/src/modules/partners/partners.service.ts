@@ -374,6 +374,9 @@ export class PartnersService {
     const session = await this.connection.startSession();
     try {
       await session.withTransaction(async () => {
+        const locked = await this.db.collection('supplyinvoices').findOne(
+          { supplierId: from, maxHistory: true }, { session, projection: { _id: 1 } });
+        if (locked) throw new BadRequestException('У поставщика есть подтверждённый исторический счёт MAX. Объединение изменит его реквизиты.');
         const requests = await writableCascadeRows(this.db, session, 'supplyrequests', { supplierId: from });
         const r = await reassignSupplySupplier(this.db, requests.ids, from, to, session);
         moved = r.modifiedCount;

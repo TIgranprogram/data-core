@@ -36,7 +36,7 @@ export async function archiveFacts(db: mongo.Db, order: Row, session?: ClientSes
   const movements = await find('stockmovements', linked);
   const returns = await find('stockmovements', { cancelOf: { $in: movements.map(m => m._id) } });
   const stockMovements = [...new Map([...movements, ...returns].map(m => [String(m._id), m])).values()];
-  const requests = await find('supplyrequests', linked, { status: 1, salesOrderId: 1, salesOrderLineId: 1 });
+  const requests = await find('supplyrequests', linked, { maxHistory: 1, status: 1, salesOrderId: 1, salesOrderLineId: 1 });
   const reservations = await find('reservations', linked, { status: 1, qty: 1, issuedQty: 1, salesOrderId: 1, salesOrderLineId: 1 });
   return { order, lines, products, shipments, passports, work, design, plans, organizations, attachments, stockMovements, requests, reservations, files: [] } satisfies ArchiveBundle & Record<string, unknown>;
 }
@@ -142,7 +142,7 @@ export function blockers(f: Facts, evidenceUid?: string, preview = false): Block
   if (f.design.some(t => taskOpen(t) && !suppressed(t)) || f.work.some(taskOpen) || planOpen
       || released.some(t => !wholeDone.has(id(t.incomeId))))
     add('WORK_OPEN', 'Есть незавершённые работы по договору');
-  if (f.requests.some(r => !['received', 'cancelled'].includes(r.status)) || f.reservations.some(r => r.status === 'active'))
+  if (f.requests.some(r => !r.maxHistory && !['received', 'cancelled'].includes(r.status)) || f.reservations.some(r => r.status === 'active'))
     add('SUPPLY_OPEN', 'Остались открытые заявки снабжения или складские брони');
   return errors;
 }

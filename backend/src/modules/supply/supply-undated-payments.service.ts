@@ -6,6 +6,7 @@ import { ourCompanies } from '../../common/our-companies';
 import { SupplyInvoice, SupplyInvoiceDocument } from './supply-invoice.schema';
 import { SupplyRequest, SupplyRequestDocument } from './supply-request.schema';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
+import { assertOperational } from './supply-max-history';
 import { RevokeUndatedInvoicePaymentDto, UndatedInvoicePaymentDto } from './dto-invoice';
 import { cents, financials, type FinancialRecord as Row } from './invoice-financials';
 import { hasUndatedPayment, undatedBasis, undatedHash, undatedLocked } from './undated-payment';
@@ -28,6 +29,7 @@ export class SupplyUndatedPaymentsService {
       const q = this.invoices.findOne({ _id: invoiceId, deletedAt: null });
       const row = await (session ? q.session(session) : q).lean().exec();
       if (!row) throw new NotFoundException('Счёт не найден');
+      assertOperational(row);
       return row as Row;
     };
     if (repeat(await load())) return;

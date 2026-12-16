@@ -19,7 +19,7 @@ export class SupplyImport {
   @Prop() historicalReceived?: boolean;
   @Prop({ type: [Object], required: true }) history!: {
     date: Date; actor: string; result: string; digest: string;
-    operation?: 'classify' | 'archive-original'; kinds?: string[];
+    operation?: 'classify' | 'archive-original' | 'confirm-history'; kinds?: string[]; basis?: string;
   }[];
 }
 export const SupplyImportSchema = SchemaFactory.createForClass(SupplyImport);

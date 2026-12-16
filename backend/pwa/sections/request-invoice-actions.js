@@ -42,7 +42,7 @@ export function invoiceActions(rs) {
   if (!id || !session.canEdit) return [];
   const keys = rs.map(supplyKey);
   const open = () => patch({ of: 'invoicecard', open: id, new: undefined, draftLines: undefined, fill: undefined });
-  if (rs.some(r => r.invoicePartial)) return [{ key: 'open', label: 'Открыть счёт', kind: 'ghost', title: 'Видимые позиции счёта', run: open }];
+  if (rs.some(r => r.invoicePartial || r.maxHistory)) return [{ key: 'open', label: 'Открыть счёт', kind: 'ghost', title: 'Видимые позиции счёта', run: open }];
   const pending = rs.some(r => r.invoiceRequiresPaymentDate || r.invoicePaymentState === 'date_required');
   const list = [];
   if (!pending && session.canMoney && rs.some(r => r.invoiceStatus === 'draft' && r.invoiceCanAttach === true)) {

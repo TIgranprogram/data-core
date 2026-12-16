@@ -22,6 +22,39 @@ function table(head, rows) {
 const kinds = { goods: 'Товар', service: 'Услуга', advance: 'Аванс', rent: 'Аренда', delivery: 'Доставка' };
 const kindLabel = x => Object.hasOwn(kinds, x.kind) ? kinds[x.kind] : '';
 
+function historyAction(r, done) {
+  const panel = h('div', { class: 'im-stage' });
+  const start = () => panel.replaceChildren(row(actionButton('Отметить оплату и приёмку в прошлом', edit)));
+  function edit() {
+    const basis = textInput({ label: 'Основание подтверждения' });
+    basis.input.maxLength = 500;
+    const status = h('div', { role: 'status' });
+    basis.input.addEventListener('input', () => { status.textContent = ''; });
+    const back = actionButton('Назад', start);
+    const save = actionButton('Подтвердить отметку', async () => {
+      const value = basis.input.value.trim();
+      if (!value) { status.textContent = 'Укажите, чем подтверждены оплата и приёмка.'; basis.input.focus(); return; }
+      back.disabled = basis.input.disabled = true;
+      try {
+        await api(base + '/' + encodeURIComponent(r.id) + '/confirm-history', {
+          method: 'POST', noWait: true, body: { version: r.version, confirmHistory: true, basis: value },
+        });
+        done();
+      } catch (e) {
+        status.textContent = e.message || 'Проверьте результат в журнале импорта.';
+        if (e.writeOutcomeUnknown || e.status === 409) panel.replaceChildren(status, actionButton('Обновить реестр', done));
+        else back.disabled = basis.input.disabled = false;
+      }
+    });
+    panel.replaceChildren(row(h('strong', null, num(r) + ' · ' + r.supplierName), r.companyName, amountText(r.amount, r.currency)),
+      row('Подтвердите, что счёт полностью оплачен и принят ранее. Счёт будет доступен только для чтения и исчезнет из ожидаемых оплат и поставок. Платёж и движение по складу не создаются.'),
+      basis.el, status, row(save, back));
+    basis.input.focus();
+  }
+  start();
+  return panel;
+}
+
 function originalActions(r, done, summary) {
   if (!session.canEdit || session.user?.role !== 'admin' || r.archivedOriginal || !r.lines?.length ||
       (!r.canClassify && !r.canArchiveOriginal)) return null;
@@ -170,8 +203,8 @@ export function importRail() {
           field('source', 'Источник', r.sources || []), field('group', 'Группа', r.groups || []),
           field('from', 'С', null, 'date'), field('to', 'По', null, 'date'),
           field('supplier', 'Поставщик'), field('number', 'Номер'),
-          field('payment', 'Оплата', [['paid', 'Оплачен'], ['partial', 'Частично'], ['unpaid', 'Не оплачен']]),
-          field('receipt', 'Приёмка', [['received', 'Принято'], ['partial', 'Частично'], ['pending', 'Ожидается']]),
+          field('payment', 'Оплата', [['paid', 'Оплачен'], ['partial', 'Частично'], ['unpaid', 'Не оплачен'], ['historical', 'Оплачено ранее']]),
+          field('receipt', 'Приёмка', [['received', 'Принято'], ['partial', 'Частично'], ['pending', 'Ожидается'], ['historical', 'Принято ранее']]),
           row(button({ label: 'Применить', type: 'submit', size: 'S' }), actionButton('Сбросить', () => { filters = {}; return change(); }))));
         form.oninput = () => { editing = true; ++seq; pending?.abort(); clear(); controls.replaceChildren(); result.replaceChildren(); pager.replaceChildren(); status.textContent = 'Примените фильтры'; };
         form.onsubmit = e => {
@@ -208,7 +241,7 @@ export function importRail() {
           if (!all || !session.canEdit) return;
           const choose = list => {
             picking?.abort();
-            for (const x of list) selection.set(x.id, ref(x));
+            for (const x of list) if (!x.maxHistory) selection.set(x.id, ref(x));
             if (visible) paint(visible);
           };
           controls.append(actionButton('Выбрать страницу', () => choose(r.items)), actionButton('Выбрать все по фильтру', async () => {
@@ -230,7 +263,7 @@ export function importRail() {
         paintSelection();
         result.replaceChildren(r.items.length ? table(['Счёт и дата', 'Поставщик / компания', 'Сумма', 'Оплачено / остаток', 'Принято / осталось', 'Сверка и источник'],
           r.items.flatMap(x => {
-            const check = all && session.canEdit ? boardCheckbox({ label: 'Выбрать ' + num(x), checked: selection.has(x.id) }) : null;
+            const check = all && session.canEdit && !x.maxHistory ? boardCheckbox({ label: 'Выбрать ' + num(x), checked: selection.has(x.id) }) : null;
             check?.addEventListener('change', () => {
               picking?.abort();
               if (check.checked) selection.set(x.id, ref(x)); else selection.delete(x.id);
@@ -242,6 +275,8 @@ export function importRail() {
               if (extra.hidden || extra.childElementCount) return;
               const summary = h('div', null, x.existing ? compare(x) : details(x, x.invoiceId ? undefined : 'original'));
               extra.append(h('td', { colSpan: 6 }, summary,
+                all && x.canConfirmHistory && !x.maxHistory && session.user?.role === 'admin' && session.canEdit &&
+                  historyAction(x, () => { clear(); refresh(); }),
                 active !== 'all' && originalActions(x, () => { clear(); return load(); }, summary),
                 row(open(x.existingInvoiceId || x.invoiceId, x.existingInvoiceId ? 'Открыть существующий счёт' : x.invoiceId ? 'Открыть счёт' : ''),
                   x.historicalLinkable === true && active === 'review' && x.existingInvoiceId && session.canEdit
@@ -253,8 +288,8 @@ export function importRail() {
             return [h('tr', null, cell(row(check, toggle), x.date && date(x.date)),
               cell(missing(x.supplierName), h('div', { class: 'muted' }, x.companyName)),
               h('td', { class: 'im-money' }, amountText(x.amount, x.currency)),
-              h('td', { class: 'im-money' }, amountText(x.paidAmount, x.currency), h('div', null, amountText(x.balance, x.currency))),
-              cell(missing(x.receivedQty), ' / ', missing(x.remainingQty)),
+              x.maxHistory ? cell('Оплачено ранее') : h('td', { class: 'im-money' }, amountText(x.paidAmount, x.currency), h('div', null, amountText(x.balance, x.currency))),
+              x.maxHistory ? cell('Принято ранее') : cell(missing(x.receivedQty), ' / ', missing(x.remainingQty)),
               cell(x.reason || x.result, h('div', { class: 'muted' }, [x.source, x.group].filter(Boolean).join(' · ')))), extra];
           })) : h('p', { class: 'muted' }, 'Нет документов по этим условиям'));
         pager.replaceChildren();

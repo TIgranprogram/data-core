@@ -425,7 +425,7 @@ export const requests = {
     ...screenCard({
       title: heading,
       sub: (r) => ['Заявка', date(r.requestDate || r.createdAt), r.requestedBy].filter(Boolean).join(' · '),
-      stage: (r) => h('span', null, badge(requestStages, supplyKey(r)),
+      stage: (r) => h('span', null, r.maxHistory ? badge('Принято ранее', 'ok') : badge(requestStages, supplyKey(r)),
         r.priority && r.priority !== 'normal' ? badge(PRIORITY, r.priority) : null),
       stageInSub: true,
       photoInOverview: true,
@@ -446,7 +446,7 @@ export const requests = {
       },
       facts: (r) => FACTS.map((k) => requestPairs(r).find((p) => p[0] === k)).filter(Boolean),
       more: (r) => requestPairs(r).filter(([label, value]) => typeof label === 'string' && value != null && value !== '' && !FACTS.includes(label) && label !== 'Статус'),
-      menu: (r) => [
+      menu: (r) => r.maxHistory ? [] : [
         { label: 'Изменить', run: (row, ctx) => ctx.edit() }, // правка — в «⋯»: одна главная кнопка этапа
         !r.invoiceId && !['received', 'cancelled'].includes(supplyKey(r)) ? { label: 'Сменить статус…', run: changeStatus } : null, // в счёте статус ведёт счёт
         supplyKey(r) === 'received' && isAdmin() ? { label: 'Отменить приёмку', run: rollbackReceipt } : null,
