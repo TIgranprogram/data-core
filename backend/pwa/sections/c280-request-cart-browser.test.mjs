@@ -2950,7 +2950,15 @@ for (const theme of ['light', 'soft', 'dark']) test('C335 один список:
       const rows = search === 'C335-filter' && searchParams.get('status')?.includes('ordered') ? partialRows : [];
       return route.fulfill({ json: items(rows) });
     });
+    // №1166 есть в обоих наборах. Сначала ждём ответ фильтра и уход старой строки.
+    const filtered = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/supply/requests' && url.searchParams.get('search') === 'C335-filter'
+        && url.searchParams.get('status') === 'ordered' && response.ok();
+    });
     await page.goto(origin + '/app/#requests?view=board&q=C335-filter');
+    await filtered;
+    await line(1168).waitFor({ state: 'detached' });
     await line(1166).waitFor();
     assert.equal(await groups.count(), 1);
     assert.deepEqual(await numbers(groups), ['№1167', '№1166']);
@@ -2965,6 +2973,8 @@ for (const theme of ['light', 'soft', 'dark']) test('C335 один список:
   const panel = page.getByRole('dialog');
   await panel.getByRole('heading', { name: 'Состав черновика' }).waitFor();
   const editorRows = panel.getByRole('table', { name: 'Корзина', exact: true }).locator('tbody tr');
+  // Шапка редактора видна до получения состава.
+  await editorRows.first().waitFor();
   assert.equal(await editorRows.count(), 6);
   assert.deepEqual((await editorRows.allTextContents()).map(text => text.match(/№\d+/u)?.[0]), visible);
   await btn(panel, 'Закрыть').click();
