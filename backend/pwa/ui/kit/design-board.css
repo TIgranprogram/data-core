@@ -189,6 +189,10 @@ body.dragging [data-drag-frame-target] {
 .design-status-panel.import-panel { width: calc(100% - var(--control-height)); height: 100%; background: var(--surface); }
 .import-view { padding: var(--s3); display: grid; gap: var(--s3); min-width: 0; }
 .import-view[hidden] { display: none; }
+.im-action-bar { display: contents; }
+.im-action-bar [role=status] { margin-right: auto; align-self: center; }
+.im-action-bar [role=alert]:not(:empty) { flex-basis: 100%; color: var(--danger); overflow-wrap: anywhere; }
+.im-action-bar:empty, .im-action-bar [role=alert]:empty { display: none; }
 .import-view .im-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 .import-view .im-scroll { overflow: auto; min-width: 0; }
 .import-view .im-grid { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fit,minmax(min(100%, 190px),1fr)); }
