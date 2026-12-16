@@ -53,7 +53,7 @@ async function fixture(t, theme, role = 'manager', sampleOrders = false) {
       date: '2026-11-30', supplierName: 'Учебный поставщик', companyName: 'Учебная компания', source: 'MAX',
       group: 'Учебная группа', amount: 169000, currency: 'RUB', paidAmount: 0, balance: 169000,
       receivedQty: 0, remainingQty: 260, result: 'Подтверждён', lines: [92,84,84].map((quantity,n) => ({
-        id: oid(100+n), title: 'Строка ' + (n+1), materialName: 'Товар ' + (n+1), unit: 'шт', quantity,
+        id: oid(100+n), materialId: oid(300+n), title: 'Строка ' + (n+1), materialName: 'Товар ' + (n+1), unit: 'шт', quantity,
         price: 650, amount: 650 * quantity, vat: '22%',
       })),
     }));
@@ -103,7 +103,7 @@ test('C284 — отдельный фильтр MAX только для «Зак�
 for (const theme of ['soft','dark','light']) test('C284 — реестр, выбор и подтверждение, ' + theme, async t => {
   const { page, errors, writes } = await fixture(t,theme);
   const tab = page.locator('#requests-status-tab-imports');
-  const panel = page.locator('.import-view');
+  const panel = page.locator('.import-view, .im-action-bar');
   const click = name => panel.getByRole('button',{name,exact:true}).click();
   await tab.click();
   await click('№ 30/11-02');
@@ -138,7 +138,7 @@ for (const theme of ['soft','dark','light']) test('C284 — реестр, выб
   assert.equal(await panel.getByLabel('Сумма оплаты № 30/11-02').inputValue(), '100');
   assert.equal(await panel.getByLabel('Основание платежа').inputValue(), 'Учебное подтверждение');
   await click('Проверить список');
-  await click('Подтвердить');
+  await click('Сохранить оплату');
   await panel.getByText('Выполнено').waitFor();
   await page.locator('.drawer .k-close').click();
   await panel.getByRole('checkbox').first().check();
@@ -146,6 +146,7 @@ for (const theme of ['soft','dark','light']) test('C284 — реестр, выб
   const warehouse = panel.getByLabel('Склад', {exact:true});
   await warehouse.selectOption(oid(31));
   assert.equal(await warehouse.locator('option').count(),2);
+  assert.ok(await page.locator('.drawer-foot').getByRole('button', { name: 'Проверить список' }).isDisabled());
   await panel.getByLabel('Строка 2').fill('12');
   await click('Проверить список');
   await panel.getByText('Учебный просмотр').waitFor();
@@ -373,4 +374,69 @@ test('C284 — одинаковые строки сравниваются по �
   assert.match(await rows.nth(1).locator('td').last().innerText(), /Комплект/);
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
+});
+
+test('C284 — длинный список, нулевая проверка, правка и сохранение фактической приёмки', async t => {
+  const { page, writes, errors } = await fixture(t, 'soft');
+  const drawer = page.locator('.drawer'), footer = drawer.locator('.drawer-foot');
+  const click = (place, name) => place.getByRole('button',{name,exact:true}).click();
+  await page.locator('#requests-status-tab-imports').click();
+  await click(page, 'Выбрать страницу');
+  await click(page, 'Оформить поступление на склад');
+  await drawer.getByLabel('Склад', { exact: true }).selectOption(oid(31));
+  await footer.getByText('Укажите полученное количество').waitFor();
+  const qty = drawer.getByLabel('Строка 1', {exact:true}).first();
+  await qty.fill('4');
+  await click(drawer, 'Заполнить все остатки');
+  assert.equal(await qty.inputValue(), '4');
+  assert.equal(await drawer.getByLabel('Строка 2', {exact:true}).last().inputValue(), '84');
+  assert.equal(writes.length, 1);
+  const review = footer.getByRole('button',{name:'Проверить список'});
+  const checkVisible = async b => {
+    const rect = await b.boundingBox();
+    assert.ok(rect && rect.y >= 0 && rect.y + rect.height <= page.viewportSize().height);
+  };
+  await checkVisible(review);
+  await drawer.locator('.drawer-body').evaluate(el => {el.scrollTop = el.scrollHeight;});
+  await checkVisible(review);
+  if (process.env.C284_EVIDENCE) await page.screenshot({path:join(process.env.C284_EVIDENCE,'action-filled.png')});
+  await page.route('**/api/supply/imports/preview', async route => {
+    const items = route.request().postDataJSON().items.map((x, i) => ({ ...x, number: 'УЧ-' + i, reason: 'Счёт требует сверки' }));
+    await route.fulfill({ json: { token: 'c'.repeat(64), items, totals: [], consequences: 'Проверка' } });
+  }, { times: 1 });
+  await review.click();
+  const save = footer.getByRole('button',{name:'Сохранить приёмку'});
+  await footer.getByText(/Ничего не сохранено/).waitFor();
+  await checkVisible(save);
+  assert.ok(await save.isDisabled());
+  assert.equal(await drawer.getByText('Суммы включённых счетов по компаниям').count(),0);
+  if (process.env.C284_EVIDENCE) await page.screenshot({path:join(process.env.C284_EVIDENCE,'action-blocked.png')});
+  await click(footer,'Назад');
+  assert.equal(await qty.inputValue(), '4');
+  await page.route('**/api/supply/imports/preview', async route => {
+    const items = route.request().postDataJSON().items.map((x, i) => ({
+      ...x, number: 'УЧ-' + i, companyName: 'Учебная компания', currency: 'RUB', amount: 169000,
+      ...(i ? {reason:'Счёт требует сверки'} : {}),
+    }));
+    await route.fulfill({ json: { token: 'd'.repeat(64), items, totals: [items[0]], consequences: 'К приёмке только указанные количества' } });
+  }, { times: 1 });
+  await review.click();
+  await footer.getByText('К сохранению 1 из 25').waitFor();
+  await checkVisible(save);
+  if (process.env.C284_EVIDENCE) await page.screenshot({path:join(process.env.C284_EVIDENCE,'action-confirm.png')});
+  assert.equal(writes.filter(w => w.path.endsWith('/confirm')).length,0);
+  let initial;
+  await page.route('**/api/supply/imports/confirm', async route => {
+    initial = route.request().postDataJSON();
+    await route.fulfill({ status: 503, json: { message: 'Временная ошибка' } });
+  }, { times: 1 });
+  await save.click();
+  await footer.getByText('Сохранение не подтверждено').waitFor();
+  assert.equal(initial.token, 'd'.repeat(64));
+  assert.ok(await footer.getByRole('button',{name:'Назад'}).isDisabled());
+  await click(footer,'Повторить сохранение');
+  await drawer.getByText('Выполнено').waitFor();
+  assert.deepEqual(writes.filter(w => w.path.endsWith('/confirm')).map(w => w.body), [initial]);
+  assert.equal(await save.count(), 0);
+  assert.deepEqual(errors,[]);
 });

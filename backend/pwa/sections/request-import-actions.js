@@ -35,6 +35,10 @@ function build() {
   const { snapshot, action, sessionId, onComplete } = job;
   const stage = h('div', { class: 'import-view' });
   const error = h('div', { role: 'alert' });
+  const foot = h('div', { class: 'im-action-bar' });
+  const hint = h('span', { role: 'status' });
+  const receipt = action === 'stock' || action === 'direct';
+  const saveLabel = receipt ? 'Сохранить приёмку' : action === 'payment' ? 'Сохранить оплату' : 'Подтвердить отмену';
   const title = h('strong');
   let busy = false, modified = false;
   stage.addEventListener('input', () => { modified = true; });
@@ -76,35 +80,80 @@ function build() {
         target.required = true;
         fields.append(field('Куда получено', target));
       }
+      // Введённое вручную количество, в том числе ноль, всегда имеет приоритет.
+      const quantities = [];
+      const amounts = [];
+      function fillEmpty(rows) {
+        for (const input of rows) {
+          if (!input.value && !input.validity.badInput) input.value = input.max;
+        }
+        modified = true;
+        updateHint();
+      }
       const edits = records.map(r => {
         const line = h('div', { class: 'im-stage' }, paragraph(h('b', null, '№ ' + (r.number || 'без номера')),
           r.supplierName, r.companyName, r.reason));
         const values = [];
         if (r.reason) return { line, read: () => ({ id: r.id, version: r.version }) };
         if (action === 'payment') {
+          if ((r.balance != null && r.balance <= 0) || r.status === 'paid') {
+            line.append('Счёт уже оплачен');
+            return { line, read: () => ({ id: r.id, version: r.version }) };
+          }
           const amount = numberField('Сумма оплаты № ' + r.number, r.balance, 0.01);
           line.append(paragraph('Остаток', amountText(r.balance, r.currency), amount));
           values.push(amount);
+          amounts.push(amount);
         } else if (action !== 'cancel') {
           for (const x of r.lines || []) {
-            const left = Math.max(0, x.quantity - (x.receivedQty || 0));
-            if (!left) continue;
+            const left = Number((x.quantity - (x.receivedQty || 0)).toPrecision(15));
+            if (!(left > 0) || x.status === 'received') continue;
+            const unavailable = x.status === 'cancelled' ? 'Позиция отменена'
+              : x.kind && x.kind !== 'goods' && action === 'stock' ? 'На склад можно принять только товар'
+                : !x.materialId ? 'Сначала сверьте номенклатуру'
+                  : action === 'direct' && x.receivedQty ? 'Уже принята часть. Проверьте остаток в счёте' : '';
+            if (unavailable) { line.append(paragraph(x.title, unavailable)); continue; }
             const qty = numberField(x.title, left, 0.001);
+            quantities.push(qty);
             values.push({ id: x.id, qty });
-            line.append(paragraph(x.title, 'Осталось ' + left + ' ' + (x.unit || ''), qty));
+            line.append(paragraph(x.title, 'Осталось ' + left + ' ' + (x.unit || ''), field('Получено', qty)));
           }
+          if (values.length) {
+            line.firstElementChild.append(actionButton('Заполнить остаток', () => fillEmpty(values.map(v => v.qty))));
+          } else if (line.childElementCount === 1) line.append('Все позиции уже приняты');
         }
         return { line, read: () => ({ id: r.id, version: r.version,
           ...(action === 'payment' ? { amount: Number(values[0].value) }
             : action === 'cancel' ? {} : { lines: values.filter(v => Number(v.qty.value) > 0).map(v => ({ id: v.id, quantity: Number(v.qty.value) })) }) }) };
       });
-      const form = h('form', { class: 'im-stage' }, fields, edits.map(e => e.line));
+      const inputs = receipt ? quantities : amounts;
+      const instructions = receipt
+        ? (action === 'direct' ? 'Укажите полное количество только для полученных напрямую позиций.'
+          : 'Введите фактически полученное количество. Для частичной приёмки укажите только доставленную часть.')
+        : action === 'payment' ? 'Введите фактически оплаченную сумму по каждому счёту.' : '';
+      const form = h('form', { class: 'im-stage' }, fields,
+        instructions && paragraph(instructions, 'Пустые поля пропускаются. Сохранение после проверки.'),
+        receipt && quantities.length > 1 ? paragraph(actionButton('Заполнить все остатки', () => fillEmpty(quantities)),
+          'Заполнятся только пустые поля. Проверьте количество перед сохранением.') : null, edits.map(e => e.line));
+      const updateHint = () => {
+        const filled = inputs.filter(input => Number(input.value) > 0).length;
+        hint.textContent = action === 'cancel' ? 'Сначала проверьте список'
+          : !inputs.length ? (receipt ? 'Нет доступных позиций для приёмки' : 'Нет счетов для оплаты')
+            : !filled ? (receipt ? 'Укажите полученное количество' : 'Укажите сумму оплаты')
+              : (receipt ? 'Позиций к приёмке ' : 'Сумм к оплате ') + filled + ' из ' + inputs.length;
+        preview.disabled = action !== 'cancel' && !filled;
+      };
+      form.addEventListener('input', updateHint);
+      const top = () => title.scrollIntoView({ block: 'start' });
       const edit = () => {
         error.textContent = '';
-        stage.replaceChildren(title, form, error, paragraph(preview));
+        stage.replaceChildren(title, form);
+        foot.replaceChildren(hint, error, preview);
+        updateHint();
+        top();
       };
       const back = actionButton('Назад', edit);
-      const preview = actionButton('Проверить список', async () => {
+      const preview = button({ label: 'Проверить список', kind: 'primary', onClick: async () => {
         if (busy) return;
         if (!form.reportValidity()) return;
         error.textContent = '';
@@ -116,27 +165,33 @@ function build() {
         body.items = edits.map(e => Object.fromEntries(Object.entries(e.read()).filter(([k,v]) => k === 'lines' ? v.length : k !== 'amount' || v > 0)));
         busy = true;
         form.inert = true;
+        preview.disabled = true;
         back.disabled = true;
         try {
           const review = await post('preview', body);
           if (!valid()) return;
           const included = review.items.filter(x => !x.reason).length;
-          const confirm = button({ label: 'Подтвердить', kind: 'primary', onClick: async () => {
-            if (busy) return;
+          const allowed = !!review.token && included > 0;
+          const confirm = button({ label: saveLabel, kind: 'primary', onClick: async () => {
+            if (busy || !allowed) return;
             busy = true;
+            confirm.disabled = true;
             error.textContent = '';
             back.disabled = true;
             try {
               const result = await post('confirm', { token: review.token });
               if (!valid()) return;
               modified = false;
+              foot.replaceChildren();
               onComplete();
               stage.replaceChildren(title, ...result.items.map(x => paragraph(
                 byId.get(x.id)?.number ? '№ ' + byId.get(x.id).number : 'Счёт недоступен', x.ok ? 'Выполнено' : x.reason || 'Не выполнено')));
+              top();
             } catch (e) {
-              error.textContent = 'Проверьте результат перед новой операцией. ' + e.message;
-              confirm.textContent = 'Проверить повторно с тем же ключом';
-            } finally { busy = false; }
+              hint.textContent = 'Сохранение не подтверждено';
+              error.textContent = e.message + ' Повтор продолжит ту же операцию. Проведённые позиции повторно не учитываются.';
+              confirm.textContent = 'Повторить сохранение';
+            } finally { busy = false; confirm.disabled = !allowed; }
           } });
           const byId = new Map(records.map(record => [record.id, record]));
           const selected = target?.selectedOptions[0]?.textContent;
@@ -150,18 +205,22 @@ function build() {
               return h('div', { class: 'im-stage' }, paragraph(x.number ? '№ ' + x.number : 'Счёт недоступен',
                 x.companyName, record?.supplierName, amountText(x.amount, x.currency), x.reason && h('strong', null, 'Исключён · ' + x.reason)), lines);
             }),
-            h('b', null, action === 'payment' ? 'К учёту по компаниям' : 'Суммы включённых счетов по компаниям'),
-            ...review.totals.map(t => paragraph(h('b', null, t.companyName), amountText(t.amount, t.currency))),
-            error, paragraph(back, review.token && review.items.some(x => !x.reason) ? confirm : null));
+            review.totals.length ? h('b', null, action === 'payment' ? 'К учёту по компаниям' : 'Суммы включённых счетов по компаниям') : null,
+            ...review.totals.map(t => paragraph(h('b', null, t.companyName), amountText(t.amount, t.currency))));
+          confirm.disabled = !allowed;
+          hint.textContent = allowed ? 'К сохранению ' + included + ' из ' + review.items.length
+            : 'Ничего не сохранено. Нажмите «Назад» и исправьте указанные ошибки.';
+          foot.replaceChildren(hint, error, back, confirm);
+          top();
         } catch (e) { error.textContent = e.message; }
-        finally { busy = false; form.inert = false; back.disabled = false; }
-      });
+        finally { busy = false; form.inert = false; back.disabled = false; preview.disabled = false; }
+      } });
       form.onsubmit = e => e.preventDefault();
       edit();
     } catch (e) { stage.replaceChildren(title, e.message); }
   }
   begin();
-  return { el: stage, readonly: true, dirty: () => modified, busy: () => busy };
+  return { el: stage, foot, readonly: true, dirty: () => modified, busy: () => busy };
 }
 
 export const importActionCard = {
