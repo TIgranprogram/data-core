@@ -75,7 +75,7 @@ describe('C284 — подтверждение набора импортиров�
   }
 
   it('исторический счёт после оплаты и приёмки: НДС закрыт, привязка товара не проводит движения', async () => {
-    const inv = await seed();
+    const inv = await seed('30/11-02'), neighbour = await seed();
     const invoiceId = new Types.ObjectId(inv.id);
     await db().collection('supplyinvoices').updateOne({ _id: invoiceId }, { $set: { status: 'paid' }, $unset: { vatMode: 1 } });
     const requests = db().collection('supplyrequests');
@@ -92,10 +92,18 @@ describe('C284 — подтверждение набора импортиров�
       expect(item).toMatchObject({ linkable: false, paidAmount: 169000, receivedQty: 260, remainingQty: 0 });
       expect(item.reason).toMatch(/НДС/);
       expect(item.reason).not.toContain('Позиции не совпадают');
-      return item.reason;
+      return item;
     };
-    expect(await review()).toContain('номенклатуры');
-    const facts = () => Promise.all(['stockmovements', 'supplyinvoicepayments'].map(c => db().collection(c).find().toArray()));
+    const pending = await review();
+    expect(pending.reason).toContain('номенклатуры');
+    expect(pending.historicalLinkable).toBe(false);
+    const path = pending.id + '/link';
+    const link = (version: string) => ({ invoiceId: inv.id, version, historicalVat: true });
+    await post(path, link(pending.version)).expect(409);
+    await db().collection('storageitems').insertMany(original.map(row => ({
+      materialId: row.materialId, warehouseId: new Types.ObjectId(warehouseId), quantity: row.qty,
+    })));
+    const facts = () => Promise.all(['stockmovements', 'storageitems', 'supplyinvoicepayments'].map(c => db().collection(c).find().toArray()));
     const before = await facts();
     const tax = { vatMode: 'included', vatRate: 22, declaredVatAmount: 30475.41 };
     const refusal = await http().patch('/api/supply/invoices/' + inv.id).set(authHeader(admin)).send(tax).expect(400);
@@ -107,12 +115,38 @@ describe('C284 — подтверждение набора импортиров�
         materialId: row.materialId, qty: row.qty, paid: true, status: 'received', receivedQty: row.qty, invoiceId,
       });
     }
-    expect(await review()).not.toContain('номенклатуры');
+    const ready = await review();
+    expect(ready.reason).not.toContain('номенклатуры');
+    expect(ready.historicalLinkable).toBe(true);
+    const documents = () => Promise.all(['supplyinvoices', 'supplyrequests', 'materials'].map(c =>
+      db().collection(c).find().sort({ _id: 1 }).toArray()));
+    const approved = await documents();
+    await post(path, link(pending.version)).expect(409);
+    await post(path, link(ready.version), observer).expect(403);
+    await post(path, { ...link(ready.version), invoiceId: neighbour.id }).expect(409);
+    await post(path, { version: ready.version, invoiceId: inv.id }).expect(409);
+    await post(path, { ...link(ready.version), historicalVat: 'true' }).expect(400);
+    const attempts = await Promise.all([post(path, link(ready.version)), post(path, link(ready.version))]);
+    expect(attempts.map(r => r.status).sort()).toEqual([200, 409]);
+    await post(path, link(ready.version)).expect(409);
+    const originalVat = { mode: 'included', rate: 22, amount: 30475.41 };
+    const confirmed = await reread(inv.id);
+    expect(confirmed).toMatchObject({ originalVat, vatAmount: null, calculatedVatAmount: null,
+      paidAmount: 169000, receivedQty: 260, remainingQty: 0 });
+    expect(confirmed.lines.every(row => row.vat == null && row.vatMode == null && row.vatRate == null)).toBe(true);
+    const log = await http().get(url).query({ view: 'log', number: '30/11-02' }).set(authHeader(admin)).expect(200);
+    expect(log.body.items).toHaveLength(1);
+    expect(log.body.items[0]).toMatchObject({ originalVat, historicalLinkable: false, existingInvoiceId: inv.id });
+    const saved = await db().collection('supplyimports').findOne({ invoiceId });
+    expect(saved?.history).toHaveLength(1);
+    expect(saved?.input.lines.every((line: object) => !('vat' in line))).toBe(true);
+    expect(await reread(neighbour.id)).toEqual(neighbour);
     expect(await facts()).toEqual(before);
+    expect(await documents()).toEqual(approved);
   });
 
   it('пилот 169000, смешанный выбор, два одновременных запуска и повтор оставляют один частичный платёж', async () => {
-    const inv = await seed('30/11-02'), other = await seed();
+    const inv = await seed('30/11-02-PAY'), other = await seed();
     const body = { ...payment, items: [{ ...selected(inv), amount: 50000 }, { ...selected(other), amount: 170000 }] };
     const plan = await preview(body);
     expect(plan.totals).toEqual([expect.objectContaining({ amount: 50000, currency: 'RUB', companyId: String(payer) })]);

@@ -138,6 +138,96 @@ for (const theme of ['soft','dark','light']) test('C284 — реестр, выб
   assert.deepEqual(errors,[]);
 });
 
+for (const theme of ['soft','dark','light']) test('C284 — отдельный НДС принятого счёта, ' + theme, async t => {
+  const { page, errors } = await fixture(t, theme);
+  const panel = page.locator('.import-view'), detail = panel.locator('.im-detail:visible');
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  const vat = { mode: 'included', rate: 22, amount: 30475.41 };
+  const lines = [92,84,84].map((quantity,i) => ({
+    title: 'Позиция ' + (i+1), unit: 'шт', quantity, price: 650, amount: quantity * 650,
+  }));
+  const invoice = { id: oid(72), invoiceId: oid(72), number: '30/11-02', date: '2026-11-30',
+    companyName: 'Учебная компания', supplierName: 'Учебный поставщик', currency: 'RUB', amount: 169000,
+    paidAmount: 169000, balance: 0, receivedQty: 260, remainingQty: 0, vatAmount: null, calculatedVatAmount: null,
+    lines: lines.map((x, i) => ({ ...x, materialName: 'Товар ' + (i+1) })).reverse() };
+  const source = { source: 'MAX', group: 'Учебная группа', version: 'b'.repeat(64) };
+  const candidate = { ...invoice, ...source, id: oid(73), invoiceId: undefined, lines,
+    existingInvoiceId: invoice.id, existing: invoice, vatMode: vat.mode, vatRate: vat.rate, vatAmount: vat.amount };
+  const writes = [];
+  let linked = false;
+  const linkedTax = { originalVat: vat, result: 'Привязан оригинал. НДС только в источнике' };
+  await page.route(/\/api\/supply\/imports[/?]/, async route => {
+    const request = route.request(), url = new URL(request.url());
+    if (request.method() === 'POST') {
+      writes.push({ path: url.pathname, body: request.postDataJSON() });
+      linked = true;
+      return route.fulfill({ json: { id: candidate.id, invoiceId: invoice.id, result: linkedTax.result } });
+    }
+    const groups = {
+      all: linked ? [{ ...invoice, ...source, ...linkedTax }] : [],
+      review: [...(linked ? [] : [{ ...candidate, reason: 'В счёте не указан НДС', historicalLinkable: true }]),
+        { ...candidate, id: oid(74), number: 'УЧ-74', existingInvoiceId: oid(75), reason: 'Нет номенклатуры' },
+        { ...candidate, id: oid(78), number: 'УЧ-78', existingInvoiceId: undefined, existing: undefined, reason: 'Счёт не найден' }],
+      log: linked ? [{ ...candidate, ...linkedTax, invoiceId: invoice.id }] : [],
+      duplicates: [{ ...candidate, id: oid(76), number: 'УЧ-76', linkable: true, existingInvoiceId: oid(77) }],
+    };
+    const items = groups[url.searchParams.get('view') || 'all'];
+    const counts = Object.fromEntries(Object.entries(groups).map(([k, v]) => [k, v.length]));
+    return route.fulfill({ json: { items, total: items.length, counts, sources: ['MAX'] } });
+  });
+  const capture = async name => {
+    const box = await detail.boundingBox();
+    assert.ok(box.width > 0 && box.x >= 0 && box.x + box.width <= page.viewportSize().width + 1, JSON.stringify(box));
+    if (!process.env.C284_EVIDENCE) return;
+    await mkdir(process.env.C284_EVIDENCE, {recursive:true});
+    await page.screenshot({path:join(process.env.C284_EVIDENCE,'historical-' + name + '-' + theme + '.png')});
+  };
+  const verifyTax = async () => {
+    const original = detail.locator('.im-row').filter({ hasText: 'НДС оригинала' });
+    assert.match(await original.innerText(), /включён\s+22%\s+30\s475,41\s₽/);
+    assert.match(await detail.locator('.im-row').filter({ hasText: 'НДС в учёте' }).innerText(), /НДС в учёте\s+—/);
+    assert.doesNotMatch(await detail.locator('tbody').innerText(), /22%|НДС\s+0,00/);
+  };
+  await page.locator('#requests-status-tab-imports').click();
+  await click('На сверку · 3');
+  await click('№ УЧ-78');
+  await detail.getByText('НДС оригинала').waitFor();
+  assert.equal(await detail.getByText('НДС в учёте').count(), 0);
+  await click('№ УЧ-78');
+  await click('№ УЧ-74');
+  assert.equal(await detail.getByRole('button', {name:/Привязать/}).count(), 0);
+  await click('№ УЧ-74');
+  await click('№ 30/11-02');
+  await verifyTax();
+  await click('Привязать оригинал');
+  await detail.getByText(/НДС сохранится отдельно.*Учёт, оплата и приёмка не изменятся/).waitFor();
+  await capture('confirm');
+  await click('Назад');
+  assert.deepEqual(writes, []);
+  await click('Привязать оригинал');
+  await click('Подтвердить');
+  await click('Все · 1');
+  await panel.getByText(linkedTax.result).first().waitFor();
+  await page.reload();
+  await click('№ 30/11-02');
+  await verifyTax();
+  await capture('all');
+  await click('Журнал импорта · 1');
+  await click('№ 30/11-02');
+  await verifyTax();
+  await capture('log');
+  assert.equal(await detail.getByRole('button', {name:/Привязать/}).count(), 0);
+  assert.deepEqual(writes, [{ path: '/api/supply/imports/' + candidate.id + '/link',
+    body: { invoiceId: invoice.id, version: source.version, historicalVat: true } }]);
+  await click('Возможные дубли · 1');
+  await click('№ УЧ-76');
+  await click('Привязать');
+  await Promise.all([page.waitForResponse(r => r.url().endsWith('/' + oid(76) + '/link')), click('Подтвердить')]);
+  assert.deepEqual(writes[1], { path: '/api/supply/imports/' + oid(76) + '/link',
+    body: { invoiceId: oid(77), version: source.version } });
+  assert.deepEqual(errors, []);
+});
+
 test('C284 — обновление страницы реестра сохраняет начатый выбор, смена фильтра его отменяет', async t => {
   const { page, errors } = await fixture(t,'soft');
   const tab = page.locator('#requests-status-tab-imports');

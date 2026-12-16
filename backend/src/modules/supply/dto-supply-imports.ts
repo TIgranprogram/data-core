@@ -52,6 +52,8 @@ export class SupplyImportVersionDto {
 
 export class SupplyImportLinkDto extends SupplyImportVersionDto {
   @ApiProperty() @IsMongoId() invoiceId!: string;
+  @ApiPropertyOptional({ description: 'Явно подтвердить НДС только в оригинале полностью принятого счёта' })
+  @optional() @IsIn([true]) historicalVat?: boolean;
 }
 
 export class SupplyImportItemDto extends SupplyImportVersionDto {

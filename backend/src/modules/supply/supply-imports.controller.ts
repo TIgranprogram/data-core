@@ -50,7 +50,7 @@ export class SupplyImportsController {
   @Roles('admin', 'manager')
   @AuditAction({ action: 'supply.import.link', entityType: 'SupplyImport', idParam: 'id' })
   link(@Param('id') id: string, @Body() dto: SupplyImportLinkDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
-    return this.imports.resolve(id, dto.version, user, scope, dto.invoiceId);
+    return this.imports.resolve(id, dto.version, user, scope, dto.invoiceId, dto.historicalVat);
   }
 
   @Post(':id/retry')

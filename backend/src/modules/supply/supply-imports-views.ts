@@ -3,16 +3,17 @@ import { legalHash } from '../../common/legal/legal-utils';
 import { parseList } from '../../common/list-query';
 import type { SupplyImportQueryDto, SupplyImportItemDto } from './dto-supply-imports';
 import type { FinancialRecord } from './invoice-financials';
-import { businessKey, compareImport, inputIssue, invoiceKey, type ImportInvoice } from './supply-imports-match';
+import { businessKey, compareImport, historicalVatCheck, inputIssue, invoiceKey, sourceFacts, type ImportInvoice } from './supply-imports-match';
 import type { SupplyImport } from './supply-imports.schema';
 
 type Origin = {
   source: string; group?: string; importedAt: Date; fileName?: string;
   history: { date: Date; result: string; actor?: string; actorName?: string }[];
   periodFrom?: string; periodTo?: string;
+  originalVat?: { mode: string; rate: number; amount: number };
 };
 export type Entry = Origin & {
-  id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean;
+  id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean; historicalLinkable?: boolean;
   invoiceId?: string; existing?: ImportInvoice; existingInvoiceId?: string; companyId?: string; companyName?: string;
   supplierName?: string; number?: string; date?: string; receipt?: string; payment?: string;
   amount?: number | null; currency?: string; lines?: unknown[]; vatAmount?: number | null;
@@ -56,6 +57,11 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
   const byFile = indexBy(invoices.flatMap(inv => [...hashes(inv)].map(sha => ({ sha, inv }))), x => x.sha);
   const sameFile = indexBy(queue, q => q.input.sha256);
   const sameKey = indexBy(queue, q => q.businessKey);
+  const facts = new Map<SupplyImport, string>();
+  const fingerprint = (q: SupplyImport) => {
+    if (!facts.has(q)) facts.set(q, sourceFacts(q.input));
+    return facts.get(q);
+  };
   for (const q of queue) {
     const d = q.input;
     const key = businessKey(d);
@@ -72,23 +78,33 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
     const peers = new Set([...(sameFile.get(d.sha256 || '') || []), ...(sameKey.get(key || '') || [])]);
     peers.delete(q);
     const conflict = [...peers].some(other => other.businessKey !== key || other.input.sha256 !== d.sha256
+      || fingerprint(other) !== fingerprint(q)
       || (other.invoiceId && current && String(other.invoiceId) !== current.id));
     const knownHashes = inv ? hashes(inv) : new Set<string>();
     const error = inputIssue(d);
-    const reason = error || (conflict ? 'Противоречивые реквизиты или контрольные суммы в журнале'
+    const blocked = error || (conflict ? 'Противоречивые реквизиты, позиции, НДС или контрольные суммы в журнале'
       : candidates.size > 1 ? 'Несколько счетов с тем же ключом или оригиналом'
       : inv?.deletedAt ? 'Счёт в архиве. Требуется сверка'
       : !current ? 'Не найден рабочий счёт. Проверьте реквизиты и повторите поиск'
       : key !== invoiceKey(inv) || (knownHashes.size && !knownHashes.has(d.sha256!)) ? 'Реквизиты или контрольная сумма не совпадают'
-      : compareImport(d, current));
+      : undefined);
+    const matching = !blocked && current ? compareImport(d, current) : undefined;
+    const historical = matching && current ? historicalVatCheck(d, current, inv) : undefined;
+    const historicalLinkable = !q.invoiceId && !!historical?.fits;
+    const stored = !!q.invoiceId && q.historicalVat === true;
+    const reason = blocked || (stored && historical?.fits ? undefined
+      : [matching, historical?.conflict].filter(Boolean).join('. ') || undefined);
     const confirmed = !!q.invoiceId && !!current && String(q.invoiceId) === current.id && !reason;
     const linkable = !q.invoiceId && !!current && !reason;
-    const result = confirmed ? 'Привязка подтверждена' : linkable ? 'Возможный дубль' : 'На сверку';
+    const result = confirmed ? (stored ? 'Привязан оригинал. НДС только в источнике' : 'Привязка подтверждена')
+      : linkable ? 'Возможный дубль' : 'На сверку';
     const origin = { source: d.source, group: d.group, fileName: d.fileName, importedAt: q.createdAt,
+      ...(stored && d.vatMode && d.vatRate != null && d.vatAmount != null
+        ? { originalVat: { mode: d.vatMode, rate: d.vatRate, amount: d.vatAmount } } : {}),
       periodFrom: d.periodFrom, periodTo: d.periodTo, history: q.history.map(({ date, actor, result }) => ({ date, actor, result })) };
-    const version = legalHash([q._id, q.history, current?.version, reason, [...peers].map(v => String(v._id)).sort()]);
+    const version = legalHash([q._id, q.history, current?.version, reason, historicalLinkable, [...peers].map(v => String(v._id)).sort()]);
     const item = {
-      ...origin, id: String(q._id), version, reason, result, linkable,
+      ...origin, id: String(q._id), version, reason, result, linkable, historicalLinkable,
       retryable: !error && !conflict && candidates.size === 0 && !q.invoiceId,
       existingInvoiceId: current?.id, existing: current, number: d.number, date: d.date,
       companyId: d.companyId, companyName: companies.get(d.companyId || ''), supplierName: suppliers.get(d.supplierId || ''),
@@ -98,7 +114,7 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1) })),
     };
     views.log.push(item);
-    if (confirmed && current) views.all.push({ ...current, ...origin, result });
+    if (confirmed && current) views.all.push({ ...current, ...origin, result, reason });
     else if (linkable) views.duplicates.push(item);
     else if (d.issue !== 'skipped') views.review.push(item);
   }

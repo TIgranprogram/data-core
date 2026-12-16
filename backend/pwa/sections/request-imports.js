@@ -32,7 +32,7 @@ function compare(r) {
   });
   const position = (x, doc) => {
     if (!x) return cell('Нет соответствующей строки');
-    const rate = x.vatRate ?? doc.vatRate;
+    const rate = x.vatRate ?? (x.vat != null ? doc.vatRate : null);
     return cell(h('strong', null, x.title),
       row(x.materialName && 'Номенклатура · ' + x.materialName, x.article && 'Арт. ' + x.article, x.color),
       row(missing(x.quantity) + ' ' + (x.unit || ''), '×', amountText(x.price, doc.currency),
@@ -40,17 +40,25 @@ function compare(r) {
       row('НДС', rate != null && rate + '%', amountText(x.vat, doc.currency)));
   };
   return h('div', { class: 'im-compare' },
-    h('div', { class: 'im-grid' }, details({ ...r, lines: [] }), details({ ...other, lines: [] })),
+    h('div', { class: 'im-grid' }, details({ ...r, lines: [] }, 'original'), details({ ...other, lines: [] }, 'account')),
     table(['В оригинале', 'На сайте'], [...aligned, ...remaining.map(y => [null, y])]
       .map(([x,y]) => h('tr', null, position(x, r), position(y, other)))));
 }
 
-function details(r) {
+function originalTax(r) {
+  const vat = r.originalVat ?? { mode: r.vatMode, rate: r.vatRate, amount: r.vatAmount };
+  const mode = { included: 'включён', excluded: 'сверх суммы', none: 'без НДС' }[vat.mode];
+  return row(h('strong', null, 'НДС оригинала'), mode, vat.rate != null && vat.rate + '%', amountText(vat.amount, r.currency));
+}
+
+function details(r, side) {
   const lines = r.lines || [];
+  const tax = r.vatAmount ?? r.calculatedVatAmount;
   return h('div', { class: 'im-stage' },
     row(h('strong', null, open(r.invoiceId, num(r))), r.companyName, r.supplierName, amountText(r.amount, r.currency)),
     row(r.source, r.group, r.fileName, r.periodFrom && date(r.periodFrom), r.periodTo && date(r.periodTo), r.importedAt && dateTime(r.importedAt), r.reason || r.result),
-    (r.vatAmount ?? r.calculatedVatAmount) != null && row('НДС', amountText(r.vatAmount ?? r.calculatedVatAmount, r.currency)),
+    (side === 'original' || r.originalVat) && originalTax(r),
+    side !== 'original' && (side === 'account' || r.originalVat || tax != null) && row('НДС в учёте', amountText(tax, r.currency)),
     lines.length ? table(['В оригинале', 'Номенклатура', 'Артикул', 'Ед.', 'Кол-во', 'Цена', 'НДС', 'Сумма'],
       lines.map(x => h('tr', null, [x.title, x.materialName, x.article, x.unit, x.quantity, amountText(x.price,r.currency), x.vatRate != null ? x.vatRate + '% · ' + amountText(x.vat,r.currency) : x.vat, amountText(x.amount,r.currency)].map(v => cell(missing(v)))))) : null,
     (r.history || []).map(x => row(x.date && dateTime(x.date), x.result, x.actorName)));
@@ -112,18 +120,25 @@ export function importRail() {
           change();
         };
       }
-      function resolveRecord(r, action, label) {
+      function resolveRecord(r, action, label, historical = false) {
+        const prompt = historical
+          ? 'Привязать оригинал к счёту ' + num(r) + '? НДС сохранится отдельно в источнике. Учёт, оплата и приёмка не изменятся.'
+          : action === 'link' ? 'Привязать источник к этому счёту без изменения оплаты и приёмки?' : 'Повторить только эту неудачную операцию?';
         const run = async () => {
           try {
             const body = { version: r.version, ...(action === 'link' ? { invoiceId: r.existingInvoiceId } : {}) };
+            if (historical) body.historicalVat = true;
             await api(base + '/' + encodeURIComponent(r.id) + '/' + action, { method: 'POST', body, noWait: true });
             clear(); refresh();
           } catch (e) { error(e); }
         };
         return actionButton(label, e => {
           const box = e.currentTarget.parentElement;
-          box.replaceChildren(action === 'link' ? 'Привязать источник к этому счёту без изменения оплаты и приёмки?' : 'Повторить только эту неудачную операцию?',
-            actionButton('Подтвердить', run), actionButton('Назад', () => box.replaceChildren(resolveRecord(r, action, label))));
+          const back = actionButton('Назад', () => box.replaceChildren(resolveRecord(r, action, label, historical)));
+          box.replaceChildren(prompt, actionButton('Подтвердить', async () => {
+            back.disabled = true;
+            try { await run(); } finally { back.disabled = false; }
+          }), back);
         });
       }
       function paint(r) {
@@ -165,9 +180,11 @@ export function importRail() {
             const toggle = actionButton(num(x), () => {
               extra.hidden = !extra.hidden; toggle.setAttribute('aria-expanded', String(!extra.hidden));
               if (!extra.hidden && !extra.childElementCount) extra.append(h('td', { colSpan: 6 },
-                x.existing ? compare(x) : details(x),
+                x.existing ? compare(x) : details(x, x.invoiceId ? undefined : 'original'),
                 row(open(x.existingInvoiceId || x.invoiceId, x.existingInvoiceId ? 'Открыть существующий счёт' : x.invoiceId ? 'Открыть счёт' : ''),
-                  x.linkable && session.canEdit && row(resolveRecord(x, 'link', 'Привязать')),
+                  x.historicalLinkable === true && active === 'review' && x.existingInvoiceId && session.canEdit
+                    && row(resolveRecord(x, 'link', 'Привязать оригинал', true)),
+                  x.linkable && !x.historicalLinkable && session.canEdit && row(resolveRecord(x, 'link', 'Привязать')),
                   x.retryable && session.canEdit && row(resolveRecord(x, 'retry', 'Повторить')))));
             });
             toggle.setAttribute('aria-expanded','false');

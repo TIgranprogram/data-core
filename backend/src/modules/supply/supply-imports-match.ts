@@ -65,13 +65,15 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
   const receivedQty = lines.reduce((s, l) => s + l.receivedQty, 0);
   const remainingQty = lines.reduce((s, l) => s + Math.max(0, l.quantity - l.receivedQty), 0);
   if (!invoiceKey(inv) || !supplierName) issues.add('Проверьте реквизиты счёта и поставщика');
-  if (f?.calculatedVatAmount == null || (f.calculatedVatAmount && f.declaredVatAmount == null)) issues.add('В счёте не указан НДС');
-  else if (f.vatDifference) issues.add('НДС счёта расходится с расчётом');
+  const missingVat = f?.calculatedVatAmount == null || (f.calculatedVatAmount > 0 && f.declaredVatAmount == null);
+  if (f?.vatDifference) issues.add('НДС счёта расходится с расчётом');
   if (f?.sourceAmount == null || f.sourceAmount <= 0 || f.warnings.length
       || (f.currency === 'RUB' && f.sourceAmount !== inv.amount)) issues.add('Проверьте цены и итог счёта');
   const id = String(inv._id);
+  const onlyMissingVat = missingVat && issues.size === 0 && !inv.intakeUid;
+  if (missingVat) issues.add('В счёте не указан НДС');
   const result = {
-    id, invoiceId: id, invoiceVersion: Number(inv.version ?? 0), status: String(inv.status),
+    id, invoiceId: id, invoiceVersion: Number(inv.version ?? 0), status: String(inv.status), onlyMissingVat,
     number: String(inv.no || ''), date: inv.date instanceof Date ? inv.date.toISOString().slice(0, 10) : '',
     companyName, companyId: String(inv.payerCompanyId), supplierName,
     currency: String(f?.currency || inv.currency || 'RUB'), amount: f?.sourceAmount ?? null,
@@ -108,7 +110,56 @@ export function inputIssue(d: SupplyImportRegisterDto) {
     vat += tax;
     gross += l.amount + (d.vatMode === 'excluded' ? tax : 0);
   }
-  if (roundMoney(gross) !== d.amount || roundMoney(vat) !== (d.vatAmount ?? 0)) return 'Итог или НДС расходится с суммой строк';
+  // Первичка может содержать только итоговый НДС. При этом округление по документу
+  // отличается от суммы округлений по строкам. Строки источника не дополняем.
+  const totalOnly = d.vatMode === 'included' && d.vatRate != null && d.lines.every(l => l.vat == null)
+    && roundMoney(d.amount * d.vatRate / (100 + d.vatRate)) === d.vatAmount;
+  if (roundMoney(gross) !== d.amount || (!totalOnly && roundMoney(vat) !== (d.vatAmount ?? 0))) return 'Итог или НДС расходится с суммой строк';
+}
+
+type Original = NonNullable<SupplyImportRegisterDto['lines']>[number];
+
+/** У повторов одного файла могут отличаться группа и порядок строк, но не содержание.
+ * Сортируем только отпечатки, сохраняя кратность одинаковых позиций. */
+export function sourceFacts(d: SupplyImportRegisterDto) {
+  const lines = d.lines?.map(l => legalHash([clean(l.title), clean(l.unit), clean(l.article),
+    l.quantity, l.price, l.amount, l.vat])).sort();
+  return legalHash([d.currency, d.amount, d.vatMode, d.vatRate, d.vatAmount, lines]);
+}
+
+const sameItem = (r: ImportInvoice['lines'][number], l: Original) =>
+  clean(r.title) === clean(l.title) && clean(r.unit) === clean(l.unit)
+  && (!l.article || clean(r.article) === clean(l.article)) && r.quantity === l.quantity
+  && r.price === l.price && r.amount === l.amount;
+
+/** После полной проверки источника и бизнес-ключа допускаются только пропуски.
+ * Даже ноль и явно заданное «без НДС» считаются заполненными значениями. */
+export function historicalVatCheck(d: SupplyImportRegisterDto, current: ImportInvoice, inv: FinancialRecord) {
+  if (!current.onlyMissingVat || !['issued', 'paid'].includes(current.status) || current.receipt !== 'received'
+      || current.currency !== d.currency || current.amount !== d.amount || !d.lines?.length
+      || d.lines.length !== current.lines.length || !['included', 'excluded'].includes(d.vatMode || '')
+      || d.vatRate == null || d.vatAmount == null || inv.deliveryAmount) return;
+  if ((inv.vatMode != null && inv.vatMode !== d.vatMode) || (inv.vatRate != null && inv.vatRate !== d.vatRate)
+      || (current.vatAmount != null && current.vatAmount !== d.vatAmount)
+      || (current.calculatedVatAmount != null && current.calculatedVatAmount !== d.vatAmount)) {
+    return { conflict: 'Заполненные реквизиты НДС счёта расходятся с оригиналом' };
+  }
+  const left = [...current.lines];
+  // Строки с артикулом сопоставляем первыми. Исходный порядок документа не меняем.
+  for (const l of [...d.lines].sort((a, b) => Number(!!b.article) - Number(!!a.article))) {
+    const index = left.findIndex(r => sameItem(r, l));
+    if (index < 0) return;
+    const [row] = left.splice(index, 1);
+    const declared = inv.financialLines?.[row.id]?.declaredVatAmount;
+    if (row.status !== 'received' || row.receivedQty !== row.quantity || !row.materialId) return;
+    if ((row.vatMode != null && row.vatMode !== d.vatMode)
+        || (row.vatRate != null && row.vatRate !== d.vatRate)
+        || (declared != null && declared !== l.vat)
+        || (l.vat != null && row.vat != null && l.vat !== row.vat)) {
+      return { conflict: 'Сверьте заполненный НДС строки счёта ' + (current.lines.indexOf(row) + 1) };
+    }
+  }
+  return { fits: true };
 }
 
 /** Вхождения одинаковых строк считаются отдельно. Порядок заявок в Mongo не доказывает порядок оригинала. */
@@ -119,11 +170,6 @@ export function compareImport(d: SupplyImportRegisterDto, current: ImportInvoice
   if (current.calculatedVatAmount == null) {
     if (!current.reason?.includes('В счёте не указан НДС')) problems.add('В счёте не указан НДС');
   } else if (current.calculatedVatAmount !== (d.vatAmount ?? 0)) problems.add('Расходится итоговый НДС');
-  type Original = NonNullable<SupplyImportRegisterDto['lines']>[number];
-  const sameItem = (r: ImportInvoice['lines'][number], l: Original) =>
-    clean(r.title) === clean(l.title) && clean(r.unit) === clean(l.unit)
-    && (!l.article || clean(r.article) === clean(l.article)) && r.quantity === l.quantity
-    && r.price === l.price && r.amount === l.amount;
   const left = [...current.lines];
   const unmatched: number[] = [];
   const original = d.lines || [];

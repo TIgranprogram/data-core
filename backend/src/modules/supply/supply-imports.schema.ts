@@ -11,6 +11,8 @@ export class SupplyImport {
   @Prop({ required: true }) sourceKey!: string;
   @Prop() businessKey?: string;
   @Prop({ type: Types.ObjectId, index: true }) invoiceId?: Types.ObjectId;
+  /** Налоговые реквизиты остаются в неизменяемом input этого источника. */
+  @Prop() historicalVat?: boolean;
   @Prop({ type: [Object], required: true }) history!: { date: Date; actor: string; result: string; digest: string }[];
 }
 export const SupplyImportSchema = SchemaFactory.createForClass(SupplyImport);

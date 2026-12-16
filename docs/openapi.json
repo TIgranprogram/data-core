@@ -26600,6 +26600,10 @@
           },
           "invoiceId": {
             "type": "string"
+          },
+          "historicalVat": {
+            "type": "boolean",
+            "description": "Явно подтвердить НДС только в оригинале полностью принятого счёта"
           }
         },
         "required": [

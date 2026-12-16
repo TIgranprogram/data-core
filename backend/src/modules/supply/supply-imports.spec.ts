@@ -37,6 +37,79 @@ const record = (input = source, linked = false) => ({
 const companies = new Map([[companyId, 'А']]), suppliers = new Map([[supplierId, 'Завод']]);
 
 describe('C284 — отдельный реестр источников', () => {
+  function historical(input = source, fields: Record<string, unknown> = {}, positions = linkedRows, linked = false) {
+    const invoice = { ...header, ...fields };
+    const current = invoiceSnapshot(invoice, positions, cards, [], 'А', 'Завод');
+    const views = newImportViews();
+    addQueue(views, [{ ...record(input, linked), historicalVat: linked }], [invoice],
+      new Map([[id, current]]), companies, suppliers, true, new Map());
+    return views;
+  }
+
+  it('показывает НДС первички отдельно только после явного подтверждения, без распределения', () => {
+    const input = { ...source, lines: [...source.lines!].reverse() };
+    const { review, all, duplicates } = historical(input);
+    expect(review[0]).toMatchObject({ historicalLinkable: true, linkable: false, existingInvoiceId: id });
+    expect([...all, ...duplicates]).toHaveLength(0);
+    const linked = historical(input, {}, linkedRows, true);
+    expect(linked.all[0]).toMatchObject({ originalVat: { mode: 'included', rate: 22, amount: 30475.41 },
+      vatAmount: null, calculatedVatAmount: null, reason: undefined });
+    expect(linked.review).toHaveLength(0);
+    expect(linked.log[0].originalVat).toEqual(linked.all[0].originalVat);
+    expect(linked.all[0].lines.every(l => l.vat === null)).toBe(true);
+    expect(input.lines.some(l => l.vat !== undefined)).toBe(false);
+    expect(historical(input, { declaredVatAmount: 0 }, linkedRows, true).all).toHaveLength(0);
+  });
+
+  it('не заменяет записанный налог, неопределённую оплату, незавершённую приёмку и несовпадающие позиции', () => {
+    for (const fields of [{ vatMode: 'none' }, { vatRate: 0 }, { declaredVatAmount: 0 },
+      { declaredVatAmount: 30475.40 }, { financialLines: { [String(rows[0]._id)]: { declaredVatAmount: 10 } } },
+      { status: 'cancelled' }, { status: 'draft' }, { deletedAt: now }, { paymentSnapshot: { amount: 1, lines: [] } }]) {
+      expect(historical(source, fields).review[0]).toMatchObject({ historicalLinkable: false, linkable: false });
+    }
+    expect(historical(source, { vatRate: 20 }).review[0].reason).toContain('расходятся с оригиналом');
+    for (const change of [{ status: 'ordered' }, { receivedQty: 91 }, { receivedQty: 93 }, { materialId: 'нет' },
+      { title: 'другое' }, { unit: 'кг' }, { priceHint: 1 }]) {
+      const positions = linkedRows.map((r, i) => i ? r : { ...r, ...change });
+      expect(historical(source, {}, positions).review[0].historicalLinkable).toBe(false);
+    }
+    for (const input of [{ ...source, amount: 1 }, { ...source, vatAmount: 30475.42 },
+      { ...source, lines: [source.lines![0], source.lines![1], source.lines![1]] },
+      { ...source, lines: source.lines!.map(l => ({ ...l, article: 'чужой' })) },
+      { ...source, issue: 'material' as const }]) {
+      expect(historical(input).review[0].historicalLinkable).toBe(false);
+    }
+  });
+
+  it('сверяет налог по итогу, когда НДС в документе не расписан по строкам', () => {
+    const lines = [1, 2].map(n => ({ title: 'А' + n, amount: 1, quantity: 1, price: 1, unit: 'шт' }));
+    const input = { ...source, lines, amount: 2, vatRate: 20, vatAmount: 0.33 };
+    expect(inputIssue(input)).toBeUndefined();
+    expect(inputIssue({ ...input, lines: lines.map(l => ({ ...l, vat: 0.17 })) })).toMatch(/НДС/);
+  });
+
+  it('два прочтения одного SHA с разными налогами, валютами или составом остаются на сверке', () => {
+    const current = invoiceSnapshot(header, linkedRows, cards, [], 'А', 'Завод');
+    const duplicates = (patch: Partial<SupplyImportRegisterDto>, linked = true) => {
+      const inputs = [source, { ...source, sourceId: 'c'.repeat(64), group: 'Повтор', ...patch }];
+      const views = newImportViews();
+      addQueue(views, inputs.map(d => ({ ...record(d, linked), historicalVat: linked })),
+        [header], new Map([[id, current]]), companies, suppliers, true, new Map());
+      return views;
+    };
+    for (const patch of [{ vatRate: 20, vatAmount: 28166.67 }, { currency: 'EUR' }, { amount: 169001 },
+      { lines: [source.lines![0], source.lines![1], source.lines![1]] }]) {
+      for (const linked of [true, false]) {
+        const views = duplicates(patch, linked);
+        expect(views.all).toHaveLength(0);
+        expect(views.review).toHaveLength(2);
+        expect(views.review.every(r => !r.linkable && !r.historicalLinkable)).toBe(true);
+      }
+    }
+    const same = duplicates({ lines: [...source.lines!].reverse() });
+    expect(importPage(same, {}).counts).toEqual({ all: 1, review: 0, duplicates: 0, log: 2 });
+  });
+
   it('пилот 30/11-02 оплачен и принят, но без НДС и трёх materialId остаётся на сверке', () => {
     const before = JSON.stringify([header, rows]);
     expect(inputIssue(source)).toBeUndefined();

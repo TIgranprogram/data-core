@@ -113,6 +113,8 @@ export class SupplyImportsService implements OnModuleInit {
     for (const row of views.all) {
       if (!requested.has(row.id)) continue;
       const item: ImportInvoice & { history?: unknown } = { ...row };
+      // Связь с первичкой не снимает ограничений учёта и групповых действий.
+      if (row.originalVat && row.onlyMissingVat) item.reason = row.result;
       delete item.history;
       result.set(row.id, item);
     }
@@ -193,19 +195,21 @@ export class SupplyImportsService implements OnModuleInit {
     return item;
   }
 
-  async resolve(id: string, version: string, user: AuthenticatedUser, scope: StockScope | null, invoiceId?: string) {
+  async resolve(id: string, version: string, user: AuthenticatedUser, scope: StockScope | null, invoiceId?: string, historicalVat = false) {
     access(user);
     return this.transaction(async session => {
       const item = await this.entry(id, user, scope, session);
       if (item.version !== version) throw changed();
-      if (invoiceId && (!item.linkable || item.existingInvoiceId !== invoiceId)) {
+      if (invoiceId && (!(historicalVat ? item.historicalLinkable : item.linkable) || item.existingInvoiceId !== invoiceId)) {
         throw new ConflictException('Сначала сверьте реквизиты, позиции и НДС');
       }
       if (!invoiceId && !item.retryable) throw new ConflictException('Нет неуспешной операции для повтора');
-      const result = invoiceId ? 'Привязка подтверждена' : 'Повторный поиск не нашёл счёт';
+      const result = invoiceId ? (historicalVat ? 'Привязан оригинал. НДС только в источнике' : 'Привязка подтверждена')
+        : 'Повторный поиск не нашёл счёт';
       const history = { date: new Date(), actor: user.id, digest: version, result };
       const saved = await this.queue.updateOne({ _id: oid(id), invoiceId: null }, {
-        ...(invoiceId ? { $set: { invoiceId: oid(invoiceId) } } : {}), $push: { history },
+        ...(invoiceId ? { $set: { invoiceId: oid(invoiceId), ...(historicalVat ? { historicalVat: true } : {}) } } : {}),
+        $push: { history },
       }, { session }).exec();
       if (!saved.matchedCount) throw changed();
       return { id, result, ...(invoiceId ? { invoiceId } : { reason: item.reason }) };
