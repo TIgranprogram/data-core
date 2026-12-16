@@ -6,14 +6,28 @@ export function basketMaterialIndex(items = []) {
     .map(item => [String(item.materialId || item.id), item]));
 }
 
-export function basketLineIdentity(row) {
-  const name = (row.linked ? text(row.title) || text(row.materialName) : '') || text(row.name) || 'Позиция';
+function materialColor(material) {
+  const colors = new Set((material?.colors || []).map(text).filter(Boolean));
+  return text(material?.color) || (colors.size === 1 ? colors.values().next().value : '');
+}
+
+// Актуальное название только для точно связанного товара. Текст заявки остаётся в документе.
+export function basketLineIdentity(row, material) {
+  const saved = (row.linked ? text(row.title) || text(row.materialName) : '') || text(row.name) || 'Позиция';
+  const editable = !row.pipe && !row.variantOnly && !row.cuttingLocked && !row.invoiceNo && !row.paid && !row.paidAt &&
+    (!row.invoiceStatus || row.invoiceStatus === 'draft') && (!row.status || ['requested', 'ordered'].includes(row.status));
+  const sameItem = editable && (!row.linked || text(row.article) || row.catalogName) && row.materialId && material?.metal !== 'pipe' &&
+    String(row.materialId) === String(material?.materialId || material?.id || '') &&
+    (!row.article || basketArticleKey(row.article) === basketArticleKey(material?.article)) &&
+    (!row.unit || !material?.unit || text(row.unit) === text(material.unit)) &&
+    (!row.color || text(row.color) === materialColor(material));
+  const name = (sameItem && text(material?.name)) || (editable && !material && text(row.catalogName)) || saved;
   const number = row.linked && row.num ? '№' + row.num : '';
   return { name, number };
 }
 
-export function basketLineLabel(row) {
-  const { name, number } = basketLineIdentity(row);
+export function basketLineLabel(row, material) {
+  const { name, number } = basketLineIdentity(row, material);
   return number ? number + ' · ' + name : name;
 }
 
@@ -32,11 +46,10 @@ export function basketLineFacts(row, material) {
   const ownArticle = text(row.article);
   const picked = row.variantOnly ? undefined : row.pipe?.sourceMaterials?.find(item => String(item.materialId) === String(row.materialId));
   const materialArticle = text(material?.article) || text(picked?.article);
-  const article = row.linked ? ownArticle || materialArticle : materialArticle || ownArticle;
+  const article = row.pipe && !row.linked ? materialArticle || ownArticle : ownArticle || materialArticle;
   const matches = !ownArticle || !materialArticle || basketArticleKey(ownArticle) === basketArticleKey(materialArticle);
   const fallback = matches ? material : null;
-  const colors = new Set((fallback?.colors || []).map(text).filter(Boolean));
-  const color = text(row.color) || text(fallback?.color) || (colors.size === 1 ? colors.values().next().value : '');
+  const color = text(row.color) || materialColor(fallback);
   const photos = [row.photo, ...(row.photos || []), fallback?.photo, ...(fallback?.photos || []), fallback?.photoThumb]
     .map(photoOf).filter(Boolean);
   return { ...basketLineIdentity(row), article, color, photos };

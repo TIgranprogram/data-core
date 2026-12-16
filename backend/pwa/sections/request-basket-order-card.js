@@ -241,36 +241,44 @@ function sharedDraftLines(invoice, rows, origins, column, changed, columnRows) {
       const key = originKey(selected[0]?.basketOrder);
       if (selected.every(row => originKey(row.basketOrder) === key)) merges.get(key)?.bind(element, selected, handleSel);
     },
-    groupIntro: ({ rows: supplierRows }) => stack(...[...invoiceOrigins(supplierRows)].flatMap(([key, members], _, groups) => {
-      const origin = key ? members[0].basketOrder : null;
-      if (!origin && members.length < 2) return [];
-      const number = origin ? '№' + basketCode(origin) : 'Отдельные заявки';
-      const requestNumbers = members.map(row => row.num ? '№' + row.num : (row.title || row.materialName || 'Без номера'));
-      const requestList = 'Заявки: ' + requestNumbers.join(', ');
-      const title = [origin?.name, number, requestList, origin?.returnBlockedReason].filter(Boolean).join(' · ');
-      const duplicate = origin && groups.some(([otherKey, other]) => otherKey !== key &&
-        other[0].basketOrder?.id === origin.id && other.length === members.length);
-      const suffix = duplicate ? ' · ' + requestNumbers[0] + (members.length > 1 ? '…' : '') : '';
-      let whole;
-      if (origin && !shownOperations.has(key) && boardReturn() && !rows.some(row => row.invoicePartial) &&
-          returnAnchor(origin, columnRows) === invoice.id) {
+    groupInvoice: ({ rows: supplierRows }) => {
+      const handles = [];
+      for (const [key, members] of invoiceOrigins(supplierRows)) {
+        const origin = members[0].basketOrder;
+        const names = members.map(row => row.num ? '№' + row.num : (row.title || row.materialName || 'Без номера'));
+        const title = 'Заявки: ' + names.join(', ');
+        const caption = names[0] + (names.length > 1 ? '…' : '');
+        // Одна позиция переносится за саму строку. Номера старых корзин не выводим.
+        if (members.length > 1 && members.length < supplierRows.length && merges.get(key)) {
+          const handle = h('span', { class: 'small', title,
+            'data-drag-caption': requestDragCaption(caption, names.length) }, names.join(', '));
+          merges.get(key).bind(handle, members);
+          handles.push(handle);
+        }
+        if (!origin || shownOperations.has(key) || !boardReturn() || rows.some(row => row.invoicePartial) ||
+            returnAnchor(origin, columnRows) !== invoice.id) continue;
         shownOperations.add(key);
         const { run } = returnParts(origin, origins.get(key), changed);
-        if (run) {
-          const label = 'Вернуть исходную корзину ' + number + ' в «Формировать», позиций: ' + origin.requestCount;
-          whole = h('span', { class: 'muted small nowrap', role: 'group', 'aria-label': label,
-            title: label + '. Видимые здесь заявки: ' + requestNumbers.join(', '),
-            'data-drag-caption': requestDragCaption('Возврат корзины ' + number, origin.requestCount) }, '↩ ' + origin.requestCount);
-          bindStageDrag(whole, { requested: run });
-        }
+        if (!run) continue;
+        const label = 'Вернуть всю корзину в «Формировать», позиций: ' + origin.requestCount;
+        const whole = h('span', { class: 'small', role: 'group', 'aria-label': label + '. ' + title,
+          title: label + '. ' + title, 'data-drag-caption': requestDragCaption('Возврат всей корзины', origin.requestCount) },
+          '↩ Вся корзина · ' + origin.requestCount + ' поз. · ' + caption);
+        bindStageDrag(whole, { requested: run });
+        handles.push(whole);
       }
-      const count = whole && origin.requestCount === members.length ? '' : ' · ' + members.length + ' поз.';
-      const label = h('span', { class: 'muted small', title,
-        'data-drag-caption': requestDragCaption(number + suffix, members.length) },
-        number + count + suffix);
-      if (groups.length > 1) merges.get(key)?.bind(label, members);
-      return [whole ? h('div', null, label, ' ', whole) : label];
-    })),
+      if (!handles.length) return null;
+      const body = stack(hint('Перетащите нужную группу'), ...handles);
+      body.hidden = true;
+      const side = iconButton({ icon: '⇄', size: 'S', label: 'Перенести группу заявок', onClick: event => {
+        event.preventDefault();
+        side.closest('details').open = true;
+        body.hidden = !body.hidden;
+        side.setAttribute('aria-expanded', String(!body.hidden));
+      } });
+      side.setAttribute('aria-expanded', 'false');
+      return { side, body };
+    },
   });
 }
 

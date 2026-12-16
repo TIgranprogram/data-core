@@ -61,7 +61,7 @@ export class StockCatalogService {
 
   /** Новая покупная номенклатура и заявка сохраняются вместе, без складского размещения. */
   withRequestMaterial<T>(
-    input: { name: string; unit?: string; categoryId?: Types.ObjectId },
+    input: { name: string; unit?: string; categoryId?: Types.ObjectId; photoIds?: Types.ObjectId[] },
     scope: StockScope | null | undefined,
     write: (materialId: Types.ObjectId, session: ClientSession) => Promise<T>,
   ): Promise<T> {
@@ -72,8 +72,10 @@ export class StockCatalogService {
         throw new ForbiddenException('Эта позиция не из вашего склада');
       }
       if (existing) return write(existing._id as Types.ObjectId, session);
+      // Только при создании новой позиции. У существующей галереей управляют отдельно.
       const [material] = await this.materials.create([{
         name,
+        ...(input.photoIds?.length ? { photoIds: input.photoIds, mainPhotoId: input.photoIds[0] } : {}),
         article: await this.autoArticle(session),
         materialKind: 'purchased',
         unit: input.unit?.trim() || 'шт',

@@ -642,7 +642,7 @@ export class SupplyController {
     }
     if (dto.payerCompanyId !== undefined) throw new BadRequestException('payerCompanyId относится к строке документа');
     await this.supply.assertNew(dto, scope);
-    return this.supply.create(dto, user?.id, scope);
+    return this.supply.create(dto, user?.id, scope, undefined, sectionOpen(openSectionsFor(user), 'stock'));
   }
 
   @Patch('requests/order-in-work')

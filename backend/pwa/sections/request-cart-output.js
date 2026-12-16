@@ -1,4 +1,4 @@
-import { basketArticleKey, basketLineFacts, basketMaterialIndex } from './basket-line-facts.js';
+import { basketArticleKey, basketLineFacts, basketLineIdentity, basketMaterialIndex } from './basket-line-facts.js';
 import { basketGroups, basketSupplierLabel, supplierGroup } from './request-supplier-groups.js';
 import { downloadXlsx } from '../core/xlsx-write.js';
 import { pipeOrderFromMetres, pipeOrderFromPieces } from './request-cart-pipes.js';
@@ -15,7 +15,8 @@ function pipeOrder(row, quantity) {
 const columns = ['Наименование', 'Артикул', 'Единица', 'Количество', 'Марка', 'Длина хлыста, м', 'Штуки', 'Метры', 'Поставщик'];
 
 function spreadsheetLine(row, qty, supplier, material) {
-  const { name, article } = basketLineFacts(row, material);
+  const { name } = basketLineIdentity(row, row.linked ? undefined : material);
+  const { article } = basketLineFacts(row, material);
   const ownArticle = basketArticleKey(row.article), sourceArticle = basketArticleKey(material?.article);
   const matches = !ownArticle || !sourceArticle || ownArticle === sourceArticle;
   const source = matches ? material : null;

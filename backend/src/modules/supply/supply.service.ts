@@ -1,4 +1,4 @@
-import { allowsMaterialAppearance, materialPhotoIds } from '../../common/catalog/purchase-line-details';
+import { allowsMaterialAppearance, currentBasketName, materialPhotoIds, type BasketLineDetails } from '../../common/catalog/purchase-line-details';
 import { assertOperational } from './supply-max-history';
 import { loadLivePhotos, photoObjectIds } from '../../common/product-photos';
 import { productUrl } from './product-url';
@@ -263,17 +263,20 @@ export class SupplyService {
     const names = new Map<string, string>();
     const oidsList = [...new Set(ids.filter(Boolean).map(String))].filter((i) => Types.ObjectId.isValid(i)).map((i) => new Types.ObjectId(i));
     const photos = new Map<string, { article?: string; image: { url: string; thumb: string } }>();
-    if (!oidsList.length) return { names, photos };
-    const mats = await this.connection.db!.collection<{ _id: Types.ObjectId; name?: string; shortName?: string; article?: string; mainPhotoId?: unknown; photoIds?: unknown; deletedAt?: Date | null }>('materials').find({ _id: { $in: oidsList } },
-      { projection: { name: 1, shortName: 1, article: 1, mainPhotoId: 1, photoIds: 1, deletedAt: 1 } }).toArray();
+    const catalog = new Map<string, Pick<BasketLineDetails, 'catalogName' | 'catalogUnit' | 'article' | 'color'>>();
+    if (!oidsList.length) return { names, photos, catalog };
+    const mats = await this.connection.db!.collection<{ _id: Types.ObjectId; name?: string; shortName?: string; article?: string; unit?: string; colors?: string[]; metal?: string; mainPhotoId?: unknown; photoIds?: unknown; deletedAt?: Date | null }>('materials').find({ _id: { $in: oidsList } },
+      { projection: { name: 1, shortName: 1, article: 1, unit: 1, colors: 1, metal: 1, mainPhotoId: 1, photoIds: 1, deletedAt: 1 } }).toArray();
     for (const m of mats) names.set(String(m._id), String(m.shortName || m.name));
     const liveMaterials = mats.filter(material => material.deletedAt == null);
     const loaded = await loadLivePhotos(this.connection.db!, liveMaterials.flatMap(materialPhotoIds));
     for (const material of liveMaterials) {
+      if (material.metal !== 'pipe') catalog.set(String(material._id), { catalogName: material.name, catalogUnit: material.unit,
+        article: material.article, color: material.colors?.length === 1 ? material.colors[0] : undefined });
       const first = materialPhotoIds(material).map(id => loaded.get(String(id))).find(Boolean);
       if (first) photos.set(String(material._id), { article: material.article, image: { url: first.url, thumb: first.thumb } });
     }
-    return { names, photos };
+    return { names, photos, catalog };
   }
 
   /** Вид для клиента: ObjectId → названия, статус и приоритет — подписями. */
@@ -281,7 +284,7 @@ export class SupplyService {
     // Свои фото заявки (загружены в приложении или из «Справочника») — photoIds, вне схемы CRM
     const ownIds = (d: Record<string, unknown>) => photoObjectIds(d.photoIds);
     // позиции склада читаются один раз (названия + главное фото); все чтения независимы — разом
-    const [sup, cat, art, { names: mat, photos: photo }, inv, own, hiddenInvoices] = await Promise.all([
+    const [sup, cat, art, { names: mat, photos: photo, catalog }, inv, own, hiddenInvoices] = await Promise.all([
       this.names('organizations', docs.flatMap((d) => [d.supplierId, d.companyId])),
       this.names('categories', docs.map((d) => d.categoryId)),
       this.names('expensearticles', docs.map((d) => d.articleId)),
@@ -323,6 +326,7 @@ export class SupplyService {
         categoryName: d.categoryId ? cat.get(String(d.categoryId)) ?? null : null,
         articleId: d.articleId ? String(d.articleId) : null,
         articleName: d.articleId ? art.get(String(d.articleId)) ?? null : null,
+        ...(boardReceipt && d.status === 'ordered' && !d.paid ? currentBasketName(d, catalog.get(String(d.materialId))) : {}),
         materialName: d.materialId ? mat.get(String(d.materialId)) ?? null : null,
         statusLabel: labelFromStatus(d.status as string, d.paid as boolean),
         priorityLabel: labelFromPriority(d.priority as string),
@@ -847,7 +851,7 @@ export class SupplyService {
   }
 
   async create(dto: SupplyInput, userId?: string, scope?: StockScope | null,
-    reserved?: { id: Types.ObjectId; auditActor?: Pick<LogEntry, 'userName' | 'ipAddress'> }) {
+    reserved?: { id: Types.ObjectId; auditActor?: Pick<LogEntry, 'userName' | 'ipAddress'> }, allowCatalogPhotos = false) {
     await this.assertRequestApi();
     if (dto.clientUid && !reserved) {
       const dup = await this.model.findOne({ clientUid: dto.clientUid }).lean().exec();
@@ -862,6 +866,8 @@ export class SupplyService {
       if (m) fields.title = materialRequestTitle(m as { name?: string; invoiceName?: string });
     }
     const photoIds = dto.photoIds ? await this.photoOids(dto.photoIds) : [];
+    const originals = allowCatalogPhotos && !fields.materialId && photoIds.length
+      ? await loadLivePhotos(this.connection.db!, photoIds) : undefined;
     if (fields.num === undefined) {
       // номер из счётчика, засеянного текущим максимумом: два одновременных создателя не получат одно число (HARDEN-1 п.11)
       fields.num = await this.nextRequestNumber();
@@ -885,6 +891,7 @@ export class SupplyService {
     const doc = fields.materialId
       ? await this.withArticleReference(fields.articleId, persist, !!(fields.salesOrderId || fields.salesOrderLineId || photoIds.length))
       : await this.stock.withRequestMaterial({
+        photoIds: originals && photoIds.filter(id => originals.has(String(id))),
         name: String(fields.title),
         unit: fields.unit as string | undefined,
         categoryId: fields.categoryId as Types.ObjectId | undefined,

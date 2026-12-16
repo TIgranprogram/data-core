@@ -19,9 +19,7 @@ import { canCountPipe, hasPipeOrder, orderLineKey, pipeInputs, pipeOrder, restor
 import { groupPipeVariants, pipeFamilyKey, pipeVariantView } from './request-cart-pipe-variants.js';
 import { purchaseSignals } from './request-cart-open-orders.js';
 import { actions, badge, button, empty, hint, stack, table, textInput, toast, toastError } from '../ui/kit/index.js';
-const CAP = 200;
-const PAGE = 30;
-const MIN = 0.000001;
+const CAP = 200, PAGE = 30, MIN = 0.000001;
 const storageKey = () => 'dc-requestcart:' + (session.user?.id || session.user?._id || 'local');
 
 const numberOf = value => {
@@ -32,8 +30,7 @@ const numberOf = value => {
 function makeForm(standalone, items, key, draft, catalogError, demo = false, basket = null, ctx = null, suppliers = []) {
   const catalogEntry = standalone && !basket && !demo;
   if (catalogEntry && draft.pending) draft = { rows: [], pending: null };
-  let activeDraft = draft;
-  let catalog = catalogRows(items);
+  let activeDraft = draft, catalog = catalogRows(items);
   if (!basket) restorePipeDraft(draft, catalog, numberOf);
   const supplierFor = cartSupplierPicker(basket, () => draft, () => items);
   const { rows: linkedRows, collect: collectLinkedEdits } = linkedBasketDraft(basket, numberOf);
@@ -47,12 +44,16 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       if (inCart) paint();
       else { cascade.prepare(groupRows(), search, category); paintCatalog(); }
     },
-    loaded(fresh) {
+    loaded(fresh, created) {
       catalog = catalogRows(items = fresh);
       search = catalogSearch(items, linkedRows, cardEvents);
       catalogError = null;
+      const value = created?.materialId || created?.id;
+      if (!standalone && !inCart && value && catalog.some(row => row.materialId === value)) return useExisting({ value, label: created.name });
       if (cascade.prepare(groupRows(), search, category)) type = '';
+      const container = el.closest('.drawer-body'), scroll = container?.scrollTop;
       paint();
+      if (inCart && container) container.scrollTop = scroll;
     },
     failed: error => feedback.replaceChildren(hint(error.message || 'Каталог не обновился', 'warn')),
   });
@@ -305,8 +306,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
 
   function paint() {
     pickerSearch?.destroy();
-    pickerSearch = null;
-    updateProfileOptions = null;
+    pickerSearch = updateProfileOptions = null;
     paintBar();
     if (!inCart) {
       const backButton = (label, onClick) => button({ label, onClick, cls: 'btn-gold', icon: h('span', { 'aria-hidden': 'true' }, '←') });
@@ -314,7 +314,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
         !cascade.active && type !== null && category !== UNCATEGORIZED && !opensMetalList(category) ? backButton('Подкатегории: ' + category, () => choose(category, null)) : null) : null;
       const location = allSearch ? 'Все категории' : [category, type].filter(Boolean).join(' → ');
       const { el: header, search: searchInput } = catalogHeader({ title: basket ? ['Подбор позиций', location].filter(Boolean).join(' → ') : location || 'Категории номенклатуры',
-        back: allSearch ? backButton('К категории', () => setSearchScope(false)) : back, query, blank: catalogError || !catalog.length, showPrices: !basket && !demo, allowCreate: standalone && !demo,
+        back: allSearch ? backButton('К категории', () => setSearchScope(false)) : back, query, blank: catalogError || !catalog.length, showPrices: !basket && !demo, allowCreate: !demo && !catalogError,
         category: category === UNCATEGORIZED ? '' : category, refresh: cardEvents.refreshed, useExisting,
         onSearch: value => { pickedMaterial = null; query = value; page = 0; if (!allSearch && (!category || type === null)) paintTiles(); else paintCatalog(); } });
       pickerSearch = searchInput;
@@ -357,7 +357,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
         showNotes: basket?.fullDraft === true,
         changeSupplier: basket?.orderedEditable && ctx ? () => changeDraftSupplier(basket, ctx, changed, el) : null,
         pending: draft.pending, numberOf, persist: () => { persist(); paintBar(); }, repaint: paint,
-        suppliers: basket && !basket.orderedEditor ? suppliers : undefined, catalogItems: items,
+        suppliers: basket && !basket.orderedEditor ? suppliers : undefined, catalogItems: items, cardEvents,
         assignSupplier: (rows, supplier) => {
           for (const row of rows) {
             row.supplierId = supplier?.id ?? null;

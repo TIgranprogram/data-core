@@ -274,7 +274,7 @@ test('C335: название остаётся текстом без доступ
   assert.deepEqual(moves, []);
 });
 
-for (const theme of ['light', 'soft', 'dark']) test('C335: рамки заявки, счёта и номера источника · ' + theme, async t => {
+for (const theme of ['light', 'soft', 'dark']) test('C335: рамки заявки, счёта и строки сборного черновика · ' + theme, async t => {
   const { page, moves, errors } = await fixture(t, theme, true, true);
   if (theme === 'soft') await page.setViewportSize({ width: 1024, height: 900 });
   await page.evaluate(() => { document.documentElement.style.overflowY = 'scroll'; });
@@ -284,7 +284,8 @@ for (const theme of ['light', 'soft', 'dark']) test('C335: рамки заявк
   const free = formation.locator('.tcard').filter({ hasText: 'Длинная учебная заявка' });
   const invoice = page.locator('[data-ordered-invoice="draft-1"]');
   const bad = page.locator('[data-ordered-invoice="draft-2"]');
-  const handle = invoice.getByText('№A2245A · 1 поз.', { exact: true });
+  const handle = row(invoice, '№115');
+  assert.doesNotMatch(await invoice.innerText(), /A2245A|Отдельные заявки/u);
 
   const validPoint = await startDrag(page, free, header(invoice).locator('.t-title'));
   const fit = await expectFrame(page, free, invoice, validPoint, /1 поз. · Заявка №114/u);
@@ -298,7 +299,7 @@ for (const theme of ['light', 'soft', 'dark']) test('C335: рамки заявк
   await noFrames(page);
 
   const backPoint = await startDrag(page, handle, colHead(formation));
-  await expectFrame(page, handle, formation, backPoint, /1 поз. · №A2245A/u);
+  await expectFrame(page, handle, formation, backPoint, /1 поз. · Заявка №115/u);
   await evidence(page, 'C335-drag-frame-source-' + theme);
   await page.keyboard.press('Escape');
   await page.mouse.up();

@@ -87,6 +87,7 @@ export function syncCatalogPhotos(rows, fresh) {
     if (row.linked || row.variantOnly || row.pipe || !row.materialId) continue;
     const source = sources.get(String(row.materialId));
     if (!source || !('photos' in source || 'photo' in source)) continue;
+    if (row.requestPreview && !source.photo && !source.photos?.length && !('openPurchases' in source)) continue;
     const article = basketArticleKey(row.article);
     if (article && article !== basketArticleKey(source.article)) continue;
     const photos = source.photos ?? [];
@@ -95,6 +96,7 @@ export function syncCatalogPhotos(rows, fresh) {
     if (same(row.photo, photo) && photos.length === (row.photos?.length || 0)
         && photos.every((p, i) => same(row.photos[i], p)) && !row.photoThumb && !row.materialPhoto) continue;
     Object.assign(row, { photo, photos });
+    if ('openPurchases' in row) row.requestPreview = source.requestPreview === true;
     delete row.materialPhoto;
     delete row.photoThumb;
     changed = true;

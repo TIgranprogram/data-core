@@ -60,7 +60,7 @@ export async function purchasePositionItems(row, { suppliers, chooseOther, setSu
     chooseOther ? { label: 'Выбрать из справочника', onSelect: chooseOther } : null,
     row.supplierId && setSupplier ? { label: 'Без поставщика', onSelect: () => pick(null) } : null,
     row.materialId && session.sees('stock')
-      ? { label: 'Открыть карточку позиции', href: '#stock?open=' + encodeURIComponent(row.materialId) } : null,
+      ? { label: 'Открыть карточку позиции', materialId: row.materialId, href: '#stock?open=' + encodeURIComponent(row.materialId) } : null,
     ...extraActions,
   ].filter(Boolean);
   const empty = !row.materialId ? 'Позиция без связи с номенклатурой'

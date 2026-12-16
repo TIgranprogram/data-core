@@ -16,7 +16,7 @@ export function reviewDisclosure(columns) {
   };
   return {
     control(row, details, options) {
-      const title = basketLineLabel(row);
+      const title = details.label || basketLineLabel(row);
       const control = button({ label: details.name, kind: 'ghost', size: 'S', cls: 'k-cart-position-menu', onClick: () => {
         if (opened?.control === control) { close(true); return; }
         close();

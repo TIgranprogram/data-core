@@ -118,6 +118,7 @@ describe('C307: партии корзин на доске и возврат в �
     const galleryPhoto = { url: '/uploads/c309-gallery.png', thumb: '/uploads/c309-gallery.png' };
     const neighborPhoto = { url: '/uploads/c309-neighbor.png', thumb: '/uploads/c309-neighbor.png' };
     const requestPhoto = { url: '/uploads/c309-own.png', thumb: '/uploads/c309-own-thumb.png' };
+    await materials.updateOne({ _id: oid(exact) }, { $set: { name: 'Деталь C309 — актуальная позиция C335' } });
     const sequential = await get(basket.id);
     expect(sequential.rows).toEqual(expect.arrayContaining([
       expect.objectContaining({ materialId: exact, article: '000123', color: 'Серый', photo: materialPhoto, photos: [materialPhoto, galleryPhoto] }),
@@ -126,12 +127,14 @@ describe('C307: партии корзин на доске и возврат в �
     expect(sequential.rows.find((row: { materialId: string }) => row.materialId === other)).not.toHaveProperty('color');
     expect(sequential.linkedRequests).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: withOwn.id, article: '000523', color: 'Чёрный', photo: requestPhoto, photos: [requestPhoto] }),
-      expect.objectContaining({ id: withFallback.id, article: '001245', color: 'Серый', photo: materialPhoto }),
+      expect.objectContaining({ id: withFallback.id, catalogName: 'Деталь C309 — актуальная позиция C335', article: '001245', color: 'Серый', photo: materialPhoto }),
       expect.objectContaining({ id: conflict.id, article: '000524', photo: null }),
       expect.objectContaining({ id: old.id, photo: null }),
     ]));
     const conflictView = sequential.linkedRequests.find((row: { id: string }) => row.id === conflict.id);
     expect(conflictView).not.toHaveProperty('color');
+    expect(conflictView).not.toHaveProperty('catalogName');
+    expect(sequential.rows.find((row: { materialId: string }) => row.materialId === exact)).not.toHaveProperty('catalogName');
     expect(conflictView).not.toHaveProperty('photos');
     const oldView = sequential.linkedRequests.find((row: { id: string }) => row.id === old.id);
     expect(oldView).not.toHaveProperty('article');

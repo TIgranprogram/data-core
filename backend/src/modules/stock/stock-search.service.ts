@@ -20,7 +20,7 @@ import { ITEM_SORT } from './stock.types';
 import { weightGOf } from './weight';
 import { attentionRank, freeQty } from './stock-rank';
 import { hangingQtyByMaterial } from './stock-hanging';
-import { catalogPurchases } from './catalog-purchases';
+import { catalogPurchases, catalogRequestImages, type RequestImage } from './catalog-purchases';
 import { foldPurchases, topSupplier, type PurchaseSupplier, type ReceivedRow } from './purchase-history';
 
 /** Коллекции, от которых зависят строки «Остатков» (кэш С9): изменилась любая — расчёт заново. */
@@ -128,11 +128,13 @@ export class StockSearchService {
     const visible = rows
       .filter((r) => !scope || inScope(scope, r))
       .filter((r) => !catalog || r.metal !== 'pipe' || (!r.isProfile && !r.offcutOf));
+    const candidates = new Map<string, RequestImage>();
     const [purchases, suppliers, details] = catalog ? await Promise.all([
-      catalogPurchases(this.connection.db!, visible),
+      catalogPurchases(this.connection.db!, visible, candidates),
       this.purchaseSuppliers(visible.map(r => new Types.ObjectId(r.materialId)), true),
       loadBasketLineDetails(this.connection.db!, [], visible.map(row => row.materialId)),
     ]) : [null, null, null];
+    const previews = details && await catalogRequestImages(this.connection.db!, visible, candidates, details.byMaterial);
     const items = visible.map((r) => {
       const supplier = topSupplier(suppliers?.get(r.materialId) ?? []);
       const detail = details?.byMaterial.get(r.materialId);
@@ -140,7 +142,7 @@ export class StockSearchService {
         ...(catalog ? { reservedQty: r.reservedQty, ...(purchases?.get(r.materialId) ?? { openPurchases: [], lastPurchase: null }), typeName: r.typeName, assortment: r.assortment, materialGrade: r.materialGrade, dims: r.dims, metal: r.metal,
           fullName: r.fullName, invoiceName: r.invoiceName, standardRef: r.standardRef,
           supplierId: supplier?.supplierId ? String(supplier.supplierId) : null, supplierName: supplier?.name ?? '',
-          photo: detail?.photo ?? null, ...(detail?.photos ? { photos: detail.photos } : {}), ...(detail?.color ? { color: detail.color } : {}),
+          photo: detail?.photo ?? previews?.get(r.materialId) ?? null, ...(previews?.has(r.materialId) ? { requestPreview: true } : {}), ...(detail?.photos ? { photos: detail.photos } : {}), ...(detail?.color ? { color: detail.color } : {}),
           ...(r.metal === 'pipe' ? { washed: r.washed } : {}) } : {}) };
     })
       .sort((a, b) => String(a.name ?? '').localeCompare(String(b.name ?? ''), 'ru'));

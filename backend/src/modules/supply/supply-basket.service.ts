@@ -3,7 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { createHash } from 'node:crypto';
 import { type ClientSession, Connection, Model, Types } from 'mongoose';
 import { oid } from '../../common/list-query';
-import { loadBasketLineDetails, type BasketLineDetails } from '../../common/catalog/purchase-line-details';
+import { currentBasketName, loadBasketLineDetails, type BasketLineDetails } from '../../common/catalog/purchase-line-details';
 import { scopeMatch, type StockScope } from '../../common/stock-scope';
 import { MAX_BASKET_QTY, type BasketRequestMoveDto, type BasketRowDto, type CreateBasketDto, type OrderBasketDto, type OrderBasketResultDto, type ReturnBasketDetachInvoiceDto, type SubmitBasketDto, type UpdateBasketDto } from './dto-baskets';
 import { basketOrganizationFilter, type BasketDocument as Basket, type LinkedRequest, SupplyBasketLinksService } from './supply-basket-links.service';
@@ -102,7 +102,7 @@ export class SupplyBasketService implements OnModuleInit {
     const { _id, state, rows, revision, createdAt, updatedAt, createdBy, updatedBy, name, templateId, templateRevision, templateQty, templateScale, salesOrderLineId } = basket;
     return { id: String(_id), state, rows: rows.map(({ purchaseProductId: _purchaseProductId, ...row }) => {
       const material = details?.get(String(row.materialId).toLowerCase());
-      return { ...(material?.color ? { color: material.color } : {}), ...row,
+      return { ...(material?.color ? { color: material.color } : {}), ...row, ...currentBasketName(row, material),
         ...(!(typeof row.article === 'string' && row.article.trim()) && material?.article ? { article: material.article } : {}),
         photo: material?.photo ?? null, ...(material?.photos ? { photos: material.photos } : {}) };
     }),

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { supplierRequestRows } from './request-cart-output.js';
+import { cartSpreadsheet, supplierRequestRows } from './request-cart-output.js';
 
 test('C291: Excel для поставщика — 12 строк ПРОММЕТИЗ без цен и статусов', () => {
   const requests = [
@@ -36,4 +36,17 @@ test('C308: исходное количество поставщика посл�
   const base = { title: 'Болт', unit: 'шт', qty: 6, status: 'received' };
   const rows = supplierRequestRows([{ ...base, orderedQty: 10 }, { ...base, orderedQty: null }]);
   assert.deepEqual(rows.slice(1).map(row => [row[0], row[3], row[6]]), [['Болт', 10, 10], ['Болт', '', '']]);
+});
+
+test('C335: актуальное название в корзине и Excel только для того же варианта', () => {
+  const item = { id: 'm1', name: 'Новое название', article: '001245', colors: ['Серый'], unit: 'шт' };
+  const row = { materialId: item.id, name: 'Снимок', qty: 3, article: '001245', color: 'Серый', unit: 'шт' };
+  const cells = (patch, material = item) => cartSpreadsheet([{ ...row, ...patch }], Number, [], [material]).lines[0].cells.slice(0, 2);
+  assert.deepEqual(cells({}), [item.name, '001245']);
+  assert.deepEqual(cells({ article: '000123' }), [row.name, '000123']);
+  for (const patch of [{ unit: 'уп' }, { color: 'Белый' }, { materialId: 'm2' }, { invoiceNo: '71' },
+    { invoiceStatus: 'issued' }, { paid: true }, { status: 'received' }, { variantOnly: true }, { cuttingLocked: true }]) {
+    assert.deepEqual(cells(patch), [row.name, row.article]);
+  }
+  assert.deepEqual(cells({}, { ...item, colors: ['Чёрный', 'Серый'] }), [row.name, row.article]);
 });

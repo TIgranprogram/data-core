@@ -4,7 +4,7 @@ import { actions, attachCombo, button, empty, headbar, hint, section, stack, tab
 import { plural, qty } from '../core/format.js';
 import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
 import { basketLineCaption, basketLinePicture } from './basket-line-details.js';
-import { basketLineFacts, basketLineLabel, basketMaterialIndex } from './basket-line-facts.js';
+import { basketLineFacts, basketLineIdentity, basketLineLabel, basketMaterialIndex } from './basket-line-facts.js';
 import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
 import { reviewDisclosure } from './request-cart-review-disclosure.js';
 import { requestHref } from './request-basket-lines.js';
@@ -64,7 +64,7 @@ export function cartPosition(row, selected, title, details = basketLineFacts(row
   return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary), row);
 }
 
-export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, changeSupplier, canEditLinked = false, showNotes = false }) {
+export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, cardEvents, assignSupplier, changeSupplier, canEditLinked = false, showNotes = false }) {
   if (!rows.length) return empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' });
   const removable = pending ? [] : rows.filter(row => !row.linked || canEditLinked);
   const selection = removable.length && removeMany ? reviewSelection(removable, removeMany) : null;
@@ -75,7 +75,8 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
   const columns = ['Наименование', ...(hasPairs ? ['Штуки', 'Метры'] : []), ...(hasOther ? ['Количество'] : []),
     ...(pending ? [] : ['Действие'])].map(label => ({ label }));
   const disclosure = reviewDisclosure(columns.length);
-  const materials = basketMaterialIndex(catalogItems);
+  const materials = basketMaterialIndex(pending ? [] : catalogItems);
+  const current = row => materials.get(String(row.materialId || ''));
   const groups = basketGroups(rows);
   const options = new Map();
   const names = new Map();
@@ -107,7 +108,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
     context.hidden = true;
     function setTarget(row) {
       target = row;
-      caption.textContent = row ? 'Для позиции: ' + basketLineLabel(row) : '';
+      caption.textContent = row ? 'Для позиции: ' + basketLineLabel(row, current(row)) : '';
       context.hidden = !row;
       picker.focus();
       picker.input.click();
@@ -141,7 +142,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
       fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
     label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review', columns,
     rows: group.rows.map(row => {
-      const label = basketLineLabel(row);
+      const label = basketLineLabel(row, current(row));
       const locked = !!pending || row.linked && (!canEditLinked || row.cuttingLocked);
       const pair = paired(row) ? pipeInputs(row, { quantity: row.qty, disabled: !!pending,
         onChange: (value, length) => { row.qty = value; if (row.orderLengthM || !row.pipe.lengthM) row.orderLengthM = length; persist(); } }) : null;
@@ -155,7 +156,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
         } }) : null;
       const removeButton = pending || row.linked && !canEditLinked ? null : button({ label: 'Убрать', title: row.linked ? 'Убрать из корзины, сохранив заявку' : 'Убрать: ' + label, kind: 'ghost', size: 'S', onClick: () => remove(row) });
       removeButton?.setAttribute('aria-label', 'Убрать: ' + label);
-      const details = basketLineFacts(row, materials.get(String(row.materialId || '')));
+      const details = { ...basketLineFacts(row, current(row)), ...basketLineIdentity(row, current(row)), label, cardEvents };
       const title = supplier?.position(row, details) || disclosure.control(row, details, {
         note: showNotes ? row.notes : undefined,
         extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],

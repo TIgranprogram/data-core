@@ -99,9 +99,9 @@ export function materialRequestLinks(material) {
 
 const photoKey = value => String(value ?? '').trim().toLocaleUpperCase('ru');
 
-// Фото заявки остаётся иллюстрацией источника, без управления фото склада.
+// Фото заявки становится фотографией существующего товара только по явной команде.
 // Одновременный GET с блоком «Заказано» объединяется в core/api.
-export function materialPhotoFallback(material) {
+export function materialPhotoFallback(material, ctx) {
   const box = stack(hint('Фото товара не добавлено'));
   if (!canOpen(session, 'requests')) return box;
   ordered(material.id).then(async ({ open }) => {
@@ -111,16 +111,34 @@ export function materialPhotoFallback(material) {
     if (!order.id || !order.num || !name || photoKey(order.title) !== name) return;
     const id = encodeURIComponent(order.id);
     const request = await api('/supply/requests/' + id, { fresh: true });
-    if (!box.isConnected || request.id !== order.id || request.materialId !== material.id
+    if (!box.isConnected || request.maxHistory || request.id !== order.id || request.materialId !== material.id
         || !['in_progress', 'requested', 'ordered'].includes(request.status)
         || request.num !== order.num || photoKey(request.title) !== name
         || photoKey(request.unit) !== photoKey(material.unit)
         || (request.article && photoKey(request.article) !== photoKey(material.article))
         || (request.color && photoKey(request.color) !== photoKey(material.color))) return;
     const photos = request.photos?.filter(photo => photo?.url);
-    if (photos?.length) box.replaceChildren(
+    if (!photos?.length) return;
+    const preview = gallery(photos);
+    box.replaceChildren(
       link({ label: 'Из заявки №' + request.num, href: '#requests?open=' + id }),
-      gallery(photos));
+      preview,
+      session.canEdit && photos.every(photo => photo.id) && ctx?.setRow ? button({ label: 'Сохранить фото в товаре', size: 'S', onClick: async event => {
+        const control = event.currentTarget, photoId = preview.currentPhoto().id;
+        control.disabled = true;
+        try {
+          await ctx.run(async () => {
+            const saved = await api('/stock/items/' + encodeURIComponent(material.id) + '/photos', {
+              method: 'POST', body: { photoId }, noWait: true,
+            });
+            if (saved?.id !== material.id || !saved.photos?.some(photo => photo.id === photoId)) {
+              throw new Error('Проверьте фото в карточке товара');
+            }
+            if (box.isConnected) await ctx.setRow(saved);
+          });
+        } catch (error) { toastError(error, 'сохранить фото товара'); }
+        finally { control.disabled = false; }
+      } }) : null);
   }).catch(error => {
     if (box.isConnected && error.status !== 403 && error.status !== 404) box.append(hint('Не удалось проверить фото заявки'));
   });

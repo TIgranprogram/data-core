@@ -120,7 +120,7 @@ export function catalogSearch(items, linkedRows, cardEvents) {
     },
     title(row) {
       const id = row.materialId && String(row.materialId);
-      const label = basketLineTitle(basketLineIdentity(row));
+      const label = basketLineTitle(basketLineIdentity(row, sources.get(id)));
       if (!id) return h('span', null, label, h('small', { class: 'muted' }, ' · Нет связи с товаром'));
       if (!sources.has(id)) return h('span', null, label, h('small', { class: 'muted' }, ' · Товар недоступен в подборе'));
       return materialCardLink(id, label, cardEvents) || label;

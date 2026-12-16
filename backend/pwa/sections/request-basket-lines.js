@@ -110,7 +110,7 @@ export function compactBasketLine(row, { showInvoice, lineMoney, rowFoot, bindDr
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
   supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, compactBoard = false, onInvoiceDrop, foldGroups,
-  groupIntro, showGroupCount = false,
+  showGroupCount = false,
 } = {}) {
   const groups = basketGroups(entries);
   const source = { id: basket.id, revision: basket.revision };
@@ -215,7 +215,7 @@ export function renderBasketLines(basket, {
     const panel = section({ title: group.label, count: showGroupCount ? group.rows.length : undefined,
       cls: 'request-basket-group', tone: 'neutral', open: !foldedGroups.has(groupKey), plain: true,
       side: invoice?.side || (orderGroup || moveGroup ? actions(orderGroup, moveGroup) : null),
-      body: [invoice?.body, groupIntro?.(group), ...rows] });
+      body: [invoice?.body, ...rows] });
     const summary = panel.querySelector('summary');
     summary.addEventListener('click', event => {
       if (!summary.closest('.board .col-body') || event.defaultPrevented ||

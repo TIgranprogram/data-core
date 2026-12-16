@@ -139,6 +139,24 @@ describe('Stock & supply on shared CRM collections', () => {
     await http().get(`/api/audit-logs/record?entityType=User&entityId=${r.body.id}`).set(auth()).expect(400);
   });
 
+  it('C335: одиночная старая заявка даёт превью в подборе, не меняет галерею и не подменяет соседний вариант', async () => {
+    const title = 'Диск C335 старое фото', unit = 'шт';
+    const photoId = String((await db().collection('photos').insertOne({ storageUrl: '/uploads/old-c335.jpg' })).insertedId);
+    const { body: order } = await http().post('/api/supply/requests').set(auth()).send({ title, unit, qty: 1 }).expect(201);
+    await http().post('/api/supply/requests/' + order.id + '/photos').set(auth()).send({ photoId }).expect(200);
+    const lookup = async () => (await http().get('/api/stock/lookup?catalog=1').set(auth()).expect(200)).body.items
+      .find((row: { materialId: string }) => row.materialId === order.materialId);
+    expect(await lookup()).toMatchObject({ photo: { url: '/uploads/old-c335.jpg' }, requestPreview: true });
+    const read = async () => (await http().get('/api/stock/items/' + order.materialId).set(auth()).expect(200)).body;
+    expect((await read()).photos).toEqual([]);
+    await http().post('/api/supply/requests').set(auth()).send({ title, unit, qty: 2, photoIds: [photoId] }).expect(201);
+    expect((await lookup()).photo).toBeNull();
+    expect((await read()).photos).toEqual([]);
+    await http().post('/api/stock/items/' + order.materialId + '/photos').set(auth()).send({ photoId }).expect(201);
+    expect((await read()).photos.map((p: { id: string }) => p.id)).toEqual([photoId]);
+    expect((await lookup()).photo.url).toBe('/uploads/old-c335.jpg');
+  });
+
   it('фото заявки: при создании, замена списком при правке, добавить / убрать; своё фото — главное', async () => {
     const [p1, p2, p3] = await Promise.all(['a', 'b', 'c'].map(async (n) => (await db().collection('photos').insertOne({ storageUrl: `/uploads/${n}.jpg`, createdAt: new Date() })).insertedId));
     await db().collection('photos').insertOne({ storageUrl: '/uploads/a-thumb.webp', parentPhotoId: p1, variant: 'thumb' });
@@ -146,6 +164,10 @@ describe('Stock & supply on shared CRM collections', () => {
     const r = await http().post('/api/supply/requests').set(auth()).send({ title: 'С фото', qty: 1, photoIds: [String(p1), String(p2)] }).expect(201);
     expect(ids(r.body)).toEqual([String(p1), String(p2)]);
     expect(r.body.photo).toEqual({ url: '/uploads/a.jpg', thumb: '/uploads/a-thumb.webp' });
+    const item = await http().get('/api/stock/items/' + r.body.materialId).set(auth()).expect(200);
+    expect(ids(item.body)).toEqual([String(p1), String(p2)]);
+    const catalog = await http().get('/api/stock/lookup?catalog=1').set(auth()).expect(200);
+    expect(catalog.body.items.find((row: { materialId: string }) => row.materialId === r.body.materialId)?.photo).toEqual(r.body.photo);
     // поле вне схемы CRM — лежит в коллекции
     expect((await db().collection('supplyrequests').findOne({ _id: new Types.ObjectId(r.body.id) }))!.photoIds.map(String)).toEqual([String(p1), String(p2)]);
     // правка: весь список (порядок и состав); без photoIds — фото не трогаются
@@ -156,6 +178,8 @@ describe('Stock & supply on shared CRM collections', () => {
     const del = await http().delete(`/api/supply/requests/${r.body.id}/photos/${p2}`).set(auth()).expect(200);
     expect(ids(del.body)).toEqual([String(p3)]);
     expect(del.body.photo.url).toBe('/uploads/c.jpg');
+    const unchanged = await http().get('/api/stock/items/' + r.body.materialId).set(auth()).expect(200);
+    expect(ids(unchanged.body)).toEqual([String(p1), String(p2)]);
     // своё фото важнее фото позиции склада; убрали все — снова фото позиции
     const matPhoto = (await db().collection('photos').insertOne({ storageUrl: '/uploads/mat.jpg' })).insertedId;
     await db().collection('materials').updateOne({ _id: new Types.ObjectId(boltId) }, { $set: { mainPhotoId: matPhoto } });

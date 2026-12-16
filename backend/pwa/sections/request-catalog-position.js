@@ -25,7 +25,7 @@ function openCatalogPosition(event, { id, copy = false, category, refreshed, clo
   };
   return card = openCard({ ...stock, newTitle: copy ? 'Создать похожую позицию' : stock.newTitle, form },
     { id: copy ? undefined : id, mode: id && !copy ? 'view' : 'create', fill: id && !copy ? 'edit' : undefined, parent },
-    { changed() {}, close() { closed?.(); if (saved) void refreshed?.(); } });
+    { changed() {}, close() { closed?.(); if (saved) void refreshed?.(id ? undefined : saved); } });
 }
 
 export function catalogCreatePosition(category, { refreshed, opened, closed, useExisting } = {}) {
@@ -86,13 +86,13 @@ export async function refreshCatalogItems(onLoaded, onError) {
 export function catalogCardEvents({ active, loaded, viewed, failed }) {
   let pending;
   return {
-    async refreshed() {
+    async refreshed(created) {
       const previews = pending = new Map();
       try {
         await refreshCatalogItems(items => {
           if (pending !== previews || !active()) return;
           if (previews.size) syncCatalogPhotos(items, [...previews.values()]);
-          loaded(items);
+          loaded(items, created);
         }, error => { if (pending === previews && active()) failed(error); });
       } finally {
         if (pending === previews) pending = null;

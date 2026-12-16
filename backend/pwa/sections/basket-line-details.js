@@ -1,3 +1,4 @@
+import { materialCardLink } from './material-card-link.js';
 import { h } from '../core/dom.js';
 import { actions, button, hint, posPic, stack } from '../ui/kit/index.js';
 import { pic } from '../ui/kit/stock-pic.js';
@@ -39,7 +40,7 @@ export function basketDetailsBody(row, details, options) {
     try {
       const { items, actions: choices, empty } = await purchasePositionItems(row, options);
       if (!history.isConnected) return;
-      const choice = item => item.href ? h('a', { href: item.href }, item.label) :
+      const choice = item => item.materialId ? materialCardLink(item.materialId, item.label, details.cardEvents) : item.href ? h('a', { href: item.href }, item.label) :
         item.onSelect ? button({ label: item.label, kind: 'ghost', size: 'S', onClick: () => item.onSelect() }) : item.label;
       history.replaceChildren(
         items.length ? h('strong', null, 'Поставщики из закупок') : hint(empty),

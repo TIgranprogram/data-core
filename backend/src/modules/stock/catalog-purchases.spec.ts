@@ -1,8 +1,26 @@
 import { Types, type mongo } from 'mongoose';
-import { catalogPurchases } from './catalog-purchases';
+import { catalogPurchases, catalogRequestImages, type RequestImage } from './catalog-purchases';
 
 describe('История закупок в витрине', () => {
   const materialId = new Types.ObjectId(), invoiceId = new Types.ObjectId();
+  it('C335: показываем фото только единственной точной открытой заявки при пустой галерее', async () => {
+    const id = String(materialId), pid = new Types.ObjectId();
+    const item = { materialId: id, name: 'Круг P40', unit: 'шт', article: '001' };
+    const exact = { ...item, title: item.name, materialId, status: 'requested', num: 30, photoIds: [pid] };
+    const details = new Map([[id, { photo: null }]]);
+    const images = database([], [{ _id: pid, storageUrl: '/uploads/c335.jpg' }]).db;
+    for (const [rows, expected] of [
+      [[exact], true], [[exact, { ...exact, num: 31, photoIds: [] }], false], [[{ ...exact, article: '002' }], false],
+      [[{ ...exact, title: 'Другой' }], false], [[{ ...exact, unit: 'м' }], false], [[{ ...exact, color: 'Синий' }], false],
+      [[{ ...exact, status: 'received' }], false],
+    ] as [object[], boolean][]) {
+      const candidates = new Map<string, RequestImage>();
+      await catalogPurchases(database(rows, []).db, [item], candidates);
+      const result = await catalogRequestImages(images, [item], candidates, details);
+      expect(result.has(id)).toBe(expected);
+      expect((await catalogRequestImages(images, [item], candidates, new Map([[id, { photo: {} }]]))).size).toBe(0);
+    }
+  });
   const date = new Date('2026-11-05'), later = new Date('2026-11-18');
   function database(rows: object[], invoices: object[]) {
     const requests = jest.fn(() => ({ toArray: async () => rows }));
