@@ -79,6 +79,8 @@ const technical = [
   'modules/control/switch/switch.service.ts:setInterval',
   'modules/control/switch/switch.service.ts:setTimeout',
   'modules/disk/security.ts:setInterval',
+  // C337 · после первой части освобождает оперативную память процесса, без операций с диском и БД.
+  'modules/offers/project-parts.ts:setTimeout',
   'modules/productattachments/attachment-upload.guard.ts:setTimeout',
   'modules/productattachments/income-attachment-upload.guard.ts:setTimeout',
   'modules/product-passport/passport-registry.service.ts:onModuleInit',
