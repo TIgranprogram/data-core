@@ -5843,3 +5843,77 @@ test('C335 действия: поставщик меняется отдельн�
   await own.waitFor();
   assert.equal(await own.locator('.t-card-tools').count(), 0);
 });
+
+for (const theme of ['light', 'dark']) test('C335: смена поставщика всего черновика из корзины без изменения строк · ' + theme, async t => {
+  const id = '987'.padStart(24, '0');
+  const next = { id: orderSuppliers[1].supplierId, name: 'Бета' };
+  const rows = [1177, 1178].map((num, i) => ({
+    ...purchasedRow(num, 500 - i, 'ordered', 0), supplierName: 'ПРОМТРЕЙД',
+    photo: { url: '/uploads/c335-line-' + num + '.svg' },
+    invoiceId: id, invoiceStatus: 'draft', invoiceCanAttach: true, priceHint: 125 + i,
+  }));
+  const invoice = { id, status: 'draft', supplierId: rows[0].supplierId, supplierName: 'ПРОМТРЕЙД',
+    requests: rows, version: 3, basketContext: { kind: 'invoice' } };
+  const { page, errors, requests, requestPatches } = await fixture(t, { theme, canMoney: true, suppliers: [next],
+    invoiceMocks: new Map([[id, invoice]]), initialRequests: rows });
+  await page.route('**/uploads/c335-line-*.svg', route => route.fulfill({ contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><path d="M12 57L48 21L42 11L60 29L51 25Z" fill="#627d98"/></svg>' }));
+  const writes = [];
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  t.after(() => release());
+  await page.route('**/api/supply/invoices/' + id, async route => {
+    if (route.request().method() !== 'PATCH') return route.fallback();
+    writes.push(route.request().postDataJSON());
+    await pending;
+    const change = { supplierId: next.id, supplierName: next.name };
+    Object.assign(invoice, change, { version: invoice.version + 1 });
+    for (const row of rows) {
+      Object.assign(row, change);
+      Object.assign(requests.get(row.id), change);
+    }
+    return route.fulfill({ json: invoice });
+  });
+  const enterEditor = () => btn(page, 'Открыть в редакторе корзины').click();
+  await enterEditor();
+  const group = page.locator('.k-cart-supplier');
+  const change = btn(group, 'Сменить');
+  await change.waitFor();
+  await shot(page, 'c335-supplier-start-' + theme);
+  await change.click();
+  const field = page.getByRole('combobox', { name: 'Поставщик' });
+  await field.waitFor();
+  await btn(page.locator('.modal'), 'Отмена').click();
+  assert.deepEqual(writes, []);
+  await change.click();
+  await field.fill('Бета');
+  await page.getByRole('option', { name: /Бета/ }).click();
+  await shot(page, 'c335-supplier-select-' + theme);
+  invoice.version++;
+  await btn(page.locator('.modal'), 'Сменить').click();
+  await page.getByText(/Черновик изменился или недоступен/).waitFor();
+  assert.deepEqual(writes, []);
+  await btn(page.getByRole('dialog'), 'Закрыть').click();
+  await enterEditor();
+  await change.click();
+  await field.fill('Бета');
+  await page.getByRole('option', { name: /Бета/ }).click();
+  const patch = page.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/invoices/' + id));
+  await btn(page.locator('.modal'), 'Сменить').click();
+  await patch;
+  assert.ok(await group.evaluate(node => !!node.closest('[inert]')));
+  release();
+  await group.getByText('Бета', { exact: true }).waitFor();
+  const board = page.locator('[data-ordered-invoice="' + id + '"]');
+  await board.getByText('Бета', { exact: false }).first().waitFor({ state: 'attached' });
+  await shot(page, 'c335-supplier-after-' + theme);
+  await btn(page.getByRole('dialog'), 'Закрыть').click();
+  assert.doesNotMatch(await board.innerText(), /ПРОМТРЕЙД/);
+  await enterEditor();
+  await group.getByText('Бета', { exact: true }).waitFor();
+  for (const row of rows) await group.locator('img[src="/uploads/c335-line-' + row.num + '.svg"]').evaluate(img => img.decode());
+  assert.deepEqual(writes, [{ supplierId: next.id, draftVersion: 4 }]);
+  assert.deepEqual(rows.map(row => [row.num, row.qty, row.priceHint]), [[1177, 500, 125], [1178, 499, 126]]);
+  assert.deepEqual(requestPatches, []);
+  assert.deepEqual(errors, []);
+});

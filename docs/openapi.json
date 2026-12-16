@@ -27957,6 +27957,10 @@
             "type": "object",
             "nullable": true
           },
+          "draftVersion": {
+            "type": "number",
+            "description": "Версия ненумерованного черновика для смены поставщика из корзины. Передаётся только вместе с supplierId."
+          },
           "attachment": {
             "description": "С issue=true привязывает исходный черновик с суммами строк одной операцией",
             "allOf": [

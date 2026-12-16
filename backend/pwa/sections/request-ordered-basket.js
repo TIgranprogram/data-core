@@ -1,6 +1,8 @@
 import { api, ApiError, canUseRequestCart, captureRequestSession, session } from '../core/api.js';
 import { stockScopeKey } from '../core/stock-list.js';
-import { getInvoice, getInvoiceBasketOrder } from './invoice-workspace-api.js';
+import { supplierDialog } from './request-supplier-pick.js';
+import { toast, toastError } from '../ui/kit/index.js';
+import { getInvoice, getInvoiceBasketOrder, writeInvoice } from './invoice-workspace-api.js';
 import { permissions } from './invoice-workspace-state.js';
 import { confirmsOrderedWrite, orderedOutcome, orderedRows, validRevision } from './request-ordered-outcome.js';
 import { bulkLines } from './request-cart-output.js';
@@ -211,4 +213,51 @@ export function orderedBasketChanges(base, rows, linkedEdits, numberOf) {
     removeIds: linkedEdits.filter(edit => edit.detach).map(edit => edit.requestId),
     items,
   };
+}
+
+// Смена относится ко всему черновику. Не смешиваем её с правкой состава.
+export async function changeDraftSupplier(base, ctx, dirty, form) {
+  if (!base.orderedEditable || !canWriteOrdered() || unresolved.has(base)) return;
+  if (dirty) return toast('Сначала сохраните изменения состава корзины', { tone: 'warn' });
+  let saved = false, fresh;
+  try {
+    const scope = orderedWriteScope();
+    await ctx.run(async () => {
+      const supplier = await supplierDialog({
+        title: 'Сменить поставщика', okText: 'Сменить', exclude: base.supplierId,
+        note: 'Сейчас — ' + base.supplierName + '. Изменятся все позиции черновика. Прежний договор будет снят.',
+        submit: choice => choice,
+      });
+      if (!supplier) return;
+      form.inert = true;
+      scope.check();
+      const invoice = await getInvoice(base.invoiceId, { fresh: true, signal: scope.signal });
+      scope.check();
+      const rights = permissions(invoice, session);
+      if (invoice.id !== base.invoiceId || invoice.version !== base.revision || invoice.supplierId !== base.supplierId ||
+          !rights.basketEditable || !rights.meta || !canWriteOrdered()) {
+        throw new Error('Черновик изменился или недоступен. Откройте корзину заново.');
+      }
+      const updated = await writeInvoice(invoice, session, 'meta', { supplierId: supplier.value, draftVersion: base.revision });
+      scope.check();
+      if (updated?.id !== invoice.id || updated.supplierId !== supplier.value) {
+        throw new Error('Смена поставщика не подтверждена. Обновите счёт перед повтором.');
+      }
+      saved = true;
+      fresh = await readFreshOrder(base.id, scope);
+      if (!fresh.orderProof || fresh.supplierId !== supplier.value) throw new Error('Поставщик изменился');
+    });
+    if (!saved) return;
+    scope.check();
+    await ctx.setRow(fresh);
+    await ctx.edit();
+    toast('Поставщик изменён: ' + fresh.supplierName);
+  } catch (error) {
+    if (error.sessionCancelled) return;
+    if (saved || error.writeOutcomeUnknown) {
+      ctx.changed();
+      await ctx.reload();
+      toast('Проверьте поставщика в обновлённом счёте', { tone: 'warn' });
+    } else toastError(error, 'сменить поставщика');
+  } finally { form.inert = false; }
 }

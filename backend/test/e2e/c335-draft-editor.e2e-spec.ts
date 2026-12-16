@@ -84,6 +84,35 @@ describe('C335 · полный состав черновика и количес
     return { inv, free, original, basket, operationId };
   }
 
+  it('меняет поставщика всех строк одной версией, без затрагивания соседнего счёта', async () => {
+    const { inv } = await combined();
+    const neighbor = await standalone('Соседняя заявка');
+    const beforeNeighbor = await read(neighbor.inv);
+    const before = await read(inv);
+    const next = new Types.ObjectId();
+    await db().collection('organizations').insertOne({ _id: next, name: 'Запасной поставщик', type: ['supplier'] });
+    const data = { supplierId: String(next), draftVersion: before.version };
+    await issue(inv, data, reader).expect(403);
+    await issue(inv, { ...data, issue: true }).expect(400);
+    await issue(inv, { ...data, draftVersion: null }).expect(400);
+    await issue(inv, { ...data, supplierId: String(payer) }).expect(400);
+    expect(await read(inv)).toEqual(before);
+    const responses = await Promise.all([issue(inv, data), issue(inv, data)]);
+    expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
+    await issue(inv, data).expect(409);
+    const after = await read(inv);
+    expect(after.supplierId).toBe(String(next));
+    expect(after.status).toBe('draft');
+    expect(after.amount).toEqual(before.amount);
+    expect(after.requests).toHaveLength(6);
+    for (const row of before.requests) {
+      expect(after.requests).toContainEqual(expect.objectContaining({
+        id: row.id, supplierId: String(next), qty: row.qty, priceHint: row.priceHint,
+      }));
+    }
+    expect(await read(neighbor.inv)).toEqual(beforeNeighbor);
+  }, 60000);
+
   it('редактирует архивный самостоятельный черновик как полный состав и отклоняет устаревшие правки', async () => {
     const { inv, free } = await standalone('Учебная самостоятельная заявка');
     await db().collection('supplyrequests').updateOne({ _id: objectId(free) }, { $unset: { freeDraftOriginInvoiceId: '' } });

@@ -669,9 +669,17 @@ export class SupplyInvoiceService {
   /** Правка счёта. Финансовые поля разрешены до первой приёмки, даже после оплаты. */
   async update(id: string, dto: PatchInvoiceDto, actorId?: string, scope: StockScope | null = null, fieldScope?: string,
     organizationId?: string | null) {
+    const { draftVersion, ...changes } = dto;
+    const draft = draftVersion === undefined ? undefined : { version: draftVersion, scope, fieldScope };
+    if (draft && (!Number.isSafeInteger(draftVersion) || draft.version >= Number.MAX_SAFE_INTEGER - 1 ||
+      !changes.supplierId || Object.entries(changes).some(([key, value]) => key !== 'supplierId' && value !== undefined))) {
+      throw new BadRequestException('Для смены поставщика укажите только поставщика и версию черновика');
+    }
+    dto = changes;
     const att = dto.attachment;
     const receipt = att ? attachmentReceipt(dto, actorId) : undefined;
     const inv = await this.load(id, !!att);
+    if (draft) this.assertBasketDraftFinance(inv, draft);
     if (att && receipt) {
       if (dto.issue !== true || dto.amount !== undefined) throw new BadRequestException('Привязка оформляет счёт по суммам его строк');
       if (checkAttachment(inv, att, receipt)) return this.get(id, scope, fieldScope);
@@ -754,7 +762,7 @@ export class SupplyInvoiceService {
       } else set.payerCompanyId = undefined;
     }
     if (dto.supplierId !== undefined) {
-      const org = await this.connection.db!.collection('organizations').findOne({ _id: oid(dto.supplierId, 'поставщика'), deletedAt: null });
+      const org = await this.connection.db!.collection('organizations').findOne({ _id: oid(dto.supplierId, 'поставщика'), deletedAt: null, ...(draft ? { type: 'supplier' } : {}) });
       if (!org) throw new BadRequestException('Поставщик не найден среди организаций');
       if (inv.status === 'paid' && String(org._id) !== String(inv.supplierId) && (dto.reason?.trim().length ?? 0) < 3) {
         throw new BadRequestException('Укажите причину смены поставщика оплаченного счёта (не менее 3 символов)');
@@ -874,7 +882,7 @@ export class SupplyInvoiceService {
       if (supplierChanged) await checkNumber(session);
       // Дополнительные поля применяются только в успешно зафиксированной транзакции.
       const applied = { ...set, ...duplicate };
-      if (financial.length) await this.touchFinancialInvoice(inv._id, session, inv.version);
+      if (financial.length) await this.touchLineEdit(inv, session, draft);
       else if (dto.payerCompanyId !== undefined) {
         const guarded = await this.model.updateOne({ _id: inv._id, version: inv.version, 'undatedPaymentEvidence.state': { $ne: 'pending' } }, { $inc: { version: 1 } }, { session }).exec();
         if (!guarded.matchedCount) throw undatedLocked();

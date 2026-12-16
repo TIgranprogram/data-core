@@ -128,6 +128,8 @@ export class InvoiceAttachmentDto {
 }
 
 export class PatchInvoiceDto extends InvoiceTaxDto {
+  @ApiPropertyOptional({ description: 'Версия ненумерованного черновика для смены поставщика из корзины. Передаётся только вместе с supplierId.' })
+  @ValidateIf((_object, value) => value !== undefined) @IsInt() @Min(0) draftVersion?: number;
   @ApiPropertyOptional({ type: InvoiceAttachmentDto, description: 'С issue=true привязывает исходный черновик с суммами строк одной операцией' })
   @ValidateIf((_object, value) => value !== undefined) @IsObject() @ValidateNested() @Type(() => InvoiceAttachmentDto) attachment?: InvoiceAttachmentDto;
   @ApiPropertyOptional({ enum: INVOICE_CURRENCIES }) @IsOptional() @IsIn(INVOICE_CURRENCIES) currency?: string;

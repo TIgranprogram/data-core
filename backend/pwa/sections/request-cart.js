@@ -1,3 +1,4 @@
+import { changeDraftSupplier } from './request-ordered-basket.js';
 import { catalogHeader, catalogMaterialMatches, catalogPositionActions, catalogCardEvents, openStockMaterial, regularCatalogLine, supplierPricesLink } from './request-catalog-position.js';
 import { catalogSearch, catalogSearchEmpty, renderCatalogTiles } from './request-catalog-search.js';
 import { archiveActivePending, readCart, storeCart, storageUnavailable } from './request-cart-drafts.js';
@@ -354,6 +355,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       cartReview([...draft.rows, ...linkedRows.values()], {
         canEditLinked: session.canEdit && session.sees('requests'),
         showNotes: basket?.fullDraft === true,
+        changeSupplier: basket?.orderedEditable && ctx ? () => changeDraftSupplier(basket, ctx, changed, el) : null,
         pending: draft.pending, numberOf, persist: () => { persist(); paintBar(); }, repaint: paint,
         suppliers: basket && !basket.orderedEditor ? suppliers : undefined, catalogItems: items,
         assignSupplier: (rows, supplier) => {

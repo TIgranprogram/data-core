@@ -64,7 +64,7 @@ export function cartPosition(row, selected, title, details = basketLineFacts(row
   return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary), row);
 }
 
-export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, canEditLinked = false, showNotes = false }) {
+export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, assignSupplier, changeSupplier, canEditLinked = false, showNotes = false }) {
   if (!rows.length) return empty({ title: 'Корзина пуста', hint: 'Выберите позиции в каталоге.' });
   const removable = pending ? [] : rows.filter(row => !row.linked || canEditLinked);
   const selection = removable.length && removeMany ? reviewSelection(removable, removeMany) : null;
@@ -134,7 +134,11 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
   }
   return disclosure.bind(stack(selection?.bar, ...groups.map(group => {
     const supplier = supplierPicker(group);
-    const panel = section({ title: supplier ? null : basketSupplierLabel(group, suppliers), lead: supplier?.el, fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
+    const label = basketSupplierLabel(group, suppliers);
+    const lead = changeSupplier ? actions(h('strong', null, label),
+      button({ label: 'Сменить', size: 'S', title: 'Сменить поставщика черновика', onClick: changeSupplier })) : supplier?.el;
+    const panel = section({ title: lead ? null : label, lead,
+      fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
     label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review', columns,
     rows: group.rows.map(row => {
       const label = basketLineLabel(row);

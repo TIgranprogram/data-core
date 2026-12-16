@@ -90,7 +90,7 @@ export class SupplyController {
   @AuditAction({ action: 'supply.invoice.updated', entityType: 'SupplyInvoice', idParam: 'id' })
   async updateInvoice(@Param('id') id: string, @Body() dto: PatchInvoiceDto, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
     await this.invoices.assertWhole(id, scope);
-    if (dto.attachment && !canSeeMoney(user)) throw new ForbiddenException('Для ввода сумм нужен доступ к деньгам');
+    if ((dto.attachment || dto.draftVersion !== undefined) && !canSeeMoney(user)) throw new ForbiddenException('Для ввода сумм нужен доступ к деньгам');
     return this.invoices.update(id, dto, user?.id, scope, invoiceFieldScope(user), user?.organizationId);
   }
 
