@@ -56,6 +56,7 @@ export function gallery(pics, onRemove, onMain) {
   // «Убрать фото» уезжает к зоне загрузки (card() ставит её рядом с photoDrop); сама галерея кнопку не рисует
   const g = h('div', { class: 'gallery' }, big, missing, strip, mainHint);
   show(0);
+  g.currentPhoto = () => pics[cur];
   g.delBtn = del;
   return g;
 }

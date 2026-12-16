@@ -6,7 +6,7 @@
  *   → infoCard (сведения ≤ 6 строк + «Подробнее»)  → вкладки по смыслу объекта.
  * cfg: { title(r), sub?(r), stage?(r), side?(r) → [справа у заголовка, справа у подписи], warns?(r, ctx) → [{ title, sub?, label?, run? } | узел], next?(r, ctx) → { text, tone?, primary? },
  *        bodyFirst? (true — body(r, ctx, notes) получает блоки предупреждений/«Что дальше» и ставит их сам: таблица первой), facts(r) → пары, more?(r) → пары, menu?(r, ctx) → [{ label, title?, run, danger?, sep? }] (все уходят в «⋯»; sep — черта перед пунктом, C140),
- *        stageInSub? → этап в строке подписи, photoInOverview? → фото рядом со сведениями, photoFallback?(r) → содержимое без фото, tabs?(r, ctx) → [{ key, label, count?, tone?, when?, blocks }],
+ *        stageInSub? → этап в строке подписи, photoInOverview? → фото рядом со сведениями, photoFallback?(r, ctx) → содержимое без фото, tabs?(r, ctx) → [{ key, label, count?, tone?, when?, blocks }],
  *        body?(r, ctx) → узел вместо вкладок, before?(r, ctx), noHistory?, parent? }
  */
 import { h } from '../../../core/dom.js';
@@ -36,7 +36,7 @@ export function screenCard(cfg) {
       const more = cfg.more?.(r) || [];
       const info = facts.length || more.length ? infoCard({ facts, more }) : null;
       const photos = makePhotos?.();
-      const media = photos ? cardPhotoPanel(photos, { fallback: !photos.gallery && cfg.photoFallback?.(r) }) : null;
+      const media = photos ? cardPhotoPanel(photos, { fallback: !photos.gallery && cfg.photoFallback?.(r, ctx) }) : null;
       const notes = [...warnEls(r, ctx), nx ? nextCard({ text: nx.text, tone: nx.tone, primary: nx.primary }) : null,
         media ? overviewGrid(info, media) : info];
       const body = cfg.body?.(r, ctx, cfg.bodyFirst ? notes.filter(Boolean) : undefined) || null; // body — содержимое без вкладок (заказ: таблица позиций, владелец 15.11)
