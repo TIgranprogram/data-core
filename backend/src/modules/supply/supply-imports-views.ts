@@ -146,7 +146,7 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1), kind: q.kinds?.[i] })),
     };
     views.log.push(item);
-    if (canConfirm && confirmed && current && !archiveError && !stored && !current.maxHistory && d.source === 'MAX') {
+    if (confirmed && current && !archiveError && !stored && !current.maxHistory && d.source === 'MAX') {
       const sources = views.maxSources.get(current.id) || [];
       sources.push({ id: item.id, version });
       views.maxSources.set(current.id, sources);

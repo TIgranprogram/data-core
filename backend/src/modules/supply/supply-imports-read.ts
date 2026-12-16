@@ -182,6 +182,6 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
     }
   }
   addQueue(views, entries, relevant, visible, companies, names, !scope, hashes, !scope && user.role === 'admin', unavailable, unavailableKeys);
-  if (historyCandidates.size) await prepareMaxHistory(db, views, historyCandidates, session);
+  if (!sourceId && !summaryOnly && views.maxSources.size) await prepareMaxHistory(db, views, historyCandidates, session);
   return views;
 }

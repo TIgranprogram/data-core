@@ -337,6 +337,7 @@ describe('C284 — оригиналы в истории, подтвержден�
       const managerRow = (await http().get(base).set(authHeader(manager)).query({ view: 'all', number: data.number })
         .expect(200)).body.items[0];
       expect(managerRow.id).toBe(id);
+      expect(managerRow.version).toBe(row.version);
       expect(managerRow.canConfirmHistory).not.toBe(true);
       await confirm(row, {}, manager).expect(403);
       await confirm(row, { version: digest() }).expect(409);

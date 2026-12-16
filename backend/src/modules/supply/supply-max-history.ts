@@ -26,6 +26,14 @@ export function historyAllowed(inv: FinancialRecord, lines: FinancialRecord[], p
 
 /** Проверка движений одним запросом по уже сверенным MAX. Повторяется внутри транзакции. */
 export async function prepareMaxHistory(db: Connection, views: ImportViews, eligible: Set<string>, session?: ClientSession) {
+  // Версия документа зависит от подтверждённых источников и одинакова для всех читателей.
+  // Доступ к команде определяет только проверенный сервером список eligible.
+  for (const sources of views.maxSources.values()) sources.sort((a, b) => a.id.localeCompare(b.id));
+  for (const row of views.all) {
+    const sources = views.maxSources.get(row.id);
+    if (sources?.length) row.version = legalHash([row.version, sources]);
+  }
+  if (!eligible.size) return;
   const blocked = new Set(views.review.map(row => row.existingInvoiceId));
   const candidates = views.all.filter(row => eligible.has(row.id) && !blocked.has(row.id) && views.maxSources.has(row.id)
     && row.payment === 'unpaid' && row.receipt === 'pending' && !row.onlyMissingVat && !row.reason);
@@ -38,9 +46,6 @@ export async function prepareMaxHistory(db: Connection, views: ImportViews, elig
   for (const move of moves) blocked.add(references.get(String(move.documentRef).toLowerCase()));
   for (const row of candidates) {
     if (blocked.has(row.id)) continue;
-    const sources = views.maxSources.get(row.id)!;
-    sources.sort((a, b) => a.id.localeCompare(b.id));
-    row.version = legalHash([row.version, sources]);
     row.canConfirmHistory = row.source === 'MAX';
   }
 }
