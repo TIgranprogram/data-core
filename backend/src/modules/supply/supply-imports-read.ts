@@ -86,7 +86,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   const payers = [...companies.keys()].map(id => oid(id));
   const supplierIds = initial.flatMap(q => q.input.supplierId ? [oid(q.input.supplierId)] : []);
   const originalFiles = sha.length ? await db.db!.collection('photos').find({ sha256: { $in: sha } },
-    { projection: { _id: 1 }, session }).toArray() : [];
+    { projection: { _id: 1, sha256: 1 }, session }).toArray() : [];
   // На маленьком наборе (счётчик, подтверждение, сверка) не загружаем все счета поставщика.
   // Дату для бизнес-ключа берём за те же сутки UTC, что и invoiceKey, включая старые записи со временем.
   const legacy: FinancialRecord[] = ids || sourceId ? initial.flatMap(({ input, businessKey }) => {
@@ -97,7 +97,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   }) : [{ supplierId: { $in: supplierIds } }];
   const alternatives: FinancialRecord[] = [
     { _id: { $in: initial.flatMap(q => q.invoiceId ? [q.invoiceId] : []) } },
-    ...legacy, { intakeSourceSha256: { $in: sha } },
+    ...legacy, { intakeSourceSha256: { $in: sha } }, { intakeBusinessKey: { $in: keys } },
     { fileIds: { $in: originalFiles.map(f => f._id) } },
   ];
   if (!sourceId) alternatives.push({ intakeUid: { $type: 'string' }, ...(ids ? { _id: { $in: ids.map(id => oid(id)) } } : {}) });
@@ -109,7 +109,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   const needed = new Set(initial.map(q => String(q.invoiceId)));
   const originals = new Set(originalFiles.map(p => String(p._id)));
   const shas = new Set(sha);
-  const relevant = headers.filter(inv => wanted.has(invoiceKey(inv) || '') || needed.has(String(inv._id))
+  const relevant = headers.filter(inv => wanted.has(invoiceKey(inv) || '') || wanted.has(inv.intakeBusinessKey || '') || needed.has(String(inv._id))
     || shas.has(inv.intakeSourceSha256 || '') || inv.fileIds?.some(f => originals.has(String(f)))
     || (!sourceId && inv.intakeUid && (!ids || ids.includes(String(inv._id)))));
   const live = relevant.filter(i => !i.deletedAt);
@@ -154,6 +154,29 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
     }
     visible.set(id, current);
   }
-  addQueue(views, entries, relevant, visible, companies, names, !scope, hashes);
+  // После смены плательщика исходный ключ C169 сохраняется, даже если у
+  // повторного скана другой SHA. Из чужих счетов нужны только признаки совпадения.
+  const unavailable = new Set<string>();
+  const unavailableKeys = new Set<string>();
+  if (sha.length) {
+    const hidden = await queue.find({ 'input.sha256': { $in: sha }, 'input.companyId': { $nin: companyFilter['input.companyId'].$in } })
+      .select('input.sha256 -_id').session(session || null).lean().exec();
+    for (const q of hidden) if (q.input.sha256) unavailable.add(q.input.sha256);
+  }
+  if (sha.length || keys.length) {
+    const outside = await invoices.find({ payerCompanyId: { $nin: payers }, $or: [
+      { intakeBusinessKey: { $in: keys } }, { intakeSourceSha256: { $in: sha } }, { fileIds: { $in: originalFiles.map(f => f._id) } },
+    ] }).setOptions({ includeSoftDeleted: true }).select('+intakeBusinessKey +intakeSourceSha256 fileIds -_id').session(session || null).lean().exec();
+    const digest = new Map(originalFiles.map(f => [String(f._id), String(f.sha256)]));
+    for (const inv of outside) {
+      if (inv.intakeBusinessKey && wanted.has(inv.intakeBusinessKey)) unavailableKeys.add(inv.intakeBusinessKey);
+      if (inv.intakeSourceSha256) unavailable.add(inv.intakeSourceSha256);
+      for (const file of inv.fileIds || []) {
+        const hash = digest.get(String(file));
+        if (hash) unavailable.add(hash);
+      }
+    }
+  }
+  addQueue(views, entries, relevant, visible, companies, names, !scope, hashes, !scope && user.role === 'admin', unavailable, unavailableKeys);
   return views;
 }

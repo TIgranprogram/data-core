@@ -12,8 +12,8 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, theme) {
-  const width = 1450, height = 900, role = 'manager', id = 905;
+async function fixture(t, theme, role = 'manager') {
+  const width = 1450, height = 900, id = 905;
   const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -254,4 +254,89 @@ test('C284 — обновление страницы реестра сохран
     if (!changeFilter) await panel.getByRole('button',{name:'Снять выделение'}).click();
   }
   assert.deepEqual(errors,[]);
+});
+
+for (const theme of ['soft','dark','light']) test('C284 — виды строк и архив без операций, ' + theme, async t => {
+  const { page, errors, writes } = await fixture(t, theme, 'admin');
+  const panel = page.locator('.import-view'), detail = panel.locator('.im-detail:visible');
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  const id = oid(413), path = '/api/supply/imports/' + id;
+  const source = { source: 'MAX', group: 'Учебная группа', id, number: 'УЧ-413', companyName: 'Учебная компания',
+    supplierName: 'Учебный поставщик', amount: 3000, currency: 'RUB', date: '2026-11-15', vatMode: 'none',
+    lines: ['Аренда помещения', 'Доставка'].map((title, i) => ({ title, unit: i ? 'рейс' : 'мес.',
+      quantity: 1, price: i ? 500 : 2500, amount: i ? 500 : 2500 })) };
+  await page.route(/\/api\/supply\/imports[/?]/, async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (req.method() === 'POST') {
+      writes.push({ path: url.pathname, body: req.postDataJSON() });
+      return route.fulfill({ json: { id } });
+    }
+    const archived = writes.length === 2;
+    const record = { ...source, canClassify: !archived, canArchiveOriginal: writes.length === 1,
+      history: writes.map((w, i) => ({ date: '2026-12-16T08:00:00Z', actorName: 'Оператор', kinds: w.body.kinds,
+        result: i ? 'Исторический оригинал. Получено' : 'Подтверждены виды строк: Аренда, Доставка' })),
+      archivedOriginal: archived, historicalReceived: archived, result: archived ? 'Исторический оригинал' : 'На сверку',
+      version: String(writes.length).repeat(64), lines: source.lines.map((l,i) => ({ ...l, kind: writes[0]?.body.kinds[i] })) };
+    const sets = { all: [], review: archived ? [] : [record], duplicates: [], log: [record] };
+    const items = sets[url.searchParams.get('view') || 'all'];
+    const counts = Object.fromEntries(Object.entries(sets).map(([k, v]) => [k, v.length]));
+    return route.fulfill({ json: { items, total: items.length, counts, sources: ['MAX'] } });
+  });
+  const capture = async name => {
+    if (!process.env.C284_EVIDENCE) return;
+    await mkdir(process.env.C284_EVIDENCE, {recursive:true});
+    await page.screenshot({path:join(process.env.C284_EVIDENCE,'original-' + name + '-' + theme + '.png')});
+  };
+  await page.locator('#requests-status-tab-imports').click();
+  await click('На сверку · 1');
+  await click('№ УЧ-413');
+  await click('Указать виды строк');
+  await click('Подтвердить виды строк');
+  await detail.getByText('Укажите вид каждой строки оригинала.').waitFor();
+  assert.deepEqual(writes, []);
+  await detail.getByLabel('Вид строки 1').selectOption('rent');
+  await detail.getByLabel('Вид строки 2').selectOption('delivery');
+  await capture('kinds');
+  await click('Подтвердить виды строк');
+  await detail.waitFor({state: 'hidden'});
+  await click('№ УЧ-413');
+  await click('В историю без счёта');
+  await detail.getByText(/историческая пометка «Получено»/).waitFor();
+  await click('Назад');
+  assert.deepEqual(writes, [{ path: path + '/classify', body: {version:'0'.repeat(64), kinds:['rent','delivery']} }]);
+  await click('В историю без счёта');
+  await capture('confirm');
+  await click('Подтвердить запись в историю');
+  await panel.getByRole('button', {name:'На сверку · 0'}).waitFor();
+  await click('Журнал импорта · 1');
+  await click('№ УЧ-413');
+  await detail.getByText(/Историческая пометка «Получено»/).waitFor();
+  assert.equal(await detail.getByRole('button').count(), 0);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], {path:path+'/archive-original',body:{version:'1'.repeat(64),confirmOriginal:true}});
+  assert.deepEqual(errors, []);
+  await detail.getByText('Подтверждены виды строк: Аренда, Доставка').waitFor();
+  assert.equal(await detail.getByText('Оператор').count(), 2);
+  await capture('log');
+});
+
+test('C284 — одинаковые строки сравниваются по подтверждённому номеру оригинала', async t => {
+  const { page, errors, writes } = await fixture(t, 'soft');
+  const panel = page.locator('.import-view');
+  const item = { title: 'Монтаж', quantity: 1, unit: 'шт', amount: 500, price: 500 };
+  const doc = { number: 'УЧ-7', amount: 1000, currency: 'RUB', source: 'MAX' };
+  const original = { ...doc, id: oid(73), lines: [{ ...item, kind: 'service' }, { ...item, kind: 'goods' }],
+    existing: { ...doc, lines: [{ ...item, kind: 'goods', sourceLine: 2, materialName: 'Комплект' },
+      { ...item, kind: 'service', sourceLine: 1 }] } };
+  await page.route(/\/api\/supply\/imports\?/, route => route.fulfill({ json: {
+    items: [original], total: 1, counts: {all:0, review:1, duplicates:0, log:1}, sources: ['MAX'],
+  } }));
+  await page.locator('#requests-status-tab-imports').click();
+  await panel.getByRole('button', {name:'На сверку · 1'}).click();
+  await panel.getByRole('button', {name:'№ УЧ-7'}).click();
+  const rows = panel.locator('.im-compare tbody tr');
+  assert.match(await rows.nth(0).locator('td').last().innerText(), /Услуга/);
+  assert.match(await rows.nth(1).locator('td').last().innerText(), /Комплект/);
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
 });

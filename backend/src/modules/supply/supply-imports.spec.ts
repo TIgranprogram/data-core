@@ -2,7 +2,8 @@ import { ForbiddenException } from '@nestjs/common';
 import { Types } from 'mongoose';
 import type { StockScope } from '../../common/stock-scope';
 import type { SupplyImportRegisterDto } from './dto-supply-imports';
-import { businessKey, compareImport, inputIssue, invoiceSnapshot, wholeInvoice } from './supply-imports-match';
+import { businessKey, classifiedInvoice, compareImport, historicalVatCheck, inputIssue, invoiceSnapshot,
+  sourceFacts, wholeInvoice } from './supply-imports-match';
 import { addQueue, importPage, newImportViews } from './supply-imports-views';
 import { verifiedReceipt } from './supply-imports-read';
 import { intakeLineUid, prepareInvoiceIntake } from './supply-invoice-intake-values';
@@ -64,7 +65,7 @@ describe('C284 — отдельный реестр источников', () => 
   it('не заменяет записанный налог, неопределённую оплату, незавершённую приёмку и несовпадающие позиции', () => {
     for (const fields of [{ vatMode: 'none' }, { vatRate: 0 }, { declaredVatAmount: 0 },
       { declaredVatAmount: 30475.40 }, { financialLines: { [String(rows[0]._id)]: { declaredVatAmount: 10 } } },
-      { status: 'cancelled' }, { status: 'draft' }, { deletedAt: now }, { paymentSnapshot: { amount: 1, lines: [] } }]) {
+      { status: 'cancelled' }, { status: 'draft', no: '' }, { deletedAt: now }, { paymentSnapshot: { amount: 1, lines: [] } }]) {
       expect(historical(source, fields).review[0]).toMatchObject({ historicalLinkable: false, linkable: false });
     }
     expect(historical(source, { vatRate: 20 }).review[0].reason).toContain('расходятся с оригиналом');
@@ -78,6 +79,106 @@ describe('C284 — отдельный реестр источников', () => 
       { ...source, lines: source.lines!.map(l => ({ ...l, article: 'чужой' })) },
       { ...source, issue: 'material' as const }]) {
       expect(historical(input).review[0].historicalLinkable).toBe(false);
+    }
+  });
+
+  it('разрешает отдельный исторический НДС у полученного черновика с номером, без изменения оплаты', () => {
+    const draft = { ...header, status: 'draft' };
+    const views = historical(source, draft);
+    expect(views.review[0]).toMatchObject({ historicalLinkable: true, linkable: false, payment: 'unpaid',
+      existing: { status: 'draft', vatAmount: null, paidAmount: 0, receivedQty: 260 } });
+    const confirmed = historical(source, draft, linkedRows, true);
+    expect(confirmed.all[0]).toMatchObject({ status: 'draft', originalVat: { amount: 30475.41 },
+      vatAmount: null, calculatedVatAmount: null, payment: 'unpaid', balance: 169000 });
+    for (const fields of [{ no: '№' }, { intakeUid: 'c169' }, { vatMode: 'none' }, { declaredVatAmount: 0 }]) {
+      expect(historical(source, { ...draft, ...fields }).review[0].historicalLinkable).toBe(false);
+    }
+    const partial = linkedRows.map((r, i) => i ? r : { ...r, receivedQty: r.qty - 1 });
+    expect(historical(source, draft, partial).review[0].historicalLinkable).toBe(false);
+  });
+
+  it.each(['service', 'advance', 'rent', 'delivery'])('сверяет %s без карточки рядом с товаром, не меняет снимок', kind => {
+    const positions = [linkedRows[2], rows[1], linkedRows[0]];
+    const kinds = ['goods', kind, 'goods'];
+    const current = invoiceSnapshot(full, positions, cards, [], 'А', 'Завод');
+    const before = JSON.stringify(current);
+    const classified = classifiedInvoice(source, current, kinds);
+    expect(compareImport(source, classified)).toBeUndefined();
+    expect(classified.lines[1]).toMatchObject({ kind, sourceLine: 2, materialId: undefined });
+    expect(classified.lines[0]).toMatchObject({ kind: 'goods', sourceLine: 3, materialId: 'A' });
+    expect(JSON.stringify(current)).toBe(before);
+    for (const invalid of [undefined, [], ['goods', kind], ['goods', 'goods', 'goods'],
+      ['goods', 'unknown', 'goods'], ['goods', 'goods', kind]]) {
+      expect(compareImport(source, classifiedInvoice(source, current, invalid))).toMatch(/номенклатуры/);
+    }
+  });
+
+  it('сохраняет строгую сверку сторон, реквизитов и карточек, включая ранее удалённую и C169', () => {
+    const positions = [rows[0], ...linkedRows.slice(1)];
+    const kinds = ['service', 'goods', 'goods'];
+    const current = invoiceSnapshot(full, positions, cards, [], 'А', 'Завод');
+    for (const change of [{ companyId: 'другая' }, { supplierId: 'другой' }, { date: '2026-10-10' },
+      { number: '1' }, { vatAmount: 0 }, { currency: 'EUR' }, { amount: 1 }]) {
+      const input = { ...source, ...change };
+      expect(compareImport(input, classifiedInvoice(input, current, kinds))).toBeTruthy();
+    }
+    for (const change of [{ article: 'А-2' }, { unit: 'кг' }, { title: 'товар' }, { qty: 1 },
+      { priceHint: 1 }, { materialId: 'другая' }, { supplierId: 'нет' }]) {
+      const inv = invoiceSnapshot(full, [{ ...positions[0], ...change }, ...positions.slice(1)], cards, [], 'А', 'Завод');
+      expect(compareImport(source, classifiedInvoice(source, inv, kinds))).toBeTruthy();
+    }
+    const removed = new Map([['A', { name: 'Позиция', deletedAt: now }]]);
+    for (const inv of [invoiceSnapshot(full, positions, removed, [], 'А', 'Завод'),
+      invoiceSnapshot({ ...full, intakeUid: 'c169' }, positions, cards, [], 'А', 'Завод'),
+      invoiceSnapshot({ ...full, paymentSnapshot: { amount: 10, lines: [] } }, positions, cards, [], 'А', 'Завод')]) {
+      expect(compareImport(source, classifiedInvoice(source, inv, kinds))).toBeTruthy();
+    }
+  });
+
+  it('не игнорирует несовместимый вид строки в C169 и при отдельной доставке', () => {
+    const kinds = ['service', 'goods', 'goods'];
+    const native = invoiceSnapshot({ ...full, intakeUid: 'c169' }, linkedRows, cards, [], 'А', 'Завод');
+    expect(compareImport(source, classifiedInvoice(source, native))).toBeUndefined();
+    expect(compareImport(source, classifiedInvoice(source, native, ['goods', 'goods', 'goods']))).toBeUndefined();
+    expect(compareImport(source, classifiedInvoice(source, native, kinds))).toMatch(/вид строки/);
+    const delivery = invoiceSnapshot({ ...full, deliveryAmount: 100 }, linkedRows, cards, [], 'А', 'Завод');
+    expect(classifiedInvoice(source, delivery, kinds).reason).toMatch(/отдельную доставку/);
+    const changed = snapshot();
+    changed.reason = 'Не прошла сверка квитанции';
+    expect(classifiedInvoice(source, changed, kinds).reason).toMatch(/квитанции.*вид строки/);
+  });
+
+  it('сверяет повторы взаимно однозначно и привязывает вид к позиции, независимо от порядка', () => {
+    const twins = { ...source, lines: [source.lines![0], source.lines![1], source.lines![1]] };
+    const kinds = ['goods', 'service', 'goods'];
+    const positions = [linkedRows[0], { ...linkedRows[2], title: rows[1].title }, rows[1]];
+    const current = invoiceSnapshot(full, positions, cards, [], 'А', 'Завод');
+    const classified = classifiedInvoice(twins, current, kinds);
+    expect(compareImport(twins, classified)).toBeUndefined();
+    expect(classified.lines.map(l => l.sourceLine)).toEqual([1, 3, 2]);
+    expect(compareImport(twins, classifiedInvoice(twins, current, ['goods', 'service', 'service']))).toBeTruthy();
+    const reversed = { ...twins, lines: [...twins.lines].reverse() };
+    expect(sourceFacts(twins, kinds)).toBe(sourceFacts(reversed, [...kinds].reverse()));
+    expect(sourceFacts(twins, kinds)).not.toBe(sourceFacts(twins, ['service', 'goods', 'goods']));
+  });
+
+  it('для услуги в полученном черновике допускает только пропуск налога, без переноса по строкам', () => {
+    const draft = { ...header, status: 'draft' };
+    const kinds = ['goods', 'service', 'goods'];
+    const positions = [rows[1], linkedRows[2], linkedRows[0]];
+    const check = (fields: object = {}, changes: object = {}) => {
+      const invoice = { ...draft, ...fields };
+      const updated = [{ ...positions[0], ...changes }, ...positions.slice(1)];
+      const current = invoiceSnapshot(invoice, updated, cards, [], 'А', 'Завод');
+      return historicalVatCheck(source, classifiedInvoice(source, current, kinds), invoice);
+    };
+    expect(check()).toEqual({ fits: true });
+    for (const fields of [{ vatMode: 'none' }, { vatRate: 0 }, { declaredVatAmount: 0 },
+      { financialLines: { [String(rows[1]._id)]: { declaredVatAmount: 0 } } }, { intakeUid: 'c169' }]) {
+      expect(check(fields)?.fits).toBeFalsy();
+    }
+    for (const changes of [{ receivedQty: 1 }, { status: 'ordered' }, { article: 'А' }, { title: 'иной' }]) {
+      expect(check({}, changes)?.fits).toBeFalsy();
     }
   });
 

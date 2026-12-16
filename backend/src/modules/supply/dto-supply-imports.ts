@@ -9,6 +9,7 @@ const day = /^\d{4}-\d{2}-\d{2}$/;
 // Принимаем только реквизиты. Ссылок, путей и поля для переписки в журнале нет.
 const label = /^(?!.*(?:[a-z][a-z0-9+.-]*:\/\/|https?:|www\.|(?:^|[\s/])[\p{L}\d._-]+\.[\p{L}]{2,}(?:[/?#]|$)|[\\@\u0000-\u001f]))(?=.*\S).+$/iu;
 const issues = ['company', 'lines', 'material', 'mismatch', 'gap', 'skipped'] as const;
+export const IMPORT_LINE_KINDS = ['goods', 'service', 'advance', 'rent', 'delivery'] as const;
 
 export class SupplyImportLineDto {
   @ApiProperty() @Matches(label) @MaxLength(500) title!: string;
@@ -48,6 +49,17 @@ export class SupplyImportRegisterDto {
 
 export class SupplyImportVersionDto {
   @ApiProperty() @Matches(digest) version!: string;
+}
+
+export class SupplyImportClassifyDto extends SupplyImportVersionDto {
+  @ApiProperty({ enum: IMPORT_LINE_KINDS, isArray: true, description: 'Подтверждённый вид каждой строки в порядке оригинала' })
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @IsIn(IMPORT_LINE_KINDS, { each: true })
+  kinds!: string[];
+}
+
+export class SupplyImportArchiveDto extends SupplyImportVersionDto {
+  @ApiProperty({ description: 'Подтвердить исторический оригинал без рабочих операций' })
+  @IsIn([true]) confirmOriginal!: boolean;
 }
 
 export class SupplyImportLinkDto extends SupplyImportVersionDto {

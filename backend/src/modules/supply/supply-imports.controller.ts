@@ -7,7 +7,10 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import { StockScoped } from '../../common/decorators/stock-scoped.decorator';
 import { OwnerIdempotency } from '../../common/idempotency/owner-idempotency.decorator';
 import type { StockScope } from '../../common/stock-scope';
-import { SupplyImportLinkDto, SupplyImportQueryDto, SupplyImportRegisterDto, SupplyImportSelectionDto, SupplyImportVersionDto } from './dto-supply-imports';
+import {
+  SupplyImportArchiveDto, SupplyImportClassifyDto, SupplyImportLinkDto, SupplyImportQueryDto,
+  SupplyImportRegisterDto, SupplyImportSelectionDto, SupplyImportVersionDto,
+} from './dto-supply-imports';
 import { SupplyImportsService } from './supply-imports.service';
 
 @ApiTags('Снабжение')
@@ -41,6 +44,26 @@ export class SupplyImportsController {
   @AuditAction({ action: 'supply.import.register', entityType: 'SupplyImport' })
   register(@Body() dto: SupplyImportRegisterDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
     return this.imports.register(dto, user, scope);
+  }
+
+  @Post(':id/classify')
+  @OwnerIdempotency()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Roles('admin')
+  @AuditAction({ action: 'supply.import.classify', entityType: 'SupplyImport', idParam: 'id' })
+  classify(@Param('id') id: string, @Body() dto: SupplyImportClassifyDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
+    return this.imports.confirmSource(id, dto, user, scope);
+  }
+
+  @Post(':id/archive-original')
+  @OwnerIdempotency()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Roles('admin')
+  @AuditAction({ action: 'supply.import.archive-original', entityType: 'SupplyImport', idParam: 'id' })
+  archiveOriginal(@Param('id') id: string, @Body() dto: SupplyImportArchiveDto, @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
+    return this.imports.confirmSource(id, dto, user, scope);
   }
 
   @Post(':id/link')

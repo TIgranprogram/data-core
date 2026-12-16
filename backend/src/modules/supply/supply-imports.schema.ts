@@ -13,7 +13,14 @@ export class SupplyImport {
   @Prop({ type: Types.ObjectId, index: true }) invoiceId?: Types.ObjectId;
   /** Налоговые реквизиты остаются в неизменяемом input этого источника. */
   @Prop() historicalVat?: boolean;
-  @Prop({ type: [Object], required: true }) history!: { date: Date; actor: string; result: string; digest: string }[];
+  /** Классификация оператора в порядке строк input. Архивируем только одно появление. */
+  @Prop({ type: [String], default: undefined }) kinds?: string[];
+  @Prop() archivedOriginal?: boolean;
+  @Prop() historicalReceived?: boolean;
+  @Prop({ type: [Object], required: true }) history!: {
+    date: Date; actor: string; result: string; digest: string;
+    operation?: 'classify' | 'archive-original'; kinds?: string[];
+  }[];
 }
 export const SupplyImportSchema = SchemaFactory.createForClass(SupplyImport);
 SupplyImportSchema.index({ sourceKey: 1 }, { unique: true });

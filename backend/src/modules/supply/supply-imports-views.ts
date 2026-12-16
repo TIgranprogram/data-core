@@ -3,12 +3,13 @@ import { legalHash } from '../../common/legal/legal-utils';
 import { parseList } from '../../common/list-query';
 import type { SupplyImportQueryDto, SupplyImportItemDto } from './dto-supply-imports';
 import type { FinancialRecord } from './invoice-financials';
-import { businessKey, compareImport, historicalVatCheck, inputIssue, invoiceKey, sourceFacts, type ImportInvoice } from './supply-imports-match';
+import { businessKey, classifiedInvoice, compareImport, historicalVatCheck, inputIssue, invoiceKey, sourceFacts, type ImportInvoice } from './supply-imports-match';
+import { completeKinds, originalIssue } from './supply-imports-original';
 import type { SupplyImport } from './supply-imports.schema';
 
 type Origin = {
   source: string; group?: string; importedAt: Date; fileName?: string;
-  history: { date: Date; result: string; actor?: string; actorName?: string }[];
+  history: { date: Date; result: string; actor?: string; actorName?: string; kinds?: string[] }[];
   periodFrom?: string; periodTo?: string;
   originalVat?: { mode: string; rate: number; amount: number };
 };
@@ -17,6 +18,8 @@ export type Entry = Origin & {
   invoiceId?: string; existing?: ImportInvoice; existingInvoiceId?: string; companyId?: string; companyName?: string;
   supplierName?: string; number?: string; date?: string; receipt?: string; payment?: string;
   amount?: number | null; currency?: string; lines?: unknown[]; vatAmount?: number | null;
+  canClassify?: boolean; canArchiveOriginal?: boolean; archivedOriginal?: boolean;
+  archivedOriginalId?: string; historicalReceived?: boolean;
 };
 type Confirmed = ImportInvoice & Origin & { result: string };
 export function newImportViews() {
@@ -49,8 +52,10 @@ function indexBy<T>(items: T[], key: (row: T) => string | undefined) {
 /** Появления одного файла сохраняем в журнале. Любая неоднозначность запрещает привязку. */
 export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: FinancialRecord[],
   available: Map<string, ImportInvoice>, companies: Map<string, string>, suppliers: Map<string, string>,
-  allowUnmatched: boolean, photoHashes: Map<string, string>) {
+  allowUnmatched: boolean, photoHashes: Map<string, string>, canConfirm = false,
+  unavailableHashes = new Set<string>(), unavailableKeys = new Set<string>()) {
   const byKey = indexBy(invoices, invoiceKey);
+  const byIntakeKey = indexBy(invoices, inv => inv.intakeBusinessKey);
   const byId = new Map(invoices.map(inv => [String(inv._id), inv]));
   const hashes = (inv: FinancialRecord) => new Set<string>([inv.intakeSourceSha256,
     ...(inv.fileIds || []).map((id: unknown) => photoHashes.get(String(id)))].filter(Boolean));
@@ -58,34 +63,53 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
   const sameFile = indexBy(queue, q => q.input.sha256);
   const sameKey = indexBy(queue, q => q.businessKey);
   const facts = new Map<SupplyImport, string>();
+  const classified = new Map<SupplyImport, string>();
   const fingerprint = (q: SupplyImport) => {
     if (!facts.has(q)) facts.set(q, sourceFacts(q.input));
     return facts.get(q);
   };
+  const categories = (q: SupplyImport) => {
+    if (q.kinds && !classified.has(q)) classified.set(q, sourceFacts(q.input, q.kinds));
+    return classified.get(q);
+  };
   for (const q of queue) {
     const d = q.input;
     const key = businessKey(d);
-    const candidates = new Set([...(byKey.get(key || '') || []), ...(byFile.get(d.sha256 || '') || []).map(x => x.inv)]);
+    const candidates = new Set([...(byKey.get(key || '') || []), ...(byIntakeKey.get(key || '') || []),
+      ...(byFile.get(d.sha256 || '') || []).map(x => x.inv)]);
     const linked = byId.get(String(q.invoiceId));
     // После смены плательщика прежняя запись очереди не должна открывать историю чужого счёта.
     if (q.invoiceId && (!linked || String(linked.payerCompanyId) !== d.companyId)) continue;
     if (linked) candidates.add(linked);
     const [inv] = candidates;
-    const current = inv && available.get(String(inv._id));
-    // Не выдаём даже количество чужих документов и их следы в журнале.
-    if ([...candidates].some(x => !x.deletedAt && !available.has(String(x._id)))) continue;
+    const snapshot = inv && available.get(String(inv._id));
+    const current = snapshot && classifiedInvoice(d, snapshot, q.kinds);
+    // У уже сохранённого оригинала администратор должен видеть конфликт даже
+    // с пустым счётом. Никаких реквизитов недоступного счёта не возвращаем.
+    const inaccessible = [...candidates].some(x => !x.deletedAt && !available.has(String(x._id)));
+    if (inaccessible && !(canConfirm && q.archivedOriginal)) continue;
     if (!allowUnmatched && (!current || candidates.size > 1 || !d.companyId)) continue;
     const peers = new Set([...(sameFile.get(d.sha256 || '') || []), ...(sameKey.get(key || '') || [])]);
     peers.delete(q);
-    const conflict = [...peers].some(other => other.businessKey !== key || other.input.sha256 !== d.sha256
+    const peersList = [...peers];
+    const choices = new Set([q, ...peersList].filter(v => v.kinds).map(categories));
+    const conflict = choices.size > 1 || unavailableHashes.has(d.sha256 || '') || unavailableKeys.has(key || '')
+      || peersList.some(other => other.businessKey !== key || other.input.sha256 !== d.sha256
       || fingerprint(other) !== fingerprint(q)
       || (other.invoiceId && current && String(other.invoiceId) !== current.id));
     const knownHashes = inv ? hashes(inv) : new Set<string>();
     const error = inputIssue(d);
+    const archiveError = error || originalIssue(q, companies, suppliers);
+    const archived = q.archivedOriginal ? q : !archiveError && !conflict ? peersList.find(p => p.archivedOriginal) : undefined;
+    const canClassify = canConfirm && !!d.companyId && companies.has(d.companyId) && !!d.lines?.length
+      && !q.invoiceId && !archived && d.issue !== 'skipped';
+    const canArchiveOriginal = canClassify && !archiveError && !conflict && candidates.size === 0
+      && completeKinds(q.kinds, d.lines?.length || 0) && !peersList.some(p => p.invoiceId || p.archivedOriginal);
     const blocked = error || (conflict ? 'Противоречивые реквизиты, позиции, НДС или контрольные суммы в журнале'
+      : archived && candidates.size ? 'У исторического оригинала появился счёт. Требуется сверка'
       : candidates.size > 1 ? 'Несколько счетов с тем же ключом или оригиналом'
       : inv?.deletedAt ? 'Счёт в архиве. Требуется сверка'
-      : !current ? 'Не найден рабочий счёт. Проверьте реквизиты и повторите поиск'
+      : !current ? archiveError || (archived ? undefined : 'Не найден рабочий счёт. Проверьте реквизиты и повторите поиск')
       : key !== invoiceKey(inv) || (knownHashes.size && !knownHashes.has(d.sha256!)) ? 'Реквизиты или контрольная сумма не совпадают'
       : undefined);
     const matching = !blocked && current ? compareImport(d, current) : undefined;
@@ -96,24 +120,29 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       : [matching, historical?.conflict].filter(Boolean).join('. ') || undefined);
     const confirmed = !!q.invoiceId && !!current && String(q.invoiceId) === current.id && !reason;
     const linkable = !q.invoiceId && !!current && !reason;
-    const result = confirmed ? (stored ? 'Привязан оригинал. НДС только в источнике' : 'Привязка подтверждена')
+    const result = archived && !reason ? (archived.historicalReceived ? 'Исторический оригинал. Получено' : 'Исторический оригинал')
+      : confirmed ? (stored ? 'Привязан оригинал. НДС только в источнике' : 'Привязка подтверждена')
       : linkable ? 'Возможный дубль' : 'На сверку';
     const origin = { source: d.source, group: d.group, fileName: d.fileName, importedAt: q.createdAt,
       ...(stored && d.vatMode && d.vatRate != null && d.vatAmount != null
         ? { originalVat: { mode: d.vatMode, rate: d.vatRate, amount: d.vatAmount } } : {}),
-      periodFrom: d.periodFrom, periodTo: d.periodTo, history: q.history.map(({ date, actor, result }) => ({ date, actor, result })) };
-    const version = legalHash([q._id, q.history, current?.version, reason, historicalLinkable, [...peers].map(v => String(v._id)).sort()]);
+      periodFrom: d.periodFrom, periodTo: d.periodTo, history: q.history.map(({ date, actor, result, kinds }) => ({ date, actor, result, kinds })) };
+    const version = legalHash([q._id, q.history, q.kinds, current?.version, reason, historicalLinkable,
+      peersList.map(v => legalHash([v._id, categories(v), v.invoiceId, v.archivedOriginal])).sort()]);
     const item = {
       ...origin, id: String(q._id), version, reason, result, linkable, historicalLinkable,
-      retryable: !error && !conflict && candidates.size === 0 && !q.invoiceId,
+      canClassify, canArchiveOriginal, archivedOriginal: !!archived,
+      ...(archived ? { archivedOriginalId: String(archived._id), historicalReceived: !!archived.historicalReceived } : {}),
+      retryable: !error && !conflict && candidates.size === 0 && !q.invoiceId && !archived,
       existingInvoiceId: current?.id, existing: current, number: d.number, date: d.date,
       companyId: d.companyId, companyName: companies.get(d.companyId || ''), supplierName: suppliers.get(d.supplierId || ''),
       payment: current?.payment, receipt: current?.receipt, paidAmount: current?.paidAmount, balance: current?.balance,
       receivedQty: current?.receivedQty, remainingQty: current?.remainingQty,
       amount: d.amount, currency: d.currency, vatAmount: d.vatAmount, vatMode: d.vatMode, vatRate: d.vatRate,
-      lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1) })),
+      lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1), kind: q.kinds?.[i] })),
     };
     views.log.push(item);
+    if (archived && !reason) continue;
     if (confirmed && current) views.all.push({ ...current, ...origin, result, reason });
     else if (linkable) views.duplicates.push(item);
     else if (d.issue !== 'skipped') views.review.push(item);

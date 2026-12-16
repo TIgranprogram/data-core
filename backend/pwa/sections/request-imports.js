@@ -19,22 +19,81 @@ const open = (id, label) => id ? h('a', { href: href(id) }, label) : label;
 function table(head, rows) {
   return kitTable({ columns: head.map(label => ({ label })), rows, label: head[0] });
 }
-function compare(r) {
+const kinds = { goods: 'Товар', service: 'Услуга', advance: 'Аванс', rent: 'Аренда', delivery: 'Доставка' };
+const kindLabel = x => Object.hasOwn(kinds, x.kind) ? kinds[x.kind] : '';
+
+function originalActions(r, done, summary) {
+  if (!session.canEdit || session.user?.role !== 'admin' || r.archivedOriginal || !r.lines?.length ||
+      (!r.canClassify && !r.canArchiveOriginal)) return null;
+  const panel = h('div', { class: 'im-stage' });
+  const choose = () => panel.replaceChildren(row(
+    r.canClassify && actionButton('Указать виды строк', classify),
+    r.canArchiveOriginal && actionButton('В историю без счёта', archive)));
+  const showReview = (action, label, content, payload) => {
+    const status = h('div', { role: 'status' });
+    const back = actionButton('Назад', () => { summary.hidden = false; choose(); });
+    content.addEventListener('change', () => { status.textContent = ''; });
+    const save = actionButton(label, async () => {
+      const fields = payload();
+      if (!fields) { status.textContent = 'Укажите вид каждой строки оригинала.'; return; }
+      back.disabled = true;
+      content.inert = true;
+      try {
+        await api(base + '/' + encodeURIComponent(r.id) + '/' + action, {
+          method: 'POST', noWait: true, body: { version: r.version, ...fields },
+        });
+        if (panel.isConnected) done();
+      } catch (e) {
+        status.textContent = e.message || 'Проверьте результат в журнале импорта.';
+        if (e.writeOutcomeUnknown || e.status === 409) {
+          panel.replaceChildren(status, actionButton('Обновить реестр', done));
+          return;
+        }
+        back.disabled = false;
+        content.inert = false;
+      }
+    });
+    panel.replaceChildren(content, status, row(save, back));
+  };
+  function classify() {
+    const controls = r.lines.map((x, i) => select({ label: 'Вид строки ' + (i + 1), value: x.kind || '',
+      options: [opt('', 'Выберите вид'), ...Object.entries(kinds)] }));
+    summary.hidden = true;
+    showReview('classify', 'Подтвердить виды строк', h('div', null,
+      row('Сверьте каждую строку с оригиналом. Для товара нужна карточка номенклатуры.'),
+      r.existing ? compare(r, controls) : details(r, 'original', controls)), () => {
+      const kinds = controls.map(el => el.value);
+      return kinds.every(Boolean) ? { kinds } : null;
+    });
+  }
+  function archive() {
+    showReview('archive-original', 'Подтвердить запись в историю', h('div', null,
+      row('Сохранить оригинал ' + num(r) + ' только в журнале импорта? Рабочий счёт, заявки, оплата и складские движения не создаются.'),
+      r.date && r.date <= '2026-11-15' && row('В журнале появится историческая пометка «Получено».')),
+    () => ({ confirmOriginal: true }));
+  }
+  choose();
+  return panel;
+}
+function compare(r, controls) {
   const other = r.existing;
   const left = r.lines || [], remaining = [...(other.lines || [])];
   const normal = value => String(value || '').trim().toLowerCase().replace(/\s+/gu, ' ');
-  const aligned = left.map(x => {
-    const matches = y => normal(x.title) === normal(y.title) && normal(x.unit) === normal(y.unit)
+  // После сверки сервер различает даже одинаковые строки оригинала.
+  const aligned = left.map((x, index) => {
+    const confirmed = remaining.findIndex(y => y.sourceLine === index + 1);
+    if (confirmed >= 0) return [x, remaining.splice(confirmed, 1)[0]];
+    const matches = y => y.sourceLine == null && normal(x.title) === normal(y.title) && normal(x.unit) === normal(y.unit)
       && (!x.article || normal(x.article) === normal(y.article));
     let i = remaining.findIndex(y => matches(y) && x.quantity === y.quantity && x.amount === y.amount);
     if (i < 0 && remaining.filter(matches).length === 1) i = remaining.findIndex(matches);
     return [x, i < 0 ? null : remaining.splice(i, 1)[0]];
   });
-  const position = (x, doc) => {
+  const position = (x, doc, kind) => {
     if (!x) return cell('Нет соответствующей строки');
     const rate = x.vatRate ?? (x.vat != null ? doc.vatRate : null);
     return cell(h('strong', null, x.title),
-      row(x.materialName && 'Номенклатура · ' + x.materialName, x.article && 'Арт. ' + x.article, x.color),
+      row(kind || kindLabel(x), x.materialName && 'Номенклатура · ' + x.materialName, x.article && 'Арт. ' + x.article, x.color),
       row(missing(x.quantity) + ' ' + (x.unit || ''), '×', amountText(x.price, doc.currency),
         h('strong', null, amountText(x.amount, doc.currency))),
       row('НДС', rate != null && rate + '%', amountText(x.vat, doc.currency)));
@@ -42,7 +101,7 @@ function compare(r) {
   return h('div', { class: 'im-compare' },
     h('div', { class: 'im-grid' }, details({ ...r, lines: [] }, 'original'), details({ ...other, lines: [] }, 'account')),
     table(['В оригинале', 'На сайте'], [...aligned, ...remaining.map(y => [null, y])]
-      .map(([x,y]) => h('tr', null, position(x, r), position(y, other)))));
+      .map(([x,y], i) => h('tr', null, position(x, r, controls?.[i]), position(y, other)))));
 }
 
 function originalTax(r) {
@@ -51,7 +110,7 @@ function originalTax(r) {
   return row(h('strong', null, 'НДС оригинала'), mode, vat.rate != null && vat.rate + '%', amountText(vat.amount, r.currency));
 }
 
-function details(r, side) {
+function details(r, side, controls) {
   const lines = r.lines || [];
   const tax = r.vatAmount ?? r.calculatedVatAmount;
   return h('div', { class: 'im-stage' },
@@ -59,8 +118,9 @@ function details(r, side) {
     row(r.source, r.group, r.fileName, r.periodFrom && date(r.periodFrom), r.periodTo && date(r.periodTo), r.importedAt && dateTime(r.importedAt), r.reason || r.result),
     (side === 'original' || r.originalVat) && originalTax(r),
     side !== 'original' && (side === 'account' || r.originalVat || tax != null) && row('НДС в учёте', amountText(tax, r.currency)),
-    lines.length ? table(['В оригинале', 'Номенклатура', 'Артикул', 'Ед.', 'Кол-во', 'Цена', 'НДС', 'Сумма'],
-      lines.map(x => h('tr', null, [x.title, x.materialName, x.article, x.unit, x.quantity, amountText(x.price,r.currency), x.vatRate != null ? x.vatRate + '% · ' + amountText(x.vat,r.currency) : x.vat, amountText(x.amount,r.currency)].map(v => cell(missing(v)))))) : null,
+    r.historicalReceived && row('Историческая пометка «Получено» без движения по складу'),
+    lines.length ? table(['В оригинале', 'Номенклатура / вид', 'Артикул', 'Ед.', 'Кол-во', 'Цена', 'НДС', 'Сумма'],
+      lines.map((x, i) => h('tr', null, [x.title, controls?.[i] || x.materialName || kindLabel(x), x.article, x.unit, x.quantity, amountText(x.price,r.currency), x.vatRate != null ? x.vatRate + '% · ' + amountText(x.vat,r.currency) : x.vat, amountText(x.amount,r.currency)].map(v => cell(missing(v)))))) : null,
     (r.history || []).map(x => row(x.date && dateTime(x.date), x.result, x.actorName)));
 }
 
@@ -179,8 +239,10 @@ export function importRail() {
             const extra = h('tr', { hidden: true, class: 'im-detail' });
             const toggle = actionButton(num(x), () => {
               extra.hidden = !extra.hidden; toggle.setAttribute('aria-expanded', String(!extra.hidden));
-              if (!extra.hidden && !extra.childElementCount) extra.append(h('td', { colSpan: 6 },
-                x.existing ? compare(x) : details(x, x.invoiceId ? undefined : 'original'),
+              if (extra.hidden || extra.childElementCount) return;
+              const summary = h('div', null, x.existing ? compare(x) : details(x, x.invoiceId ? undefined : 'original'));
+              extra.append(h('td', { colSpan: 6 }, summary,
+                active !== 'all' && originalActions(x, () => { clear(); return load(); }, summary),
                 row(open(x.existingInvoiceId || x.invoiceId, x.existingInvoiceId ? 'Открыть существующий счёт' : x.invoiceId ? 'Открыть счёт' : ''),
                   x.historicalLinkable === true && active === 'review' && x.existingInvoiceId && session.canEdit
                     && row(resolveRecord(x, 'link', 'Привязать оригинал', true)),

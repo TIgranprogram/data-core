@@ -4704,6 +4704,72 @@
         ]
       }
     },
+    "/api/supply/imports/{id}/classify": {
+      "post": {
+        "operationId": "SupplyImportsController_classify",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyImportClassifyDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
+    "/api/supply/imports/{id}/archive-original": {
+      "post": {
+        "operationId": "SupplyImportsController_archiveOriginal",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyImportArchiveDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/supply/imports/{id}/link": {
       "post": {
         "operationId": "SupplyImportsController_link",
@@ -26590,6 +26656,48 @@
           "source",
           "sourceId",
           "group"
+        ]
+      },
+      "SupplyImportClassifyDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "kinds": {
+            "type": "array",
+            "description": "Подтверждённый вид каждой строки в порядке оригинала",
+            "items": {
+              "type": "string",
+              "enum": [
+                "goods",
+                "service",
+                "advance",
+                "rent",
+                "delivery"
+              ]
+            }
+          }
+        },
+        "required": [
+          "version",
+          "kinds"
+        ]
+      },
+      "SupplyImportArchiveDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "confirmOriginal": {
+            "type": "boolean",
+            "description": "Подтвердить исторический оригинал без рабочих операций"
+          }
+        },
+        "required": [
+          "version",
+          "confirmOriginal"
         ]
       },
       "SupplyImportLinkDto": {

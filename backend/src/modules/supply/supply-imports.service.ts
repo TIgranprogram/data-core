@@ -8,11 +8,14 @@ import { legalHash } from '../../common/legal/legal-utils';
 import { oid } from '../../common/list-query';
 import { canSeeMoney, effectiveRoles } from '../../common/roles-hierarchy';
 import type { StockScope } from '../../common/stock-scope';
-import type { SupplyImportItemDto, SupplyImportQueryDto, SupplyImportRegisterDto } from './dto-supply-imports';
+import type {
+  SupplyImportArchiveDto, SupplyImportClassifyDto, SupplyImportItemDto, SupplyImportQueryDto, SupplyImportRegisterDto,
+} from './dto-supply-imports';
 import { lockInvoiceIdentity } from './supply-invoice-identity';
 import { SupplyInvoice } from './supply-invoice.schema';
 import { SupplyRequest } from './supply-request.schema';
 import { businessKey, type ImportInvoice } from './supply-imports-match';
+import { completeKinds } from './supply-imports-original';
 import { allowedCompanies, readImports } from './supply-imports-read';
 import { SupplyImport } from './supply-imports.schema';
 import { visibleImportHistory } from './supply-imports-history';
@@ -20,6 +23,9 @@ import { importPage, type Entry } from './supply-imports-views';
 
 const missing = () => new NotFoundException('Источник или счёт недоступен');
 const changed = () => new ConflictException('Данные изменились. Обновите список и повторите сверку');
+const kindNames: Record<string, string> = {
+  goods: 'товар', service: 'услуга', advance: 'аванс', rent: 'аренда', delivery: 'доставка',
+};
 
 function access(user: AuthenticatedUser) {
   if (!canSeeMoney(user) || !effectiveRoles(user.role).includes('manager') || user.keyScope) {
@@ -172,11 +178,11 @@ export class SupplyImportsService implements OnModuleInit {
       const entry = { date: new Date(), actor: user.id, digest, result: existing ? 'Уточнены реквизиты' : 'Источник зарегистрирован' };
       const key = businessKey(input);
       if (existing) {
-        if (existing.invoiceId || !version || (existing.input.sha256 && existing.input.sha256 !== input.sha256)) throw changed();
+        if (existing.invoiceId || existing.archivedOriginal || !version || (existing.input.sha256 && existing.input.sha256 !== input.sha256)) throw changed();
         const current = await this.entry(String(existing._id), user, scope, session);
-        if (current.version !== version) throw changed();
+        if (current.version !== version || current.archivedOriginal) throw changed();
         await this.queue.updateOne({ _id: existing._id }, {
-          $set: { input, ...(key ? { businessKey: key } : {}) }, ...(!key ? { $unset: { businessKey: 1 } } : {}),
+          $set: { input, ...(key ? { businessKey: key } : {}) }, $unset: { kinds: 1, ...(!key ? { businessKey: 1 } : {}) },
           $push: { history: entry },
         }, { session }).exec();
         return { id: String(existing._id), repeated: false };
@@ -195,11 +201,49 @@ export class SupplyImportsService implements OnModuleInit {
     return item;
   }
 
+  async confirmSource(id: string, dto: SupplyImportClassifyDto | SupplyImportArchiveDto, user: AuthenticatedUser, scope: StockScope | null) {
+    access(user);
+    if (user.role !== 'admin' || scope) throw new ForbiddenException('Подтверждать оригиналы может администратор без складских ограничений');
+    const kinds = 'kinds' in dto ? dto.kinds : undefined;
+    const operation = kinds ? 'classify' : 'archive-original';
+    if (!kinds && (!('confirmOriginal' in dto) || dto.confirmOriginal !== true)) {
+      throw new BadRequestException('Подтвердите исторический оригинал');
+    }
+    return this.transaction(async session => {
+      const item = await this.entry(id, user, scope, session);
+      if (!item.companyId || (user.organizationId && item.companyId !== user.organizationId)) throw missing();
+      const previous = await this.queue.findOne({ _id: oid(id), 'input.companyId': item.companyId, invoiceId: null })
+        .select('kinds archivedOriginal historicalReceived').slice('history', -1).session(session).lean().exec();
+      if (!previous) throw changed();
+      const last = previous.history[0];
+      const repeated = kinds ? item.canClassify && legalHash(previous.kinds || []) === legalHash(kinds)
+        : previous.archivedOriginal && !item.reason;
+      if (repeated && last?.operation === operation && (item.version === dto.version || last.digest === dto.version)) {
+        return { id, result: last.result, repeated: true, archivedOriginal: !!previous.archivedOriginal,
+          historicalReceived: previous.historicalReceived };
+      }
+      if (item.version !== dto.version) throw changed();
+      if (kinds && !completeKinds(kinds, item.lines?.length || 0)) throw new BadRequestException('Укажите вид каждой строки оригинала');
+      if (kinds ? !item.canClassify : !item.canArchiveOriginal) {
+        throw new ConflictException('Проверьте вид строк, реквизиты, НДС и возможные дубли оригинала');
+      }
+      const historicalReceived = !kinds && !!item.date && item.date <= '2026-11-15';
+      const fields = kinds ? { kinds } : { archivedOriginal: true, historicalReceived };
+      const result = kinds ? 'Подтверждены виды строк: ' + kinds.map(k => kindNames[k]).join(', ')
+        : 'Исторический оригинал' + (historicalReceived ? '. Получено' : '');
+      const history = { date: new Date(), actor: user.id, digest: dto.version, operation, result, ...(kinds ? { kinds } : {}) };
+      const saved = await this.queue.updateOne({ _id: oid(id), invoiceId: null, archivedOriginal: { $ne: true } },
+        { $set: fields, $push: { history } }, { session }).exec();
+      if (!saved.matchedCount) throw changed();
+      return { id, result, repeated: false, ...fields };
+    });
+  }
+
   async resolve(id: string, version: string, user: AuthenticatedUser, scope: StockScope | null, invoiceId?: string, historicalVat = false) {
     access(user);
     return this.transaction(async session => {
       const item = await this.entry(id, user, scope, session);
-      if (item.version !== version) throw changed();
+      if (item.version !== version || item.archivedOriginal) throw changed();
       if (invoiceId && (!(historicalVat ? item.historicalLinkable : item.linkable) || item.existingInvoiceId !== invoiceId)) {
         throw new ConflictException('Сначала сверьте реквизиты, позиции и НДС');
       }

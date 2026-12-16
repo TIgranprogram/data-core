@@ -9,6 +9,7 @@
 - C307, корзины в трёх колонках: `tools/logs/c307-qa-board.mjs:151`, `:285`, `:321`, [UI-REVIEW](../../crew/C307-basket-board-return/UI-REVIEW.md). Chromium 4/4, карандаш 36 × 36 px, раскрытие по шапке и свободной области, сохранение состояния после перезагрузки. Коммит: `747b91b8` плюс рабочая дельта C307.
 
 
+- C284, только история — `backend/test/e2e/c284-source-history.e2e-spec.ts`, граница 15/16 ноября, сверка строк, дубли и сохранение фактов. Выбор в реестре — `backend/pwa/sections/c284-import-board-browser.test.mjs`.
 - C284, оплата после получения на объект. Регрессия: ackend/test/e2e/supply-invoices.e2e-spec.ts:147. Исходный ответ 400, с исправлением 47/47 тестов. Коммит: 2fd215fb плюс правка перехода и теста. Проверка: 03.12.2026.
 
 - C280, каталог металлопроката: `backend/pwa/sections/c280-request-cart-browser.test.mjs:127`. 17/17 сценариев в Edge. На перечитанном каталоге видны 414/414 материалов Дипос. Снимки `docs/crew/C280-request-cart/evidence/metal-families.png` и `metal-families-dark.png`. Проверенная база, коммит: e8ea7ba5 плюс рабочие изменения каталога.

@@ -38,8 +38,8 @@ export async function visibleImportHistory(connection: Connection, rows: Entry[]
   ]).toArray() : [];
   const names = new Map(users.map(u => [String(u._id), String(u.displayName || u.fullName || '').trim()]));
   for (const row of rows) {
-    row.history = row.history.map(({ date, result, actor }) => ({
-      date, result, ...(actor ? { actorName: names.get(actor) || 'Сотрудник' } : {}),
+    row.history = row.history.map(({ date, result, actor, kinds }) => ({
+      date, result, ...(kinds ? { kinds } : {}), ...(actor ? { actorName: names.get(actor) || 'Сотрудник' } : {}),
     })).sort((a, b) => Number(a.date) - Number(b.date));
   }
 }

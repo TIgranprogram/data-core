@@ -29,6 +29,12 @@ describe('C284 — исключения предпросмотра', () => {
     expect(exclusion({ ...payment, companyId: '2' }, pay, invoice)).toMatch(/компанию/);
     expect(exclusion({ action: 'cancel', reason: 'Причина' }, item, invoice)).toMatch(/запрещена/);
   });
+  it('исключает нескладскую позицию из прихода, сохраняя товарную часть и проверку платежа', () => {
+    const mixed = { ...invoice, lines: [invoice.lines[0], { ...invoice.lines[1], kind: 'service', materialId: undefined }] };
+    expect(exclusion(stock, { ...item, lines: [{ id: 'c', quantity: 3 }] }, mixed)).toMatch(/только товарную/);
+    expect(exclusion(stock, { ...item, lines: [{ id: 'b', quantity: 2 }] }, mixed)).toBeUndefined();
+    expect(exclusion(payment, { ...item, amount: 600 }, mixed)).toBeUndefined();
+  });
   it('различает поступление остатка и прямое получение целой позиции', () => {
     const line = { id: 'b', quantity: 2 };
     const part = { ...item, lines: [line] };

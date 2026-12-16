@@ -64,6 +64,7 @@ export function exclusion(options: ActionOptions, item: ImportActionItemDto, inv
     const row = lines.get(id);
     if (!row) return 'Позиция указана дважды или не входит в счёт';
     lines.delete(id);
+    if (action === 'stock' && row.kind && row.kind !== 'goods') return 'На склад можно принять только товарную позицию';
     if (!row.materialId || !row.quantity || row.status === 'cancelled') return 'Проверьте номенклатуру и количество позиции';
     const remaining = Number((row.quantity - row.receivedQty).toPrecision(15));
     if (row.status === 'received' || remaining <= 0) return 'Позиция уже принята';
