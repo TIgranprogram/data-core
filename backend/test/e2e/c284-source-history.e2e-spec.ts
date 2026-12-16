@@ -428,6 +428,35 @@ describe('C284 — оригиналы в истории, подтвержден�
     });
   });
 
+  it.each(['included', 'none'])('смешанный счёт %s с внутренним кодом склада, услуга без товара', async mode => {
+    const data = input('Смешанный-' + mode, '2026-11-03', ['Брус 40×60', 'Распил']);
+    const noTax = mode === 'none';
+    if (noTax) Object.assign(data, { vatMode: 'none', vatRate: 0, vatAmount: 0 });
+    const invoiceId = await invoice(data, { status: 'paid',
+      ...(noTax ? {} : { vatMode: 'included', vatRate: 22, declaredVatAmount: 44 }) },
+      { status: 'received', paid: true, receivedQty: 2, receivedTo: 'direct' });
+    const materialId = new Types.ObjectId();
+    const article = noTax ? 'СКЛ-2026-301' : 'СКЛ-2026-302';
+    await db().collection('materials').insertOne({ _id: materialId, article, name: data.lines[0].title, unit: 'шт' });
+    const req = await db().collection('supplyrequests').findOne({ invoiceId: new Types.ObjectId(invoiceId), title: data.lines[0].title });
+    const initial = await facts();
+    await http().patch('/api/supply/requests/' + req!._id).set(authHeader(admin)).send({ materialId: String(materialId) }).expect(200);
+    const before = await facts();
+    expect(before.slice(2)).toEqual(initial.slice(2));
+    expect(before[0].find(x => String(x._id) === invoiceId)).toMatchObject({ status: 'paid', amount: 244, version: 2 });
+    expect(before[1].find(x => String(x._id) === String(req!._id))).toMatchObject({
+      status: 'received', receivedQty: 2, priceHint: 122, paid: true, materialId,
+    });
+    const row = await prepare(data, ['goods', 'service']);
+    expect(row).toMatchObject({ historicalLinkable: noTax, linkable: !noTax, existingInvoiceId: invoiceId });
+    const link = { invoiceId, version: row.version, ...(noTax ? { historicalVat: true } : {}) };
+    await post(row.id + '/link', link).expect(200);
+    await post(row.id + '/link', link).expect(409);
+    expect((await page(data, 'all')).items).toHaveLength(1);
+    expect((await read(data, row.id)).lines[0].article).toBeUndefined();
+    expect(await facts()).toEqual(before);
+  });
+
   it('подтверждение услуги не скрывает удалённую карточку', async () => {
     const data = input('Удалённая карточка', undefined, ['Услуга']);
     const materialId = new Types.ObjectId();

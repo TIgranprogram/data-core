@@ -89,6 +89,7 @@ const LAZY = {
   stockop: [() => import('./sections/stock-ops.js'), [['stockop','stockOp']]],
   offerpack: [() => import('./sections/offer-pack.js'), [['offerpack','offerPack']]],
   offerfunnel: [() => import('./sections/offers/funnel/index.js'), [['offerfunnel','offerFunnel']]],
+  offerproject: [() => import('./sections/offers/project.js'), [['offerproject','offerProject']]],
   orderbulk: [() => import('./sections/order-bulk.js'), [['orderbulk','orderBulk']]],
   requestcart: [() => import('./sections/request-cart.js'), [['requestcart','requestCart']]],
   techsheet: [() => import('./sections/tech-sheet.js'), [['techsheet','techSheet']]],

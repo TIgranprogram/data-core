@@ -15,7 +15,7 @@ export type SharedCollection =
 
 export const SHARED_READ_FIELDS: Record<SharedCollection, readonly string[]> = {
   materials: [
-    'article', 'assortment', 'categoryId', 'deletedAt', 'dimensions', 'fullName', 'invoiceName',
+    'article', 'assortment', 'categoryId', 'colors', 'deletedAt', 'dimensions', 'fullName', 'invoiceName',
     'isProfile', 'mainPhotoId', 'materialGrade', 'materialKind', 'name', 'offcutOf', 'photoIds',
     'pricePerUnit', 'shortName', 'standardRef', 'typeName', 'unit', 'weightKg', 'weightUnit',
   ],

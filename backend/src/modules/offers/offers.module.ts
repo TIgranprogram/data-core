@@ -1,3 +1,6 @@
+import { ProjectParts } from './project-parts';
+import { OfferProjectsController } from './offer-projects.controller';
+import { OfferProjectsService } from './offer-projects.service';
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { AuditModule } from '../audit/audit.module';
@@ -14,7 +17,7 @@ import { OffersService } from './offers.service';
 /** /api/offers — коммерческие предложения (`commercialoffers`) и их фоны PDF (`offerbackgrounds`). */
 @Module({
   imports: [MongooseModule.forFeature([{ name: CommercialOffer.name, schema: CommercialOfferSchema }, { name: OfferBackground.name, schema: OfferBackgroundSchema }]), CounterModule, SalesOrdersModule, IncomesModule, AuditModule, ShowcaseModule],
-  controllers: [OffersController],
-  providers: [OffersService, OfferBackgroundsService, OfferIntakeService],
+  controllers: [OfferProjectsController, OffersController],
+  providers: [ProjectParts, OfferProjectsService, OffersService, OfferBackgroundsService, OfferIntakeService],
 })
 export class OffersModule {}

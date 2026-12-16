@@ -12,7 +12,7 @@ export const OWNER = Object.freeze({
   incpay: 'money', incprice: 'money', expense: 'money', payout: 'payroll', finstart: 'money', moneyclassification: 'money',
   pricelist: 'suppliercatalog', kp: 'products', catalogimport: 'products', fromorders: 'products',
   frompassports: 'products', composition: 'products', compsug: 'products', techsheet: 'products',
-  modulecomp: 'modules', partblank: 'parts', partwork: 'parts', offerpack: 'offers', offerfunnel: 'offers',
+  modulecomp: 'modules', partblank: 'parts', partwork: 'parts', offerpack: 'offers', offerfunnel: 'offers', offerproject: 'offers',
   ptext: 'products', ptextview: 'products', ptnode: 'products',
 });
 const sections = new Set(['requests', 'stock', 'suppliercatalog', 'salesorders', 'design', 'work',
@@ -58,6 +58,7 @@ export function canOpen(session, route, screen, params = {}) {
   if (['staff', 'history'].includes(owner)) return session.isAdmin || session.role === 'director';
   if (route === 'contract') return permitted('requests') || permitted('partners');
   if (route === 'specimport' && !permitted('stock')) return false;
+  if (route === 'offerproject') return !params.new && session.canEdit && session.canMoney && (user.isOwner || ['admin', 'manager'].includes(session.role)) && permitted('offers');
   if (route === 'bulkedit') return ['stock', 'products', 'docs', 'passports'].includes(screen) && canOpen(session, screen);
   if (owner === 'orders') return session.canMoney && (screen || permitted('money')) && (permitted('orders') || permitted('salesorders'));
   if (general.has(owner)) return true;

@@ -1,9 +1,10 @@
+import { readProjectFiles, type ProjectFile } from './project-files';
 import { Types, type Connection } from 'mongoose';
 import sharp from 'sharp';
 import { safeUploadPath } from '../../common/uploads/safe-path';
 
 type Db = NonNullable<Connection['db']>;
-type Row = { productId?: unknown; photoUrl?: string };
+type Row = { productId?: unknown; photoUrl?: string; projectPhoto?: ProjectFile };
 
 function ids(values: unknown[]): Types.ObjectId[] {
   const keys = [...new Set(values.map(String).filter((s) => /^[a-f\d]{24}$/i.test(s)))];
@@ -29,7 +30,8 @@ export async function offerPhotos(db: Db, rows: Row[]): Promise<(Buffer | null)[
   }
 
   const out: (Buffer | null)[] = [];
-  for (const row of rows) out.push(await first([row.photoUrl]));
+  const images = await readProjectFiles(db, rows.flatMap(r => r.projectPhoto ? [r.projectPhoto] : []));
+  for (const row of rows) out.push(row.projectPhoto ? images.get(row.projectPhoto.id)! : await first([row.photoUrl]));
   const missing = () => ids(rows.filter((_, i) => !out[i]).map((row) => row.productId));
   const wanted = missing();
   if (!wanted.length) return out;

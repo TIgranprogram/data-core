@@ -1,0 +1,74 @@
+import sharp from 'sharp';
+
+export interface ProjectExport {
+  title: string;
+  customer: string;
+  revision: number;
+  companies: { name: string; markupPct: number }[];
+  lines: {
+    sourceKey?: string; sourceNo: string; name: string; description: string; unit: string; quantity: number;
+    article: string; basePrice: number | null; markupPct: number | null; priceSource: string; priceUrl: string;
+    review: string; issues: string[]; image?: Buffer;
+  }[];
+  issues: string[];
+}
+
+export type ExportLine = ProjectExport['lines'][number];
+export type ExportCompany = ProjectExport['companies'][number];
+
+// Денежные расчёты в копейках. Округление половины вверх после каждой операции,
+// включая промежуточную наценку строки. Дробное количество хранит до трёх знаков.
+const scaled = (value: number, scale: number) => BigInt(Math.round(value * scale));
+const markup = (kopecks: bigint, percent: number) =>
+  (kopecks * (10000n + scaled(percent, 100)) + 5000n) / 10000n;
+
+export function projectPrice(basePrice: number, markupPct: number, companyPct: number): number {
+  return Number(markup(markup(scaled(basePrice, 100), markupPct), companyPct)) / 100;
+}
+
+export function projectTotal(unitPrice: number, quantity: number): number {
+  return Number((scaled(unitPrice, 100) * scaled(quantity, 1000) + 500n) / 1000n) / 100;
+}
+
+export function projectCalculation(project: ProjectExport, company: ExportCompany) {
+  let total = 0n, priced = 0;
+  const rows = project.lines.map(line => {
+    if (line.basePrice == null) return { line, price: null, amount: null };
+    const price = projectPrice(line.basePrice, line.markupPct ?? 0, company.markupPct);
+    const amount = projectTotal(price, line.quantity);
+    total += scaled(amount, 100);
+    priced++;
+    return { line, price, amount };
+  });
+  return { rows, priced, total: priced ? Number(total) / 100 : null };
+}
+
+export function variants(project: ProjectExport) {
+  return project.companies.length ? project.companies : [{ name: 'Базовый расчёт', markupPct: 0 }];
+}
+
+export function description(line: ExportLine) {
+  const full = (line.description || '').trim();
+  return full.startsWith(line.name + '\n') ? full.slice(line.name.length + 1) : full;
+}
+
+export function reviewText(line: ExportLine) {
+  return [...new Set([line.review, ...line.issues].filter(Boolean))].join('\n');
+}
+
+export function sourceUrl(raw: string) {
+  try {
+    const url = new URL(raw);
+    if (['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) return url.href;
+  } catch { /* Нет адреса, остаётся подпись. */ }
+}
+
+// Одно локальное превью на позицию для всех фирм. Убираем метаданные оригинала.
+export async function thumbnails(project: ProjectExport) {
+  const images: (Buffer | undefined)[] = [];
+  for (const { image } of project.lines) {
+    images.push(image ? await sharp(image).rotate().resize(336, 280, { fit: 'contain', background: 'white' })
+      .flatten({ background: 'white' }).png().toBuffer() : undefined);
+  }
+  return images;
+}

@@ -3,6 +3,7 @@ import { api, apiFile, apiBlob, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, isoDay, money, parseNum } from '../core/format.js';
 import { go } from '../core/router.js';
+import { projectEntry } from './offers/project-entry.js';
 import { badge } from '../ui/kit/badges.js';
 import { button, iconButton, enhanceSelect, section, stack, readonlyGroup, openPdfPreview, modal, buildForm } from '../ui/kit/index.js';
 import { confirmDlg } from '../ui/kit/dialog.js';
@@ -324,7 +325,7 @@ export const offers = {
     viewKey: 'offers',
     sortDefault: '-date',
     export: false,
-    createLabel: 'КП', headActions: () => [funnelButton()],
+    createLabel: 'КП', headActions: () => [funnelButton(), ...projectEntry()],
     searchPlaceholder: 'Поиск: номер, заказчик…',
     emptyText: 'КП пока нет.',
     emptyHint: 'Добавьте изделия из «Продукции» кнопкой «В КП» или нажмите «+ КП».',

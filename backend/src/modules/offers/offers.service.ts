@@ -1,3 +1,5 @@
+import type { ProjectIssue } from './project-issue';
+import { projectPrice, projectTotal } from './project-export-data';
 import { randomBytes } from 'crypto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
@@ -347,7 +349,7 @@ export class OffersService {
       throw new ConflictException('КП изменилось — откройте актуальную версию');
     }
     this.assertNoConversion(cur);
-    if (editor && dto.companyId !== undefined && String(cur.companyId) !== dto.companyId) {
+    if ((editor || cur.offerProjectId) && dto.companyId !== undefined && String(cur.companyId) !== dto.companyId) {
       throw new BadRequestException('Для другой фирмы создайте копию КП');
     }
     if (dto.initialLegal !== undefined || dto.intakeUid !== undefined) throw new BadRequestException('Юридический комплект меняется отдельным действием с версией');
@@ -369,7 +371,15 @@ export class OffersService {
     if (dto.validUntil !== undefined) set.validUntil = dto.validUntil ? day(dto.validUntil) : null;
     for (const k of ['title', 'terms', 'notes', 'objectName'] as const) if (dto[k] !== undefined) set[k] = clean(dto[k]) || null;
     for (const k of ['prepaymentPercent', 'productionDays', 'deliveryDays', 'bg1Id', 'bg2Id', 'vatMode', 'vatRate', 'delivery'] as const) if (dto[k] !== undefined) set[k] = dto[k] ?? null;
-    if (dto.items !== undefined) { const m = this.mapItems(dto.items); set.items = m.items; set.total = m.total; }
+    if (dto.items !== undefined) {
+      const m = this.mapItems(dto.items);
+      const old = [...cur.items] as Doc[];
+      for (const row of m.items) {
+        const pos = old.findIndex(i => i.projectPhoto && String(i.productId) === String(row.productId) && i.productSku === row.productSku && i.productName === row.productName);
+        if (pos >= 0 && !row.photoUrl) Object.assign(row, { projectPhoto: old.splice(pos, 1)[0].projectPhoto });
+      }
+      set.items = m.items; set.total = m.total;
+    }
     if (dto.layout !== undefined) set.layout = dto.layout;
     const company = set.companyId ?? cur.companyId;
     for (const [page, field] of [[1, 'bg1Id'], [2, 'bg2Id']] as const) {
@@ -500,13 +510,14 @@ export class OffersService {
 
   /** Общая сборка PDF для сохранённого КП и предпросмотра (`draft` — без номера). */
   private async render(o: Doc, draft = false, pageMap?: OfferPageMap, geometry?: OfferGeometry): Promise<Buffer> {
-    const pages = o.packId
+    const pages = o.packId || o.offerProjectId
       ? [this.bgs.resolveForPack(1, o.bg1Id, o.companyId), this.bgs.resolveForPack(2, o.bg2Id, o.companyId)] as const
       : [this.bgs.resolve(1, o.bg1Id, o.companyId), this.bgs.resolve(2, o.bg2Id, o.companyId)] as const;
     const [companyName, orgVat, bg1, bg2, photos] = await Promise.all([
       this.companyName(o.companyId), this.companyVatRate(o.companyId), ...pages,
       offerPhotos(this.db(), o.items),
     ]);
+    if (o.offerProjectId && !bg1.jpeg) throw new ConflictException('Бланк компании недоступен');
     const vat = resolveVat(o.vatMode, o.vatRate, orgVat);
     return renderOfferPdf({
       pageMap, geometry, layout: o.layout, number: o.number, draft, date: o.date, validUntil: o.validUntil, customer: o.customer, objectName: o.objectName, companyName: companyName ?? undefined,
@@ -632,7 +643,7 @@ export class OffersService {
   /**
    * C081: воронка «Новое КП» — по одному КП на фирму. Номера и черновики фиксируются одной транзакцией.
    */
-  async createPack(dto: OfferPackDto, user: AuthenticatedUser) {
+  async createPack(dto: OfferPackDto, user: AuthenticatedUser, project?: ProjectIssue) {
     if (dto.items.some((i) => i.sourceLine)) throw new BadRequestException('Исторический источник сохраняется отдельным КП с юридическим комплектом');
     const rows = dto.companies ?? [];
     if (!rows.length) throw new BadRequestException('Отметьте хотя бы одну фирму');
@@ -658,11 +669,17 @@ export class OffersService {
     return this.connection.transaction(async (session) => {
       const out = [];
       for (const f of firms) {
-        const { items, total } = calcTotals(base.items.map((i) => ({ ...i, unitPrice: markedLinePrice(i, f.pct) })));
+        const priced = base.items.map((i, k) => project
+          ? { ...i, projectPhoto: project.photos[k], unitPrice: projectPrice(i.unitPrice!, 0, f.pct) }
+          : { ...i, unitPrice: markedLinePrice(i, f.pct) });
+        const { items } = calcTotals(priced);
+        if (project) for (const i of items) i.total = projectTotal(i.unitPrice!, i.quantity);
+        const total = items.reduce((sum, i) => sum + cents(i.total), 0) / 100;
         const number = await this.counters.next('CommercialOffer', 'КП', undefined, session);
         const [doc] = await this.model.create([{
           number, date, validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId: f.companyId, customer: clean(dto.customer),
           counterpartyId: dto.counterpartyId ? oid(dto.counterpartyId, 'контрагента') : undefined, title: clean(dto.title) || undefined,
+          ...(project ? { offerProjectId: new Types.ObjectId(project.projectId) } : {}),
           status: 'draft', items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
           objectName: clean(dto.objectName) || undefined, delivery: dto.delivery, vatMode: f.defaults.vatMode, vatRate: f.defaults.vatRate,
           terms: clean(dto.terms) || f.defaults.terms || undefined, notes: clean(dto.notes) || undefined,
@@ -671,6 +688,7 @@ export class OffersService {
         }], { session });
         out.push(this.present(doc.toObject() as unknown as Doc, f.name, packId ? firms.length : null));
       }
+      if (project) await project.save(session, { packId, items: out.map(({ id, companyId, number }) => ({ id, companyId, number })) });
       return { packId, items: out };
     });
   }
@@ -683,7 +701,7 @@ export class OffersService {
     cur: Doc, companyId: Types.ObjectId, pct: number, user: AuthenticatedUser, packId: string | null, useDefaults: boolean, session?: ClientSession,
   ) {
     const { items, total } = calcTotals((cur.items as Doc[]).map((i) => ({
-      productId: i.productId, productName: i.productName, productSku: i.productSku, description: i.description, color: i.color, size: i.size, photoUrl: i.photoUrl,
+      productId: i.productId, productName: i.productName, productSku: i.productSku, description: i.description, color: i.color, size: i.size, photoUrl: i.photoUrl, projectPhoto: i.projectPhoto,
       lineKind: i.lineKind, pageBreakBefore: i.pageBreakBefore, photoMm: i.photoMm, rowMm: i.rowMm,
       quantity: i.quantity, unit: i.unit || 'шт', unitPrice: markedLinePrice(i, pct),
     })));

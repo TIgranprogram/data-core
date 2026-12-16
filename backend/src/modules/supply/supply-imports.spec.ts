@@ -112,6 +112,23 @@ describe('C284 — отдельный реестр источников', () => 
     expect(historical(source, draft, partial).review[0].historicalLinkable).toBe(false);
   });
 
+  it('принимает только точный внутренний СКЛ без артикула поставщика в смешанном счёте', () => {
+    const kinds = ['goods', 'service', 'goods'];
+    const check = (material = {}, request = {}, article?: string) => {
+      const current = invoiceSnapshot(full, [linkedRows[0], rows[1], { ...linkedRows[2], materialId: 'B', ...request }],
+        new Map<string, Record<string, unknown>>([['A', cards.get('A')!], ['B', { ...cards.get('B')!, name: 'Позиция 2', article: 'СКЛ-2026-123', unit: 'шт', ...material }]]),
+        [], 'А', 'Завод');
+      const input = { ...source, lines: source.lines!.map((l, i) => i === 2 ? { ...l, article } : l) };
+      return compareImport(input, classifiedInvoice(input, current, kinds));
+    };
+    expect(check()).toBeUndefined();
+    for (const card of [{ article: 'X-123' }, { name: 'Позиция 3' }, { name: 'Иное', invoiceName: 21 },
+      { unit: 'компл' }, { unit: 5 }, { deletedAt: now }, { colors: ['Красный'] }]) expect(check(card)).toBeTruthy();
+    expect(check({}, { color: 'Синий' })).toBeTruthy();
+    expect(check({}, { article: 'Внешний' })).toBeTruthy();
+    expect(check({}, {}, 'Внешний')).toBeTruthy();
+  });
+
   it.each(['service', 'advance', 'rent', 'delivery'])('сверяет %s без карточки рядом с товаром, не меняет снимок', kind => {
     const positions = [linkedRows[2], rows[1], linkedRows[0]];
     const kinds = ['goods', kind, 'goods'];

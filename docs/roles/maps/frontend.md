@@ -56,3 +56,5 @@
 - C309 · Excel корзины: `backend/pwa/sections/request-cart-output.js:14` сопоставляет точный ID, `backend/pwa/sections/request-cart-excel.js:7` повторяет пакетную загрузку после ошибки, `backend/pwa/sections/request-cart-pipe-input.js:79` сохраняет точные варианты и прежние пакеты отправки. Опора b6ad53be, коммит фиксирует координатор. [Проверка](../../crew/C309-cart-export-article/REPORT-FRONTEND.md).
 
 - C309 · фото и реквизиты строки закупки: `backend/pwa/sections/basket-line-details.js:18,38` — общие данные и раскрытие, `backend/pwa/sections/request-cart-catalog.js:47` — точная каталожная строка, `backend/pwa/core/photo-url.js:10` — запасной источник фото. Коммит фиксирует координатор. [Проверка](../../crew/C309-basket-line-details/UI-REVIEW.md).
+
+C337 · [Приёмка](../../crew/C337-offer-project/UI-REVIEW.md). В backend/pwa/sections/offers вход project-entry.js, состояние project.js, редактирование project-form.js и project-line.js, расчёт project-model.js, части project-upload.js. Доступ через core/route-access.js и main.js.

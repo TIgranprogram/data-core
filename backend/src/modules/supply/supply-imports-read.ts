@@ -131,7 +131,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   const lines = byInvoice(rows);
   const materialIds = rows.flatMap(r => r.materialId ? [new Types.ObjectId(String(r.materialId))] : []);
   const materials = materialIds.length ? await sharedFind(db.db!.collection('materials'), 'materials',
-    { _id: { $in: materialIds } }, { projection: { name: 1, categoryId: 1, article: 1, deletedAt: 1 },
+    { _id: { $in: materialIds } }, { projection: { name: 1, invoiceName: 1, unit: 1, colors: 1, categoryId: 1, article: 1, deletedAt: 1 },
       includeDeleted: true, findOptions: { session } }).toArray() : [];
   const cards = new Map(materials.map(m => [String(m._id), m]));
   const payments = byInvoice(invoiceIds.length ? await db.db!.collection('supplyinvoicepayments').find({

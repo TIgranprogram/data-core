@@ -4,6 +4,7 @@ import { inScope, type StockScope } from '../../common/stock-scope';
 import { supplyOrderedQty } from '../../common/supply-ordered-qty';
 import { IMPORT_LINE_KINDS, type SupplyImportRegisterDto } from './dto-supply-imports';
 import { financials, paymentTotals, roundMoney, type FinancialRecord } from './invoice-financials';
+import { AUTO_ARTICLE } from '../stock/article';
 import { normInvoiceNo } from './supply-invoice-rules';
 
 export function businessKey(d: SupplyImportRegisterDto) {
@@ -32,7 +33,7 @@ export function wholeInvoice(inv: FinancialRecord, requests: FinancialRecord[], 
 // и не разбираем текст ошибок, чтобы снять только проверку пустой карточки.
 const checks = new WeakMap<ImportInvoice, {
   key: string; reason?: string; otherIssues: string[]; onlyMissingVat: boolean;
-  mode?: string; rate?: number; declarations: Map<string, number>;
+  mode?: string; rate?: number; declarations: Map<string, number>; internalOnly: Set<string>;
 }>();
 
 export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[], materials: Map<string, FinancialRecord>,
@@ -50,10 +51,19 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
   if (totals?.reconciliationRequired) issues.add(totals.reconciliationReason || 'Старая оплата требует сверки');
   const rows = new Map(f?.requests.map(r => [r.id, r]));
   const missingMaterials: number[] = [];
+  const internalOnly = new Set<string>();
   const lines = requests.map((r, i) => {
     const id = String(r._id);
     const financial = rows.get(id);
     const material = materials.get(String(r.materialId));
+    // СКЛ — код уже привязанного товара. Для отсутствующего артикула в оригинале
+    // отдельно подтверждаем карточку, не меняя строку счёта или сам каталог.
+    if (material && !material.deletedAt && !r.article && !r.color && (material.colors == null || (Array.isArray(material.colors) && !material.colors.length)) &&
+        typeof material.article === 'string' && typeof material.unit === 'string' && typeof r.title === 'string' && typeof r.unit === 'string' &&
+        AUTO_ARTICLE.test(String(material.article || '').trim()) && clean(r.title) && clean(r.unit) &&
+        clean(material.unit) === clean(r.unit) && [material.name, material.invoiceName].some(name => typeof name === 'string' && clean(name) === clean(r.title))) {
+      internalOnly.add(id);
+    }
     const quantity = ordered[i].qty;
     if (!material || material.deletedAt) missingMaterials.push(i + 1);
     if (!quantity || !financial || financial.sourceLineAmount == null) issues.add('Проверьте количество и сумму позиции');
@@ -101,7 +111,7 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
     const declarations = new Map<string, number>();
     for (const row of f?.requests || []) if (row.declaredVatAmount != null) declarations.set(row.id, row.declaredVatAmount);
     checks.set(snapshot, { key, reason, otherIssues: [...issues], onlyMissingVat: vatGap,
-      mode: inv.vatMode, rate: inv.vatRate, declarations });
+      mode: inv.vatMode, rate: inv.vatRate, declarations, internalOnly });
   }
   return snapshot;
 }
@@ -172,9 +182,11 @@ export function classifiedInvoice(d: SupplyImportRegisterDto, current: ImportInv
     const kind = kinds[i];
     if (!IMPORT_LINE_KINDS.some(k => k === kind)) return blocked('Не подтверждён вид строки оригинала ' + (i + 1));
     const line = lines.find(r => !r.kind && !!r.materialId === (kind === 'goods')
-      && sameItem(r, l, i) && clean(r.article) === clean(l.article)
+      && sameItem(r, l, i) && (clean(r.article) === clean(l.article)
+        || (kind === 'goods' && !l.article && check.internalOnly.has(r.id)))
       && (!check.declarations.has(r.id) || check.declarations.get(r.id) === l.vat));
-    if (!line) return blocked('Проверьте вид, номенклатуру и реквизиты строки оригинала ' + (i + 1));
+    if (!line) return { ...current, onlyMissingVat: false,
+      reason: [...check.otherIssues, 'Проверьте вид, привязку номенклатуры и реквизиты строки оригинала ' + (i + 1)].join('. ') };
     line.kind = kind;
     line.sourceLine = i + 1;
   }
@@ -207,7 +219,8 @@ export function historicalVatCheck(d: SupplyImportRegisterDto, current: ImportIn
     const [row] = left.splice(index, 1);
     const declared = inv.financialLines?.[row.id]?.declaredVatAmount;
     if (none && (row.vatMode != null || row.vatRate != null || row.vat != null || declared != null ||
-        clean(row.article) !== clean(l.article))) return;
+        // В классифицированной строке код уже проверен вместе с номером строки оригинала.
+        (!row.kind && clean(row.article) !== clean(l.article)))) return;
     if (row.status !== 'received' || row.receivedQty !== row.quantity
         || (!row.materialId && (!row.kind || row.kind === 'goods' || row.sourceLine !== i + 1))) return;
     if ((row.vatMode != null && row.vatMode !== d.vatMode)

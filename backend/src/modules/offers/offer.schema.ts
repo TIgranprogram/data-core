@@ -30,6 +30,8 @@ export class OfferItem {
   @Prop({ type: String, trim: true, maxlength: 1000 }) description?: string;
   @Prop({ type: String, trim: true, maxlength: 100 }) color?: string;
   @Prop({ type: String, trim: true, maxlength: 100 }) size?: string;
+  /** Закрытый снимок проекта КП. Ссылку назначает только сервер. */
+  @Prop({ type: Object }) projectPhoto?: import('./project-files').ProjectFile;
   @Prop({ type: String, trim: true, maxlength: 500 }) photoUrl?: string;
   @Prop({ type: Number, required: true, min: 0 }) quantity!: number;
   @Prop({ type: String, trim: true, default: 'шт', maxlength: 20 }) unit!: string;
@@ -103,6 +105,7 @@ export class CommercialOffer {
   /** КП, с которого сделана копия для другой фирмы. */
   @Prop({ type: Types.ObjectId }) copyOf?: Types.ObjectId;
   /** Пакет КП от нескольких фирм (C071): общий id у исходного и копий; sparse. */
+  @Prop({ type: Types.ObjectId }) offerProjectId?: Types.ObjectId;
   @Prop({ type: String, sparse: true, index: true }) packId?: string;
   /** Заказ, созданный из КП (этап 2). */
   @Prop({ type: Types.ObjectId }) orderId?: Types.ObjectId;
