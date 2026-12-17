@@ -1,11 +1,11 @@
 {
   "checks": {
     "audit": {
-      "commit": "d3ce1eb97ed4aad721055846f20c58768cdfcfc4",
-      "date": "2026-12-17T12:00:15.226Z",
+      "commit": "e48d9013638e45d9ad67c42fdd7ce0e06f9e3b36",
+      "date": "2026-12-17T14:56:12.573Z",
       "result": "passed",
-      "report": "docs/crew/C348-production/CHECKS.md",
-      "changed": "32ed2fefada45fa5b12bb4387163169a3837c3dd"
+      "report": "docs/crew/C349-questions/REPORT.md",
+      "changed": "6e1e5f54d950cd4a7c785aad183f8deb710038bd"
     }
   },
   "open": []

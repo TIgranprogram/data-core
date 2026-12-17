@@ -1,0 +1,12 @@
+{
+  "checks": {
+    "audit": {
+      "commit": "e48d9013638e45d9ad67c42fdd7ce0e06f9e3b36",
+      "date": "2026-12-17T14:56:14.986Z",
+      "result": "passed",
+      "report": "docs/crew/C349-questions/REPORT.md",
+      "changed": "07b26e8e0722d75d2977210b389f65c91bcac4ae"
+    }
+  },
+  "open": []
+}
