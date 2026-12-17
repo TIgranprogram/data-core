@@ -105,6 +105,11 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
       doc.addPage({ size: 'A4', margin: 0 });
       const zone = zones ? zoneOf(page, zones) : { top: 24, bottom: 827 };
       const bg = backgrounds[page === 0 ? 0 : 1];
+      // На чистом продолжении оставляем снизу такое же поле, как сверху.
+      // Бланк и явно заданная нижняя граница сохраняют свою зону подписи.
+      if (page > 0 && zones && !bg && zones.next?.textBottom == null) {
+        zone.bottom = PAGE_H - zoneOf(1).top;
+      }
       if (bg) doc.image(bg, 0, 0, { width: PAGE_W, height: PAGE_H });
       page++;
       const footer = zone.bottom - 19;

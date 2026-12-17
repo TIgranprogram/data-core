@@ -148,6 +148,32 @@ describe('КП из проекта', () => {
     expect(links(preview)).toBe(false);
   });
 
+  it('использует свободный низ продолжения только без фона и без заданной границы', async () => {
+    const jpeg = await sharp({ create: { width: 120, height: 170, channels: 3, background: '#AACCEE' } }).jpeg().toBuffer();
+    const d = sample(42);
+    const first = { jpeg, textTop: 0.11, textBottom: 0.78 };
+    const make = async (next: { jpeg?: Buffer | null; textBottom?: number | null } | null) =>
+      PDFDocument.load(await projectPdf(d, true, { first, next }));
+    const end = (doc: PDFDocument, i: number) => {
+      const stream = doc.getPage(i).node.Contents() as PDFRawStream;
+      const commands = inflateSync(stream.getContents()).toString('ascii');
+      const boxes = [...commands.matchAll(/^[\d.]+ ([\d.]+) [\d.]+ ([\d.]+) re$/gm)];
+      return Math.max(...boxes.map(([, y, h]) => Number(y) + Number(h)));
+    };
+    const blank = await make({ jpeg: null, textBottom: null });
+    const branded = await make({ jpeg });
+    const custom = await make({ textBottom: 0.7 });
+    expect(end(blank, 0)).toBeCloseTo(end(branded, 0));
+    expect(end(branded, 1)).toBeLessThan(zoneOf(1).bottom);
+    expect(end(custom, 1)).toBeCloseTo(end(branded, 1));
+    expect(blank.getPageCount()).toBeLessThan(branded.getPageCount());
+    expect((await make(null)).getPageCount()).toBe(blank.getPageCount());
+    for (let i = 1; i < blank.getPageCount(); i++) {
+      expect(end(blank, i)).toBeGreaterThan(780);
+      expect(end(blank, i)).toBeLessThan(810);
+    }
+  });
+
   it('помещает таблицу в безопасные зоны первого и следующих бланков, не обрезает заголовки', async () => {
     const background = (color: string) => sharp({ create: { width: 120, height: 170, channels: 3, background: color } }).jpeg().toBuffer();
     const d = sample(15);
