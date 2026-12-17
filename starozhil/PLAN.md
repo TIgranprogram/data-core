@@ -10,10 +10,12 @@ S — маленькая правка, S/M — небольшое изменен
 
 ### Ежедневные сценарии сотрудников
 
+<a id="task-C343"></a>
+- [~] **C343** · Переход из карточки товара к счетам по закупкам. · M · P1 · [ТЗ](../docs/crew/C343-stock-invoices/TZ.md) · [Отчёт](../docs/crew/C343-stock-invoices/REPORT.md) · участок: stock
 <a id="task-C342"></a>
-- [~] **C342** · Найти счёт по товару из шапки и со вкладки счетов. · M · P1 · [ТЗ](../docs/crew/C342-invoice-search/TZ.md) · [Отчёт](../docs/crew/C342-invoice-search/REPORT.md)
+- [~] **C342** · Найти счёт по товару из шапки и со вкладки счетов. · M · P1 · [ТЗ](../docs/crew/C342-invoice-search/TZ.md) · [Отчёт](../docs/crew/C342-invoice-search/REPORT.md) · участок: requests
 <a id="task-C341"></a>
-- [~] **C341** · Фото и редактирование в строке проекта КП. · M · P1 · [ТЗ](../docs/crew/C341-offer-row-photo/TZ.md) · [Отчёт](../docs/crew/C341-offer-row-photo/REPORT.md)
+- [~] **C341** · Фото и редактирование в строке проекта КП. · M · P1 · [ТЗ](../docs/crew/C341-offer-row-photo/TZ.md) · [Отчёт](../docs/crew/C341-offer-row-photo/REPORT.md) · участок: offers
 <a id="task-C340"></a>
 - [x] **C340** · Переход по типу из галереи остатков. · M · P1 · [ТЗ](../docs/crew/C340-stock-gallery/TZ.md) · [Отчёт](../docs/crew/C340-stock-gallery/REPORT.md) · участок: stock
 <a id="task-C339"></a>

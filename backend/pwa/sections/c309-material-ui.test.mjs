@@ -30,6 +30,20 @@ test('C309: отдельные источники ссылок, права и в
         { requestId: 'new', num: 26, productUrl: newUrl },
       ], page: 1, total: 2 } });
     }
+    if (pathname === '/api/supply/requests') {
+      assert.equal(searchParams.get('materialId'), materialId);
+      assert.equal(route.request().method(), 'GET');
+      const item = (id, invoiceId, qty, invoiceDate, extra) => ({
+        id, invoiceId, qty, invoiceDate, materialId, unit: 'шт', invoiceNo: invoiceId,
+        status: 'received', invoiceStatus: 'paid', supplierName: 'Учебный поставщик', ...extra,
+      });
+      const items = [
+        item('1', 'М-03', 50, '2026-03-02'), item('2', 'С-09', 540, '2026-09-14', { invoiceStatus: 'draft' }),
+        item('3', 'Н-11', 80, '2026-11-30'), item('4', 'Н-11', 4, '2026-11-30'),
+        item('5', 'Архив', 30, null, { status: 'cancelled' }), item('6', 'Другой цвет', 84, null, { materialId: 'other' }),
+      ];
+      return route.fulfill({ json: { items, page: 1, total: items.length, limit: 100 } });
+    }
     if (pathname === '/api/supply/catalog/items') {
       assert.equal(searchParams.get('materialId'), materialId);
       return route.fulfill({ json: { items: [
@@ -43,12 +57,12 @@ test('C309: отдельные источники ссылок, права и в
   await page.goto(origin + '/app/');
   await page.evaluate(async (id) => {
     const { session } = await import('/app/core/api.js');
-    const { materialOfferSection, materialRequestLinks } = await import('/app/sections/material-card-sources.js');
+    const { materialInvoices, materialOfferSection, materialRequestLinks } = await import('/app/sections/material-card-sources.js');
     const { buildForm } = await import('/app/ui/kit/form.js');
     const { wireCategory } = await import('/app/sections/request-fill.js');
     session.user = { role: 'manager', sections: ['stock', 'requests', 'suppliercatalog'] };
     session.access = 'synthetic';
-    document.querySelector('main').append(materialOfferSection({ id }), materialRequestLinks({ id }));
+    document.querySelector('main').append(materialInvoices({ id }), materialOfferSection({ id }), materialRequestLinks({ id }));
     const form = buildForm([
       { key: 'materialId', type: 'hidden' },
       { key: 'categoryName', label: 'Категория товара', mount: wireCategory },
@@ -56,6 +70,13 @@ test('C309: отдельные источники ссылок, права и в
     document.querySelector('main').append(form.el);
   }, materialId);
   assert.deepEqual(calls, [], 'Блоки правой панели загружаются по раскрытию');
+  await page.getByText('Счета по позиции', { exact: true }).click();
+  const invoices = page.getByRole('link', { name: /^Счёт №/ });
+  await invoices.first().waitFor();
+  assert.deepEqual(await invoices.allTextContents(), ['Счёт № Н-11', 'Счёт № С-09', 'Счёт № М-03']);
+  assert.equal(await invoices.nth(1).getAttribute('href'), '#requests?tab=invoices&of=invoicecard&open=' + encodeURIComponent('С-09'));
+  await page.getByText('80 шт + 4 шт', { exact: true }).waitFor();
+  await page.getByText(/14.09.2026.*Черновик/).first().waitFor();
   await page.getByText('Предложения поставщиков', { exact: true }).click();
   await page.getByRole('link', { name: 'https://one.example/part' }).waitFor();
   await page.getByRole('link', { name: offerUrl }).waitFor();
@@ -72,7 +93,7 @@ test('C309: отдельные источники ссылок, права и в
     document.documentElement.dataset.theme = theme;
     return Array.from(document.querySelectorAll('main > details')).map((group) => group.scrollWidth <= group.clientWidth + 1);
   }));
-  assert.deepEqual(widths, [true, true, true, true], 'Обе группы помещаются в 522 px в обеих темах');
+  assert.deepEqual(widths, [true, true, true, true, true, true], 'Все группы помещаются в 522 px в обеих темах');
 
   const category = page.getByLabel('Категория товара');
   await page.locator('input[type=hidden]').evaluate((input, id) => {
@@ -89,12 +110,14 @@ test('C309: отдельные источники ссылок, права и в
   assert.equal(await category.isEnabled(), true);
 
   const before = calls.length;
-  await page.evaluate(async (id) => {
+  const denied = await page.evaluate(async (id) => {
     const { session } = await import('/app/core/api.js');
-    const { materialRequestLinks } = await import('/app/sections/material-card-sources.js');
+    const { materialRequestLinks, materialInvoices } = await import('/app/sections/material-card-sources.js');
     session.user = { role: 'user', sections: ['suppliercatalog'] };
     document.querySelector('main').replaceChildren(materialRequestLinks({ id }));
+    return materialInvoices({ id }) === null;
   }, materialId);
+  assert.ok(denied);
   await page.getByText('Ссылки из заявок', { exact: true }).click();
   await page.getByText('Доступ к источнику ограничен', { exact: true }).waitFor();
   assert.equal(calls.length, before);

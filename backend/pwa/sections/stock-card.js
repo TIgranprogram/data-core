@@ -1,4 +1,4 @@
-import { materialOfferSection, materialRequestLinks, materialPhotoFallback } from './material-card-sources.js';
+import { materialInvoices, materialOfferSection, materialRequestLinks, materialPhotoFallback } from './material-card-sources.js';
 import { stockCopyAction } from './stock-copy.js';
 import { api } from '../core/api.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
@@ -96,7 +96,7 @@ export const stockCard = {
         qrPrintAction('S'),
       ]; },
       // C119 шаг 3: последние движения под шапкой, заявки и сведения для паспорта ниже.
-      body: (r) => stack(recentMoves(r), orderedBlock(r), materialOfferSection(r), materialRequestLinks(r), passportSpecView(r)),
+      body: (r) => stack(recentMoves(r), orderedBlock(r), materialInvoices(r), materialOfferSection(r), materialRequestLinks(r), passportSpecView(r)),
     }),
     editable: () => false, // «Изменить» — в «⋯»: внизу панели главная — в «Что дальше»
     gallery: (r) => r.photos || [],

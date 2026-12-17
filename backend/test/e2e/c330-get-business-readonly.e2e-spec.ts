@@ -183,9 +183,23 @@ describe('C330. Прикладные чтения на запасном серв
 
     expect((await http().get('/api/stock/warehouses').set(auth()).expect(200)).body.defaultId).toBe(String(fallback));
     expect(await warehouses().findOne({ _id: fallback })).toMatchObject({ isDefault: true });
-    await warehouses().deleteMany({});
+    // Как в C276, удаление тестового склада и смена ревизии составляют одну транзакцию.
+    // Иначе восстановление может прочитать предыдущий default из более раннего снимка.
+    const session = await ctx!.connection.startSession();
+    try {
+      await session.withTransaction(async () => {
+        const guards = db().collection<{ _id: string; revision: number }>('stock_warehouse_guards');
+        const guard = await guards.updateOne({ _id: 'default' }, { $inc: { revision: 1 } }, { session });
+        expect(guard.matchedCount).toBe(1);
+        await warehouses().deleteMany({}, { session });
+      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+    } finally { await session.endSession(); }
+    expect(await warehouses().countDocuments({})).toBe(0);
     const stock = (await http().get('/api/stock/warehouses').set(auth()).expect(200)).body;
     expect(stock.items).toHaveLength(1);
+    expect(stock.defaultId).not.toBe(String(fallback));
+    expect(await warehouses().countDocuments({ isActive: true, isDefault: true })).toBe(1);
+    expect((await http().get('/api/stock/warehouses').set(auth()).expect(200)).body.defaultId).toBe(stock.defaultId);
     expect(stock.items[0]).toMatchObject({ id: stock.defaultId, isDefault: true, isActive: true });
   });
 });

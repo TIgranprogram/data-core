@@ -1,6 +1,6 @@
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { date, money } from '../core/format.js';
+import { date, money, qty } from '../core/format.js';
 import { canOpen } from '../core/route-access.js';
 import { actions, button, hint, link, row, section, stack } from '../ui/kit/index.js';
 import { busyBlock, failBlock } from '../ui/kit/busy.js';
@@ -78,6 +78,50 @@ export function materialOfferSection(material) {
       below: stack(hint(offer.vendorArticle || (offer.article?.startsWith('manual:') ? '' : offer.article) || ''), productLink(offer.productUrl)),
     }),
   });
+}
+
+// Только связь конкретной позиции с документом. Имя поставщика и остаток не доказывают покупку.
+export function materialInvoices(material) {
+  if (!material.id || !canOpen(session, 'requests')) return null;
+  const box = stack(), invoices = new Map();
+  const block = section({ title: 'Счета по позиции', tone: 'money', body: box });
+  let loaded = false;
+  function invoiceRow({ invoice, lines }) {
+    const label = invoice.invoiceNo ? 'Счёт № ' + invoice.invoiceNo : 'Счёт без номера';
+    const href = '#requests?tab=invoices&of=invoicecard&open=' + encodeURIComponent(invoice.invoiceId);
+    return row({
+      title: link({ label, href }), wrap: true,
+      meta: [invoice.invoiceDate && date(invoice.invoiceDate), invoice.supplierName,
+        invoice.invoiceStatus === 'draft' && 'Черновик'].filter(Boolean).join(' · '),
+      side: hint([...lines.values()].join(' + ')),
+    });
+  }
+  async function load(page) {
+    const progress = busyBlock('Счета по позиции');
+    box.replaceChildren(...Array.from(invoices.values(), invoiceRow), progress);
+    try {
+      const result = await api('/supply/requests', { query: { materialId: material.id, page, limit: 100 } });
+      for (const item of result.items) {
+        if (item.materialId !== material.id || !item.invoiceId || !item.invoiceStatus ||
+            item.deletedAt || item.status === 'cancelled' || item.invoiceStatus === 'cancelled') continue;
+        if (!invoices.has(item.invoiceId)) invoices.set(item.invoiceId, { invoice: item, lines: new Map() });
+        invoices.get(item.invoiceId).lines.set(item.id, [qty(item.qty), item.unit].filter(Boolean).join(' '));
+      }
+      const more = result.page * result.limit < result.total;
+      const sorted = [...invoices.values()].sort((a, b) =>
+        String(b.invoice.invoiceDate || '').localeCompare(String(a.invoice.invoiceDate || '')));
+      box.replaceChildren(...sorted.map(invoiceRow));
+      if (more) box.append(button({ label: 'Показать ещё', size: 'S', onClick: () => load(page + 1) }));
+      else if (!sorted.length) box.append(hint('Связанных счетов нет.'));
+    } catch (e) {
+      progress.replaceWith(e.status === 403 ? hint('Нет доступа к счетам') :
+        failBlock(e, () => load(page), { text: 'Не удалось загрузить счета' }));
+    }
+  }
+  block.addEventListener('toggle', () => {
+    if (block.open && !loaded) { loaded = true; void load(1); }
+  });
+  return block;
 }
 
 export function materialRequestLinks(material) {
