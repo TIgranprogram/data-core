@@ -50,6 +50,8 @@ export class Product {
   @Prop({ default: false }) hasPassport?: boolean;
   @Prop({ default: false }) hasDrawing?: boolean;
   @Prop({ type: Types.ObjectId, ref: 'Product' }) copiedFromProductId?: Types.ObjectId;
+  /** C344. Сигнатура выбора для повторной отправки после потери ответа. */
+  @Prop() builderSelectionHash?: string;
   /** Вариант изделия (ВР): основное изделие семейства; пусто — изделие основное. Только data-core, CRM не читает. */
   @Prop({ type: Types.ObjectId, ref: 'Product', index: true, sparse: true }) baseProductId?: Types.ObjectId;
 
@@ -66,8 +68,8 @@ export class Product {
   workTypes?: Array<{ workTypeId: Types.ObjectId; lineId?: Types.ObjectId; note?: string; partRowId?: Types.ObjectId; hours?: number; checked?: boolean; checkedBy?: Types.ObjectId; checkedAt?: Date }>;
 
   /** Части изделия для работ (стойки, навес, наполнение; C041). Необязательно, CRM не читает; partId — справочник productParts. */
-  @Prop({ type: [{ partId: { type: Types.ObjectId }, name: { type: String, required: true }, qty: { type: Number, default: 1 }, lineId: { type: Types.ObjectId }, checked: { type: Boolean, default: false }, checkedBy: { type: Types.ObjectId }, checkedAt: { type: Date } }], default: undefined })
-  parts?: Array<{ _id: Types.ObjectId; partId?: Types.ObjectId; name: string; qty: number; lineId?: Types.ObjectId; checked: boolean; checkedBy?: Types.ObjectId; checkedAt?: Date }>;
+  @Prop({ type: [{ partId: { type: Types.ObjectId }, categoryId: { type: Types.ObjectId }, name: { type: String, required: true }, qty: { type: Number, default: 1 }, lineId: { type: Types.ObjectId }, checked: { type: Boolean, default: false }, checkedBy: { type: Types.ObjectId }, checkedAt: { type: Date } }], default: undefined })
+  parts?: Array<{ _id: Types.ObjectId; partId?: Types.ObjectId; categoryId?: Types.ObjectId; name: string; qty: number; lineId?: Types.ObjectId; checked: boolean; checkedBy?: Types.ObjectId; checkedAt?: Date }>;
 
   @Prop({ default: true }) isActive!: boolean;
   /** TZ-CATALOG-314 archive marker; legacy rows without this field remain active. */

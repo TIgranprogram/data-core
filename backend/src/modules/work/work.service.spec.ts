@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types } from 'mongoose';
+import { isDeepStrictEqual } from 'node:util';
 import type { OrderLinePlanService } from '../order-line-plan/order-line-plan.service';
 import { WorkRouteService } from './work-route.service';
 import { WorkService } from './work.service';
@@ -14,6 +15,8 @@ function match(d: Row, f: Row): boolean {
     if (k === '$and') return (v as Row[]).every((x) => match(d, x));
     const cur = k.includes('.') ? k.split('.').reduce((o: any, p) => (Array.isArray(o) ? o.map((x) => x?.[p]) : o?.[p]), d) : d[k]; // eslint-disable-line @typescript-eslint/no-explicit-any
     const has = (x: unknown) => (Array.isArray(cur) ? cur.some((c) => same(c, x)) : same(cur, x));
+    // Условная запись маршрута сравнивает целые массивы вместе с порядком и метаданными.
+    if (Array.isArray(v)) return isDeepStrictEqual(cur, v);
     if (v && typeof v === 'object' && !(v instanceof Types.ObjectId) && !(v instanceof Date) && !(v instanceof RegExp)) {
       if ('$ne' in v) return v.$ne === null ? cur != null : !has(v.$ne);
       if ('$in' in v) return (v.$in as unknown[]).some((x) => has(x));

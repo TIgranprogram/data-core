@@ -105,7 +105,10 @@ describe('фильтры поиска ссылок в составе', () => {
     const pm = calls.find((c) => c.name === 'productmodules')!.filter;
     expect(pm).toEqual({ $or: [{ composition: { $elemMatch: { lineType: 'material', refId: id } } }, { 'materials.materialId': id }] });
     const pr = calls.find((c) => c.name === 'products')!.filter;
-    expect(pr).toEqual({ $or: [{ composition: { $elemMatch: { lineType: 'material', refId: id } } }] });
+    expect(pr).toEqual({ $or: [
+      { composition: { $elemMatch: { lineType: 'material', refId: id } } },
+      { composition: { $elemMatch: { lineType: 'material', 'placements.alternativeIds': id } } },
+    ] });
     const mat = calls.find((c) => c.name === 'materials')!.filter;
     expect(mat).toEqual({ $or: [{ composition: { $elemMatch: { lineType: 'material', refId: id } } }] });
   });
@@ -115,7 +118,7 @@ describe('фильтры поиска ссылок в составе', () => {
     const { model, calls } = modelWith({ _id: id, deletedAt: null });
     await cases[2].make(model).remove(id.toString());
     expect(calls.find((c) => c.name === 'products')!.filter).toEqual({
-      $or: [{ composition: { $elemMatch: { lineType: 'module', refId: id } } }, { productModuleIds: id }],
+      $or: [{ composition: { $elemMatch: { lineType: 'module', refId: id } } }, { composition: { $elemMatch: { lineType: 'module', 'placements.alternativeIds': id } } }, { productModuleIds: id }],
     });
     expect(calls.find((c) => c.name === 'productmodules')!.filter).toEqual({
       $or: [{ composition: { $elemMatch: { lineType: 'module', refId: id } } }],

@@ -1,5 +1,5 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import { oid } from '../../common/list-query';
 import { sharedFind } from '../../common/shared-collections';
 import type { DataVersionService } from '../../common/data-version/data-version.service';
@@ -63,7 +63,7 @@ export class ShowcaseComposition {
    * material: старое тело с одними материалами работает как раньше). Строки остальных типов (и неизвестные) — как есть.
    * Изделие не может входить само в себя (на любой глубине) — 400.
    */
-  async set(id: string, lines: Array<{ id?: string; _id?: string; lineType?: string; materialId?: string; productId?: string; moduleId?: string; refId?: string; quantity?: number | string; notes?: string }>, types?: string[]) {
+  async set(id: string, lines: Array<{ id?: string; _id?: string; lineType?: string; materialId?: string; productId?: string; moduleId?: string; refId?: string; quantity?: number | string; notes?: string }>, types?: string[], session?: ClientSession) {
     const _id = oid(id, 'изделия');
     const d = await this.db.collection('products').findOne({ _id, deletedAt: null });
     if (!d) throw new NotFoundException('Изделие не найдено');
@@ -124,7 +124,7 @@ export class ShowcaseComposition {
       };
     });
     const others = ((d.composition as Record<string, unknown>[] | undefined) ?? []).filter((l) => !replace.has(String(l.lineType)));
-    await replaceProductComposition(this.db, _id, [...next, ...others]);
+    await replaceProductComposition(this.db, _id, [...next, ...others], d, session);
     return id;
   }
 

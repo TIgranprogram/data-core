@@ -5,6 +5,7 @@ import { badge, busyBlock, button, failBlock, row as kitRow, section, stack } fr
 import { nextCard } from '../../ui/kit/screens/blocks.js';
 import { openBookForProduct } from '../passports/open-book.js';
 import { showProductComposition } from './card-blocks.js';
+import { openBuilder } from './builder.js';
 
 /* Блок «Заполнение изделия» (C114 H-UI): «Заполнено N из M», полоса, «Начните с этого» + до 3 следующих, остальное свёрнуто.
  * Очередь считает сервер (GET /showcase/:id/fill-queue); здесь только рисуем и ведём по клику. Только для тех, кто видит «Документацию». */
@@ -30,13 +31,17 @@ export function gapsFor(r, tab) {
 /** Клик «Заполнить»: пункт паспорта — книжка (C141); состав — открытый блок; остальное — форма изделия. */
 function go(it, r, ctx) {
   if (it.kind !== 'product') { openBookForProduct(r.id); return; }
-  if (it.key === 'composition') { showProductComposition(r, ctx); return; }
+  if (it.key === 'composition') {
+    if (r.usesBuilder && ctx?.builder) ctx.builder();
+    else showProductComposition(r, ctx);
+    return;
+  }
   patch({ of: 'products', open: r.id, fill: FORM_FIELD[it.key] || it.key, new: undefined });
 }
 
 function itemRow(it, r, ctx, main) {
   return kitRow({
-    title: it.label, meta: it.opens || null, wrap: true,
+    title: it.label, meta: r.usesBuilder && it.key === 'composition' ? 'Конструктор' : it.opens || null, wrap: true,
     side: badge(TARGET[it.target] || 'паспорт', 'dim'),
     action: button({ label: 'Заполнить', kind: main ? 'primary' : 'ghost', size: 'S', title: `Заполнить: ${it.label}`, onClick: () => go(it, r, ctx) }),
   });
@@ -59,7 +64,7 @@ function paint(q, r, ctx) {
 export function fillNext(r, ctx) {
   if (!r?.id || !session.seesDocs()) return null;
   const body = stack();
-  const show = (q) => body.replaceChildren(...paint(q, r, ctx));
+  const show = (q) => body.replaceChildren(...paint(q, r, { ...ctx, builder: () => openBuilder(body, r, ctx) }));
   const load = async () => {
     body.replaceChildren(busyBlock('очередь заполнения'));
     try {

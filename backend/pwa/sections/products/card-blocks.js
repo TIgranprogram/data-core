@@ -65,7 +65,7 @@ export function warnNote(r) {
 export function compositionBlock(r) {
   const reveal = revealComposition.delete(r);
   const items = r.composition || [];
-  const edit = session.canEdit && (reveal || !items.length) ? button({ label: 'Изменить состав', size: 'S', onClick: () => editProductComposition(r) }) : null;
+  const edit = !r.usesBuilder && session.canEdit && (reveal || !items.length) ? button({ label: 'Изменить состав', size: 'S', onClick: () => editProductComposition(r) }) : null;
   const cost = session.canMoney ? r.cost : null;
   // СИ: строки трёх видов; цена — по виду и ссылке (материал — закупка/справочник, изделие — по его составу)
   const price = new Map((cost?.lines || []).map((x) => [`${x.lineType || 'material'}:${x.refId || x.materialId}`, x]));

@@ -7,6 +7,7 @@ export {
   archiveShowcaseProduct,
   assignShowcaseSku,
   commitBulkProductRow,
+  commitProductBuilder,
   commitPassportTemplate,
   insertProductCopy,
   insertShowcaseProduct,

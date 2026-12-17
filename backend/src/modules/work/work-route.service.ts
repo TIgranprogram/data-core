@@ -120,7 +120,7 @@ export class WorkRouteService {
     const parts = dto.parts ?? prev.parts.map((x) => ({ id: String(x._id), ...(x.partId ? { partId: String(x.partId) } : {}), ...(x.lineId ? { lineId: String(x.lineId) } : {}), name: x.name, qty: x.qty, checked: x.checked }));
     const rows = normalizeRows({ parts, steps: dto.steps as StepIn[] }, prev, { typeNames: await this.typeNames(dto.steps.map((s) => s.workTypeId)), by: userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : undefined, now: new Date(), keepLinks: false });
     const { set, unset } = productFields(rows.parts, rows.steps as StepRow[]);
-    await saveProductRoute(this.db(), p._id as Types.ObjectId, set, unset);
+    await saveProductRoute(this.db(), p._id as Types.ObjectId, set, unset, p);
     return this.get(productId);
   }
 

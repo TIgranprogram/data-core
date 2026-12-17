@@ -17,6 +17,7 @@ import { STATUS, dims, editProductComposition, openPassportTemplate } from './pr
 import { openReadyPassport } from './passports/funnel/open.js';
 import { productBasketBlock } from './product-purchase-baskets.js';
 import { productTabs, productWarns } from './products/tabs.js';
+import { openBuilder } from './products/builder.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { cardPhotoPanel, infoCard, overviewGrid } from '../ui/kit/screens/blocks.js';
 
@@ -160,7 +161,7 @@ export const products = {
       // C140: меню блоками с sep — правка → документы → связи/копии; Удалить — штатно danger
       menu: (r) => [
         session.canEdit && { label: 'Изменить', title: 'Правка полей изделия', run: (row, ctx) => ctx.edit() },
-        session.canEdit && { label: 'Изменить состав', run: editProductComposition },
+        session.canEdit && !r.usesBuilder && { label: 'Изменить состав', run: editProductComposition },
         { label: 'В КП', title: 'Добавить в коммерческое предложение', run: (row) => { kpAdd(row); toast(`В КП — всего ${kpCount()}`); } },
         session.canEdit && { sep: true, label: 'Шаблон паспорта', title: 'Редактировать шаблон, посмотреть образец или выпустить паспорт', run: openPassportTemplate },
         session.canEdit && session.seesDocs() && { label: 'Загрузить готовый паспорт (PDF)', title: 'Паспорт сделан отдельно: приложить файл PDF к этому изделию', run: (row) => openReadyPassport({ productId: row.id }) },
@@ -191,6 +192,8 @@ export const products = {
       ].filter(Boolean),
     }),
     top: undefined,
+    headStrip: (r, ctx) => session.sees('products') ? kitButton({ label: 'Конструктор', size: 'S',
+      onClick: event => openBuilder(event.currentTarget, r, ctx) }) : null,
     tabRail: true,
     photoInTabs: true,
     tabs: (r, ctx, makePhotos) => productTabs(r, () => productOverview(r, ctx, makePhotos)),

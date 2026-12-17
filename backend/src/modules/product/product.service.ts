@@ -8,6 +8,7 @@ import { InjectModel as InjectCategoryModel } from '@nestjs/mongoose';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
 import { DuplicateProductDto } from './dto/duplicate-product.dto';
+import { withProductGraphLock } from '../../common/catalog/product-graph-lock';
 import { Product, ProductDocument } from '../../common/catalog/product.schema';
 import { ProductModule as ProductModuleEntity, ProductModuleDocument } from '../../common/catalog/product-module.schema';
 import { Material, MaterialDocument } from '../material/material.schema';
@@ -273,6 +274,10 @@ export class ProductService {
       // legacy-модули переезжают в composition; productModuleIds в копии пуст (CRM поле ждёт)
       productModuleIds: [],
       composition: this.duplicateComposition(source),
+      ...(source.composition?.some(l => l.placements) ? {
+        parts: source.parts?.map(p => ({ _id: p._id, name: p.name, qty: p.qty, partId: p.partId, categoryId: p.categoryId, lineId: p.lineId, checked: false })),
+        workTypes: source.workTypes?.map(w => ({ workTypeId: w.workTypeId, partRowId: w.partRowId, lineId: w.lineId, hours: w.hours, note: w.note, checked: false })),
+      } : {}),
       copiedFromProductId: source._id,
       stockQty: 0,
       status: 'draft',
@@ -316,14 +321,15 @@ export class ProductService {
   async addComposition(id: string, dto: CreateCompositionLineDto, organizationId?: string | null): Promise<CompositionLineDocumentShape[]> {
     const doc = await this.findActive(id, organizationId);
     const incoming = this.compositionLines.toStoredLine(dto);
-    await this.catalogGraph.assertNoCycleAndDepth(id, 'product', { lineType: incoming.lineType, refId: incoming.refId.toString() });
+    if (incoming.lineType !== 'product') await this.catalogGraph.assertNoCycleAndDepth(id, 'product', { lineType: incoming.lineType, refId: incoming.refId.toString() });
     await this.compositionLines.validateReference('product', incoming, { materialModel: this.materialModel, moduleModel: this.productModuleModel, productModel: this.model });
-    const raw = await this.seedLegacyProductModules(doc, id, organizationId);
+    // Перед проверкой графа не переносим старые модули отдельной записью.
+    const raw = incoming.lineType === 'product' && !doc.composition?.length
+      ? storedProductModuleLines(doc.productModuleIds)
+      : await this.seedLegacyProductModules(doc, id, organizationId);
     const next = this.compositionLines.upsertDeduplicated(raw, incoming);
     this.compositionLines.ensureLineLimit(next);
-    const saved = await this.model.findOneAndUpdate({ ...this.versionedCompositionFilter(doc), ...this.organizationFilter(organizationId) }, { $set: { composition: next }, $inc: { __v: 1 } }, { new: true, runValidators: true }).exec();
-    if (!saved) throw new ConflictException(`Product ${id} changed while composition was being updated`);
-    return saved.composition as unknown as CompositionLineDocumentShape[];
+    return this.writeCompositionEdge(doc, id, incoming, next, organizationId);
   }
 
   async updateComposition(id: string, lineId: string, dto: UpdateCompositionLineDto, organizationId?: string | null): Promise<CompositionLineDocumentShape[]> {
@@ -332,8 +338,21 @@ export class ProductService {
     const raw = await this.seedLegacyProductModules(doc, id, organizationId);
     const index = raw.findIndex((line) => line._id.toString() === lineId);
     if (index < 0) throw new NotFoundException(`Composition line ${lineId} not found`);
-    const updated = this.compositionLines.toStoredLine(dto, raw[index]); await this.catalogGraph.assertNoCycleAndDepth(id, 'product', { lineType: updated.lineType, refId: updated.refId.toString() }, lineId); await this.compositionLines.validateReference('product', updated, { materialModel: this.materialModel, moduleModel: this.productModuleModel, productModel: this.model });
-    const next = raw.slice(); next[index] = updated; this.compositionLines.ensureNoDuplicateKeys(next); const saved = await this.model.findOneAndUpdate({ ...this.versionedCompositionFilter(doc), ...this.organizationFilter(organizationId) }, { $set: { composition: next }, $inc: { __v: 1 } }, { new: true, runValidators: true }).exec(); if (!saved) throw new ConflictException(`Product ${id} changed while composition was being updated`); return saved.composition as unknown as CompositionLineDocumentShape[];
+    const updated = this.compositionLines.toStoredLine(dto, raw[index]);
+    await this.compositionLines.validateReference('product', updated, { materialModel: this.materialModel, moduleModel: this.productModuleModel, productModel: this.model });
+    const next = raw.slice(); next[index] = updated; this.compositionLines.ensureNoDuplicateKeys(next);
+    return this.writeCompositionEdge(doc, id, updated, next, organizationId, lineId);
+  }
+
+  private writeCompositionEdge(doc: ProductDocument, id: string, edge: CompositionLineDocumentShape, next: CompositionLineDocumentShape[], organizationId?: string | null, lineId?: string) {
+    const write = async (session?: ClientSession) => {
+      if (lineId || edge.lineType === 'product') await this.catalogGraph.assertNoCycleAndDepth(id, 'product', { lineType: edge.lineType, refId: edge.refId.toString() }, lineId);
+      const saved = await this.model.findOneAndUpdate({ ...this.versionedCompositionFilter(doc), ...this.organizationFilter(organizationId) },
+        { $set: { composition: next }, $inc: { __v: 1 } }, { new: true, runValidators: true, session }).exec();
+      if (!saved) throw new ConflictException(`Product ${id} changed while composition was being updated`);
+      return saved.composition as unknown as CompositionLineDocumentShape[];
+    };
+    return edge.lineType === 'product' ? withProductGraphLock(this.model.db, write) : write();
   }
 
   async removeComposition(id: string, lineId: string, organizationId?: string | null): Promise<void> {
@@ -426,7 +445,10 @@ export class ProductService {
     return { $or: [{ organizationId: null }, { organizationId: { $exists: false } }] };
   }
   private organizationWrite(organizationId?: string | null): Record<string, unknown> { if (!organizationId) return {}; if (!Types.ObjectId.isValid(organizationId)) throw new BadRequestException('Invalid organization scope'); return { organizationId: new Types.ObjectId(organizationId) }; }
-  private versionedCompositionFilter(doc: ProductDocument): Record<string, unknown> { return { _id: doc._id, $or: [{ __v: doc.__v ?? 0 }, { __v: { $exists: false } }] }; }
+  private versionedCompositionFilter(doc: ProductDocument): Record<string, unknown> {
+    if (doc.composition?.some(l => l.placements)) throw new ConflictException('Состав с размещениями меняют в конструкторе изделия');
+    return { _id: doc._id, 'composition.placements': { $exists: false }, __v: doc.__v ?? { $in: [null, 0] } };
+  }
 
   /**
    * Пустой composition и productModuleIds — перенос до подмены массива.
@@ -458,11 +480,13 @@ export class ProductService {
   }
 
   private cloneComposition(lines: Product['composition']): CompositionLineDocumentShape[] {
+    const keepLinks = lines?.some(l => l.placements);
     return (lines ?? []).map((line) => {
       const candidate = line as CompositionLineDocumentShape & {
         toObject?: () => CompositionLineDocumentShape;
       };
       const plain = candidate.toObject ? candidate.toObject() : candidate;
+      if (keepLinks) return plain;
       const { _id: _sourceLineId, ...copy } = plain;
       void _sourceLineId;
       return copy as CompositionLineDocumentShape;

@@ -59,6 +59,11 @@ export class CompositionLine {
 
   @Prop()
   notes?: string;
+
+  /** Размещения изделия. Количество на самой строке равно сумме размещений. */
+  @Prop({ type: [{ _id: false, partRowId: { type: Types.ObjectId }, quantity: { type: Number, min: 0.000001, required: true },
+    alternativeIds: { type: [Types.ObjectId], default: [] } }], default: undefined })
+  placements?: Array<{ partRowId?: Types.ObjectId; quantity: number; alternativeIds: Types.ObjectId[] }>;
 }
 
 export const CompositionLineSchema = SchemaFactory.createForClass(CompositionLine);

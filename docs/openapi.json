@@ -11250,6 +11250,205 @@
         ]
       }
     },
+    "/api/showcase/{id}/builder": {
+      "get": {
+        "operationId": "ShowcaseController_builder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Продукция"
+        ]
+      },
+      "put": {
+        "operationId": "ShowcaseController_saveBuilder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "parts",
+                  "rows"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "parts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "id",
+                        "name"
+                      ],
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "optionId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "partId",
+                        "lineType",
+                        "refId",
+                        "quantity",
+                        "alternatives"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "partId": {
+                          "type": "string"
+                        },
+                        "lineType": {
+                          "type": "string",
+                          "enum": [
+                            "material",
+                            "module",
+                            "product"
+                          ]
+                        },
+                        "refId": {
+                          "type": "string"
+                        },
+                        "quantity": {
+                          "type": "number",
+                          "minimum": 0.000001
+                        },
+                        "alternatives": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "refId"
+                            ],
+                            "properties": {
+                              "refId": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Сохранённый состав с актуальной версией"
+          },
+          "409": {
+            "description": "Карточка изменилась или связи с работами требуют сверки"
+          }
+        },
+        "tags": [
+          "Продукция"
+        ]
+      }
+    },
+    "/api/showcase/{id}/builder/variant": {
+      "post": {
+        "operationId": "ShowcaseController_builderVariant",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "version",
+                  "choices"
+                ],
+                "properties": {
+                  "version": {
+                    "type": "string"
+                  },
+                  "choices": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "key",
+                        "refId"
+                      ],
+                      "properties": {
+                        "key": {
+                          "type": "string"
+                        },
+                        "refId": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Продукция"
+        ]
+      }
+    },
     "/api/showcase/{id}/composition": {
       "put": {
         "operationId": "ShowcaseController_setComposition",

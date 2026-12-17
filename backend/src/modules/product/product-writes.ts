@@ -23,6 +23,7 @@ type PdmProductModel = {
 const STALE_BULK = 'Изделие изменено другим пользователем — обновите список и повторите';
 const STALE_UNDO = 'Изделие изменено другим пользователем — обновите список';
 const STALE_PLAN = 'Изделие изменили после копии — обновите план';
+const BUILDER_CONFLICT = 'Состав с размещениями меняют в конструкторе изделия';
 const STALE_PASSPORT = 'Изделие изменилось во время подготовки паспорта — повторите создание';
 const STALE_IMPORT = 'Изделие изменено или удалено';
 const STALE_PROMOTE = 'Источник изменился или неоднозначен. Откройте редактор заново и проверьте источник.';
@@ -110,8 +111,20 @@ export async function restoreBulkProduct(db: Db, id: Types.ObjectId, expected: D
 }
 
 /** Состав целиком. Повтор с тем же массивом переписывает его тем же значением. */
-export function replaceProductComposition(db: Db, id: Types.ObjectId, composition: unknown[]) {
-  return products(db).updateOne({ _id: id }, { $set: { composition, updatedAt: new Date() } });
+export async function replaceProductComposition(db: Db, id: Types.ObjectId, composition: unknown[], previous?: Doc, session?: ClientSession) {
+  const result = await products(db).updateOne({ _id: id, deletedAt: null, 'composition.placements': { $exists: false },
+    ...(previous ? { composition: previous.composition ?? null } : {}) },
+  { $set: { composition, updatedAt: new Date() }, $inc: { __v: 1 } }, { session });
+  if (result?.matchedCount === 0) throw new ConflictException('Состав изменился. Откройте конструктор изделия');
+  return result;
+}
+
+/** После чтения в одной транзакции. Версия растёт и для адресной правки состава по старому API. */
+export async function commitProductBuilder(db: Db, id: Types.ObjectId, data: { composition: Doc[]; parts: Doc[] }, session: ClientSession) {
+  const result = await products(db).updateOne({ _id: id, deletedAt: null },
+    { $set: { ...data, productModuleIds: [], updatedAt: new Date() }, $inc: { __v: 1 } }, { session });
+  if (!result.matchedCount) throw new ConflictException('Изделие изменилось. Обновите конструктор');
+  return result;
 }
 
 /** Умолчания паспорта у изделия, только что созданного из паспорта. Пустой набор вызывающий не шлёт. */
@@ -244,8 +257,28 @@ export function fillProductDesigner(db: Db, productId: Types.ObjectId, assigneeI
   );
 }
 
+/** Редакторы работ не присылают источник-категорию. Связанные части нельзя удалить или подменить через маршрут. */
+export function preserveBuilderParts(previous: Doc, set: Doc) {
+  const rows = (set.parts ?? []) as Doc[];
+  const before = (previous.parts ?? []) as Doc[];
+  const links = new Set<string>();
+  for (const line of (previous.composition ?? []) as Doc[]) {
+    for (const p of (line.placements ?? []) as Doc[]) if (p.partRowId) links.add(String(p.partRowId));
+  }
+  for (const part of before) {
+    const id = String(part._id);
+    if (!links.has(id) && !part.categoryId) continue;
+    const next = rows.find(p => String(p._id) === id);
+    if (!next || String(next.lineId ?? '') !== String(part.lineId ?? '') || next.name !== part.name ||
+      (next.partId && String(next.partId) !== String(part.partId))) throw new ConflictException(BUILDER_CONFLICT);
+    if (part.categoryId) next.categoryId = part.categoryId;
+    if (part.partId) next.partId = part.partId;
+  }
+}
+
 /** План в изделие. Чужой updatedAt — конфликт, части и маршрут не пишем. */
-export async function applyPlanToProduct(db: Db, id: unknown, current: unknown, set: Doc, unset: Doc, stamp: Date, session: ClientSession) {
+export async function applyPlanToProduct(db: Db, id: unknown, current: unknown, set: Doc, unset: Doc, stamp: Date, session: ClientSession, previous?: Doc) {
+  if (previous) preserveBuilderParts(previous, set);
   const result = await products(db).updateOne(
     { _id: id, updatedAt: current },
     { $set: { ...set, updatedAt: stamp }, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
@@ -261,20 +294,27 @@ export function applyProductWorkNorm(db: Db, id: unknown, types: unknown) {
 }
 
 /** Маршрут и части целиком. Пустой список шагов снимает маршрут через $unset вызывающего. */
-export function saveProductRoute(db: Db, id: Types.ObjectId, set: Doc, unset: Doc) {
-  return products(db).updateOne(
-    { _id: id },
+export async function saveProductRoute(db: Db, id: Types.ObjectId, set: Doc, unset: Doc, previous?: Doc) {
+  if (previous) preserveBuilderParts(previous, set);
+  const result = await products(db).updateOne(
+    { _id: id, deletedAt: null, ...(previous
+      ? { parts: previous.parts ?? null, composition: previous.composition ?? null, workTypes: previous.workTypes ?? null }
+      : { 'composition.placements': { $exists: false } }) },
     { $set: { ...set, updatedAt: new Date() }, ...(Object.keys(unset).length ? { $unset: unset } : {}) },
   );
+  if (result?.matchedCount === 0) throw new ConflictException('Состав или маршрут изменились. Обновите карточку изделия');
+  return result;
 }
 
 /** Состав изделия из задания на модуль. Версия растёт вместе с записью. Модуль — не эта коллекция. */
-export function saveReleasedProductComposition(db: Db, id: Types.ObjectId, lines: unknown, session: ClientSession) {
-  return products(db).updateOne(
-    { _id: id },
+export async function saveReleasedProductComposition(db: Db, id: Types.ObjectId, lines: unknown, session: ClientSession) {
+  const result = await products(db).updateOne(
+    { _id: id, 'composition.placements': { $exists: false } },
     { $set: { composition: lines, updatedAt: new Date() }, $inc: { __v: 1 } },
     { session },
   );
+  if (result?.matchedCount === 0) throw new ConflictException(BUILDER_CONFLICT);
+  return result;
 }
 
 async function touchLiveProduct(db: Db, id: Types.ObjectId, session: ClientSession) {
@@ -334,8 +374,11 @@ export function fillEmptyProductWeight(model: PdmProductModel, id: unknown, mass
 }
 
 /** Правка существующего изделия из дерева PDM. Состав и поля уже собраны вызывающим. */
-export function updatePdmProduct(model: PdmProductModel, id: unknown, set: Doc, session: ClientSession) {
-  return model.updateOne({ _id: id }, { $set: set }, { session });
+export async function updatePdmProduct(model: PdmProductModel, id: unknown, set: Doc, session: ClientSession) {
+  const result = await model.updateOne({ _id: id, ...(set.composition ? { 'composition.placements': { $exists: false } } : {}) },
+    { $set: set }, { session }) as { matchedCount: number };
+  if (set.composition && result?.matchedCount === 0) throw new ConflictException(BUILDER_CONFLICT);
+  return result;
 }
 
 /** Новые изделия PDM одной пачкой, порядок вставки сохраняется. */

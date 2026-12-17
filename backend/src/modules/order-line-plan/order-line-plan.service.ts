@@ -66,7 +66,7 @@ export class OrderLinePlanService implements OnModuleInit {
 
   private async product(productId: Types.ObjectId | null | undefined): Promise<Doc | null> {
     if (!productId) return null;
-    return (await this.db().collection('products').findOne({ _id: productId, deletedAt: null }, { projection: { name: 1, sku: 1, updatedAt: 1, parts: 1, workTypes: 1 } })) as Doc | null;
+    return (await this.db().collection('products').findOne({ _id: productId, deletedAt: null }, { projection: { name: 1, sku: 1, updatedAt: 1, parts: 1, workTypes: 1, 'composition.placements': 1 } })) as Doc | null;
   }
 
   /** Названия видов работ (только живые) по списку id. */
@@ -185,7 +185,7 @@ export class OrderLinePlanService implements OnModuleInit {
     const dict = this.db().collection('dict_values');
     const out: PartRow[] = [];
     for (const p of parts) {
-      if (p.partId) { out.push(p); continue; }
+      if (p.partId || p.categoryId) { out.push(p); continue; }
       const esc = p.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const hit = await dict.findOne({ dict: PARTS_DICT, deletedAt: null, name: new RegExp(`^\\s*${esc}\\s*$`, 'i') }, { session, projection: { _id: 1 } });
       if (hit) { out.push({ ...p, partId: hit._id as Types.ObjectId }); continue; }
@@ -236,7 +236,7 @@ export class OrderLinePlanService implements OnModuleInit {
       if (ms(dto.productUpdatedAt ?? null) !== ms(current)) throw new ConflictException('Изделие изменили после копии — обновите план');
       const { set, unset } = productFields(plan.parts ?? [], plan.steps ?? []);
       const stamp = new Date();
-      await applyPlanToProduct(this.db(), prod._id, current, set, unset, stamp, session);
+      await applyPlanToProduct(this.db(), prod._id, current, set, unset, stamp, session, prod);
       await this.plans().updateOne({ _id: plan._id }, { $set: { productRevAtCopy: stamp, origin: 'product', updatedAt: stamp }, $inc: { rev: 1 } }, { session });
       return { inc, product: { id: String(prod._id), updatedAt: stamp } };
     });

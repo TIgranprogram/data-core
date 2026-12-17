@@ -10,7 +10,8 @@ import { Types } from 'mongoose';
 import { escapeRe, oid } from '../../common/list-query';
 import { checkChoices, toNode } from '../../common/passport/phrase-tree';
 import { skuKey, skuRegex, tokensFilter } from '../../common/text/search-norm';
-import { isUsedByCrm } from '../../common/catalog/catalog-references';
+import { withProductGraphLock } from '../../common/catalog/product-graph-lock';
+import { isUsedByCrm, productCompositionRefs } from '../../common/catalog/catalog-references';
 import { CounterService } from '../counter/counter.service';
 import { parseCatalog } from './catalog-rows';
 import { legacyDefaultsReplacement, normalizePassportDefaults, presentPassportDefaults, type PassportDefaults } from './passport-defaults';
@@ -30,6 +31,10 @@ import { cloneDoc, variantDoc, variantSku } from './showcase-clone';
 import { findSimilar } from './showcase-similar';
 import { showcasePhotos } from './showcase-photos';
 import { ShowcaseComposition } from './showcase-composition';
+import { readBuilder, saveBuilder } from './builder';
+import { usesBuilder } from './builder-model';
+import { createBuilderVariant } from './builder-variant';
+import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { ShowcaseFromPassports } from './showcase-from-passports';
 import { parseMaterialsSpec, presentMaterialsSpec } from '../../common/catalog/materials-table';
 import { ShowcaseMaterials } from './showcase-materials';
@@ -243,6 +248,7 @@ export class ShowcaseService {
     const composition = await this.comp.composition(d as Doc);
     const materialsSpec = presentMaterialsSpec(d.materialsSpec);
     return { ...item, materialsSpec, materialsText: await this.mi.text(materialsSpec), orderLines: see.salesorders === false ? [] : await this.orderLines(d as Doc), composition, cost: await this.comp.cost(composition),
+      usesBuilder: usesBuilder(d),
       passports: see.passports === false ? { total: 0, items: [] } : await this.passports(d as Doc),
       // итог (своя вручную главнее группы) + отдельно own (из passportDefaults) и inherited (от группы/раздела/справочника); ничего нет — null
       passportCategory: item.ppOwn || item.ppInherited ? { ...(item.ppOwn ? { code: item.ppOwn.code, name: item.ppOwn.name, via: 'изделие (задана вручную)', source: 'own' } : item.ppInherited!), own: item.ppOwn, inherited: item.ppInherited } : null,
@@ -576,8 +582,11 @@ export class ShowcaseService {
   /** В корзину: изделие из заказов CRM / КП не удаляется (ссылки) — проверяем составы и заказы CRM. */
   async remove(id: string) {
     const _id = oid(id, 'изделия');
-    const used = await this.db.collection('products').findOne({ deletedAt: null, 'composition.productId': _id }, { projection: { name: 1 } });
-    if (used) throw new ConflictException(`Изделие входит в состав «${used.name}» — удалить нельзя`);
+    const used = await this.db.collection('products').findOne({ deletedAt: null, $or: [
+      { 'composition.productId': _id }, { composition: { $elemMatch: { lineType: 'product', refId: _id } } },
+      ...productCompositionRefs('product', _id),
+    ] }, { projection: { name: 1 } });
+    if (used) throw new ConflictException(`Изделие связано с «${used.name}» через состав или вариант — удалить нельзя`);
     if (await isUsedByCrm(this.connection, 'product', _id)) throw new ConflictException('На изделие ссылаются заказы / документы CRM — удалить нельзя');
     // CANON: нельзя удалить то, на что ссылаются — позиции заказов, паспорта, задания
     // Аннулированный паспорт номер держит, но изделие не блокирует (иначе дубль с выпущенным паспортом не убрать)
@@ -710,9 +719,15 @@ export class ShowcaseService {
     return { ...report, applied: true, created, ...(archiveSkipped ? { archiveSkipped } : {}) };
   }
 
+  builder(id: string, user: AuthenticatedUser) { return readBuilder(this.db, id, user); }
+  saveBuilder(id: string, body: unknown, user: AuthenticatedUser) { return saveBuilder(this.connection, id, body, user); }
+  builderVariant(id: string, body: unknown, user: AuthenticatedUser) { return createBuilderVariant(this.connection, id, body, user); }
+
   /** Заменить строки состава (СИ) — подробности в showcase-composition.ts. */
   async setComposition(id: string, lines: Array<{ id?: string; _id?: string; lineType?: string; materialId?: string; productId?: string; moduleId?: string; refId?: string; quantity?: number | string; notes?: string }>, types?: string[]) {
-    await this.comp.set(id, lines, types);
+    if (Array.isArray(lines) && lines.some(l => l?.lineType === 'product')) {
+      await withProductGraphLock(this.connection, session => this.comp.set(id, lines, types, session));
+    } else await this.comp.set(id, lines, types);
     return this.get(id);
   }
 

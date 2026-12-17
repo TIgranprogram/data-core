@@ -11,6 +11,8 @@ export interface PartRow {
   _id: Types.ObjectId;
   /** Запись справочника `productParts`; нет — часть введена вручную. */
   partId?: Types.ObjectId;
+  /** Часть взята из категории склада. При записи плана не дублировать её в productParts. */
+  categoryId?: Types.ObjectId;
   name: string;
   qty: number;
   /** Строка состава изделия (composition[]._id) — только ссылка. */
@@ -104,6 +106,7 @@ export function normalizeRows(input: { parts: PartIn[]; steps: StepIn[] }, prev:
     if (p.id) keyOf.set(p.id, _id);
     const lineId = ctx.keepLinks ? was?.lineId : isId(p.lineId) ? new Types.ObjectId(p.lineId) : undefined;
     const row: PartRow = { _id, name, qty, checked: false, ...(isId(p.partId) ? { partId: new Types.ObjectId(p.partId) } : {}), ...(lineId ? { lineId } : {}) };
+    if (was?.categoryId && !row.partId && was.name === name) row.categoryId = was.categoryId;
     return mark(row, was, p.checked, ctx);
   });
   const partIds = new Set(parts.map((p) => String(p._id)));
@@ -156,7 +159,7 @@ export function setChecked<T extends { _id: Types.ObjectId; checked: boolean; ch
 /** Части и шаги из изделия (`products.parts/workTypes`). Шаги получают новые id; удалённые виды работ и «осиротевшие» ссылки на части пропускаются. */
 export function rowsFromProduct(p: Record<string, unknown>, typeNames: Map<string, string>): { parts: PartRow[]; steps: StepRow[] } {
   const parts = ((p.parts as PartRow[] | undefined) ?? []).map((x): PartRow => ({
-    _id: x._id, name: x.name, qty: x.qty ?? 1, checked: !!x.checked,
+    _id: x._id, name: x.name, qty: x.qty ?? 1, checked: !!x.checked, ...(x.categoryId ? { categoryId: x.categoryId } : {}),
     ...(x.partId ? { partId: x.partId } : {}), ...(x.lineId ? { lineId: x.lineId } : {}), ...(x.checkedBy ? { checkedBy: x.checkedBy } : {}), ...(x.checkedAt ? { checkedAt: x.checkedAt } : {}),
   }));
   const have = new Set(parts.map((x) => String(x._id)));

@@ -3,7 +3,7 @@ import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/cur
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { Body, Controller, Delete, Get, HttpCode, Module, Param, Patch, Post, Put, Query, Res, StreamableFile, UseInterceptors } from '@nestjs/common';
-import { ApiBody, ApiConflictResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiOkResponse, ApiConflictResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -113,6 +113,42 @@ export class ShowcaseController {
     const r = await this.s.techSheet(id, b);
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="tech-sheet.pdf"; filename*=UTF-8''${encodeURIComponent(r.filename)}` });
     return new StreamableFile(r.buf);
+  }
+
+  @Get(':id/builder')
+  @Roles('admin', 'director', 'manager', 'user')
+  builder(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.s.builder(id, user);
+  }
+
+  @Put(':id/builder')
+  @Roles('admin', 'manager')
+  @AuditAction({ action: 'showcase.builder', entityType: 'Product', idParam: 'id' })
+  @ApiOkResponse({ description: 'Сохранённый состав с актуальной версией' })
+  @ApiConflictResponse({ description: 'Карточка изменилась или связи с работами требуют сверки' })
+  @ApiBody({ schema: { type: 'object', required: ['version', 'parts', 'rows'], properties: {
+    version: { type: 'string' }, parts: { type: 'array', items: { type: 'object', required: ['id','name'], properties: {
+      id: { type: 'string' }, name: { type: 'string' }, optionId: { type: 'string' },
+    } } }, rows: { type: 'array', items: { type: 'object', required: ['key','partId','lineType','refId','quantity','alternatives'], properties: {
+      key: { type: 'string' }, partId: { type: 'string' }, lineType: { type: 'string', enum: ['material','module','product'] },
+      refId: { type: 'string' }, quantity: { type: 'number', minimum: 0.000001 },
+      alternatives: { type: 'array', items: { type: 'object', required: ['refId'], properties: { refId: { type: 'string' } } } },
+    } } },
+  } } })
+  saveBuilder(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.s.saveBuilder(id, body, user);
+  }
+
+  @Post(':id/builder/variant')
+  @Roles('admin', 'manager')
+  @AuditAction({ action: 'showcase.builder.variant', entityType: 'Product' })
+  @ApiBody({ schema: { type: 'object', required: ['version', 'choices'], properties: {
+    version: { type: 'string' }, choices: { type: 'array', items: { type: 'object', required: ['key','refId'], properties: {
+      key: { type: 'string' }, refId: { type: 'string' },
+    } } },
+  } } })
+  builderVariant(@Param('id') id: string, @Body() body: unknown, @CurrentUser() user: AuthenticatedUser) {
+    return this.s.builderVariant(id, body, user);
   }
 
   /**

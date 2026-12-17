@@ -5,6 +5,7 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C344 | Конструктор изделия | [ТЗ](C344-product-builder/TZ.md) · [План](../../starozhil/PLAN.md#task-C344) |
 | C340 | Галерея остатков | [ТЗ](C340-stock-gallery/TZ.md) · [План](../../starozhil/PLAN.md#task-C340) |
 | C339 | Варианты КП по фирмам | [ТЗ](C339-offer-variants/TZ.md) · [План](../../starozhil/PLAN.md#task-C339) |
 | C338 | Ответственность агентов и проверки | [ТЗ](C338-agent-coverage/TZ.md) · [План](../../starozhil/PLAN.md#task-C338) |

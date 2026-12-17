@@ -1,3 +1,4 @@
+import { PRODUCTS } from './atlas-products.js';
 import { DESK } from './atlas-desk.js';
 import { STOCK } from './atlas-stock.js';
 import { SERVER_GUIDE } from './help-guide-data.js';
@@ -127,33 +128,7 @@ export const NODES = [
     rules: ['Части и материалы паспорта (в том числе каркас) — в группе «Паспорта · части и материалы». Поиск меню находит справочник; поиск и фильтры справа отбирают записи.', 'При пустом поиске в меню доступны сообщение «Справочник не найден» и очистка поиска. Открытый справочник остаётся на экране.', 'В справочниках категорий продукции по умолчанию виден действующий каталог. «Вне каталога» показывает остальные записи для проверки и сохраняет их исторические связи.', 'Запись справочника используют многие изделия. Перед правкой проверьте, кому она подходит.', 'Дубли сверяются в одной области. Объединение переносит связи только к доступной записи в этой же области. У текстов паспорта объединение недоступно.', 'Выпущенный паспорт не получает новые тексты сам.'],
     docs: ['docs/MAP.md — dicts, category, work-type, color-reference', 'docs/PASSPORTS-V2.md'], tech: 'categories, worktypes, color_references, passporttemplates',
     code: ['backend/src/modules/dicts', 'backend/src/modules/category', 'backend/src/modules/work-type', 'backend/src/modules/color-reference', 'backend/src/modules/expense-articles', 'backend/pwa/sections/dicts.js', 'backend/pwa/sections/dicts-ops.js', 'backend/pwa/sections/passport-tree-state.js', 'backend/pwa/sections/dicts-menu.js', 'backend/pwa/sections/products/catalog-membership.js'] },
-  { id: 'products', tpl: 'card', tplStatus: 'ok', band: 'prod', col: 1, sec: 'products', t: 'ИЗДЕЛИЕ', big: true, l: ['артикул, фото, категория,', 'состав → модули → детали'],
-    productMap: true,
-    inside: [
-      { id: 'kartochka', t: 'Карточка', l: '«Обзор» — основные сведения и фото. Слева — состав, заказы, файлы, техописание и паспорт. Поля меняются через «⋯ → Изменить», фото — из обзора. «Сохранённые корзины» показывают состав на выбранное количество изделий перед переводом в «Заказать»', in: ['design', 'dicts', 'modules', 'parts'], out: ['offers', 'salesorders', 'docs', 'matching', 'desk'] },
-      { id: 'utochnenie', t: 'Уточнение изделий', l: '«Сегодня» → «Уточнить изделия» открывает ту же таблицу с фильтром: группа каталога, вид изделия или тип паспорта. Причины видны в строках; выделите совместимые изделия → «Изменить выбранные». Незаданные поля и выпущенные паспорта не меняются', in: ['dicts'], out: ['docs'] },
-      { id: 'sostav', t: 'Состав', l: '«Что дальше → Заполнить» раскрывает блок правки; дерево: модули и детали; комплекс также содержит изделия; сырьё только в детали; старые покупные строки сохраняются', in: ['modules', 'parts', 'suppliercatalog'], out: ['needs', 'stock', 'design'] },
-      { id: 'raboty', t: 'Работы', l: 'виды работ и часы на 1 шт.; сумма по модулям и деталям', in: ['work', 'modules', 'parts'], out: ['work'] },
-      { id: 'faily', t: 'Файлы ♻', l: 'PDF и DXF с версиями' },
-      { id: 'sebestoimost', t: 'Себестоимость', l: 'материалы + работы по ставкам' },
-      { id: 'shablon-pasporta', t: 'Шаблон паспорта', l: 'упрощённый вариант: вид → признаки → готовые тексты → применимые части; ручная формулировка отдельно; образец без номера и выпуск с фирмой', in: ['dicts'], out: ['docs'] },
-      { id: 'tekhopisanie', t: 'Техописание', l: 'описание конструкции и материалов: предложение из состава с источниками; название в тексте необязательно; ручные размеры, тексты и покрытия сохраняются' },
-      { id: 'kp-iz-kataloga', t: 'Собрать КП из каталога', l: 'выбранные изделия и количества переходят в КП', href: '#products?of=kp&new=1', out: ['offers'] },
-      { id: 'import-kataloga', t: 'Импорт каталога', l: 'предпросмотр строк файла, затем подтверждение выбранных строк', href: '#products?of=catalogimport&new=1' },
-      { id: 'iz-zakazov', t: 'Завести изделия из заказов', l: 'просмотр кандидатов и создание отмеченных изделий после подтверждения', href: '#products?of=fromorders&new=1', in: ['salesorders'] },
-      { id: 'iz-pasportov', t: 'Завести изделия из паспортов', l: 'создание отмеченных изделий и привязка исходных паспортов', href: '#products?of=frompassports&new=1', in: ['docs'], out: ['docs'] },
-      { id: 'varianty-i-artikul', t: 'Копия, вариант и артикул', l: 'в меню карточки можно клонировать изделие, сделать вариант или присвоить артикул группы' },
-    ],
-    rules: [
-      'Иерархия (словарь 15.11 + владелец 18.11): изделие → модуль (=сборка) → деталь → сырьё/покупное.',
-      'Деталь входит в модуль и может прямо в изделие; сырьё — только в деталь, не прямо в изделие.',
-      'Запуск в работу: дерево состава × количество → есть на складе? да → бронь; нет → заявка (после подтверждения).',
-      'Общие сведения — в изделии. Черновик паспорта берёт отсюда; выпущенный — снимок.',
-      'PDM (C057): kind product|module|part|purchased|fastener; bom parent→child по обозначению.',
-      '♻ — запись одна на весь каталог: правка меняет все изделия. Файлы PDM — только после входа.',
-    ],
-    docs: ['docs/PRODUCT.md — словарь состава', 'docs/crew/C057-pdm-import/CONTRACT.md', 'docs/crew/C127-composition-audit/ANALYSIS.md', 'docs/MAP.md — product, product-module, material'], tech: 'products, productmodules, materials, pdmfiles',
-    code: ['backend/src/modules/product', 'backend/src/modules/product-module', 'backend/src/modules/material', 'backend/src/modules/pdm-files', 'backend/pwa/sections/products.js', 'backend/pwa/sections/products/', 'backend/pwa/sections/product-purchase-baskets.js', 'backend/pwa/sections/composition.js', 'backend/pwa/sections/composition-picker.js'] },
+  PRODUCTS,
   { id: 'modules', tpl: 'card', tplStatus: 'ok', band: 'prod', col: 2, sec: 'modules', t: 'Модуль (сборка)', l: ['сборка из деталей и покупных позиций', 'может входить в изделие или другой модуль'],
     productMap: true,
     inside: [
