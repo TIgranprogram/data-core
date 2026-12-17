@@ -186,7 +186,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   if (tilesBox) loadTiles(false);
   function renderTiles() { paintTiles({ L, P, tiles, tilesBox, tileTagBox, side }); }
   const ganttFields = L.gantt ? h('div', { hidden: true }) : null;
-  const filters = side ? filterPanel({ key: section.id, search: sb.el, reset: resetBtn, quick: extra?.quick, quickCategory: extra?.quick ? tileTagBox : null,
+  const filters = side ? filterPanel({ key: section.id, remember: L.rememberFiltersOpen, search: sb.el, reset: resetBtn, quick: extra?.quick, quickCategory: extra?.quick ? tileTagBox : null,
     fields: [tilesGroup, chipFilters.length && sideChips ? chipsBox : null, ...sideParts, ganttFields],
     content: [panel, boardBox, ganttBox], quickApplied: extra?.applied, quickBefore: L.catalogueInPanel ? extra?.el : null }) : null;
   const inlineChipTools = L.board?.inlineChips && chipFilters.length && !sideChips ? filters?.el.querySelector(':scope > .filter-tools') : null;
