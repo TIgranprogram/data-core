@@ -310,12 +310,20 @@ export async function openInvoiceGroup(page, group) {
   await chats.nth(1).waitFor({ timeout: 20000 });
 }
 
-async function main() {
-  if (process.argv.slice(2).some(flag=>!['--files-only','--instances-only','--retry','--retry-only','--full'].includes(flag)))
+export function maxMode(args) {
+  if (args.some(flag=>!['--files-only','--instances-only','--retry','--retry-only','--full'].includes(flag)))
     throw Error('Неизвестный режим MAX. Загрузка не начата.');
-  const filesOnly = process.argv.includes('--files-only');
-  const instancesOnly = process.argv.includes('--instances-only');
-  if ((filesOnly || instancesOnly) && process.argv.slice(2).length !== 1) throw Error('Запускайте сверку списка отдельно.');
+  const retryOnly = args.includes('--retry-only') || args.includes('--retry');
+  const full = args.includes('--full');
+  if (full && retryOnly) throw Error('Запускайте полный обход и повтор отдельно.');
+  const filesOnly = args.includes('--files-only');
+  const instancesOnly = args.includes('--instances-only');
+  if ((filesOnly || instancesOnly) && args.length !== 1) throw Error('Запускайте сверку списка отдельно.');
+  return { retryOnly, full, filesOnly, instancesOnly };
+}
+
+async function main() {
+  const { retryOnly, full, filesOnly, instancesOnly } = maxMode(process.argv.slice(2));
   const { chromium } = await import('../design-checks/node_modules/playwright-core/index.mjs');
   const stateDir = fileURLToPath(new URL('../../pult/.state/', import.meta.url));
   const settings = await readJson(path.join(stateDir, 'document-intake.json'));
@@ -368,8 +376,6 @@ async function main() {
       const startedAt = new Date().toISOString();
       const retry = new Map(journalState.issues || []);
       const checkpoint = () => jsonAtomic(journal, {...journalState, group, issues:[...retry]});
-      const retryOnly = process.argv.includes('--retry-only') || process.argv.includes('--retry');
-      const full = process.argv.includes('--full');
       if (retryOnly) {
         const historyUrl = page.url();
         const initial = await auditMaxFiles({page,group,store});

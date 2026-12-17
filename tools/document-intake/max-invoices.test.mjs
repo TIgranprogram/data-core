@@ -5,7 +5,21 @@ import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '../design-checks/node_modules/playwright-core/index.mjs';
 import { openRoot } from './store.mjs';
-import { keepDownload, scanGroup, openInvoiceGroup } from './max-invoices.mjs';
+import { keepDownload, scanGroup, openInvoiceGroup, maxMode } from './max-invoices.mjs';
+
+test('MAX: полный обход и повтор исключают друг друга до открытия профиля', () => {
+  for (const flag of ['--retry-only', '--retry']) {
+    assert.throws(() => maxMode(['--full', flag]), /отдельно/);
+    assert.throws(() => maxMode([flag, '--full']), /отдельно/);
+    assert.equal(maxMode([flag]).retryOnly, true);
+  }
+  assert.equal(maxMode(['--full']).full, true);
+  assert.equal(maxMode([]).full, false);
+  for (const flag of ['--files-only', '--instances-only']) {
+    assert.throws(() => maxMode([flag, '--full']), /отдельно/);
+    assert.equal(maxMode([flag]).retryOnly, false);
+  }
+});
 
 test('Загрузка через карточку, повтор после разбора и отказ при прерванной загрузке', async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dc-max-'));
