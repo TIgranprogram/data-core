@@ -23,7 +23,7 @@ describe('StockSearchService.categorySummary', () => {
   it('переход на резерв во время чтения не сохраняет временный склад в кэше главного', async () => {
     const versions = new DataVersionService({} as never);
     Object.assign(versions, { live: true });
-    const readDefaultWarehouse = jest.fn(async (_onFallback?: () => void) => ({ _id: 'main' }))
+    const readDefaultWarehouse = jest.fn<Promise<{ _id: string }>, [onFallback?: () => void]>().mockResolvedValue({ _id: 'main' })
       .mockImplementationOnce(async onFallback => {
         await Promise.resolve();
         onFallback?.();

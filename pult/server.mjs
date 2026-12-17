@@ -3,6 +3,7 @@
 //   node pult/server.mjs [--no-open]   --no-open: без окна и без автовыхода (проверка, отладка)
 // Доступ только с этого ПК: адрес 127.0.0.1, проверка Host и Origin, ключ сессии в каждом запросе.
 // Запускается только то, что есть в catalog.mjs. Подтверждение рабочего сайта проверяет сервер, не страница.
+import { labMonitor } from './lab-monitor.mjs';
 import { spawn, execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import { testerState } from './tester.mjs';
@@ -211,6 +212,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
   let idleTimer = null;
   let closing = false;
   const prodScripts = () => listProdScripts(root);
+  const laptop = labMonitor(root, logDir);
   const runsFile = path.join(logDir, 'runs.json');
   const scheduleFile = path.join(logDir, 'schedule.json'); // правки автозапуска — у каждого ПК свои
   const autoTried = {}; // id → срок, на который уже пробовали: не повторять каждую минуту, если команда не запустилась
@@ -614,7 +616,7 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
         pulledAt = Date.now();
         execFile('git', ['pull', '--ff-only', '--quiet'], { cwd: root, windowsHide: true }, () => {});
       }
-      return json(res, 200, { ...status, activeJobs: running().length, documentIntakeBusy: intake.busy(), tester: testerState(root, runs, [...jobs.values()]), runs: brief, advice: advise(status, runs, catalog.COMMANDS.map((c) => ({ ...c, blocked: missingNeeds(c, machine) })), Date.now(), readTodo()), restarting: !!restartAt, pult });
+      return json(res, 200, { ...status, laptop: laptop(), activeJobs: running().length, documentIntakeBusy: intake.busy(), tester: testerState(root, runs, [...jobs.values()]), runs: brief, advice: advise(status, runs, catalog.COMMANDS.map((c) => ({ ...c, blocked: missingNeeds(c, machine) })), Date.now(), readTodo()), restarting: !!restartAt, pult });
     }
     if (req.method === 'GET' && url.pathname === '/api/jobs') return json(res, 200, { items: [...jobs.values()].map((j) => ({ ...summary(j), lines: j.lines })) });
     if (req.method === 'GET' && url.pathname === '/api/schedule') return json(res, 200, scheduleView());

@@ -122,6 +122,10 @@ test('C316: верхнее окно удерживает клавиатуру, �
   const nested = page.locator('form[role="dialog"]').filter({ hasText: 'Внутреннее подтверждение' });
   const input = outer.getByRole('textbox', { name: 'Причина' });
   const openNested = outer.getByRole('button', { name: 'Открыть внутреннее', exact: true });
+  // Асинхронная кнопка занята до завершения confirmDlg. Возврат фокуса происходит на следующем кадре.
+  const waitForReturn = async () => {
+    await page.waitForFunction(button => document.activeElement === button, await openNested.elementHandle());
+  };
   const submit = outer.getByRole('button', { name: 'Отправить', exact: true });
   const cancel = nested.getByRole('button', { name: 'Отмена', exact: true });
   const confirm = nested.getByRole('button', { name: 'Да', exact: true });
@@ -151,14 +155,14 @@ test('C316: верхнее окно удерживает клавиатуру, �
   await page.keyboard.press('Escape');
   await nested.waitFor({ state: 'detached' });
   assert.equal(await body.getAttribute('data-nested'), 'false');
-  assert.ok(await active(openNested));
+  await waitForReturn();
 
   await page.keyboard.press('Enter');
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Enter');
   await nested.waitFor({ state: 'detached' });
   assert.equal(await body.getAttribute('data-nested'), 'true');
-  assert.ok(await active(openNested));
+  await waitForReturn();
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   assert.ok(await active(submit));

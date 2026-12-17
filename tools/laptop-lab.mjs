@@ -15,7 +15,7 @@ function run(file, args, { capture = false, timeout = 120000 } = {}) {
   return r.stdout?.trim() || '';
 }
 try {
-  if (!['status', 'run', 'report', 'findings'].includes(action)) fail('Доступны status, run, report и findings.');
+  if (!['status', 'run', 'report', 'findings', 'probe'].includes(action)) fail('Доступны status, run, report и findings.');
   const file = process.env.DC_LAB_CONFIG || path.join(stateDir, 'laptop-lab.json');
   if (!fs.existsSync(file)) fail('Этот ПК ещё не подключён к ноутбуку: нет локального файла pult/logs/laptop-lab.json.');
   const config = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -29,6 +29,14 @@ try {
     if (['active', 'activating', 'deactivating'].includes(active)) fail('Прогон уже выполняется. Посмотрите состояние или последний отчёт.');
     ssh('sudo -n systemctl start --no-block datacore-qa.service');
     console.log('Запуск принят. Ноутбук сам получит свежий main из GitHub и закрепит SHA. Компьютер можно отключить.');
+  }
+  if (action === 'probe') {
+    const lines = ssh('systemctl show -p ActiveState --value datacore-qa.timer && systemctl show -p ActiveState --value datacore-lab-agent.timer && systemctl show -p ActiveState --value datacore-lab-agent.service && node /home/lab/runner/qa-status.mjs', true).split(/\r?\n/);
+    const [timer, observerTimer, observer, ...body] = lines;
+    const {active, latest, commit} = JSON.parse(body.join(''));
+    const summary = latest && {date:latest.date, commit:latest.commit, quick:latest.quick, red:latest.red};
+    console.log(JSON.stringify({timer, observerTimer, observer, active, commit, latest:summary}));
+    process.exit(0);
   }
   const status = JSON.parse(ssh('node /home/lab/runner/qa-status.mjs', true));
   fs.mkdirSync(stateDir, { recursive: true });

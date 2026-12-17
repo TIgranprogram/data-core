@@ -396,6 +396,9 @@ async function shot(page, file) {
 }
 
 async function assertCatalogFits(panel, table, controls) {
+  await table.evaluate(async () => { await document.fonts.ready; });
+  await table.waitFor({ state: 'visible' });
+  await (await table.elementHandle()).waitForElementState('stable');
   const clip = await table.evaluate(node => {
     const wrap = node.parentElement;
     const { left } = wrap.getBoundingClientRect();
@@ -2633,7 +2636,10 @@ test('C335: частичная строка между черновиками и
   await page.setViewportSize({ width: 1440, height: 1100 });
   const box = id => page.locator('[data-ordered-invoice="' + id + '"]');
   const formation = page.locator('.col[data-key="requested"]');
+  const beforeConflict = await box('unknown').elementHandle();
   await dragBetween(page, box('unknown').getByText('1 шт', { exact: true }), formation.locator('.col-head'));
+  // После отказа 409 доска обновляется. Следующий захват должен идти уже по новой разметке.
+  await page.waitForFunction(node => !node.isConnected, beforeConflict);
   assert.deepEqual(returnCalls, []);
   await dragBetween(page, box('source').getByText('3 шт', { exact: true }), box('target').getByRole('link', { name: '№1189' }));
   await box('target').getByRole('link', { name: '№1187' }).waitFor();

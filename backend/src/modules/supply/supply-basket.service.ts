@@ -108,7 +108,9 @@ export class SupplyBasketService implements OnModuleInit {
   private present(basket: Basket, details?: Map<string, BasketLineDetails>, linkedRequests: Awaited<ReturnType<SupplyBasketLinksService['present']>> = [],
     product?: { _id: Types.ObjectId; name?: string; sku?: string }) {
     const { _id, state, rows, revision, createdAt, updatedAt, createdBy, updatedBy, name, templateId, templateRevision, templateQty, templateScale, salesOrderLineId } = basket;
-    return { id: String(_id), state, rows: rows.map(({ purchaseProductId: _purchaseProductId, ...row }) => {
+    return { id: String(_id), state, rows: rows.map(stored => {
+      const row = { ...stored };
+      delete row.purchaseProductId;
       const material = details?.get(String(row.materialId).toLowerCase());
       return { ...(material?.color ? { color: material.color } : {}), ...row, ...currentBasketName(row, material),
         ...(!(typeof row.article === 'string' && row.article.trim()) && material?.article ? { article: material.article } : {}),

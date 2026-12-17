@@ -182,7 +182,7 @@ test('Доска проектирования: позиции, перенос, �
       await side(page).getByText(incomingOrder.customer, { exact: true }).waitFor();
       await leftOrder(page).getByRole('button', { name: /Действия с заказом/ }).click();
       await page.getByRole('menuitem', { name: 'Показать только этот заказ' }).click();
-      await page.waitForURL(url => url.hash.includes('designOrder='));
+      await page.waitForURL(url => url.hash.includes('orderId=' + order.orderId));
       await side(page).getByText(incomingOrder.customer, { exact: true }).waitFor({ state: 'detached' });
       await activeCol(page, 'queue').getByText('Качели', { exact: true }).waitFor({ state: 'detached' });
       await leftOrder(page).getByRole('button', { name: /Действия с заказом/ }).click();

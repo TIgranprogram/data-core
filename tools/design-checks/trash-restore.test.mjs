@@ -25,6 +25,7 @@ async function mount(role, theme) {
   const events = [];
   let deleted = true, blocked = false;
   await page.addInitScript(({ actor, role, section }) => {
+    sessionStorage.setItem('dca_private_session', '1');
     sessionStorage.setItem('dca_user', JSON.stringify({ id: actor, role, sections: [section] }));
     sessionStorage.setItem('dca_access', 'fixture');
   }, { actor, role, section });

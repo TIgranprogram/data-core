@@ -57,7 +57,9 @@ function ingest() {
   }
 }
 function job(id, command, args, input, commit, timeout) {
-  if (!due(state.jobs[id], input, Date.now())) return;
+  // При первом полном прогоне новой версии нужны доказательства именно для её SHA.
+  const freshCommit = mode === 'after-run' && state.jobs[id]?.commit !== commit;
+  if (!freshCommit && !due(state.jobs[id], input, Date.now())) return;
   state.currentJob = id; save();
   const r = run(command, args, timeout);
   const evidence = path.join(base, `${Date.now()}-${id}.log`);
@@ -146,6 +148,9 @@ try {
     save();
   } else if (mode === 'after-run') {
     for (const f of Object.values(state.findings)) if(f.job.startsWith('runner:')) f.status='resolved';
+    const blocked = Object.values(state.findings).find(f => f.job === 'controller' && f.status === 'open');
+    if (blocked?.title === 'Checkout изменён; автоматический сброс запрещён' &&
+        !git(['status', '--porcelain', '--untracked-files=no'])) resolveJob(state, 'controller');
     state.mode='auditing'; process.exitCode = await extras(); state.mode='watching'; save();
   } else if (mode === 'tick') {
     const free = Number(fs.statfsSync(root).bavail) * Number(fs.statfsSync(root).bsize);
