@@ -9,7 +9,7 @@ const chunk = 4 * 1024 * 1024;
 const hash = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex');
 
 // Двоичные файлы не публикуются в /uploads. Все части и проект фиксируются одной транзакцией.
-export function prepareProjectFiles(src: ImportedProject, archive: Buffer) {
+export function projectFileBatch() {
   const parts: Part[] = [];
   function add(data: Buffer) {
     const id = new Types.ObjectId().toHexString();
@@ -18,18 +18,23 @@ export function prepareProjectFiles(src: ImportedProject, archive: Buffer) {
     }
     return { id, size: data.length, sha: hash(data) };
   }
+  return {
+    add,
+    async write(db: Db, session: ClientSession) {
+      if (parts.length) await db.collection<Part>('offerprojectfiles').insertMany(parts, { session });
+    },
+  };
+}
+
+export function prepareProjectFiles(src: ImportedProject, archive: Buffer) {
+  const { add, write } = projectFileBatch();
   const lines = src.lines.map(({ image, ...fields }) => ({ ...fields, image: image ? add(image) : null }));
   const documents = src.documents.map(({ name, buffer }) => ({ name, ...add(buffer) }));
   const digest = hash(JSON.stringify({
     title: src.title, lines: lines.map(l => ({ ...l, image: l.image?.sha })),
     documents: documents.map(d => [d.name, d.sha]),
   }));
-  return {
-    lines, documents, digest, archive: add(archive),
-    async write(db: Db, session: ClientSession) {
-      if (parts.length) await db.collection<Part>('offerprojectfiles').insertMany(parts, { session });
-    },
-  };
+  return { lines, documents, digest, archive: add(archive), write };
 }
 
 export type ProjectFile = { id: string; size: number; sha: string };

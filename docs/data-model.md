@@ -930,6 +930,10 @@ C132: `textSnapshot.refs` хранит устойчивую запись ист�
 - `workhours` (C041 Э3, только data-core) — факт-часы шага: `{planId, incomeId, stepId, personId?, date 'ГГГГ-ММ-ДД', hours, source 'mark', createdAt, updatedAt}`. Пишется при отметке «закончил» (рабочие дни отрезка, `common/work-schedule.ts` `factSpan`); строки шага перезаписываются — повторы не двоят. Табель `payroll_timesheets` — отдельно для зарплаты, не дублируется. Индексы: unique `{stepId, date}`, `{personId, date}`, `{incomeId}`.
 - `worktypes.hourlyRate` (₽/ч) — существующее поле CRM, для себестоимости работ (C041 Э3): если у сотрудника нет почасовой ставки (`persons.salaryKind/salaryRate`), берётся ставка вида работ (DECISIONS Q4). Правится в «Справочниках → Виды работ».
 
+### Варианты КП по фирмам (C339)
+
+В `offerprojecttemplates` идентификатор фирмы служит первичным ключом. Версия защищает общие настройки от перезаписи. В `offerprojects` хранятся состав, настройки выбранных фирм, согласования с автором и временем, номера и ссылки на созданные карточки. Снимки бланков хранятся с выпуском, двоичные части лежат в `offerprojectfiles`. Исходная карточка в `commercialoffers` несёт `offerProjectId`, копия наследует доступ через `sourceOfferProjectId`. У копии нет права выдавать себя за исходную карточку. Обычные КП без проекта работают по прежним правилам.
+
 ### `CommercialOffer` (Коммерческое предложение) — коллекция `commercialoffers`, модуль `modules/offers` (КП-1)
 
 Только data-core (CRM-овские `quotations` не трогаем). `number` («КП-год-n»), `date`, `validUntil?`, `companyId` (наша компания), `customer` + `counterpartyId?`, `title?`, `status` (`draft|sent|accepted|paid|rejected|cancelled`), `items[]` {`productId?`, `productName`, `productSku?`, `description?`, `color?`, `size?`, `photoUrl?`, `quantity`, `unit`, `unitPrice?`, `total`}, `total`, `prepaymentPercent?`, `productionDays?`, `deliveryDays?`, `terms?`, `notes?`, `bg1Id?`/`bg2Id?`, `orderId?` (этап 2), `statusHistory[]` {status, at, by}, `deletedAt`.

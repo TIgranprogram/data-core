@@ -259,11 +259,16 @@ export const familyOf = (type) => TYPE_FAMILIES.find((f) => f.re.test(String(typ
 /** Типы по полочкам: [{ family, label, count, types:[{id,label,count}] }]. Полки с двумя и больше типами — по числу позиций, затем одиночные типы (шапка не нужна), «Прочее» последним; внутри полки — по числу позиций. */
 export function typeGroups(items) {
   if (items.length && !items[0]._f) index(items);
+  return groupTypeOptions(facetValues(items, 'type').map(([id, count]) => ({ id, label: id, count })));
+}
+
+/** Серверные варианты уже подсчитаны. Название на плитке может отличаться от ключа отбора. */
+export function groupTypeOptions(options) {
   const by = new Map();
-  for (const [id, count] of facetValues(items, 'type')) {
-    const f = familyOf(id);
+  for (const option of options) {
+    const f = familyOf(option.label);
     if (!by.has(f.id)) by.set(f.id, { family: f.id, label: f.label, count: 0, types: [] });
-    const g = by.get(f.id); g.count += count; g.types.push({ id, label: id, count });
+    const g = by.get(f.id); g.count += option.count; g.types.push(option);
   }
   const rank = (g) => (g.family === 'other' ? 2 : g.types.length > 1 ? 0 : 1);
   return [...by.values()].sort((a, b) => rank(a) - rank(b) || b.count - a.count || a.label.localeCompare(b.label, 'ru'));

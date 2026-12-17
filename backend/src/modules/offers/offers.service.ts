@@ -1,3 +1,4 @@
+import { checkCopyCompany, checkOfferAccess, visibleOffers } from './project-card-access';
 import type { ProjectIssue } from './project-issue';
 import { projectPrice, projectTotal } from './project-export-data';
 import { randomBytes } from 'crypto';
@@ -85,8 +86,8 @@ export class OffersService {
     if (!(o.items as Doc[])?.length) throw new BadRequestException('В КП нет строк');
   }
 
-  async toOrder(id: string) {
-    const o = await this.find(id);
+  async toOrder(id: string, user?: AuthenticatedUser) {
+    const o = await this.find(id, user);
     this.assertOrderFromOffer(o);
     const companyName = await this.companyName(o.companyId);
     const productionNo = o.legal ? '' : (await this.salesOrders.nextProductionNo({})).value;
@@ -104,7 +105,7 @@ export class OffersService {
   }
 
   async createOrder(id: string, dto: OfferCreateOrderDto, user: AuthenticatedUser) {
-    const o = await this.find(id);
+    const o = await this.find(id, user);
     if (o.legal) return this.createSourceOrder(o, dto, user);
     this.assertOrderFromOffer(o);
     const draft = await this.toOrder(id);
@@ -197,7 +198,7 @@ export class OffersService {
   }
 
   async updateLegal(id: string, dto: LegalPatchDto, user: AuthenticatedUser) {
-    const cur = await this.find(id);
+    const cur = await this.find(id, user);
     this.assertNoConversion(cur);
     if (cur.legal && (dto.legal.sourceDate !== cur.legal.sourceDate || dto.legal.sourceNumber !== cur.legal.sourceNumber || cents(dto.legal.gross) !== cents(cur.legal.gross))) {
       throw new ConflictException('Исходные дата, номер и сумма КП неизменяемы');
@@ -205,17 +206,17 @@ export class OffersService {
     checkEditable(cur.status, { admin: isAdminActor(user), hasOrder: !!cur.orderId });
     await validateLegalParties(this.connection, String(cur.companyId), cur.counterpartyId ? String(cur.counterpartyId) : undefined, dto.legal);
     await patchLegal(this.model, id, dto, user?.id);
-    return this.get(id);
+    return this.get(id, user);
   }
 
   async linkOrder(id: string, dto: OfferLinkOrderDto, user: AuthenticatedUser) {
-    const cur = await this.find(id);
+    const cur = await this.find(id, user);
     this.assertNoConversion(cur);
     const hash = legalHash({ orderId: dto.orderId, version: dto.version });
     const prior = (cur.linkReceipts || []).find((r: Doc) => r.uid === dto.clientUid);
     if (prior) {
       if (prior.hash !== hash) throw new ConflictException('Ключ привязки уже использован с другими данными');
-      return this.get(id);
+      return this.get(id, user);
     }
     if (cur.orderId) throw new ConflictException('КП уже связано с договором');
     if ((cur.legalVersion || 0) !== dto.version) throw new ConflictException('КП изменилось — обновите карточку');
@@ -227,11 +228,11 @@ export class OffersService {
     const guard = { _id: cur._id, deletedAt: null, orderId: null, $or: [{ legalVersion: dto.version }, ...(dto.version === 0 ? [{ legalVersion: { $exists: false } }] : [])] };
     const updated = await this.model.updateOne(guard, { $set: { orderId: order._id }, $inc: { legalVersion: 1 }, $push: { linkReceipts: { uid: dto.clientUid, hash, version: dto.version + 1, at: new Date() }, versions: { at: new Date(), by: user?.username, reason: 'Связано с существующим договором', snapshot: this.snapshot(cur) } } }).exec();
     if (!updated.matchedCount) {
-      const fresh = await this.find(id);
-      if ((fresh.linkReceipts || []).some((r: Doc) => r.uid === dto.clientUid && r.hash === hash)) return this.get(id);
+      const fresh = await this.find(id, user);
+      if ((fresh.linkReceipts || []).some((r: Doc) => r.uid === dto.clientUid && r.hash === hash)) return this.get(id, user);
       throw new ConflictException('КП изменилось — обновите карточку');
     }
-    return this.get(id);
+    return this.get(id, user);
   }
 
   private async ourCompany(id: string) {
@@ -254,9 +255,10 @@ export class OffersService {
   }
 
   /** `{ items, total, page, limit, counts }`; counts — по статусам для поиска `q` (без фильтра статуса) + `all`. */
-  async list(q: Record<string, unknown>) {
+  async list(q: Record<string, unknown>, user?: AuthenticatedUser) {
     const p = parseList({ ...q, search: q.q ?? q.search }, { sortable: ['date', 'number', 'total', 'customer', 'createdAt', 'deletedAt'], defaultSort: '-date', defaultLimit: 50 });
-    const base: Doc = p.deleted ? { deletedAt: { $ne: null } } : { deletedAt: null };
+    const access = await visibleOffers(this.db(), user);
+    const base: Doc = { deletedAt: p.deleted ? { $ne: null } : null, $and: [access] };
     if (p.search) base.$or = [{ number: p.search }, { customer: p.search }, { title: p.search }];
     const filter: Doc = { ...base };
     const st = clean(q.status);
@@ -280,26 +282,27 @@ export class OffersService {
     const countById=new Map(versionCounts.map(r=>[String(r._id),Number(r.versionCount)]));
     for(const row of rows){const count=countById.get(String(row._id));if(count!==undefined&&Number.isFinite(count))row.versionCount=count;}
     const names = await this.companyNames(rows.map((r) => r.companyId));
-    const packSizes = await this.packSizes(rows.map((r) => r.packId as string | undefined));
+    const packSizes = await this.packSizes(rows.map((r) => r.packId as string | undefined), access);
     return {
       items: rows.map((r) => this.present(r, names.get(String(r.companyId)) ?? null, packSizes.get(String(r.packId ?? '')) ?? null)),
       total, page: p.page, limit: p.limit, counts,
     };
   }
 
-  private async find(id: string, session?: ClientSession): Promise<Doc> {
+  private async find(id: string, user: AuthenticatedUser | undefined, session?: ClientSession): Promise<Doc> {
     const query = this.model.findOne({ _id: oid(id, 'КП') });
     if (session) query.session(session);
     const o = await query.lean().exec() as unknown as Doc | null;
     if (!o) throw new NotFoundException('КП не найдено');
+    await checkOfferAccess(this.db(), user, [o], session);
     return o;
   }
 
-  async get(id: string) {
-    const o = await this.find(id);
+  async get(id: string, user?: AuthenticatedUser) {
+    const o = await this.find(id, user);
     const packId = o.packId ? String(o.packId) : '';
-    const packSizes = await this.packSizes([packId || undefined]);
-    return this.present(o, await this.companyName(o.companyId), packSizes.get(packId) ?? null, true);
+    const packSize = packId ? (await this.packRows(packId, user)).length : null;
+    return this.present(o, await this.companyName(o.companyId), packSize, true);
   }
 
   async create(dto: CreateOfferDto, user: AuthenticatedUser) {
@@ -321,7 +324,7 @@ export class OffersService {
     const intakeHash = legal ? intakeContentHash(dto) : undefined;
     if (intakeKey) {
       const existing = await this.model.findOne({ $or: [{ intakeUid: dto.intakeUid }, { intakeKey }] }).setOptions({ includeSoftDeleted: true }).lean().exec();
-      if (existing) { assertIntakeReplay(existing as unknown as Doc, intakeHash!); return this.get(String(existing._id)); }
+      if (existing) { assertIntakeReplay(existing as unknown as Doc, intakeHash!); return this.get(String(existing._id), user); }
     }
     const number = await this.counters.next('CommercialOffer', 'КП');
     const now = new Date();
@@ -337,7 +340,7 @@ export class OffersService {
     }); } catch (error) {
       if (intakeKey && (error as { code?: number }).code === 11000) {
         const existing = await this.model.findOne({ $or: [{ intakeUid: dto.intakeUid }, { intakeKey }] }).setOptions({ includeSoftDeleted: true }).lean().exec();
-        if (existing) { assertIntakeReplay(existing as unknown as Doc, intakeHash!); return this.get(String(existing._id)); }
+        if (existing) { assertIntakeReplay(existing as unknown as Doc, intakeHash!); return this.get(String(existing._id), user); }
       }
       throw error;
     }
@@ -349,7 +352,7 @@ export class OffersService {
       throw new ConflictException('КП изменилось — откройте актуальную версию');
     }
     this.assertNoConversion(cur);
-    if ((editor || cur.offerProjectId) && dto.companyId !== undefined && String(cur.companyId) !== dto.companyId) {
+    if ((editor || cur.offerProjectId || cur.sourceOfferProjectId) && dto.companyId !== undefined && String(cur.companyId) !== dto.companyId) {
       throw new BadRequestException('Для другой фирмы создайте копию КП');
     }
     if (dto.initialLegal !== undefined || dto.intakeUid !== undefined) throw new BadRequestException('Юридический комплект меняется отдельным действием с версией');
@@ -388,8 +391,12 @@ export class OffersService {
     return set;
   }
 
-  async previewEdited(id: string, dto: UpdateOfferDto) {
-    const cur = await this.find(id);
+  async previewEdited(id: string, dto: UpdateOfferDto, user: AuthenticatedUser, checkProject?: (projectId: string) => Promise<void>) {
+    const cur = await this.find(id, user);
+    if (cur.offerProjectId) {
+      if (!checkProject) throw new ConflictException('Проверьте доступ к проекту КП');
+      await checkProject(String(cur.offerProjectId));
+    }
     const set = await this.editedFields(cur, dto, true);
     const pageMap = newOfferPageMap();
     const geometry = new OfferGeometry();
@@ -397,7 +404,7 @@ export class OffersService {
   }
 
   async update(id: string, dto: UpdateOfferDto, user?: AuthenticatedUser) {
-    const cur = await this.find(id);
+    const cur = await this.find(id, user);
     const bypass = checkEditable(cur.status, { admin: isAdminActor(user), hasOrder: !!cur.orderId });
     const reason = bypass ? overrideReason(dto.reason) : '';
     const set = await this.editedFields(cur, dto);
@@ -410,12 +417,12 @@ export class OffersService {
     const changed = await this.model.updateOne({ _id: cur._id, deletedAt: null, ...(dto.expectedUpdatedAt !== undefined ? { updatedAt: cur.updatedAt ?? null } : {}), ...(cur.legal ? { legalVersion: dto.version } : {}) }, upd).exec();
     if ((cur.legal || dto.expectedUpdatedAt !== undefined) && !changed.matchedCount) throw new ConflictException('КП изменилось — откройте актуальную версию');
     if (bypass) await adminOverride(this.audit, { rule: 'offer.paid_edit', entityType: 'CommercialOffer', entityId: cur._id, before: { status: cur.status, total: cur.total ?? 0, items: cur.items }, after: { fields: Object.keys(set) }, reason, actor: user });
-    return this.get(id);
+    return this.get(id, user);
   }
 
   /** Мягкое удаление. */
-  async remove(id: string) {
-    const cur = await this.find(id);
+  async remove(id: string, user?: AuthenticatedUser) {
+    const cur = await this.find(id, user);
     this.assertNoConversion(cur);
     const changed = await this.model.updateOne({ _id: cur._id, ...(cur.legal ? { legalVersion: cur.legalVersion || 0, 'orderConversion.status': { $ne: 'pending' } } : {}) }, { $set: { deletedAt: new Date() } }).exec();
     if (cur.legal && !changed.matchedCount) throw new ConflictException('КП изменилось — обновите карточку');
@@ -423,21 +430,21 @@ export class OffersService {
   }
 
   /** Вернуть из корзины. */
-  async restore(id: string) {
-    const r = await this.model.updateOne({ _id: oid(id, 'КП'), deletedAt: { $ne: null } }, { $set: { deletedAt: null } }).setOptions({ includeSoftDeleted: true }).exec();
+  async restore(id: string, user?: AuthenticatedUser) {
+    const r = await this.model.updateOne({ _id: oid(id, 'КП'), deletedAt: { $ne: null }, ...await visibleOffers(this.db(), user) }, { $set: { deletedAt: null } }).setOptions({ includeSoftDeleted: true }).exec();
     if (!r.matchedCount) throw new NotFoundException('В корзине такого КП нет');
-    return this.get(id);
+    return this.get(id, user);
   }
 
   async setStatus(id: string, to: string, user: AuthenticatedUser, reasonText?: string) {
-    const cur = await this.find(id);
+    const cur = await this.find(id, user);
     this.assertNoConversion(cur);
     if (!(OFFER_STATUSES as readonly string[]).includes(to)) throw new BadRequestException('Неизвестный статус');
     const bypass = checkMove(cur.status, to as OfferStatus, cur.items, { admin: isAdminActor(user), hasOrder: !!cur.orderId });
     const reason = bypass ? overrideReason(reasonText) : ''; // ЗЯ-1: недопустимый переход — только администратор и с причиной
     await this.writeStatus(cur, to, user, new Date());
     if (bypass) await adminOverride(this.audit, { rule: 'offer.status_jump', entityType: 'CommercialOffer', entityId: cur._id, before: { status: cur.status }, after: { status: to }, reason, actor: user });
-    return this.get(id);
+    return this.get(id, user);
   }
 
   private async writeStatus(cur: Doc, to: string, user: AuthenticatedUser, at: Date, session?: ClientSession) {
@@ -451,10 +458,12 @@ export class OffersService {
     if (!changed.matchedCount) throw new ConflictException('КП изменилось — обновите карточку');
   }
 
-  private async packRows(packId: string, session?: ClientSession): Promise<Doc[]> {
+  private async packRows(packId: string, user: AuthenticatedUser | undefined, session?: ClientSession): Promise<Doc[]> {
     const query = this.model.find({ packId, deletedAt: null });
     if (session) query.session(session);
-    return query.sort({ _id: 1 }).lean().exec() as unknown as Promise<Doc[]>;
+    const rows = await query.sort({ _id: 1 }).lean().exec() as unknown as Doc[];
+    await checkOfferAccess(this.db(), user, rows, session);
+    return rows;
   }
 
   private async checkedOffers(rows: Doc[]) {
@@ -471,10 +480,10 @@ export class OffersService {
   }
 
   /** C080: проверка перед отправкой — КП и (если есть) весь его пакет. Только чтение. */
-  async check(id: string) {
-    const cur = await this.find(id);
+  async check(id: string, user?: AuthenticatedUser) {
+    const cur = await this.find(id, user);
     const packId = clean(cur.packId);
-    const offers = await this.checkedOffers(packId ? await this.packRows(packId) : [cur]);
+    const offers = await this.checkedOffers(packId ? await this.packRows(packId, user) : [cur]);
     const own = offers.find((o) => o.id === String(cur._id));
     if (!own) throw new ConflictException('Состав пакета изменился — обновите карточку');
     const pack = packId ? packProblems(offers) : own.problems;
@@ -487,7 +496,7 @@ export class OffersService {
   /** Все черновики получают отметку одним действием. Повтор после фиксации ничего не меняет. */
   async sendPack(packId: string, user: AuthenticatedUser) {
     return this.connection.transaction(async (session) => {
-      const rows = await this.packRows(clean(packId), session);
+      const rows = await this.packRows(clean(packId), user, session);
       if (!rows.length) throw new NotFoundException('Пакет не найден');
       const drafts = rows.filter((row) => row.status === 'draft');
       if (!drafts.length) return { packId, sent: 0, ids: [] as string[] };
@@ -531,11 +540,14 @@ export class OffersService {
     return `КП-${String(number).replace(/^КП-?/, '').replace(/[^\p{L}\p{N}._-]+/gu, '_')}.pdf`;
   }
 
-  async pdf(id: string) {
-    const o = await this.find(id);
+  async pdf(id: string, user: AuthenticatedUser, renderProject?: (projectId: string, companyId: string) => Promise<Buffer | null>) {
+    const o = await this.find(id, user);
     const pageMap = newOfferPageMap();
     const geometry = new OfferGeometry();
-    return { buf: await this.render(o, false, pageMap, geometry), geometry, pageMap, filename: this.pdfName(o.number) };
+    // Новый выпуск печатается тем же способом, что и пакет фирмы.
+    const projectPdf = o.offerProjectId && renderProject
+      ? await renderProject(String(o.offerProjectId), String(o.companyId)) : null;
+    return { buf: projectPdf ?? await this.render(o, false, pageMap, geometry), projectPdf: !!projectPdf, geometry, pageMap, filename: this.pdfName(o.number) };
   }
 
   /** Предпросмотр до сохранения: тот же PDF, без записи в базу и без номера («КП-черновик»). */
@@ -556,11 +568,11 @@ export class OffersService {
    * Сначала counterpartyId, иначе точное название без регистра и лишних пробелов. Нет — null.
    * Среди свежих 40: если у заказчика больше, берём самое новое из них.
    */
-  async last(q: { customer?: string; counterpartyId?: string }) {
+  async last(q: { customer?: string; counterpartyId?: string }, user?: AuthenticatedUser) {
     const customer = clean(q.customer);
     const counterpartyId = clean(q.counterpartyId);
     if (!counterpartyId && !offerCustomerKey(customer)) return null;
-    const base: Doc = { deletedAt: null, status: { $ne: 'cancelled' } };
+    const base: Doc = { deletedAt: null, status: { $ne: 'cancelled' }, ...await visibleOffers(this.db(), user) };
     const load = (filter: Doc) => this.model.find(filter).sort({ date: -1, createdAt: -1, _id: -1 }).limit(40).lean().exec() as unknown as Promise<LastOfferRow[]>;
     if (counterpartyId && Types.ObjectId.isValid(counterpartyId)) {
       const rows = await load({ ...base, counterpartyId: new Types.ObjectId(counterpartyId) });
@@ -583,8 +595,9 @@ export class OffersService {
 
   /** Копия КП для другой нашей фирмы: цены × (1 + наценка), округление до рубля; бланк — новой фирмы; черновик. */
   async copy(id: string, dto: OfferCopyDto, user: AuthenticatedUser) {
-    const cur = await this.find(id);
+    const cur = await this.find(id, user);
     if (cur.legal) throw new BadRequestException('Историческое КП сохраняется с исходной компанией; подготовьте отдельное новое предложение');
+    checkCopyCompany(user, cur, dto.companyId);
     const companyId = await this.ourCompany(dto.companyId);
     const doc = await this.createCopyDoc(cur, companyId, dto.markupPercent ?? 0, user, null, false);
     return this.present(doc.toObject() as unknown as Doc, await this.companyName(companyId));
@@ -595,7 +608,7 @@ export class OffersService {
    * Исходное и копии получают общий packId; у исходного packId появляется, если его ещё не было.
    */
   async copyMany(id: string, dto: OfferCopiesDto, user: AuthenticatedUser) {
-    const cur = await this.find(id);
+    const cur = await this.find(id, user);
     if (cur.legal) throw new BadRequestException('Историческое КП сохраняется с исходной компанией; подготовьте отдельное новое предложение');
     const rows = dto.companies ?? [];
     if (!rows.length) throw new BadRequestException('Отметьте хотя бы одну фирму');
@@ -604,6 +617,7 @@ export class OffersService {
     const resolved: Array<{ companyId: Types.ObjectId; pct: number; name: string }> = [];
     for (const row of rows) {
       const cid = String(row.companyId);
+      checkCopyCompany(user, cur, cid);
       if (cid === String(cur.companyId)) throw new BadRequestException('Нельзя копировать на ту же фирму, что у исходного КП');
       if (seen.has(cid)) throw new BadRequestException('Одна фирма указана дважды — уберите повтор');
       seen.add(cid);
@@ -615,11 +629,11 @@ export class OffersService {
       resolved.push({ companyId, pct: Number(row.markupPercent ?? 0), name });
     }
     return this.connection.transaction(async (session) => {
-      const fresh = await this.find(id, session);
+      const fresh = await this.find(id, user, session);
       if (fresh.legal) throw new BadRequestException('Историческое КП сохраняется с исходной компанией; подготовьте отдельное новое предложение');
       if (String(fresh.companyId) !== String(cur.companyId)) throw new ConflictException('Компания исходного КП изменилась — обновите карточку');
       const packId = clean(fresh.packId) || randomBytes(12).toString('hex');
-      const group = fresh.packId ? await this.packRows(packId, session) : [fresh];
+      const group = fresh.packId ? await this.packRows(packId, user, session) : [fresh];
       const byCompany = new Map(group.map((doc) => [String(doc.companyId), doc]));
       const missing = resolved.filter((row) => !byCompany.has(String(row.companyId)));
       if (missing.length) {
@@ -682,7 +696,8 @@ export class OffersService {
           ...(project ? { offerProjectId: new Types.ObjectId(project.projectId) } : {}),
           status: 'draft', items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
           objectName: clean(dto.objectName) || undefined, delivery: dto.delivery, vatMode: f.defaults.vatMode, vatRate: f.defaults.vatRate,
-          terms: clean(dto.terms) || f.defaults.terms || undefined, notes: clean(dto.notes) || undefined,
+          terms: project ? project.terms.get(String(f.companyId)) || undefined : clean(dto.terms) || f.defaults.terms || undefined,
+          notes: clean(dto.notes) || undefined,
           ...(packId ? { packId } : {}),
           statusHistory: [{ status: 'draft', at: new Date(), by: user?.username }],
         }], { session });
@@ -722,6 +737,7 @@ export class OffersService {
       counterpartyId: cur.counterpartyId, title: cur.title, status: 'draft', items, total, prepaymentPercent: cur.prepaymentPercent,
       productionDays: cur.productionDays, deliveryDays: cur.deliveryDays, objectName: cur.objectName, delivery: cur.delivery,
       vatMode, vatRate, terms, layout: cur.layout, notes: cur.notes, copyOf: cur._id,
+      sourceOfferProjectId: cur.offerProjectId ?? cur.sourceOfferProjectId,
       ...(packId ? { packId } : {}),
       statusHistory: [{ status: 'draft', at: new Date(), by: user?.username }],
     };
@@ -734,12 +750,12 @@ export class OffersService {
     return n > 0;
   }
 
-  private async packSizes(packIds: Array<string | undefined | null>): Promise<Map<string, number>> {
+  private async packSizes(packIds: Array<string | undefined | null>, access: Doc): Promise<Map<string, number>> {
     const ids = [...new Set(packIds.filter((p): p is string => !!p))];
     const map = new Map<string, number>();
     if (!ids.length) return map;
     const rows = await this.model.aggregate<{ _id: string; n: number }>([
-      { $match: { packId: { $in: ids }, deletedAt: null } },
+      { $match: { packId: { $in: ids }, deletedAt: null, ...access } },
       { $group: { _id: '$packId', n: { $sum: 1 } } },
     ]).exec();
     for (const r of rows) map.set(String(r._id), r.n);

@@ -12,7 +12,7 @@ import { STOCK_STATUS } from '../ui/kit/badges.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { lookups, UNITS, unitList } from './lookups.js';
 import { facetFilter } from '../ui/kit/index.js';
-import { stockFacetQuery } from '../core/facets.js';
+import { parseFt, stockFacetQuery } from '../core/facets.js';
 import { typeExpand } from './stock-types.js';
 import { stockRequestsBox, requestFromHash, catalogFromHash, closeRequest } from './stock-requests.js';
 import { loadZones, setZone, zoneNow } from '../core/zone.js';
@@ -29,7 +29,7 @@ function zoneBar() {
     box.replaceChildren(segmented({ label: 'Склад', scroll: true, items: zs.map((z) => ({ key: z.id, label: z.name })), value: zoneNow(),
       onChange: (id) => {
         setZone(id);
-        patch({ categoryId: undefined, ft: undefined, page: undefined, open: undefined }, { replace: true, kind: 'screen' });
+        patch({ categoryId: undefined, ft: undefined, galleryType: undefined, page: undefined, open: undefined }, { replace: true, kind: 'screen' });
         window.dispatchEvent(new CustomEvent('data-changed'));
       } }).el);
   }).catch(() => { /* без списка складов экран работает как раньше: сервер сам ограничивает по роли */ });
@@ -106,6 +106,8 @@ async function balanceQuery(P) {
   const zoneId = zoneNow();
   const query = { priority: 1, catalogFacets: '1', ...stockFacetQuery(P.ft),
     ...(P.held === '1' ? heldStockQuery(zoneId) : catalogueStockQuery(zoneId)) };
+  // Краткий тип из галереи не меняет смысл прежних ссылок с полным типом каталога.
+  if (P.galleryType && P.galleryType === query.catalogType) query.catalogGrouping = 'gallery';
   if (zoneStockKind() === 'main') {
     const key = scopeKey(); const catalogue = await catalogueStockList(zoneId);
     if (key === scopeKey()) columnScopes.set(key, catalogue);
@@ -115,17 +117,29 @@ async function balanceQuery(P) {
 
 // ---------- первая страница «Остатков»: плитки категорий (эталон cat-tile, как «Каталог поставщиков») ----------
 const nPos = (n) => `${qty(n)} ${plural(n, 'позиция', 'позиции', 'позиций')}`;
-/** Метка у названия трубы (эталон badge): «нерж.» / «Мытая». */
+const showLanding = P => !P.categoryId && !P.q && !P.ft && !P.status && !P.all && !P.availability && !P.held;
+function stockTop() {
+  const bar = h('div', null, zoneBar());
+  const top = h('div', null, bar, stockRequestsBox(), mobileStockDashboard());
+  // Общая галерея показывает все склады. Переключатель относится к списку одного склада.
+  top.onParams = (P, view) => { bar.hidden = view.gallery && showLanding(P); };
+  return top;
+}
+
 async function stockLanding() {
   const categories = (zoneId) => api('/stock/categories', { query: catalogueStockQuery(zoneId) });
   const [summary, zones] = await Promise.all([categories(), loadZones().catch(() => [])]);
   const cats = (summary.items || []).filter((c) => c.id !== 'none');
-  const open = (p) => patch({ ...p, view: 'table', page: undefined });
-  const all = kitButton({ label: 'Все позиции списком', onClick: () => open({ all: '1' }) });
+  const open = (p) => patch({ ...p, view: 'table', page: undefined, sort: undefined });
+  const zone = zones.find(z => z.id === zoneNow());
+  const all = kitButton({ label: zone ? `Позиции склада «${zone.name}» списком` : 'Все позиции списком', onClick: () => open({ all: '1' }) });
   if (!summary.total) { const box = empty({ title: 'На складе пока нет позиций в наличии.' }); box.append(all); return box; }
   const art = (name) => { const el = h('span'); el.innerHTML = catArt(name); return el; }; // предметная иллюстрация из набора приложения
   const catTile = (c, zoneId) => card({ size: 'S', artCover: true, art: art(c.name), title: c.name, meta: nPos(c.total), low: c.low ? `к закупке ${c.low}` : undefined,
-    ...typeExpand({ categoryId: c.id, categoryName: c.name, zoneId, onPick: (t) => { if (zoneId) setZone(zoneId); open({ categoryId: c.id, ft: t ? `type:${t}` : undefined }); } }) });
+    ...typeExpand({ categoryId: c.id, categoryName: c.name, zoneId, onPick: (t) => {
+      if (zoneId) setZone(zoneId);
+      open({ categoryId: c.id, ft: t ? `type:${t}` : undefined, galleryType: t || undefined });
+    } }) });
   const head = `Выберите ${zones.length > 1 ? 'склад' : 'категорию'} · всего ${nPos(summary.total)}`;
   // один склад или ни одного — сразу категории
   if (zones.length < 2) return landing({ head: cats.length ? head : `Всего ${nPos(summary.total)}`, action: all, body: tileGrid(...cats.map((c) => catTile(c, ''))) });
@@ -152,14 +166,20 @@ export const stock = {
     path: '/stock/items',
     // левая панель (NAV F2): поиск → категории → состояние → признаки «тип / резьба / длина / стандарт»; выбранное уходит словами поиска
     sidebar: true,
+    rememberFiltersOpen: false,
     catalogueInPanel: true,
     chipsTop: true, // СКФ.2: «Состояние» — строкой над таблицей
     toolbarExtra: () => facetFilter({ categoryKey: 'categoryId', inline: true, catalogue: true, guideNext: true,
+      onChange: next => {
+        const { galleryType } = current().params;
+        patch({ ...next, galleryType: parseFt(next.ft).type === galleryType ? galleryType : undefined });
+      },
       loadItems: (zoneId, P) => (P.held === '1' ? heldStockList : catalogueStockList)(zoneId) }),
-    extraKeys: ['ft', 'all', 'held'],
+    extraKeys: ['ft', 'all', 'held', 'galleryType'],
+    countExtraFilters: P => Object.keys(parseFt(P.ft)).length + Number(!!P.held),
     // первая страница — плитки категорий с рисунками (как «Продукция» и «Каталог номенклатуры»); галерея — карточки позиций с фото
     gallery: { limit: 100, card: (r) => ({ pic: r.photos?.[0] ? PREFIX + (r.photos[0].thumb || r.photos[0].url) : null, title: stockPositionName(r), meta: [r.categoryName, stockPositionCode(r)].filter(Boolean).join(' · '), price: `${qty(r.quantity)} ${unit(r)}` }) },
-    landing: { when: (P) => !P.categoryId && !P.q && !P.ft && !P.status && !P.all, render: stockLanding },
+    landing: { when: showLanding, render: stockLanding },
     // priority=1: «заканчивается» и «в брони» — сверху (внутри групп — выбранный порядок)
     query: balanceQuery,
     export: 'admin',
@@ -167,7 +187,7 @@ export const stock = {
     bulk: { open: (ids, { done }) => openStockBulk({ ids, done }), extra: [stockOrderAction, stockDuplicateAction(), qrBulkAction('S')] },
     headActions: () => [kitButton({ label: 'Выдать материалы', kind: 'primary', onClick: openStockIssue }), stockActions()],
     moreActions: stockMore,
-    top: (_reload) => h('div', null, zoneBar(), stockRequestsBox(), mobileStockDashboard()),
+    top: stockTop,
     sortDefault: 'name',
     sortFor: P => ({ pipe: 'sectionSize', sheet: 'sheetSize', wood: 'woodSize' }[stockKind(P)] || 'name'),
     columnsFor: P => stockTableColumns(stockKind(P), pic, columnScope(P)),

@@ -41,7 +41,7 @@ function mockCatalog(rows, query) {
   const applied = Object.fromEntries(axes.map(axis => [axis, query['catalog' + axis[0].toUpperCase() + axis.slice(1)]]));
   const matches = (item, keys) => keys.every(key => !applied[key] || item.axes[key] === applied[key]);
   const found = rows.filter(item => matches(item, axes));
-  const labels = { bolt: 'Болты и анкеры', nut: 'Гайки', washer: 'Шайбы' };
+  const labels = { bolt: 'Болты и анкеры', nut: 'Гайки', washer: 'Шайбы', круг: 'Круг', диск: 'Диск' };
   const dependencies = ['family', 'type', 'length', 'pitch', 'standard'];
   const facets = Object.fromEntries(axes.map((axis) => {
     const values = new Map();
@@ -58,11 +58,15 @@ function mockCatalog(rows, query) {
   return { found, facets };
 }
 
-async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width = 2560, delayedPipe = false, mixedMain = false, unknownSize = false, excluded = false, countCase, catalog = false, manyDiameters = false } = {}) {
+async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width = 2560, delayedPipe = false, mixedMain = false, unknownSize = false, excluded = false, countCase, catalog = false, manyDiameters = false, landing = false } = {}) {
   const page = await browser.newPage({ viewport: { width, height: 1100 }, serviceWorkers: 'block' });
   t.after(() => page.close());
   const records = structuredClone(samples), calls = [], errors = [];
   if (catalog) records.main = catalogSamples;
+  if (landing) records.main = Array.from({ length: 14 }, (_, i) => ({
+    id: 'tool-' + i, name: (i === 13 ? 'Диск' : i < 10 ? 'Круг лепестковый' : 'Круг отрезной') + ' P' + (i + 1),
+    categoryId: 'tools', categoryName: 'Расходники', unit: 'шт', quantity: i, status: 'ok',
+  }));
   if (manyDiameters) records.main = Array.from({ length: 45 }, (_, i) => ({ id: 'd-' + i, name: `Пруток диаметром ${i + 1} мм`,
     quantity: 1, unit: 'шт', dims: { diameter: i + 1 } }));
   if (many) records.pipe = Array.from({ length: typeof many === 'number' ? many : 103 }, (_, index) => pipe('material-' + index, 20 + index, 20, 2, index));
@@ -72,10 +76,13 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
   for (const key of Object.keys(records)) records[key] = records[key].map(item => ({ countMode: 'single', ...item }));
   if (countCase) Object.assign(records[kind][0], { quantity: 5, reservedQty: 0, countMode: countCase === 'missing' ? undefined : countCase });
   const person = { id: 'c242-user', role: 'admin', displayName: 'Складская проверка', sections: null, canMoney: false };
-  await page.addInitScript(({ person, kind, theme }) => {
+  await page.addInitScript(({ person, kind, theme, landing }) => {
     localStorage.setItem('dca_user', JSON.stringify(person)); localStorage.setItem('dca_access', 'fixture'); localStorage.setItem('dca_refresh', 'fixture');
-    localStorage.setItem('dc-stock-zone-' + person.id, kind); localStorage.setItem('dc-theme', theme);
-  }, { person, kind, theme });
+    const key = 'dc-stock-zone-' + person.id;
+    if (!localStorage.getItem(key)) localStorage.setItem(key, kind);
+    if (landing) localStorage.setItem('dc:filters:open:stock', '1');
+    localStorage.setItem('dc-theme', theme);
+  }, { person, kind, theme, landing });
   page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', async route => {
     const url = new URL(route.request().url()), method = route.request().method(), query = Object.fromEntries(url.searchParams);
@@ -108,7 +115,10 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
         if (query.ids) found = found.filter(item => query.ids.split(',').includes(item.id));
         if (query.catalogDiameter) found = found.filter(item => item.dims?.diameter === Number(query.catalogDiameter));
         if (query.categoryId) found = found.filter(item => query.categoryId.split(',').includes(item.categoryId || 'none'));
-        const catalogResult = catalog ? mockCatalog(found, query) : null;
+        if (landing) found = found.map(item => ({ ...item, axes: {
+          family: 'tool', type: item.name.split(' ').slice(0, query.catalogGrouping === 'gallery' ? 1 : 2).join(' ').toLowerCase(),
+        } }));
+        const catalogResult = catalog || landing ? mockCatalog(found, query) : null;
         if (catalogResult) found = catalogResult.found;
         const field = (query.sort || 'name').replace(/^-/, ''), desc = query.sort?.startsWith('-') ? -1 : 1;
         if (field === 'quantity') found.sort((a, b) => desc * (a.quantity - b.quantity));
@@ -118,6 +128,10 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
         const limit = Number(query.limit || 100), number = Number(query.page || 1), total = found.length;
         return route.fulfill({ json: { items: found.slice((number - 1) * limit, number * limit), total, page: number, limit, counts: { all: total, ok: total },
           ...(catalogResult && query.catalogFacets ? { catalogFacets: catalogResult.facets } : {}) } });
+      }
+      if (landing && url.pathname === '/api/stock/categories') {
+        const items = !query.zoneId || query.zoneId === 'main' ? [{ id: 'tools', name: 'Расходники', total: 14 }] : [];
+        return route.fulfill({ json: { items, total: items.length ? 14 : 0 } });
       }
       if (url.pathname === '/api/stock/categories') return route.fulfill({ json: { items: catalog ? [{ id: 'fasteners', name: 'Метизы', total: catalogSamples.length }] : [{ id: 'wood-cat', name: 'Материалы', total: 3 }], total: catalog ? catalogSamples.length : 3 } });
       if (url.pathname === '/api/stock/lookup') return route.fulfill({ json: { items: Object.values(records).flat() } });
@@ -131,10 +145,57 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
     const type = { js: 'text/javascript', css: 'text/css', html: 'text/html', svg: 'image/svg+xml', woff2: 'font/woff2' }[file.split('.').pop()];
     try { return route.fulfill({ contentType: type || 'application/octet-stream', body: await readFile(new URL(file, root)) }); } catch { return route.fulfill({ status: 404 }); }
   });
-  const view = kind === 'main' ? 'table&all=1' : kind;
+  const view = landing ? 'gallery' : kind === 'main' ? 'table&all=1' : kind;
   await page.goto(origin + '/app/#stock?view=' + view);
   return { page, calls, records, errors };
 }
+
+test('C340: тип из галереи сохраняет выборку при смене склада и повторном входе', async t => {
+  const { page, calls, errors } = await fixture(t, { kind: 'sheet', landing: true, width: 1440 });
+  page.setDefaultTimeout(5000);
+  const tools = page.locator('.filter-tools');
+  const panel = page.locator('aside.list-side');
+  await page.getByText('Позиции склада «Листовой материал» списком', { exact: true }).waitFor();
+  assert.equal(await panel.isVisible(), false);
+  await page.getByText('Основной', { exact: true }).filter({ visible: true }).click();
+  await page.getByText('Расходники', { exact: true }).filter({ visible: true }).click();
+  await page.getByText('13 позиций', { exact: true }).click();
+  const rows = page.locator('.ls-main table.list tr[data-i]');
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await rows.nth(12).waitFor();
+    assert.equal(await rows.count(), 13);
+    assert.ok((await rows.allTextContents()).every(text => text.includes('Круг')));
+    assert.equal(await page.getByRole('button', { name: 'Основной', exact: true }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await panel.isVisible(), false);
+    await tools.getByText('Фильтры · 2').waitFor();
+    await tools.getByText('Тип: Круг ×').waitFor();
+    await tools.getByText('Расходники ×').waitFor();
+    assert.equal(await page.locator('table.list thead').getByText(/Толщина/iu).count(), 0);
+  }
+  const queries = calls.filter(c => c.path === '/api/stock/items' && c.query.catalogGrouping).map(c => c.query);
+  assert.ok(queries.length >= 3);
+  for (const q of queries) {
+    assert.equal(q.zoneId, 'main');
+    assert.equal(q.categoryId, 'tools');
+    assert.equal(q.catalogGrouping, 'gallery');
+    assert.equal(q.withParts, '0');
+    assert.equal(q.catalogFacets, '1');
+    if (q.limit !== '1') assert.equal(q.catalogType, 'круг');
+  }
+  await tools.getByText('Тип: Круг ×').click();
+  await rows.nth(13).waitFor();
+  assert.doesNotMatch(page.url(), /galleryType/);
+  assert.ok(!calls.findLast(c => c.path === '/api/stock/items').query.catalogGrouping);
+  await tools.getByText('Сбросить всё').click();
+  await tools.getByText('Фильтры', { exact: true }).waitFor();
+  await page.goto(origin + '/app/#stock?view=table&categoryId=tools&ft=' + encodeURIComponent('type:круг отрезной'));
+  await page.waitForFunction(() => document.querySelectorAll('.ls-main table.list tr[data-i]').length === 3);
+  assert.ok((await rows.allTextContents()).every(text => text.includes('Круг отрезной')));
+  const full = calls.findLast(c => c.query.catalogType === 'круг отрезной');
+  assert.equal(full.query.catalogGrouping, undefined);
+  assert.deepEqual(errors, []);
+});
 
 // C269: native pipe/sheet проверяются как специализированные сетки в c269-worker-grids.test.mjs.
 for (const kind of ['main', 'wood']) for (const theme of ['light', 'dark']) {
@@ -439,6 +500,8 @@ for (const [width, theme] of process.env.C318_BASELINE_ASSETS ? [] : [[1440, 'li
     await standard.getByRole('button', { name: /DIN 934/u }).waitFor();
     const first = await names();
     await standard.getByRole('button', { name: /DIN 985/u }).click();
+    // До ответа в таблице ещё видны обе гайки. Ждём обновления строк после выбора стандарта.
+    await nut934.waitFor({ state: 'hidden' });
     await nut985.waitFor();
     assert.equal(await nut934.count(), 0);
     assert.equal(await page.getByRole('group', { name: 'Длина, мм', exact: true }).count(), 0);

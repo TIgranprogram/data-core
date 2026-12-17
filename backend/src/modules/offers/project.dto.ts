@@ -1,5 +1,6 @@
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
+import { ProjectTemplate } from './project-template';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsMongoId, IsNumber, IsObject, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export class ProjectVersion {
@@ -9,6 +10,8 @@ export class ProjectVersion {
 export class ProjectCompany {
   @ApiProperty() @IsMongoId() companyId!: string;
   @ApiProperty() @IsNumber({ maxDecimalPlaces: 2 }) @Min(-50) @Max(200) markupPct!: number;
+  @ApiProperty({ type: ProjectTemplate, required: false }) @ValidateIf((_, v) => v !== undefined)
+  @IsObject() @ValidateNested() @Type(() => ProjectTemplate) template?: ProjectTemplate;
 }
 
 export class ProjectLine {

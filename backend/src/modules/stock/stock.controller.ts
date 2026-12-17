@@ -114,6 +114,7 @@ export class StockController {
   @ApiQuery({ name: 'ids', required: false, description: 'только эти позиции (id через запятую, ≤ 2000) — кнопки-признаки «Остатков» передают точный набор' })
   @ApiQuery({ name: 'catalogFacets', required: false, enum: ['1'], description: '1 — признаки номенклатуры по всей доступной выборке до пагинации' })
   @ApiQuery({ name: 'catalogFamily', required: false, description: 'Семейство, например nut (гайки) или bolt (болты и анкеры)' })
+  @ApiQuery({ name: 'catalogGrouping', required: false, enum: ['gallery'], description: 'Краткие типы для плиток и отбора из галереи. Без параметра используются полные типы каталога.' })
   @ApiQuery({ name: 'catalogType', required: false, description: 'ID типа из catalogFacets.type' })
   @ApiQuery({ name: 'catalogThread', required: false, description: 'ID резьбы из catalogFacets.thread' })
   @ApiQuery({ name: 'catalogLength', required: false, description: 'ID длины из catalogFacets.length' })

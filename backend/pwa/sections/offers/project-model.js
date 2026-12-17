@@ -34,6 +34,35 @@ const text = (value) => String(value ?? '').trim();
 
 export const percentage = (value, label = 'Наценка') => numberOf(value, label, 2, true);
 
+export function templateBody(value) {
+  if (!value) throw new Error('Дождитесь загрузки шаблона фирмы.');
+  const { layout, accent, photoSide } = value;
+  const fontSize = Number(value.fontSize);
+  if (!['classic', 'compact', 'photo'].includes(layout) || !['left', 'right'].includes(photoSide) ||
+      !/^#[\da-f]{6}$/i.test(accent) || !Number.isInteger(fontSize) || fontSize < 8 || fontSize > 12) {
+    throw new Error('Проверьте оформление шаблона.');
+  }
+  const result = { layout, accent: accent.toLowerCase(), fontSize, photoSide };
+  for (const key of ['payment', 'delivery', 'warranty', 'details']) {
+    result[key] = text(value[key]);
+    if (/[<>]/.test(result[key])) throw new Error('В условиях и реквизитах нельзя использовать угловые скобки.');
+  }
+  const terms = [result.payment && 'Оплата: ' + result.payment, result.delivery && 'Поставка: ' + result.delivery,
+    result.warranty && 'Гарантия: ' + result.warranty].filter(Boolean).join('\n');
+  if (terms.length > 3000) {
+    throw new Error('Сократите условия оплаты, поставки или гарантии. Вместе с заголовками и переносами строк получилось ' +
+      terms.length + ' знаков из 3000 допустимых.');
+  }
+  return result;
+}
+
+export const canIssue = p => !p.issued && p.ready && p.companies.length > 0 && p.companies.every(f => f.approved === true);
+
+// Прежние выпуски C337 остаются доступны по одному файлу. Общий ZIP требует снимков и согласований.
+export const canDownloadIssuedZip = p => !!p.issued && p.ready && p.lines.length > 0 &&
+  p.companies.length > 0 && p.companies.length === p.issued.items.length &&
+  p.companies.every(f => f.template && f.approved === true);
+
 // Список полей намеренно закрытый. Артикул, изображение и номер исходной строки задаёт сервер.
 export function lineBody(line) {
   const name = text(line.name), unit = text(line.unit);
@@ -59,7 +88,7 @@ export function lineBody(line) {
 export function projectReview(original, sent) {
   function fingerprint(p) {
     return JSON.stringify([
-      p.customer, p.companies.map(c => [c.companyId, c.markupPct]), p.lines.map(lineBody),
+      p.customer, p.companies.map(c => [c.companyId, c.markupPct, c.template && templateBody(c.template)]), p.lines.map(lineBody),
     ]);
   }
   const asked = fingerprint(sent);

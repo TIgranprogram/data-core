@@ -29,6 +29,8 @@ describe('C337 · проект КП из комплекта Hermes', () => {
   const post = (url: string, token = admin) => http().post(url).set(authHeader(token));
   const patch = (url: string, body: object, token = admin) => http().patch(url).set(authHeader(token)).send(body);
   const issue = (url: string, version: number) => post(url + '/issue').send({ version });
+  const approve = (url: string, i: number, version: number, token = admin) =>
+    post(url + '/approve/' + companies[i].companyId, token).send({ version });
   const upload = (bytes: Buffer, token = admin) => post(base, token)
     .attach('file', bytes, 'project.zip').attach('documents', original, 'Ведомость.pdf');
   const edit = (version: number) => ({
@@ -210,16 +212,23 @@ describe('C337 · проект КП из комплекта Hermes', () => {
       ...edit(incomplete.version), lines: [draft.lines[0], { ...draft.lines[1], review: 'Ещё не подтверждено' }],
     }).expect(200)).body;
     await issue(url, flagged.version).expect(409);
+    await approve(url, 0, flagged.version).expect(409);
     const ready = (await patch(url, edit(flagged.version)).expect(200)).body;
     await get(url + '/client-excel').query({ ...preview, version: ready.version }).expect(409);
     await issue(url, incomplete.version).expect(409);
-    const responses = await Promise.all([issue(url, ready.version).expect(201), issue(url, ready.version).expect(201)]);
+    await issue(url, ready.version).expect(409);
+    const partial = (await approve(url, 0, ready.version).expect(201)).body;
+    await issue(url, partial.version).expect(409);
+    const agreed = (await approve(url, 1, partial.version).expect(201)).body;
+    expect(agreed.companies).toMatchObject([{ approved: true, total: 520 }, { approved: true, total: 546 }]);
+    const responses = await Promise.all([issue(url, agreed.version).expect(201), issue(url, agreed.version).expect(201)]);
     const done = responses[0].body;
-    expect(done.version).toBe(ready.version + 1);
+    expect(done.version).toBe(agreed.version + 1);
     expect(done.issued.packId).toBeTruthy();
     expect(done.issued.items).toHaveLength(2);
     expect(responses[1].body.issued).toEqual(done.issued);
-    expect((await issue(url, ready.version).expect(201)).body.issued).toEqual(done.issued);
+    expect((await issue(url, agreed.version).expect(201)).body.issued).toEqual(done.issued);
+    await approve(url, 1, done.version).expect(409);
     expect((await get(url).expect(200)).body.issued).toEqual(done.issued);
     await patch(url, edit(done.version)).expect(409);
     const offers = await db().collection('commercialoffers').find({ customer: draft.customer }).toArray();
@@ -269,18 +278,131 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     const project = (await upload(await archive('single')).expect(201)).body;
     const url = base + '/' + project.id;
     const ready = (await patch(url, { ...edit(project.version), companies: [companies[1]] }).expect(200)).body;
-    const issued = (await issue(url, ready.version).expect(201)).body;
+    const agreed = (await approve(url, 1, ready.version).expect(201)).body;
+    const issued = (await issue(url, agreed.version).expect(201)).body;
     const offerUrl = '/api/offers/' + issued.issued.items[0].id;
+    await post(offerUrl + '/preview').send({ customer: 'Подмена' }).expect(409);
+    await post(offerUrl + '/preview', scoped).send({ customer: 'Чужая фирма' }).expect(404);
+    await get(offerUrl + '/pdf', scoped).expect(404);
     const pdf = await binary(offerUrl + '/pdf', 'application/pdf');
     expect(pdf.includes(blanks[1])).toBe(true);
     expect(pdf.includes(blanks[0])).toBe(false);
     const query = { version: issued.version, companyId: companies[1].companyId };
     await workbook(url + '/client-excel', query);
+    await binary(url + '/client-pdf', 'application/pdf', query);
+    await binary(url + '/zip', 'application/zip', { version: issued.version });
     const items = (await get(offerUrl).expect(200)).body.items.map((line: Record<string, string>, i: number) => ({
       productId: line.productId, productName: line.productName, productSku: line.productSku, description: line.description,
       unit: line.unit, quantity: line.quantity, unitPrice: i ? 315 : 116,
     }));
     await patch(offerUrl, { items }).expect(200);
     await get(url + '/client-excel').query(query).expect(409);
+    await get(url + '/client-pdf').query(query).expect(409);
+    await get(offerUrl + '/pdf').expect(409);
+    await get(url + '/zip').query({ version: issued.version }).expect(409);
+  });
+
+  it('C339 · закрывает чужое КП и его копии во всех представлениях до изменения или отправки', async () => {
+    const customer = 'Доступ к КП C339';
+    const project = (await upload(await archive('access')).expect(201)).body;
+    const url = base + '/' + project.id;
+    const ready = (await patch(url, { ...edit(project.version), customer, companies: [companies[1]] }).expect(200)).body;
+    const agreed = (await approve(url, 1, ready.version).expect(201)).body;
+    const issued = (await issue(url, agreed.version).expect(201)).body;
+    const offerUrl = '/api/offers/' + issued.issued.items[0].id;
+    const other = { companyId: companies[0].companyId };
+    const batch = { companies: [other] };
+    const rows = () => db().collection('commercialoffers').find({ customer }).sort({ _id: 1 }).toArray();
+    const before = await rows();
+    expect(before).toHaveLength(1);
+    await get(offerUrl, noMoney).expect(404);
+    await get(offerUrl, scoped).expect(404);
+    await get(offerUrl + '/check', scoped).expect(404);
+    await patch(offerUrl, { notes: 'Чужое' }, scoped).expect(404);
+    await post(offerUrl + '/to-order', scoped).expect(404);
+    await post(offerUrl + '/create-order', scoped).send({}).expect(404);
+    await post(offerUrl + '/status', scoped).send({ status: 'sent' }).expect(404);
+    await post(offerUrl + '/copy', scoped).send(other).expect(404);
+    await post(offerUrl + '/copies', scoped).send(batch).expect(404);
+    await http().delete(offerUrl).set(authHeader(scoped)).expect(404);
+    expect(await rows()).toEqual(before);
+
+    const copies = (await post(offerUrl + '/copies').send(batch).expect(201)).body;
+    const copyUrl = '/api/offers/' + copies.items[0].id;
+    expect((await post(offerUrl + '/copies').send(batch).expect(201)).body.items[0].id).toBe(copies.items[0].id);
+    await binary(url + '/zip', 'application/zip', { version: issued.version });
+    await get(copyUrl).expect(200);
+    await get(copyUrl, scoped).expect(404);
+    await get(copyUrl + '/pdf', scoped).expect(404);
+    await post(copyUrl + '/copy', scoped).send(other).expect(404);
+    const pack = await rows();
+    expect(pack).toHaveLength(2);
+    await post('/api/offers/packs/' + copies.packId + '/send', scoped).expect(404);
+    expect(await rows()).toEqual(pack);
+    const list = (token: string, deleted = 0) => get('/api/offers', token).query({ q: customer, deleted }).expect(200);
+    expect((await list(admin)).body).toMatchObject({ total: 2, counts: { all: 2 } });
+    expect((await list(scoped)).body).toMatchObject({ total: 0, counts: { all: 0 }, items: [] });
+    expect((await get('/api/offers/last', scoped).query({ customer }).expect(200)).body?.offerId).toBeUndefined();
+    await http().delete(offerUrl).set(authHeader(admin)).expect(200);
+    expect((await list(scoped, 1)).body.total).toBe(0);
+    await post(offerUrl + '/restore', scoped).expect(404);
+    expect((await list(admin, 1)).body.total).toBe(1);
+    await post(offerUrl + '/restore').expect(200);
+  });
+
+  it('C339 · хранит снимки и согласования фирм отдельно, проверяет роли, версии и повтор', async () => {
+    const managerToken = await manager('c339-manager', true);
+    const endpoint = base + '/templates/' + companies[0].companyId;
+    const saveTemplate = (body: object, token = admin) => http().put(endpoint).set(authHeader(token)).send(body);
+    const initial = (await get(endpoint).expect(200)).body;
+    expect(initial).toMatchObject({ version: 0, canSave: true, template: { layout: 'classic' } });
+    expect((await get(endpoint, managerToken).expect(200)).body.canSave).toBe(false);
+    await get(endpoint, noMoney).expect(403);
+    await get(base + '/templates/' + companies[1].companyId, scoped).expect(404);
+    const template = { ...initial.template, layout: 'photo', payment: 'По счёту', delivery: 'Самовывоз' };
+    const spec = { version: 0, template };
+    await saveTemplate(spec, managerToken).expect(403);
+    await saveTemplate({ ...spec, template: { ...template, details: '<b>фирма</b>' } }).expect(400);
+    const concurrent = await Promise.all([saveTemplate(spec), saveTemplate(spec)]);
+    expect(concurrent.map(r => r.status).sort()).toEqual([200, 409]);
+    const project = (await upload(await archive('approve')).expect(201)).body;
+    const url = base + '/' + project.id;
+    const selected = [{ ...companies[0], markupPct: 0.2 }, { ...companies[1], markupPct: 0.3 }];
+    const changes = { ...edit(project.version), companies: selected };
+    await patch(url, { ...changes, companies: [{ ...selected[0], approved: true }] }).expect(400);
+    await patch(url, { ...changes, companies: [{ ...selected[0], template: { layout: 'photo' } }] }).expect(400);
+    const saved = (await patch(url, changes, managerToken).expect(200)).body;
+    expect(saved.companies).toMatchObject([
+      { template, canApprove: false, approved: false, total: 521.04 },
+      { template: initial.template, canApprove: false, approved: false, total: 521.56 },
+    ]);
+    await saveTemplate({ version: 1, template: initial.template }).expect(200);
+    await saveTemplate({ version: 1, template }).expect(409);
+    await approve(url, 0, saved.version, managerToken).expect(403);
+    await get(url + '/zip', scoped).query({ version: saved.version }).expect(404);
+    await get(url + '/zip').query({ version: project.version }).expect(409);
+    await get(url + '/client-pdf').query({ version: saved.version, companyId: companies[0].companyId }).expect(409);
+    await binary(url + '/zip', 'application/zip', { version: saved.version });
+    const approvals = await Promise.all([approve(url, 0, saved.version), approve(url, 0, saved.version)]);
+    expect(approvals.map(r => r.status).sort()).toEqual([201, 409]);
+    const one = (await get(url).expect(200)).body;
+    expect(one.companies[0]).toMatchObject({ template, approved: true, approval: {
+      username: expect.any(String), by: expect.any(String), at: expect.any(String),
+    } });
+    expect((await approve(url, 0, one.version).expect(201)).body.version).toBe(one.version);
+    const both = (await approve(url, 1, one.version).expect(201)).body;
+    const updated = (await patch(url, { ...changes, version: both.version, customer: 'Заказчик C339' }).expect(200)).body;
+    expect(updated.companies).toMatchObject([{ approved: false, template }, { approved: false }]);
+    await issue(url, updated.version).expect(409);
+    const a = (await approve(url, 0, updated.version).expect(201)).body;
+    const b = (await approve(url, 1, a.version).expect(201)).body;
+    const result = (await post(url + '/issue', managerToken).send({ version: b.version }).expect(201)).body;
+    expect(result.issued.items).toHaveLength(2);
+    const records = await db().collection('commercialoffers').find({ customer: 'Заказчик C339' }).toArray();
+    expect(records).toHaveLength(2);
+    expect(records.find(r => String(r.companyId) === companies[0].companyId))
+      .toMatchObject({ total: 521.04, terms: 'Оплата: По счёту\nПоставка: Самовывоз' });
+    expect(records.find(r => String(r.companyId) === companies[1].companyId)?.terms).toBeFalsy();
+    await binary(url + '/zip', 'application/zip', { version: result.version });
   });
 });

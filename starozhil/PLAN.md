@@ -10,8 +10,10 @@ S — маленькая правка, S/M — небольшое изменен
 
 ### Ежедневные сценарии сотрудников
 
+<a id="task-C340"></a>
+- [~] **C340** · Переход по типу из галереи остатков. · M · P1 · [ТЗ](../docs/crew/C340-stock-gallery/TZ.md) · [Отчёт](../docs/crew/C340-stock-gallery/REPORT.md) · участок: stock
 <a id="task-C339"></a>
-- [~] **C339** · Варианты КП по фирмам и проверка выгрузок. · XL · P1 · [ТЗ](../docs/crew/C339-offer-variants/TZ.md) · участок: offers
+- [~] **C339** · Варианты КП по фирмам и проверка выгрузок. · XL · P1 · [ТЗ](../docs/crew/C339-offer-variants/TZ.md) · [Отчёт](../docs/crew/C339-offer-variants/REPORT.md) · участок: offers
 
 <a id="task-C337"></a>
 - [ ] **C337** · участок: offers · Проекты КП из Hermes, подбор и расчёт, выгрузка и выпуск по фирмам. [ТЗ](../docs/crew/C337-offer-project/TZ.md) · [Локальная приёмка](../docs/crew/C337-offer-project/REPORT.md). После выпуска проверить рабочий бланк в согласованном черновике.

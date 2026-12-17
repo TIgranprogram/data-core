@@ -1,7 +1,7 @@
 import { ProjectParts, ProjectAssembly, PART_BYTES } from './project-parts';
 import {
   BadRequestException, Body, CanActivate, PayloadTooLargeException, Controller, ExecutionContext, ForbiddenException, Get, Param, ParseIntPipe,
-  Patch, Post, Query, StreamableFile, UploadedFiles, UseGuards, UseInterceptors, Header,
+  Patch, Post, Put, Query, StreamableFile, UploadedFiles, UseGuards, UseInterceptors, Header,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiQuery, ApiTags } from '@nestjs/swagger';
@@ -11,15 +11,16 @@ import { AppSection } from '../../common/decorators/app-section.decorator';
 import { AuditAction } from '../../common/decorators/audit-action.decorator';
 import { CurrentUser, getAuthenticatedUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
-import { baseRoleOf, canSeeMoney } from '../../common/roles-hierarchy';
+import { canOpenProjects } from './project-card-access';
 import { OfferProjectsService } from './offer-projects.service';
 import { ProjectEdit, ProjectVersion } from './project.dto';
+import { ProjectTemplateEdit } from './project-template';
 import type { ExportType } from './project-download';
 
 class ProjectAccess implements CanActivate {
   canActivate(ctx: ExecutionContext) {
     const user = getAuthenticatedUser(ctx);
-    if (!canSeeMoney(user) || (!user.isOwner && !['admin', 'manager'].includes(baseRoleOf(user.role) || ''))) {
+    if (!canOpenProjects(user)) {
       throw new ForbiddenException('Редактор проектов требует прав на КП и денежные документы');
     }
     const req = ctx.switchToHttp().getRequest<{ headers: Record<string, string> }>();
@@ -97,6 +98,18 @@ export class OfferProjectsController {
     return this.projects.upload(user, archive, documents, flag === '1');
   }
 
+  @Get('templates/:companyId')
+  @Header('Cache-Control', 'private, no-store')
+  template(@CurrentUser() user: AuthenticatedUser, @Param('companyId') companyId: string) {
+    return this.projects.template(user, companyId);
+  }
+
+  @Put('templates/:companyId')
+  @AuditAction({ action: 'offer.project.template', entityType: 'OfferProjectTemplate', idParam: 'companyId' })
+  saveTemplate(@CurrentUser() user: AuthenticatedUser, @Param('companyId') companyId: string, @Body() dto: ProjectTemplateEdit) {
+    return this.projects.saveTemplate(user, companyId, dto);
+  }
+
   @Get(':id')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.projects.get(user, id);
@@ -106,6 +119,12 @@ export class OfferProjectsController {
   @AuditAction({ action: 'offer.project.edit', entityType: 'OfferProject', idParam: 'id' })
   save(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: ProjectEdit) {
     return this.projects.save(user, id, dto);
+  }
+
+  @Post(':id/approve/:companyId')
+  @AuditAction({ action: 'offer.project.approve', entityType: 'OfferProject', idParam: 'id' })
+  approve(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Param('companyId') companyId: string, @Body() dto: ProjectVersion) {
+    return this.projects.approve(user, id, companyId, dto.version);
   }
 
   @Post(':id/issue')
@@ -137,7 +156,15 @@ export class OfferProjectsController {
 
   private async export(user: AuthenticatedUser, id: string, kind: ExportType, version: number, companyId?: string) {
     const bytes = await this.projects.download(user, id, kind, version, companyId);
-    return download(bytes, (kind.startsWith('preview-') ? 'На проверку' : kind === 'client-excel' ? 'КП' : 'Внутренний расчёт') + '-' + id.slice(-6) + (companyId ? '-' + companyId.slice(-6) : '') + '-v' + version + (kind.endsWith('pdf') ? '.pdf' : '.xlsx'));
+    return download(bytes, (kind.startsWith('preview-') ? 'На проверку' : kind.startsWith('client-') ? 'КП' : 'Внутренний расчёт') + '-' + id.slice(-6) + (companyId ? '-' + companyId.slice(-6) : '') + '-v' + version + (kind.endsWith('pdf') ? '.pdf' : '.xlsx'));
+  }
+
+  @Header('Cache-Control', 'private, no-store')
+  @Get(':id/zip')
+  @Throttle({ default: { limit: 8, ttl: 60000 } })
+  async zip(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Query('version', ParseIntPipe) version: number) {
+    const bytes = await this.projects.zip(user, id, version);
+    return download(bytes, 'КП-' + id.slice(-6) + '-v' + version + '.zip');
   }
 
   @Header('Cache-Control', 'private, no-store')
@@ -164,6 +191,13 @@ export class OfferProjectsController {
   @ApiQuery({ name: 'companyId', required: true })
   previewPdf(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Query('version', ParseIntPipe) version: number, @Query('companyId') companyId: string) {
     return this.export(user, id, 'preview-pdf', version, companyId);
+  }
+
+  @Header('Cache-Control', 'private, no-store')
+  @Get(':id/client-pdf')
+  @ApiQuery({ name: 'companyId', required: true })
+  clientPdf(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Query('version', ParseIntPipe) version: number, @Query('companyId') companyId: string) {
+    return this.export(user, id, 'client-pdf', version, companyId);
   }
 
   @Header('Cache-Control', 'private, no-store')

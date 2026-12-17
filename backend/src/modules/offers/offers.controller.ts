@@ -1,7 +1,7 @@
 import { canSeeMoney } from '../../common/roles-hierarchy';
 import { LegalPatchDto } from '../../common/legal/legal.dto';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
-import { Body, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Patch, Post, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
+import { Body, ConflictException, Controller, Delete, ForbiddenException, Get, HttpCode, Param, Patch, Post, Query, Res, StreamableFile, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -15,6 +15,7 @@ import { CreateOfferDto, OfferCompanyDto, OfferCopiesDto, OfferCopyDto, OfferCre
 import { BG_MAX_BYTES, BG_MIME, OfferBackgroundsService } from './offer-backgrounds.service';
 import { OfferIntakeService } from './offer-intake.service';
 import { OffersService } from './offers.service';
+import { OfferProjectsService } from './offer-projects.service';
 
 /** Коммерческие предложения. Смотреть — все роли с разделом «КП»; создавать, править, менять статус, загружать фоны — admin и manager. */
 @ApiTags('КП')
@@ -22,13 +23,14 @@ import { OffersService } from './offers.service';
 @UseInterceptors(MoneyMaskInterceptor)
 @Controller('offers')
 export class OffersController {
-  constructor(private readonly offers: OffersService, private readonly bgs: OfferBackgroundsService, private readonly intake: OfferIntakeService) {}
+  constructor(private readonly offers: OffersService, private readonly bgs: OfferBackgroundsService, private readonly intake: OfferIntakeService,
+    private readonly projects: OfferProjectsService) {}
 
   /** `{ items, total, page, limit, counts }`; фильтры `status`, `q`, `sort=-date`. */
   @Get()
   @Roles('admin', 'director', 'manager', 'user')
-  list(@Query() q: Record<string, string>) {
-    return this.offers.list(q);
+  list(@Query() q: Record<string, string>, @CurrentUser() user: AuthenticatedUser) {
+    return this.offers.list(q, user);
   }
 
   // фоны — до `:id`, иначе «backgrounds» примется за id
@@ -92,8 +94,8 @@ export class OffersController {
   @Roles('admin', 'director', 'manager', 'user')
   @ApiQuery({ name: 'customer', required: false, description: 'Точное название, без учёта регистра и лишних пробелов' })
   @ApiQuery({ name: 'counterpartyId', required: false, description: 'Если есть КП с этим контрагентом — оно важнее названия' })
-  last(@Query('customer') customer?: string, @Query('counterpartyId') counterpartyId?: string) {
-    return this.offers.last({ customer, counterpartyId });
+  last(@CurrentUser() user: AuthenticatedUser, @Query('customer') customer?: string, @Query('counterpartyId') counterpartyId?: string) {
+    return this.offers.last({ customer, counterpartyId }, user);
   }
 
   /** К7: подключён ли разбор заявки ИИ (на сервере задан ключ). Объявлено до `:id`. */
@@ -129,14 +131,19 @@ export class OffersController {
   @Roles('admin', 'manager')
   async previewEdited(@Param('id') id: string, @Body() dto: UpdateOfferDto, @Res({ passthrough: true }) res: Response, @CurrentUser() user: AuthenticatedUser, @Query('geometryPage') geometryPage?: string) {
     if (!canSeeMoney(user)) throw new ForbiddenException('Недостаточно прав для просмотра денежного документа');
-    const r = await this.offers.previewEdited(id, dto);
+    const r = await this.offers.previewEdited(id, dto, user, async projectId => {
+      const project = await this.projects.get(user, projectId);
+      if (project.companies.some(c => c.template)) {
+        throw new ConflictException('Для согласованного КП используйте PDF из проекта. Правки требуют нового согласования');
+      }
+    });
     return this.editorPdfResponse(r, geometryPage, res);
   }
 
   @Get(':id')
   @Roles('admin', 'director', 'manager', 'user')
-  get(@Param('id') id: string) {
-    return this.offers.get(id);
+  get(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.offers.get(id, user);
   }
 
   @Post()
@@ -172,8 +179,8 @@ export class OffersController {
   @Post(':id/to-order')
   @HttpCode(200)
   @Roles('admin', 'manager')
-  toOrder(@Param('id') id: string) {
-    return this.offers.toOrder(id);
+  toOrder(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.offers.toOrder(id, user);
   }
 
   /** Создать договор и позиции из КП; повтор с тем же ключом не дублирует. */
@@ -214,8 +221,8 @@ export class OffersController {
   @HttpCode(200)
   @Roles('admin', 'manager')
   @AuditAction({ action: 'offer.deleted', entityType: 'CommercialOffer', idParam: 'id' })
-  remove(@Param('id') id: string) {
-    return this.offers.remove(id);
+  remove(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.offers.remove(id, user);
   }
 
   /** Вернуть из корзины. */
@@ -223,8 +230,8 @@ export class OffersController {
   @HttpCode(200)
   @Roles('admin', 'manager')
   @AuditAction({ action: 'offer.restored', entityType: 'CommercialOffer', idParam: 'id' })
-  restore(@Param('id') id: string) {
-    return this.offers.restore(id);
+  restore(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.offers.restore(id, user);
   }
 
   /** Смена статуса: draft → sent → accepted → paid; rejected / cancelled — из любого, кроме paid. */
@@ -239,8 +246,8 @@ export class OffersController {
   /** C080: чего не хватает КП и его пакету перед отправкой (только чтение). */
   @Get(':id/check')
   @Roles('admin', 'director', 'manager', 'user')
-  check(@Param('id') id: string) {
-    return this.offers.check(id);
+  check(@Param('id') id: string, @CurrentUser() user: AuthenticatedUser) {
+    return this.offers.check(id, user);
   }
 
   /** C080: отправить пакет — все черновики пакета → «Отправлено»; есть замечания — 400. */
@@ -257,11 +264,15 @@ export class OffersController {
   @Roles('admin', 'director', 'manager', 'user')
   async pdf(@Param('id') id: string, @Res({ passthrough: true }) res: Response, @CurrentUser() user: AuthenticatedUser, @Query('geometryPage') geometryPage?: string) {
     if (!canSeeMoney(user)) throw new ForbiddenException('Недостаточно прав для просмотра денежного документа');
-    const r = await this.offers.pdf(id);
+    const r = await this.offers.pdf(id, user, (projectId, companyId) => this.projects.cardPdf(user, projectId, companyId, id));
+    if (r.projectPdf) {
+      res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="offer.pdf"; filename*=UTF-8''${encodeURIComponent(r.filename)}`, 'Cache-Control': 'private, no-store' });
+      return new StreamableFile(r.buf);
+    }
     return this.editorPdfResponse(r, geometryPage, res);
   }
 
-  private editorPdfResponse(r: Awaited<ReturnType<OffersService['pdf']>>, geometryPage: string | undefined, res: Response) {
+  private editorPdfResponse(r: Awaited<ReturnType<OffersService['previewEdited']>>, geometryPage: string | undefined, res: Response) {
     const pages = JSON.stringify(r.pageMap);
     res.set('X-Offer-Pages', pages);
     res.set('X-Offer-Geometry', r.geometry.header(Buffer.byteLength(pages), geometryPage));

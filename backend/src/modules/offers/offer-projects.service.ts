@@ -1,3 +1,4 @@
+import { scopeOf } from './project-card-access';
 import { OfferBackgroundsService } from './offer-backgrounds.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
@@ -8,20 +9,22 @@ import { oid } from '../../common/list-query';
 import { OffersService } from './offers.service';
 import { parseOfferProject } from './project-import';
 import { projectPrice, projectTotal } from './project-export-data';
-import { createExport, type ExportType } from './project-download';
+import { createExport, createProjectZip, type ExportType } from './project-download';
 import { prepareProjectFiles, readProjectFile, readProjectFiles, type ProjectFile } from './project-files';
 import { editLine, projectCatalog, type SavedLine } from './project-match';
-import type { IssuedPack } from './project-issue';
-import type { ProjectCompany, ProjectEdit } from './project.dto';
+import { prepareIssueSnapshots, type IssuedPack, type IssueSnapshot } from './project-issue';
+import type { ProjectEdit } from './project.dto';
+import { defaultProjectTemplate, type ProjectTemplateEdit } from './project-template';
+import { canApprove, projectSnapshot, projectTerms, requireApprover, type SavedCompany } from './project-approval';
 
 type Actor = AuthenticatedUser;
 type Project = {
   _id: Types.ObjectId; scope: string; createdAt: Date; createdBy: string; updatedBy: string;
   projectKey: string; revision: number; title: string; customer: string; digest: string;
   lines: SavedLine[]; documents: (ProjectFile & { name: string })[]; archive: ProjectFile;
-  companies: ProjectCompany[]; version: number; issued?: IssuedPack;
+  companies: SavedCompany[]; version: number; issued?: IssuedPack; issueSnapshots?: IssueSnapshot[];
 };
-const scopeOf = (user: Actor) => user.organizationId || '';
+type TemplateRecord = ProjectTemplateEdit & { _id: Types.ObjectId; updatedBy: string; updatedAt: Date };
 const stale = () => new ConflictException('Проект изменился. Откройте свежую версию перед продолжением');
 
 @Injectable()
@@ -29,6 +32,34 @@ export class OfferProjectsService {
   constructor(@InjectConnection() private readonly connection: Connection, private readonly offers: OffersService, private readonly bgs: OfferBackgroundsService) {}
   private get db() { return this.connection.db!; }
   private get projects() { return this.db.collection<Project>('offerprojects'); }
+  private get templates() { return this.db.collection<TemplateRecord>('offerprojecttemplates'); }
+
+  private async company(user: Actor, companyId: string) {
+    if ((user.organizationId && user.organizationId !== companyId) ||
+        !(await this.offers.companies()).items.some(f => f.id === companyId)) throw new NotFoundException('Фирма КП не найдена');
+    return oid(companyId, 'фирмы');
+  }
+
+  async template(user: Actor, companyId: string) {
+    const saved = await this.templates.findOne({ _id: await this.company(user, companyId) });
+    return { version: saved?.version ?? 0, template: saved?.template ?? defaultProjectTemplate(), canSave: canApprove(user, companyId) };
+  }
+
+  async saveTemplate(user: Actor, companyId: string, dto: ProjectTemplateEdit) {
+    requireApprover(user, companyId);
+    const _id = await this.company(user, companyId);
+    projectTerms(dto.template);
+    const changes = { template: dto.template, version: dto.version + 1, updatedAt: new Date(), updatedBy: user.id };
+    const conflict = () => new ConflictException('Шаблон фирмы изменился. Откройте свежую версию');
+    try {
+      if (!dto.version) await this.templates.insertOne({ _id, ...changes });
+      else if (!(await this.templates.updateOne({ _id, version: dto.version }, { $set: changes })).modifiedCount) throw conflict();
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) throw conflict();
+      throw error;
+    }
+    return { version: changes.version, template: changes.template, canSave: true };
+  }
 
   async list(user: Actor, projectKey?: string) {
     if (projectKey !== undefined && (typeof projectKey !== 'string' || !projectKey.trim() || projectKey.length > 128)) {
@@ -60,7 +91,7 @@ export class OfferProjectsService {
       if (createOnly || before.digest !== files.digest || before.projectKey !== src.projectKey || before.revision !== src.revision) {
         throw new ConflictException('Редакция уже загружена. Откройте её или укажите новую редакцию');
       }
-      return { ...await this.describe(before), repeated: true, created: false };
+      return { ...await this.describe(user, before), repeated: true, created: false };
     };
     if (await this.projects.findOne({ _id }, { projection: { _id: 1 } })) return replay();
     const catalog = await projectCatalog(this.db);
@@ -69,7 +100,7 @@ export class OfferProjectsService {
       createdBy: user.id, updatedBy: user.id, createdAt: new Date(), digest: files.digest,
       customer: '', companies: [], lines: files.lines.map(catalog.initial), documents: files.documents, archive: files.archive,
     };
-    const view = await this.describe(record, catalog);
+    const view = await this.describe(user, record, catalog);
     try {
       await this.connection.transaction(async session => {
         await this.projects.insertOne(record, { session });
@@ -82,40 +113,47 @@ export class OfferProjectsService {
     return { ...view, repeated: false, created: true };
   }
 
-  private async describe(row: Project, provided?: Awaited<ReturnType<typeof projectCatalog>>) {
+  private async describe(user: Actor, row: Project, provided?: Awaited<ReturnType<typeof projectCatalog>>) {
     const catalog = provided ?? await projectCatalog(this.db);
     const lines = row.lines.map(l => catalog.describe(l, !!row.issued));
     const firms = (await this.offers.companies()).items;
     const issues: string[] = [];
     if (!row.customer.trim()) issues.push('Укажите заказчика');
     if (!row.companies.length) issues.push('Выберите фирму');
-    const companies = row.companies.map(f => {
-      const firm = firms.find(c => c.id === f.companyId);
-      if (!firm || (row.scope && row.scope !== f.companyId)) throw new BadRequestException('Недоступная фирма КП');
-      if (!firm.hasBlank) issues.push('Нет бланка фирмы ' + firm.name);
-      return { ...f, name: firm.name };
-    });
-    for (const f of companies.length ? companies : [{ markupPct: 0 }]) {
+    const total = (markupPct: number) => {
       let sum = 0;
       for (const line of lines) if (line.basePrice !== null) {
-        const price = projectPrice(line.basePrice, line.markupPct, f.markupPct);
+        const price = projectPrice(line.basePrice, line.markupPct, markupPct);
         const part = Math.round(projectTotal(price, line.quantity) * 100);
         sum += part;
         if (part <= 0 || !Number.isSafeInteger(sum) || sum > 999999999999999) {
           throw new BadRequestException('Проверьте точность цены и суммы в строке ' + line.sourceNo);
         }
       }
-    }
+      return sum ? sum / 100 : null;
+    };
+    if (!row.companies.length) total(0);
+    const selected = row.companies.map(f => {
+      const firm = firms.find(c => c.id === f.companyId);
+      if (!firm || (row.scope && row.scope !== f.companyId)) throw new BadRequestException('Недоступная фирма КП');
+      const snapshot = row.issued && row.issueSnapshots?.find(s => s.companyId === f.companyId);
+      if (!snapshot && !firm.hasBlank) issues.push('Нет бланка фирмы ' + firm.name);
+      return { ...f, name: snapshot?.name ?? firm.name, total: total(f.markupPct), template: f.template ?? (row.issued ? undefined : defaultProjectTemplate()) };
+    });
+    const ready = !issues.length && lines.every(l => !l.issues.length);
+    const companies = selected.map(f => ({
+      ...f, approved: !!f.approval, canApprove: ready && !row.issued && !f.approval && canApprove(user, f.companyId),
+    }));
     const { projectKey, title, revision, version, customer, createdAt, issued } = row;
     return {
       id: String(row._id), projectKey, title, revision, version, customer, createdAt, issued, companies, lines, issues,
-      ready: !issues.length && lines.every(l => !l.issues.length),
+      ready,
       documents: row.documents.map(({ name }, index) => ({ name, index })),
     };
   }
 
   async get(user: Actor, id: string) {
-    return this.describe(await this.find(user, id));
+    return this.describe(user, await this.find(user, id));
   }
 
   async save(user: Actor, id: string, dto: ProjectEdit) {
@@ -125,8 +163,12 @@ export class OfferProjectsService {
     if (new Set(dto.companies.map(c => c.companyId)).size !== dto.companies.length) throw new BadRequestException('Фирма выбрана дважды');
     const catalog = await projectCatalog(this.db);
     const lines = row.lines.map((l, i) => catalog.save(editLine(l, dto.lines[i])));
-    const changes = { customer: dto.customer.trim(), companies: dto.companies, lines, updatedBy: user.id, version: row.version + 1 };
-    const view = await this.describe({ ...row, ...changes }, catalog);
+    const before = new Map(row.companies.map(c => [c.companyId, c]));
+    const ids = dto.companies.filter(c => !c.template && !before.has(c.companyId)).map(c => oid(c.companyId, 'фирмы'));
+    const defaults = ids.length ? await this.templates.find({ _id: { $in: ids } }).toArray() : [];
+    const companies = dto.companies.map(c => projectSnapshot(c, before.get(c.companyId), defaults.find(t => String(t._id) === c.companyId)?.template));
+    const changes = { customer: dto.customer.trim(), companies, lines, updatedBy: user.id, version: row.version + 1 };
+    const view = await this.describe(user, { ...row, ...changes }, catalog);
     const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version: row.version, issued: { $exists: false } }, { $set: changes });
     if (!result.modifiedCount) throw stale();
     return view;
@@ -141,23 +183,61 @@ export class OfferProjectsService {
     return { bytes: await readProjectFile(this.db, file), name };
   }
 
+  // Ссылки на части бланков нужны только печати, в ответ GET не попадают.
+  private async exportView(user: Actor, row: Project) {
+    return { ...await this.describe(user, row), issueSnapshots: row.issueSnapshots };
+  }
+
   async download(user: Actor, id: string, kind: ExportType, version: number, companyId?: string) {
     const row = await this.find(user, id);
     if (row.version !== version) throw stale();
-    const view = await this.describe(row);
+    const view = await this.exportView(user, row);
     return createExport(this.db, this.bgs, view, row.lines, kind, companyId);
+  }
+
+  async cardPdf(user: Actor, projectId: string, companyId: string, cardId: string) {
+    const row = await this.find(user, projectId);
+    const company = row.companies.find(c => c.companyId === companyId);
+    if (!company || !row.issued?.items.some(i => i.companyId === companyId && i.id === cardId.toLowerCase())) {
+      throw new ConflictException('Состав выпуска изменился. Сверьте карточку с проектом');
+    }
+    // До C339 снимка шаблона не было. Для таких карточек остаётся прежняя печать.
+    if (!company.template && !row.issueSnapshots) return null;
+    return createExport(this.db, this.bgs, await this.exportView(user, row), row.lines, 'client-pdf', companyId);
+  }
+
+  async zip(user: Actor, id: string, version: number) {
+    const row = await this.find(user, id);
+    if (row.version !== version) throw stale();
+    const view = await this.exportView(user, row);
+    return createProjectZip(this.db, this.bgs, view, row.lines);
+  }
+
+  async approve(user: Actor, id: string, companyId: string, version: number) {
+    requireApprover(user, companyId);
+    const row = await this.find(user, id);
+    if (row.issued || row.version !== version) throw stale();
+    const view = await this.describe(user, row);
+    const target = view.companies.find(c => c.companyId === companyId);
+    if (!target) throw new BadRequestException('Выберите фирму проекта');
+    if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
+    if (target.approved) return view;
+    const approval = { by: user.id, username: user.username, at: new Date() };
+    const companies = row.companies.map(c => c.companyId === companyId ? { ...c, template: target.template, approval } : c);
+    const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version, issued: { $exists: false } },
+      { $set: { companies, updatedBy: user.id }, $inc: { version: 1 } });
+    if (!result.modifiedCount) throw stale();
+    return this.get(user, id);
   }
 
   async issue(user: Actor, id: string, version: number) {
     const row = await this.find(user, id);
-    if (row.issued && (version === row.version - 1 || version === row.version)) return this.describe(row);
+    if (row.issued && (version === row.version - 1 || version === row.version)) return this.describe(user, row);
     if (row.version !== version) throw stale();
-    const view = await this.describe(row);
+    const view = await this.describe(user, row);
     if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
-    for (const f of row.companies) {
-      const blank = await this.bgs.resolveForPack(1, null, new Types.ObjectId(f.companyId));
-      if (!blank.jpeg) throw new ConflictException('Проверьте доступность бланка выбранной фирмы');
-    }
+    if (!view.companies.every(c => c.approved && c.template)) throw new ConflictException('Согласуйте цены каждой выбранной фирмы');
+    const saveSnapshots = await prepareIssueSnapshots(this.bgs, view.companies);
     await readProjectFiles(this.db, row.lines.map(l => l.image!));
     try {
       await this.offers.createPack({
@@ -169,11 +249,13 @@ export class OfferProjectsService {
         })),
       }, user, {
         projectId: id, photos: row.lines.map(l => l.image!),
+        terms: new Map(row.companies.map(f => [f.companyId, projectTerms(f.template!)])),
         save: async (session, issued) => {
           const catalog = await projectCatalog(this.db, session);
           row.lines.forEach(catalog.save);
+          const issueSnapshots = await saveSnapshots(this.db, session, row._id, issued);
           const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version, issued: { $exists: false } },
-            { $set: { issued, updatedBy: user.id }, $inc: { version: 1 } }, { session });
+            { $set: { issued, issueSnapshots, updatedBy: user.id }, $inc: { version: 1 } }, { session });
           if (!result.modifiedCount) throw stale();
         },
       });

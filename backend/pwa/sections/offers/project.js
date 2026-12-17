@@ -1,13 +1,14 @@
-import { api, apiFile, captureRequestSession } from '../../core/api.js';
+import { api, apiBlob, apiFile, captureRequestSession } from '../../core/api.js';
 import { uploadProject } from './project-upload.js';
 import { allowed } from './project-entry.js';
 import { h } from '../../core/dom.js';
-import { date, money } from '../../core/format.js';
+import { date, dateTime, money } from '../../core/format.js';
 import { patch } from '../../core/router.js';
-import { actions, badge, button, clamp, confirmDlg, errText, fileButton, hint, link, readonlyGroup, row, section, segmented, stack, toast, toastError } from '../../ui/kit/index.js';
+import { actions, badge, button, clamp, confirmDlg, errText, fileButton, hint, link, openPdfPreview, readonlyGroup, row, searchBox, section, segmented, stack, toast, toastError } from '../../ui/kit/index.js';
 import { screenCard } from '../../ui/kit/screens/card.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
-import { amountOf, estimatedPrice, projectReview } from './project-model.js';
+import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, projectReview } from './project-model.js';
+import { savedTemplate } from './project-template.js';
 import { projectImage } from './project-line.js';
 import { firmName, projectForm, totals } from './project-form.js';
 
@@ -24,7 +25,7 @@ async function get(id) {
   return api(root + '/' + id);
 }
 
-function upload() {
+function upload(open) {
   let zip;
   const docs = [];
   const files = stack(), errors = stack();
@@ -70,16 +71,22 @@ function upload() {
     fileButton({ label: 'Добавить оригиналы', accept: '.pdf,.docx,.xlsx', multiple: true, onFiles: fs => { docs.push(...fs); render(); } }),
   ), hint('До 10 документов PDF, DOCX и XLSX вместе с файлами внутри ZIP. Размер комплекта до 64 МБ.'), files);
   const progress = h('span', { role: 'status' });
-  return section({ title: 'Новый проект или ревизия', fixed: true, body: stack(inputs, errors, actions(submit, progress)) });
+  return section({ title: 'Новый проект или ревизия', open, body: stack(inputs, errors, actions(submit, progress)) });
 }
 
 function projectList(p) {
-  return stack(upload(), section({ title: 'Проекты КП', count: p.items.length, fixed: true,
-    body: p.items.length ? p.items.map(x => row({
+  if (!p.items.length) return stack(upload(true), hint('Загруженные проекты появятся здесь.'));
+  const rows = stack();
+  const search = searchBox({ label: 'Поиск проектов КП', placeholder: 'Название или ключ проекта', onSearch: paint });
+  function paint(query) {
+    const matches = p.items.filter(x => [x.title, x.projectKey].some(v => v?.toLowerCase().includes(query.toLowerCase())));
+    rows.replaceChildren(...(matches.length ? matches.map(x => row({
       title: x.title, wrap: true, meta: clamp([x.projectKey, date(x.createdAt), 'Ревизия ' + x.revision, 'Позиций ' + x.lineCount].join(' · ')),
       action: button({ label: 'Открыть', size: 'S', onClick: () => show(x.id) }),
-    })) : hint('Загруженные проекты появятся здесь.'),
-  }));
+    })) : [hint('Проектов не найдено. Измените запрос или очистите поиск.')]));
+  }
+  paint('');
+  return stack(upload(false), section({ title: 'Проекты КП', count: p.items.length, fixed: true, body: stack(search.el, rows) }));
 }
 
 function download(label, url, fallback, query) {
@@ -98,30 +105,66 @@ function exportsFor(p) {
   ) });
 }
 
-function previews(p) {
+function allFiles(p) {
+  return actions(download('Скачать все КП', path(p) + '/zip', (p.issued ? 'КП' : 'Образцы КП') + '.zip', { version: p.version }),
+    hint((p.issued ? 'ZIP' : 'ZIP образцов для проверки') + ' · PDF и Excel на каждую фирму'));
+}
+
+function approval(p, firm, name, ctx) {
+  if (firm.approved) return hint(['Цены согласованы', firm.approval?.username, dateTime(firm.approval?.at)].filter(Boolean).join(' · '));
+  if (!p.ready) return null;
+  if (!firm.canApprove) return hint('Цены должен согласовать представитель фирмы с правом согласования.');
+  const errors = stack();
+  const submit = button({ label: 'Согласовать цены', size: 'S', onClick: async () => {
+    if (!await confirmDlg('Согласовать цены для «' + name + '»?', 'Сумма КП ' + money(firm.total) +
+      '. Версия проекта ' + p.version + '. После изменения проекта потребуется новое согласование.', { okText: 'Согласовать' })) return;
+    if (!submit.isConnected) return;
+    try {
+      await ctx.run(async () => {
+        const fresh = await api(path(p) + '/approve/' + firm.companyId, { method: 'POST', body: { version: p.version } });
+        if (submit.isConnected) await ctx.setRow(fresh);
+      });
+    } catch (e) {
+      errors.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Проверить состояние проекта', onClick: ctx.reload }));
+    }
+  } });
+  return stack(actions(submit), errors);
+}
+
+function previews(p, ctx) {
   if (!p.companies.length) return hint('Чтобы проверить вид КП для заказчика, выберите фирму и сохраните проект.');
-  return section({ title: 'Как увидит заказчик', count: p.companies.length, body: stack(
-    hint('Предварительные файлы без исходных цен и наценок. Номера КП ещё не присвоены.'),
+  return section({ title: 'КП по фирмам', count: p.companies.length, fixed: true, body: stack(
+    allFiles(p),
     ...p.companies.map(f => {
+      const name = firmName(p, f.companyId);
       const query = { version: p.version, companyId: f.companyId };
-      return row({ title: firmName(p, f.companyId), wrap: true, action: actions(
-        download('Образец Excel', path(p) + '/preview-excel', 'Образец.xlsx', query),
-        download('Образец PDF', path(p) + '/preview-pdf', 'Образец.pdf', query),
-      ) });
+      return row({ title: name, wrap: true, side: money(f.total),
+        meta: f.approved ? badge('Согласовано', 'ok') : badge(p.ready ? 'На согласование' : 'Для проверки', 'warn'),
+        below: stack(actions(
+          button({ label: 'Посмотреть PDF', size: 'S', onClick: () => openPdfPreview({
+            title: 'Образец · ' + name, load: () => apiBlob(path(p) + '/preview-pdf', { query, fallback: 'Образец.pdf' }),
+          }) }),
+          download('Образец Excel', path(p) + '/preview-excel', 'Образец.xlsx', query),
+          download('Образец PDF', path(p) + '/preview-pdf', 'Образец.pdf', query),
+        ), approval(p, f, name, ctx), savedTemplate(f, name, ctx)),
+      });
     }),
   ) });
 }
 
 function issuedPack(p) {
-  return section({ title: 'КП для заказчика', fixed: true, count: p.issued.items.length, body:
-    p.issued.items.map(item => row({
+  return section({ title: 'КП для заказчика', fixed: true, count: p.issued.items.length, body: [
+    canDownloadIssuedZip(p) ? allFiles(p) : null,
+    ...p.issued.items.map(item => row({
       title: item.number, wrap: true, meta: firmName(p, item.companyId),
       action: actions(
         button({ label: 'Карточка КП', size: 'S', onClick: () => patch({ of: undefined, open: item.id, fill: undefined }, { kind: 'card' }) }),
-        download('PDF', '/offers/' + item.id + '/pdf', item.number + '.pdf'),
+        p.companies.find(f => f.companyId === item.companyId)?.template
+          ? download('PDF', path(p) + '/client-pdf', item.number + '.pdf', { companyId: item.companyId, version: p.version })
+          : download('PDF', '/offers/' + item.id + '/pdf', item.number + '.pdf'),
         item.companyId ? download('Excel', path(p) + '/client-excel', item.number + '.xlsx', { companyId: item.companyId, version: p.version }) : null,
       ),
-    })),
+    }))],
   });
 }
 
@@ -149,6 +192,10 @@ function detail(p, line, index, ctx) {
       ['Позиция', line.name], ['Характеристики', line.description], [line.productId ? 'Артикул' : 'Код из пакета', line.article || 'Не указан'],
       ['Количество', line.quantity + ' ' + line.unit],
       ['Базовая цена', line.basePrice == null ? 'Нет цены' : money(line.basePrice)], ['Наценка', (line.markupPct ?? 0) + ' %'],
+      ...p.companies.map(f => {
+        const value = amountOf(line, f.markupPct);
+        return [firmName(p, f.companyId), value && money(value.price) + ' × ' + String(line.quantity).replace('.', ',') + ' = ' + money(value.sum)];
+      }),
       ['Источник цены', line.priceSource], ['Ссылка', line.priceUrl], ['Замечание', line.review],
       ['Проверка', line.issues.join(' · ')],
     ] }),
@@ -186,8 +233,9 @@ function positions(p, ctx) {
 function view(p, ctx) {
   if (p.list) return projectList(p);
   return stack(
-    p.issued ? issuedPack(p) : p.ready ? issue(p, ctx) : hint(p.issues.join(' · ') || 'Проверьте отмеченные позиции перед созданием КП.', 'warn'),
-    totals(p, p.lines, p.companies), exportsFor(p), p.issued ? null : previews(p),
+    p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Для создания КП согласуйте цены каждой фирмы.', 'warn')
+      : hint(p.issues.join(' · ') || 'Проверьте отмеченные позиции перед созданием КП.', 'warn'),
+    totals(p, p.lines, p.companies), p.issued ? null : previews(p, ctx), exportsFor(p),
     section({ title: 'Документы проекта', count: p.documents.length + 1, body: [
       row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'Проект.zip') }),
       ...p.documents.map(doc => row({ title: doc.name, wrap: true, action: download('Скачать', path(p) + '/documents/' + doc.index, doc.name) })),
@@ -200,9 +248,9 @@ export const offerProject = {
   card: { ...screenCard({
     title: p => p.list ? 'Проекты КП' : p.title,
     sub: p => p.list ? 'Комплекты проекта и позиции Hermes' : [link({ label: 'Все проекты', onClick: () => show('list') }), ' · ' + (p.customer || 'Заказчик не указан')],
-    side: p => p.list ? [] : ['Ревизия ' + p.revision, badge(p.issued ? 'КП созданы' : p.ready ? 'Готово' : 'Для проверки', p.issued || p.ready ? 'ok' : 'warn')],
+    side: p => p.list ? [] : ['Ревизия ' + p.revision, badge(p.issued ? 'КП созданы' : canIssue(p) ? 'Готово' : p.ready ? 'На согласование' : 'Для проверки', p.issued || canIssue(p) ? 'ok' : 'warn')],
     noHistory: true, facts: () => [], body: view,
-  }), editable: p => editable(p) && !p.ready, editLabel: 'Изменить проект', editTitle: p => p.title, editSub: () => 'Изменение проекта' },
+  }), editable: p => editable(p) && !canIssue(p), editLabel: 'Изменить проект', editTitle: p => p.title, editSub: () => 'Изменение проекта' },
   form: {
     editable, build: projectForm, toBody: values => values,
     update: (id, body) => api(root + '/' + id, { method: 'PATCH', body }),

@@ -62,7 +62,7 @@ export class StockSearchService {
     const seen = scope ? found.filter((r) => inScope(scope, r)) : found;
     // C242: нулевая номенклатура остаётся видимой; held=1 — отдельный явный отбор наличия.
     const { selection, includeCounts } = stockCatalogRequest(q);
-    const catalog = includeCounts || Object.keys(selection).length ? createStockCatalogCollector(selection, includeCounts) : null;
+    const catalog = includeCounts || Object.keys(selection).length ? createStockCatalogCollector(selection, includeCounts, q.catalogGrouping === 'gallery') : null;
     const counts = { all: 0, ok: 0, low: 0, none: 0, reserved: 0, ordered: 0 };
     const countStatus = (row: typeof seen[number]) => {
       counts.all++;

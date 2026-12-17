@@ -1,10 +1,12 @@
 import sharp from 'sharp';
+import type { ProjectTemplate } from './project-template';
 
 export interface ProjectExport {
   title: string;
   customer: string;
   revision: number;
-  companies: { name: string; markupPct: number }[];
+  companies: { name: string; markupPct: number; template?: ProjectTemplate; number?: string }[];
+  previews?: (Buffer | undefined)[];
   lines: {
     sourceKey?: string; sourceNo: string; name: string; description: string; unit: string; quantity: number;
     article: string; basePrice: number | null; markupPct: number | null; priceSource: string; priceUrl: string;
@@ -15,6 +17,23 @@ export interface ProjectExport {
 
 export type ExportLine = ProjectExport['lines'][number];
 export type ExportCompany = ProjectExport['companies'][number];
+
+export function companyText({ template }: ExportCompany) {
+  if (!template) return [];
+  return [
+    ['Оплата', template.payment], ['Поставка', template.delivery],
+    ['Гарантия', template.warranty], ['Реквизиты', template.details],
+  ].filter(([, value]) => value.trim()).map(([label, value]) => label + '  ·  ' + value);
+}
+
+// Цвет текста на заданной фирмой заливке выбираем по относительной яркости.
+export function accentText(hex: string) {
+  const [r, g, b] = [1, 3, 5].map(i => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.179 ? '#000000' : '#FFFFFF';
+}
 
 // Денежные расчёты в копейках. Округление половины вверх после каждой операции,
 // включая промежуточную наценку строки. Дробное количество хранит до трёх знаков.
@@ -65,6 +84,7 @@ export function sourceUrl(raw: string) {
 
 // Одно локальное превью на позицию для всех фирм. Убираем метаданные оригинала.
 export async function thumbnails(project: ProjectExport) {
+  if (project.previews) return project.previews;
   const images: (Buffer | undefined)[] = [];
   for (const { image } of project.lines) {
     images.push(image ? await sharp(image).rotate().resize(336, 280, { fit: 'contain', background: 'white' })

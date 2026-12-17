@@ -325,7 +325,7 @@ export const offers = {
     viewKey: 'offers',
     sortDefault: '-date',
     export: false,
-    createLabel: 'КП', headActions: () => [funnelButton(), ...projectEntry()],
+    createLabel: 'КП', headActions: () => [...projectEntry(), funnelButton()],
     searchPlaceholder: 'Поиск: номер, заказчик…',
     emptyText: 'КП пока нет.',
     emptyHint: 'Добавьте изделия из «Продукции» кнопкой «В КП» или нажмите «+ КП».',

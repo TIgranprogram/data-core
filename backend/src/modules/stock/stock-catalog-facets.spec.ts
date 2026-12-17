@@ -88,6 +88,10 @@ it('C318 — выдача и признаки по всему отбору, ск
     ...Array.from({ length: 42 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, article: 'A-' + i, name: `Болт М10×${i + 11} DIN 933` })),
     ...Array.from({ length: 3 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, article: 'N-' + i, name: `Гайка М10 DIN ${i + 934}` })),
     { _id: new Types.ObjectId(), ...category, name: 'Гайка без остатка М10' },
+    ...Array.from({ length: 13 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, name: `Круг лепестковый Р${i + 1}` })),
+    { _id: new Types.ObjectId(), ...category, name: 'Круг полировальный', typeName: 'Насадка' },
+    { _id: new Types.ObjectId(), ...category, name: 'Круг TOYEV FBZ, 125 мм' },
+    { _id: new Types.ObjectId(), ...category, categoryId: foreign, name: 'Круг чужой' },
     { _id: new Types.ObjectId(), ...category, categoryId: foreign, name: 'Гайка чужая М10' },
   ];
   const find = (name: string, filter: Record<string, unknown>) => ({
@@ -103,6 +107,16 @@ it('C318 — выдача и признаки по всему отбору, ск
   Object.assign(svc, { connection: { db: { collection: (name: string) => ({ find: (filter: Record<string, unknown>) => find(name, filter) }) } },
     storage: { find: storageFind }, core: { readDefaultWarehouse: async () => ({ _id: new Types.ObjectId(), name: 'Учебный склад' }) } });
   const scope = scopeOfZones([{ id: 'own', categoryIds: [String(own)] }]);
+  // C340. Счётчик до разбивки на страницы и переход используют один и тот же краткий тип.
+  const gallery = { withParts: '0', catalogFacets: '1', catalogGrouping: 'gallery', limit: 1 };
+  const landing = await svc.listItems(gallery, scope);
+  const circle = landing.catalogFacets?.type.find(t => t.id === 'круг');
+  expect(circle).toEqual({ id: 'круг', label: 'Круг', count: 13 });
+  const result = await svc.listItems({ ...gallery, catalogType: circle!.id, limit: 30 }, scope);
+  expect(result.total).toBe(circle!.count);
+  expect(result.items.map(i => i.id).sort()).toEqual(mats.filter(m => m.name.startsWith('Круг лепестковый')).map(m => String(m._id)).sort());
+  expect((await svc.listItems({ catalogType: 'круг' }, scope)).total).toBe(0);
+  expect((await svc.listItems({ ...gallery, catalogType: 'насадка' }, scope)).total).toBe(1);
   const q = { search: 'М10', catalogFacets: '1', availability: 'in', status: 'ok', limit: 30 };
   const first = await svc.listItems(q, scope);
   const second = await svc.listItems({ ...q, page: 2 }, scope);

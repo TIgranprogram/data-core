@@ -2,7 +2,7 @@
 
  Карта роли backend
 
-коммит: bc84711b · опорная ревизия для поиска, 15.12.2026. Приёмка конкретного изменения фиксируется отдельно.
+коммит: 186492d4 · опорная ревизия для поиска, 17.12.2026. Приёмка конкретного изменения фиксируется отдельно.
 
 Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --staged`.
 Границы и проверяющие заданы в [реестре](../ownership.json). Читай назначенный diff и только нужные функции или разделы по ссылкам ниже.
@@ -74,3 +74,5 @@ C312: `tools/check-backend-deps.mjs` допускает нативные про�
 - C309, правка заказанной корзины — `backend/src/modules/supply/supply.controller.ts:117` HTTP, `supply-invoice.service.ts:842` транзакция, `basket-order-origin.ts:47` актуальный состав без изменения квитанции. Регресс `backend/test/e2e/c303-basket-order.e2e-spec.ts:215`: индекс на старте, 409 при параллельном повторе, откат при сбое, переполнение суммы и соседний счёт. C303/C307 18/18 на изолированной MongoDB 4.4, tsc/eslint PASS. Коммит: ожидает координатора. Карта обновлена.
 
 C337 · [ТЗ](../../crew/C337-offer-project/TZ.md). В backend/src/modules/offers входы offer-projects.controller.ts и offer-projects.service.ts, части project-parts.ts, ZIP project-import.ts, файлы project-files.ts, сопоставление project-match.ts, выдача project-download.ts и offers.service.ts createPack. Проверка backend/test/e2e/c337-offer-project.e2e-spec.ts.
+
+C339 · [ТЗ](../../crew/C339-offer-variants/TZ.md). В backend/src/modules/offers шаблоны фирм и хранение версий — offer-projects.service.ts:43, отдельное согласование и проверка перед выпуском — offer-projects.service.ts:199 и :216, условия и снимки — project-approval.ts:21. Архив и PDF фирмы — offer-projects.controller.ts:165 и :199. Сценарий с двумя конкурентными согласованиями — backend/test/e2e/c337-offer-project.e2e-spec.ts:302.

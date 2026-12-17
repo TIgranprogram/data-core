@@ -7,7 +7,7 @@ import { guardDoc } from '../../common/print/safe-doc';
 import { printSafe } from '../../common/print/fill-text';
 import { PAGE_H, PAGE_W, zoneOf, type Zones } from './offer-layout';
 import {
-  description, projectCalculation, reviewText, sourceUrl, thumbnails, variants, type ProjectExport,
+  accentText, companyText, description, projectCalculation, reviewText, sourceUrl, thumbnails, variants, type ProjectExport,
 } from './project-export-data';
 
 const navy = '#12344D', teal = '#036D70', ink = '#16364F', muted = '#486579', white = '#FFFFFF';
@@ -71,9 +71,9 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
     return parts;
   }
   const height = (parts: Part[]) => parts.reduce((h, p) => h + p.height, 0);
-  function paragraph(parts: Part[], x: number, y: number, width: number) {
+  function paragraph(parts: Part[], x: number, y: number, width: number, color?: string) {
     for (const part of parts) {
-      text(part.value, x, y, width, part.size, part.color, part.bold, 'left', part.url);
+      text(part.value, x, y, width, part.size, color ?? part.color, part.bold, 'left', part.url);
       y += part.height;
     }
     return y;
@@ -81,6 +81,18 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
   let page = 0;
   for (const company of variants(project)) {
     const { rows, priced, total } = projectCalculation(project, company);
+    const t = client ? company.template : undefined;
+    const accent = t?.accent ?? navy;
+    const contrast = accentText(accent);
+    const size = t?.fontSize ?? 8;
+    const photoWidth = t?.layout === 'compact' ? 54 : t?.layout === 'photo' ? 114 : 78;
+    const photoHeight = photoWidth * 5 / 6;
+    const infoWidth = 301 - photoWidth;
+    const right = t?.photoSide === 'right';
+    const photoX = right ? 368 - photoWidth : 60;
+    const infoX = right ? 60 : 67 + photoWidth;
+    const issued = client && !!company.number;
+    const tag = issued ? '№ ' + company.number : 'Для проверки';
     const title = wrap(project.title, body - 20, 11, ink, true);
     const customer = wrap(project.customer ? 'Заказчик  ·  ' + project.customer : client ? '' : 'Уточнить заказчика',
       body - 20, 9, project.customer ? muted : rust);
@@ -102,17 +114,17 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         const label = page > 1 ? project.title : ['Коммерческое предложение', project.title, project.customer].filter(Boolean).join('  ·  ');
         const short = wrap(label, body - 137, 9.5, white, true);
         const h = height(short) + 10;
-        rect(left, y, body, h, navy);
-        paragraph(short, left + 10, y + 5, body - 137);
-        rect(454, y, 115, h, amber);
-        text('Для проверки', 460, y + h / 2 - 6, 103, 10, rust, true, 'center');
+        rect(left, y, body, h, accent);
+        paragraph(short, left + 10, y + 5, body - 137, contrast);
+        rect(454, y, 115, h, issued ? mist : amber);
+        text(tag, 460, y + h / 2 - 6, 103, 10, issued ? ink : rust, true, 'center');
         y += h;
       } else {
         const h = Math.max(34, 16 + height(issuer));
-        rect(left, y, body, h, navy);
-        paragraph(issuer, left + 10, y + 8, body - 137);
-        rect(454, y, 115, h, amber);
-        text('Для проверки', 460, y + h / 2 - 6, 103, 10.5, rust, true, 'center');
+        rect(left, y, body, h, accent);
+        paragraph(issuer, left + 10, y + 8, body - 137, contrast);
+        rect(454, y, 115, h, issued ? mist : amber);
+        text(tag, 460, y + h / 2 - 6, 103, 10.5, issued ? ink : rust, true, 'center');
         y += h;
         rect(left, y, body, 26, teal);
         text('Коммерческое предложение', left + 10, y + 6, 350, 11, white, true);
@@ -121,16 +133,16 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         rect(left, y, body, 17 + height(title) + height(customer), mist);
         y = paragraph(title, left + 10, y + 7, body - 20);
         y = paragraph(customer, left + 10, y + 3, body - 20) + 7;
-        text(progress, left + 10, y + 6, 297, 8.5, teal, true);
+        text(issued ? 'Позиций — ' + rows.length : progress, left + 10, y + 6, 297, 8.5, teal, true);
         text(companyInfo, 334, y + 6, 225, 8.5, muted, false, 'right');
         y += 23;
       }
-      rect(left, y, body, 23, navy);
-      const headings: [string, number, number][] = [['№', 28, 29], ['Вид', 59, 78],
-        ['Наименование и характеристики', 145, 223], ['Кол-во', 376, 44], ['Цена, ₽', 424, 64], ['Сумма, ₽', 492, 73]];
-      for (const [label, x, w] of headings) text(label, x, y + 7, w, 8, white, true, 'center');
+      rect(left, y, body, 23, accent);
+      const headings: [string, number, number][] = [['№', 28, 29], ['Вид', photoX, photoWidth],
+        ['Наименование и характеристики', infoX, infoWidth], ['Кол-во', 376, 44], ['Цена, ₽', 424, 64], ['Сумма, ₽', 492, 73]];
+      for (const [label, x, w] of headings) text(label, x, y + 7, w, 8, contrast, true, 'center');
       rect(left, footer, body, 0.6, lineColor);
-      text('Для проверки   /   ' + issuerName.replace(/\s+/g, ' '), left, footer + 4, 436, 8, muted);
+      text(tag + '   /   ' + issuerName.replace(/\s+/g, ' '), left, footer + 4, 436, 8, muted);
       text('Лист ' + page, 470, footer + 4, 99, 8.5, teal, true, 'right');
       top = y + 23;
       if (zone.top < 0 || zone.bottom > PAGE_H || top + 36 > bottom) {
@@ -142,9 +154,9 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
     for (const [i, { line, price, amount }] of rows.entries()) {
       const url = client ? undefined : sourceUrl(line.priceUrl);
       const info = [
-        ...wrap(line.name, 223, 9.5, ink, true),
-        ...wrap(description(line) || (!client && !line.description ? 'Уточнить характеристики' : ''), 223, 8, ink),
-        ...wrap(line.article ? 'Арт. ' + line.article : client ? '' : 'Нужен артикул', 223, 8, line.article ? teal : rust, true),
+        ...wrap(line.name, infoWidth, size + 1.5, ink, true),
+        ...wrap(description(line) || (!client && !line.description ? 'Уточнить характеристики' : ''), infoWidth, size, ink),
+        ...wrap(line.article ? 'Арт. ' + line.article : client ? '' : 'Нужен артикул', infoWidth, size, line.article ? teal : rust, true),
       ];
       if (!client) info.push(
         ...wrap([line.basePrice != null ? 'База ' + money.format(line.basePrice) + ' ₽' : '',
@@ -158,10 +170,11 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
       let offset = 0;
       do {
         const first = offset === 0;
-        const minimum = first ? Math.max(82, height(no) + 16, height(qty) + 30) : 32;
+        const minimum = first ? Math.max(photoHeight + 17, height(no) + 16, height(qty) + 30) : 32;
         const needed = Math.max(minimum, height(info.slice(offset)) + 15);
         const reserve = i === rows.length - 1 ? 40 : 0;
         if (y > top && y + needed + reserve > bottom) y = start();
+        if (y + minimum > bottom && page === 1 && zones) y = start();
         if (y + minimum > bottom) throw new BadRequestException('Строка не помещается на бланке. Проверьте границы текста');
         let used = 15;
         const begin = offset;
@@ -170,10 +183,10 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         const h = Math.max(minimum, used);
         rect(left, y, body, h, i % 2 ? mist : white);
         if (!client && (!line.article || !line.description || line.issues.length || !line.image || price == null)) rect(left, y, 2.5, h, '#D69727');
-        paragraph(info.slice(begin, offset), 145, y + 7, 223);
+        paragraph(info.slice(begin, offset), infoX, y + 7, infoWidth);
         if (first) {
           paragraph(no, 31, y + (h - height(no)) / 2, 26);
-          if (images[i]) doc.image(images[i]!, 60, y + (h - 65) / 2, { width: 78, height: 65 });
+          if (images[i]) doc.image(images[i]!, photoX, y + (h - photoHeight) / 2, { width: photoWidth, height: photoHeight });
           else if (!client) text('Нет фото', 61, y + h / 2 - 5, 76, 8, rust, false, 'center');
           const qy = y + (h - height(qty) - 13) / 2;
           text(number.format(line.quantity), 375, qy, 44, 9, ink, true, 'center');
@@ -189,16 +202,25 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
             text(money.format(price), 421, y + h / 2 - 5, 64, 8.5, ink, false, 'right');
             text(money.format(amount), 489, y + h / 2 - 5, 73, 9, teal, true, 'right');
           }
-        } else text('Продолжение', 35, y + 7, 96, 7.5, muted);
+        } else text('Продолжение', photoX, y + 7, photoWidth, 7.5, muted);
         y += h;
         rect(left, y - 0.6, body, 0.6, lineColor);
       } while (offset < info.length);
     }
     if (y + 36 > bottom) y = start();
-    rect(left, y, body, 34, navy);
-    text('Итого по указанным ценам', left + 10, y + 10, 288, 10, white, true);
-    text(total == null ? 'Нет цен' : money.format(total) + ' ₽', 334, y + 9, 225, 12, white, true, 'right');
+    rect(left, y, body, 34, accent);
+    text(issued ? 'Итого' : 'Итого по указанным ценам', left + 10, y + 10, 288, 10, contrast, true);
+    text(total == null ? 'Нет цен' : money.format(total) + ' ₽', 334, y + 9, 225, 12, contrast, true, 'right');
     y += 42;
+    for (const block of companyText(company)) {
+      for (const p of wrap(block, body - 20, size, ink)) {
+        if (y + p.height + 5 > bottom) y = start();
+        rect(left, y, body, p.height + 5, mist);
+        paragraph([p], left + 10, y + 2, body - 20);
+        y += p.height + 5;
+      }
+      y += 5;
+    }
     if (client) continue;
     for (const p of wrap(project.issues.join('\n'), body - 20, 8.5, rust)) {
       if (y + p.height + 5 > bottom) y = start();

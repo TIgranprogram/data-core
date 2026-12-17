@@ -1,3 +1,4 @@
+import { galleryType } from './gallery-type';
 import { normSearch } from '../text/search-norm';
 
 const METRIC_TOKEN = /^м\d+(?:\.\d+)?(?:х\d+(?:\.\d+)?)*$/u;
@@ -109,16 +110,17 @@ function displayName(row: StockCatalogRow): string {
 }
 
 /** Метрики гайки и стержневого крепежа читаются по-разному. Размеры других товаров остаются в штатных признаках. */
-export function stockCatalogFacets(row: StockCatalogRow): CatalogFacets {
+export function stockCatalogFacets(row: StockCatalogRow, gallery = false): CatalogFacets {
   const name = displayName(row);
   const manual = String(row.typeName ?? '').trim();
-  const source = manual || name;
+  const brief = gallery && !manual && realMetal(row) !== 'sheet' && !stockCatalogPipe(row) ? galleryType(name) : '';
+  const source = manual || brief || name;
   const family = STOCK_FAMILY_RULES.find(({ re }) => re.test(source));
   const familyId = family?.id ?? 'other';
   const facets: CatalogFacets = { family: choice(family?.label ?? 'Прочее', familyId) };
 
   const leading = source.split(/,\s|[;,](?!\d)|\s+[mм]\s*\d|\s*\b(?:DIN|ISO|GOST)\s*\d|\s+ГОСТ\s*\d/iu, 1)[0].trim();
-  const kind = manual || (family && leading ? leading.replace(/\s+(?:[Øø]?\d.*|мм)$/iu, '').trim() : '');
+  const kind = manual || (gallery ? brief : (family && leading ? leading.replace(/\s+(?:[Øø]?\d.*|мм)$/iu, '').trim() : ''));
   if (kind) facets.type = choice(kind[0].toLocaleUpperCase('ru') + kind.slice(1), kind.toLocaleLowerCase('ru').replace(/ё/g, 'е'));
 
   const standard = (row.standardRef || name.match(STANDARD)?.[0] || '').trim().replace(/\s+/gu, ' ').toUpperCase();
@@ -155,7 +157,7 @@ export function stockCatalogRequest(query: Record<string, unknown>): { selection
 }
 
 /** Накопление по потоку: потребитель подаёт только доступные строки и сам выбирает страницу. */
-export function createStockCatalogCollector(selection: StockCatalogSelection, includeCounts: boolean) {
+export function createStockCatalogCollector(selection: StockCatalogSelection, includeCounts: boolean, gallery = false) {
   const active = STOCK_CATALOG_AXES.flatMap(axis => {
     const id = selection[axis];
     return id ? [{ axis, key: choiceKey(axis, id) }] : [];
@@ -163,7 +165,7 @@ export function createStockCatalogCollector(selection: StockCatalogSelection, in
   const counts = Object.fromEntries(STOCK_CATALOG_AXES.map(axis => [axis, new Map()])) as Record<Axis, Map<string, CountedChoice>>;
   const accept = (row: StockCatalogRow, countRow = true) => {
     if (!includeCounts && !active.length) return true;
-    const values = stockCatalogFacets(row);
+    const values = stockCatalogFacets(row, gallery);
     const unmatched = active.flatMap(({ axis, key }) => {
       const value = values[axis];
       return value && choiceKey(axis, value.id) === key ? [] : [axis];
