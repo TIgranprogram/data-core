@@ -36,8 +36,8 @@ document.addEventListener('focusin', (e) => {
  */
 export function attachCombo(input, { options, onPick, selectedValue, overlay = false, max = 60, empty, extra, multi = false }) {
   const id = 'dc-pick-' + ++comboIndex;
-  const name = input.getAttribute('aria-label') || input.labels?.[0]?.textContent?.trim() || input.placeholder || 'Варианты';
-  const box = mark(h('div', { id, class: 'combo-list', hidden: true, role: 'listbox', 'aria-label': name }), 'pick');
+  // Собственное имя списка отличает его от поля даже до раскрытия.
+  const box = mark(h('div', { id, class: 'combo-list', hidden: true, role: 'listbox', 'aria-label': 'Варианты выбора' }), 'pick');
   input.setAttribute('aria-controls', id);
   const topLayer = overlay && typeof box.showPopover === 'function';
   if (topLayer) box.setAttribute('popover', 'manual');

@@ -28,7 +28,8 @@ test('отложенный blur не закрывает новый подбор 
   f.handlers.get('blur')();
   f.document.activeElement = f.input;
   f.handlers.get('input')();
-  assert.equal(f.box['aria-label'], 'Исполнение');
+  assert.equal(f.box['aria-label'], 'Варианты выбора');
+  assert.notEqual(f.box['aria-label'], f.input.getAttribute('aria-label'));
   assert.ok(f.box.id);
   assert.equal(f.input['aria-controls'], f.box.id);
   assert.equal(f.box.hidden, false);
