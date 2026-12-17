@@ -1,5 +1,16 @@
 # Карта роли architect
 
+## Сверка 17.12.2026 · a300509b
+
+На a300509b проверены 4 коммита с 186492d4. `audit-cycles.js` дал 0 взаимных пар, 10 известных длинных циклов, новых нет. В C341 проверена связь снимка с исходной строкой. На прототипе без наблюдателя обнаружена массовая загрузка.
+
+**Контрольное задание.** Для списка из 200 строк с одним пропуском потребуй от frontend проверку задержанных ответов. До четырёх одновременных чтений, остановка очереди при закрытии, разные фото двух № 9. Сверь изменения областей видимости и выдачи отдельно от рендера.
+
+Проверь дельту от этой версии. [Порядок передачи](../README.md#как-дать-задание-и-обновить-память-роли) · [границы обхода](../../crew/C338-agent-coverage/ROUND.md).
+
+## Опорные материалы и прошлые проверки
+
+
 коммит: e5bc75d2 (база проверки C330). `release-artifact.sh:6` — полный SSH-приём и контроль хэша до исполнения. `standby-release.sh:110` — квитанция после состояния собственного замка. `switch-watch.sh:369` — независимая сверка до завершения refresh и повышения. [Рецензия](../../crew/C330-office-primary/PIPELINE-ARCH.md).
 
 коммит: 02bccfcf (база серверной дельты C309). `supply-invoice.service.ts:840` — атомарная правка черновика и защита суммы. `supply-basket-links.service.ts:189` — подтверждённая операция и актуальный состав без смены исходной квитанции. 28 HTTP-тестов, 0 новых циклов. [Архитектурная приёмка](../../crew/C309-supply-journey/ARCH-ORDERED-EDITOR.md).
@@ -24,7 +35,7 @@
 
 Предыдущая проверка C280 (база 4bd23dd1): `stock.controller.ts:105` — доступ к закупкам через раздел заявок; `supply.service.ts:1047` — остаток после частичной приёмки. История в `catalog-purchases.ts:17` читается без ограничения по дате, скорость на длинной истории не измерена.
 
-Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --staged`.
+Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --plan <пути>`. Перед коммитом используй `--staged`.
 Границы и проверяющие заданы в [реестре](../ownership.json). Читай назначенный diff и только нужные функции или разделы по ссылкам ниже.
 
 **Ответственность.** Границы участков, публичные контракты, общие коллекции с CRM, сохранность данных, скорость и постоянные ворота. Архитектор проверяет и принимает решения по стыку. Код исправляет назначенный владелец.
@@ -47,7 +58,9 @@
 - C245: [security-plan Pultremember](../../crew/C245-pult-remember-login/ARCH-PLAN.md):exacttrustedprod+прежнийloopback, CurrentUserDPAPI onlyrefresh, singleaccount/siteerase, rotation/transient/AUTH раздельны.
 - C245: [runtime review](../../crew/C245-pult-remember-login/ARCH-REVIEW.md):rotationfailure не подтверждаетстарыйdiskblob, текущийrefresh остаётсявmemory; тестовыйfreezeотдельно.
 - C245 final: offline-logout guard и boundedGemma4probe review PASS,3runtimeSHA вARCH-REVIEW; QA137Node/8authUI, широкаяDOMwaitгонка исправляется толькоtest.
-- C246: [заменяемость доменов 2/5](../../crew/C246-architecture-modularity/REPORT.md). audit-cycles: 1 пара order-line-plan↔work (task-bars.ts:45). products: 28 записей вне product. АБЗ-3 открыт.
+### Исторические сведения до C260
+
+- C246: [заменяемость доменов 2/5](../../crew/C246-architecture-modularity/REPORT.md). На момент C246 была 1 пара order-line-plan↔work (task-bars.ts:45). products: 28 записей вне product. АБЗ-3 открыт.
 - C257: черновик [CONTRACT](../../crew/C257-shared-compat-contract/CONTRACT.md) шести shared. Замок S/G только с синхроном CRM; добавка A без копии в kppdf. `orderId` движений и брони — строка, у заявки — ObjectId. CRM→API не начат. Дерево kppdf не сверялось.
 - C254-doc: data-core пишет шесть shared через хозяев stock/supply; find/count вне них — `common/shared-collections`. CRM kppdf пишет напрямую. CRM→API не начат. [C254 REPORT](../../crew/C254-shared-collections-layer/REPORT.md).
 - C259: [план срезов](../../crew/C259-crm-api-client-plan/PLAN-SLICES.md). Цель — снять прямую запись kppdf, не паритет схем. Diff не нужен. C260+ только после приёмки плана и L-259. Пока процесс на VM — беречь общую Mongo. Код не начат.

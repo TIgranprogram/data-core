@@ -1,10 +1,21 @@
-#C310: общие read-only правила `backend/src/common/design-line-policy.ts`, `design-task-visibility.ts`, `design-question-query.ts` отделяют услуги и проверяют владельца живой позиции. Запись доходов остаётся в `income-writes.ts`, публичный повтор создания заявки — `ProductRequestsService.retryCreation`; блокировка нормализованного названия — `product-requests/product-request-key.ts`. Источники и проверки: [C310](../../crew/C310-design-audit/REPORT.md).
+# Карта роли backend
 
- Карта роли backend
+## Сверка 17.12.2026 · a300509b
+
+В C339 согласования и выпуск разделены. В C340 краткий тип применяется после проверки доступа до постраничной выдачи. Совпали ID 13 позиций. Пройдено 27 из 27 целевых проверок Jest.
+
+**Контрольное задание.** Из backend запусти `node node_modules/jest/bin/jest.js --runInBand "project-(approval|card-access|zip)|stock-catalog-facets"`. При изменении visibleOffers замерь число запросов и p95 на 100 и 10 000 учебных проектов. Передай QA сравнение состава страниц, счётчика и недоступности чужих КП.
+
+Проверь дельту от этой версии. [Порядок передачи](../README.md#как-дать-задание-и-обновить-память-роли) · [границы обхода](../../crew/C338-agent-coverage/ROUND.md).
+
+## Опорные материалы и прошлые проверки
+
+
+C310 · общие read-only правила `backend/src/common/design-line-policy.ts`, `design-task-visibility.ts`, `design-question-query.ts` отделяют услуги и проверяют владельца живой позиции. Запись доходов остаётся в `income-writes.ts`, публичный повтор создания заявки — `ProductRequestsService.retryCreation`; блокировка нормализованного названия — `product-requests/product-request-key.ts`. Источники и проверки: [C310](../../crew/C310-design-audit/REPORT.md).
 
 коммит: 186492d4 · опорная ревизия для поиска, 17.12.2026. Приёмка конкретного изменения фиксируется отдельно.
 
-Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --staged`.
+Открой ТЗ, эту карту и свою часть вывода `node backend/scripts/review-scope.mjs owners --plan <пути>`. Перед коммитом используй `--staged`.
 Границы и проверяющие заданы в [реестре](../ownership.json). Читай назначенный diff и только нужные функции или разделы по ссылкам ниже.
 
 **[C284. Импортированные счета](../../crew/C284-document-routing/TZ-IMPORT-BOARD.md)**
@@ -75,4 +86,4 @@ C312: `tools/check-backend-deps.mjs` допускает нативные про�
 
 C337 · [ТЗ](../../crew/C337-offer-project/TZ.md). В backend/src/modules/offers входы offer-projects.controller.ts и offer-projects.service.ts, части project-parts.ts, ZIP project-import.ts, файлы project-files.ts, сопоставление project-match.ts, выдача project-download.ts и offers.service.ts createPack. Проверка backend/test/e2e/c337-offer-project.e2e-spec.ts.
 
-C339 · [ТЗ](../../crew/C339-offer-variants/TZ.md). В backend/src/modules/offers шаблоны фирм и хранение версий — offer-projects.service.ts:43, отдельное согласование и проверка перед выпуском — offer-projects.service.ts:199 и :216, условия и снимки — project-approval.ts:21. Архив и PDF фирмы — offer-projects.controller.ts:165 и :199. Сценарий с двумя конкурентными согласованиями — backend/test/e2e/c337-offer-project.e2e-spec.ts:302.
+C339 · [ТЗ](../../crew/C339-offer-variants/TZ.md). В backend/src/modules/offers шаблоны фирм и хранение версий — offer-projects.service.ts:43, отдельное согласование и проверка перед выпуском — offer-projects.service.ts:216 и :233, условия и снимки — project-approval.ts:21. Архив и PDF фирмы — offer-projects.controller.ts:165 и :199. Сценарий с двумя конкурентными согласованиями — backend/test/e2e/c337-offer-project.e2e-spec.ts:386.
