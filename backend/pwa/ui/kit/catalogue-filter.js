@@ -1,4 +1,4 @@
-import { CATALOG_FACETS, chooseCatalogFamily, facetLabel, formatFt, normSearch, parseFt } from '../../core/facets.js';
+import { CATALOG_FACETS, WHEEL_FACETS, chooseCatalogFamily, facetLabel, formatFt, normSearch, parseFt } from '../../core/facets.js';
 import { h } from '../../core/dom.js';
 import { mark } from './mark.js';
 import { searchBox } from './searchbox.js';
@@ -14,12 +14,15 @@ export default function catalogueFilter(legacy, onChange, chipsFilter, { guideNe
   const el = mark(h('div', null, body, legacy?.el), 'filter');
   const typed = new Map(), expanded = new Set();
   let P = {}, model = {}, pending = false;
-  const queryKey = (p) => JSON.stringify([p.q, p.categoryId, p.ft, p.status, p.availability, p.held]);
+  const queryKey = (p) => JSON.stringify([p.galleryType, p.q, p.categoryId, p.ft, p.status, p.availability, p.held]);
   const values = (k) => model[k === 'std' ? 'standard' : k] || [];
   const select = (k, v, keep) => {
     if (pending) return;
     const sel = parseFt(P.ft);
     const next = k === 'family' ? chooseCatalogFamily(sel, v, keep) : { ...sel, [k]: sel[k] === v ? undefined : v };
+    if (guideNext && (k === 'type' || k === 'family')) {
+      for (const [axis] of WHEEL_FACETS) delete next[axis];
+    }
     onChange({ ft: formatFt(next), page: undefined });
   };
   function valueGroup(k, label, all, current, next = false) {
@@ -76,15 +79,16 @@ export default function catalogueFilter(legacy, onChange, chipsFilter, { guideNe
       ? [{ id: selected.family, label: facetLabel('family', selected.family), count: 0 }, ...families] : families;
     const resolved = selected.family || selected.type || families.length === 1;
     const currentFamily = selected.family || (families.length === 1 ? families[0].id : null);
-    const order = currentFamily === 'nut' ? ['thread', 'std', 'type', 'pitch'] : ['thread', 'length', 'type', 'std', 'pitch'];
+    const scoped = guideNext && !!selected.type;
+    const order = scoped ? [...WHEEL_FACETS.map(([k]) => k), 'thread', 'length', 'std', 'pitch'] : currentFamily === 'nut' ? ['thread', 'std', 'type', 'pitch'] : ['thread', 'length', 'type', 'std', 'pitch'];
     const nextAxis = resolved && order.find(k => !selected[k] && values(k).length > 1);
     const nextLabel = nextAxis && CATALOG_FACETS.find(([k]) => k === nextAxis)[1];
-    const activeValues = CATALOG_FACETS.filter(([k]) => k !== 'family' && selected[k]).map(([k, label]) => {
+    const activeValues = CATALOG_FACETS.filter(([k]) => (k !== 'family' || scoped) && selected[k]).map(([k, label]) => {
       const current = values(k).find(v => v.id === selected[k]);
       return h('button', { type: 'button', class: 'tag active ff-tag', title: 'Убрать: ' + label, 'data-fk': 'x:' + k,
         onclick: () => select(k, selected[k]) }, `${label}: ${current?.label || facetLabel(k, selected[k])} ×`);
     });
-    const familyVisible = !!selected.family || families.length > 1 || (families.length === 1 && !!P.q);
+    const familyVisible = !scoped && (!!selected.family || families.length > 1 || (families.length === 1 && !!P.q));
     applied.hidden = !activeValues.length;
     applied.replaceChildren(...activeValues);
     steps.hidden = !familyVisible && !nextAxis;
@@ -111,7 +115,7 @@ export default function catalogueFilter(legacy, onChange, chipsFilter, { guideNe
     el, quick, applied,
     update(next, view) {
       if (queryKey(P) !== queryKey(next)) pending = true;
-      if (P.categoryId !== next.categoryId || parseFt(P.ft).family !== parseFt(next.ft).family) { typed.clear(); expanded.clear(); }
+      if (P.categoryId !== next.categoryId || parseFt(P.ft).type !== parseFt(next.ft).type || parseFt(P.ft).family !== parseFt(next.ft).family) { typed.clear(); expanded.clear(); }
       P = { ...next };
       legacy?.update(P, view);
     },

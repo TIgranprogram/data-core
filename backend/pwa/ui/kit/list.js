@@ -110,7 +110,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     if (st().gantt && ganttCount) gantt?.resetFilters?.();
     sb.set('', true); patch(clear);
   }
-  const chipsBox = h('div', { class: sideChips ? 'ls-chips' : 'chips' });
+  const chipsBox = h('div', { class: sideChips ? 'ls-chips' : L.wrapChips ? 'chips chips-wrap' : 'chips' });
   const hintBox = h('div', { class: 'list-hint', hidden: true });
   let chipOpts = null;
   let lastResp = null;

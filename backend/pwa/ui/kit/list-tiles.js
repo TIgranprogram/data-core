@@ -42,12 +42,14 @@ export function paintTiles({ L, P, tiles, tilesBox, tileTagBox, side }) {
         'head' + (hasActive ? ' open' : ''), '');
       return [headBtn, subsEl];
     });
-    tilesBox.replaceChildren(...nodes);
+    // Когда выбран тип, смена категории начинается со снятия текущей.
+    const focused = cur && P.galleryType && tiles.some(x => String(x.value) === cur);
+    tilesBox.replaceChildren(...(focused ? [] : nodes));
     // ТИ-6: крошка выбранной категории (точечный сброс — тот же клик по активной плитке)
     if (tileTagBox) {
       const active = tiles.find((x) => String(x.value) === cur);
       if (active) {
-        tileTagBox.replaceChildren(h('button', { type: 'button', class: 'tag active ff-tag', title: 'Сбросить выбор', onclick: () => patch({ [L.tiles.key]: undefined, page: undefined }) }, active.label, ' ×'));
+        tileTagBox.replaceChildren(h('button', { type: 'button', class: 'tag active ff-tag', title: 'Сбросить выбор', onclick: () => patch({ [L.tiles.key]: undefined, page: undefined, ...(P.galleryType ? { ft: undefined, galleryType: undefined } : {}) }) }, active.label, ' ×'));
         tileTagBox.hidden = false;
       } else { tileTagBox.replaceChildren(); tileTagBox.hidden = true; }
     }

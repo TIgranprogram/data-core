@@ -2180,3 +2180,13 @@ body:has(.board-bar:not([hidden])) .toasts { top: calc(var(--topbar-h) + var(--s
 
 .drawer.k-embedded-card { position: relative; inset: auto; width: 100%; max-width: none; height: auto; max-height: none; z-index: auto; border: 0; box-shadow: none; }
 .drawer.k-embedded-card > .drawer-body { overflow: visible; }
+
+/* Перенос длинного ряда фильтров в КП и компактная таблица остатков. */
+.chips.chips-wrap { flex-wrap: wrap; }
+table.list:has(th.stock-name) :is(th, td) { padding-inline: var(--s1); }
+table.list:has(th.stock-name) th { white-space: normal; letter-spacing: normal; }
+table.list td.clip.stock-name { min-width: 11rem; width: 25%; white-space: normal; overflow-wrap: anywhere; }
+table.list td.stock-name span { -webkit-line-clamp: 4; }
+table.list td.stock-category { min-width: 6rem; width: 10%; white-space: pre-line; overflow-wrap: anywhere; }
+table.list td.stock-wheel { white-space: pre; font-variant-numeric: tabular-nums; }
+table.list:has(th.stock-name) .row-acts { flex-direction: column; gap: var(--s1); }

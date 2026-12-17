@@ -63,7 +63,8 @@ export function facetsOf(name) {
 }
 
 export const FACETS = [['wash', 'Мойка'], ['pipe', 'Труба'], ['section', 'Сечение'], ['grade', 'Марка'], ['thick', 'Толщина, мм'], ['type', 'Тип'], ['thread', 'Резьба'], ['diameter', 'Диаметр, мм'], ['length', 'Длина, мм'], ['std', 'Стандарт']];
-export const CATALOG_FACETS = [['family', 'Группа'], ['type', 'Тип'], ['thread', 'Резьба'], ['length', 'Длина, мм'], ['pitch', 'Шаг резьбы, мм'], ['std', 'Стандарт']];
+export const WHEEL_FACETS = [['wheelKind', 'Вид'], ['outerDiameter', 'Наружный диаметр, мм'], ['wheelThickness', 'Толщина, мм'], ['bore', 'Посадочный диаметр, мм'], ['grit', 'Зернистость']];
+export const CATALOG_FACETS = [...WHEEL_FACETS, ['family', 'Группа'], ['type', 'Тип'], ['thread', 'Резьба'], ['length', 'Длина, мм'], ['pitch', 'Шаг резьбы, мм'], ['std', 'Стандарт']];
 const facetSeparator = new RegExp(`\\|(?=(?:${[...new Set([...FACETS, ...CATALOG_FACETS].map(([key]) => key))].join('|')}):)`);
 export const parseFt = (s) => Object.fromEntries(String(s || '').split(facetSeparator).filter((x) => x.includes(':')).map((x) => {
   const i = x.indexOf(':');
@@ -86,9 +87,14 @@ export function catalogFacetQuery(ft) {
 }
 
 export function stockFacetQuery(ft) {
-  const { wash, pipe, diameter, grade, section, thick } = parseFt(ft);
+  const selected = parseFt(ft);
+  const { wash, pipe, diameter, grade, section, thick } = selected;
   return {
     ...catalogFacetQuery(ft),
+    ...Object.fromEntries(WHEEL_FACETS.flatMap(([key]) => {
+      const value = selected[key];
+      return value ? [['catalog' + key[0].toUpperCase() + key.slice(1), value]] : [];
+    })),
     ...(wash ? { wash: wash === 'Мытая' ? '1' : '0' } : {}),
     ...(pipe ? { catalogPipe: pipe } : {}),
     ...(diameter ? { catalogDiameter: diameter } : {}),

@@ -226,6 +226,8 @@ function inlineFilter(categoryKey, loadItems, prepareZones, { supplementary = fa
     const scroller = el.closest('.ls-body');
     const scroll = scroller?.scrollTop;
     const sel = parseFt(P.ft);
+    const chosenType = supplementary && sel.type ? normSearch(sel.type) : '';
+    const narrowed = chosenType ? items.filter(it => normSearch(it._f?.type || '') === chosenType) : items;
     if (supplementary) for (const key of CATALOG_KEYS) delete sel[key];
     const names = Object.fromEntries(FACETS);
     const selEntries = FACETS.map(([k]) => [k, sel[k]]).filter(([, v]) => v);
@@ -237,7 +239,8 @@ function inlineFilter(categoryKey, loadItems, prepareZones, { supplementary = fa
     const groups = FACETS.map(([key, label]) => {
       if (supplementary && CATALOG_KEYS.has(key)) return null;
       if (sel[key]) return null; // выбранный шаг — уже строкой сверху
-      const all = facetValues(scope(items, P, categoryKey, sel), key);
+      if (chosenType && /^(круг|диск)( |$)/u.test(chosenType) && ['diameter', 'thick'].includes(key)) return null;
+      const all = facetValues(scope(narrowed, P, categoryKey, sel), key);
       const vals = supplementary ? all : all.slice(0, key === 'pipe' ? 200 : key === 'type' ? 30 : 40);
       if (vals.length < 2) return null; // один вариант — выбирать нечего
       // C266: длинную трубу не раскрывать сразу; мойку и короткий первый шаг — да
