@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '../../../tools/design-checks/node_modules/playwright-core/index.mjs';
 import { findBrowser } from '../../../tools/browser-path.mjs';
 
-test('Фото в строке КП связано с исходной позицией после отбора и не повторяется в подробностях', async t => {
+test('Фото и характеристики видны в строке КП, сохраняют связь с позицией после правки и отбора', async t => {
   const app = new URL('../', import.meta.url), id = 'a'.repeat(24), endpoint = '/api/offers/projects/' + id;
   const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
   t.after(() => browser.close());
@@ -17,6 +17,11 @@ test('Фото в строке КП связано с исходной пози�
     sourceNo: i < 2 ? '9' : String(10 + i), sourceKey: 'key-' + i, name: 'Позиция ' + i,
     unit: 'шт', quantity: 1, image: i !== 2, issues: i === 1 ? ['Нет кода'] : [],
   }));
+  const specs = 'Материал: металл RAL 8017, дерево\nРазмер: 7100×3650×3250 мм';
+  lines[0].description = specs;
+  lines[1].description = 'Покрытие <цинк>';
+  lines[2].description = '  ';
+  lines[3].description = 'RAL'.repeat(60);
   const project = { id, title: 'Проверка фото', revision: 1, version: 1, documents: [], companies: [], lines, issues: [] };
   await page.addInitScript(u => {
     sessionStorage.setItem('dca_user', JSON.stringify(u));
@@ -57,11 +62,26 @@ test('Фото в строке КП связано с исходной пози�
   await rows.first().locator('img.pic').waitFor();
   assert.equal(await rows.count(), 42);
   assert(!photos.includes(2) && !photos.includes(41));
-  await rows.first().getByText('Позиция 0', { exact: true }).click();
+  const summary = rows.first().locator('td').nth(2);
+  assert.ok((await summary.innerText()).includes(specs));
+  assert.equal(await rows.nth(1).getByText('Покрытие <цинк>', { exact: true }).count(), 1);
+  assert.equal(await rows.nth(2).locator('.u-pre').count(), 0);
+  assert.ok(await summary.evaluate(cell => {
+    const table = cell.closest('table');
+    return table.scrollWidth <= table.parentElement.clientWidth + 1;
+  }));
+  await summary.getByText('Материал:', { exact: false }).click();
   await panel.locator('.k-pos-more').waitFor();
   assert.equal(await panel.locator('.k-pos-more img').count(), 0);
   const title = panel.locator('.k-pos-more input[name=name]');
   await title.fill('Позиция после правки');
+  const description = panel.locator('.k-pos-more textarea[name=description]');
+  assert.equal(await description.inputValue(), specs);
+  await description.fill('');
+  assert.ok(!(await summary.innerText()).includes('Материал'));
+  const changed = 'Сосна\nРазмер: 200×300 мм';
+  await description.fill(changed);
+  assert.ok((await summary.innerText()).includes(changed));
   await panel.locator('.k-pos-more input[name=basePrice]').fill('1200');
   await panel.locator('.k-pos-more input[name=markupPct]').fill('10');
   assert.match(await rows.first().innerText(), /1\s320/);
@@ -87,6 +107,7 @@ test('Фото в строке КП связано с исходной пози�
   assert.equal(await panel.locator('.k-pos-more').count(), 0);
   await rows.first().getByText('Позиция после правки', { exact: true }).click();
   assert.equal(await title.inputValue(), 'Позиция после правки');
+  assert.equal(await description.inputValue(), changed);
   await panel.getByRole('button', { name: 'Сохранить', exact: true }).click();
   await panel.getByRole('button', { name: 'Изменить проект', exact: true }).waitFor();
   assert.equal(writes.length, 1);
@@ -94,7 +115,26 @@ test('Фото в строке КП связано с исходной пози�
   assert.equal(writes[0].lines.length, 42);
   assert.equal(writes[0].lines[0].name, 'Позиция после правки');
   assert.equal(writes[0].lines[0].basePrice, 1200);
+  assert.equal(writes[0].lines[0].description, changed);
+  assert.ok((await summary.innerText()).includes(changed));
   assert.equal(writes[0].lines[1].sourceKey, 'key-1');
   assert.equal(writes[0].lines[1].name, 'Позиция 1');
+  // В выпущенном КП описание остаётся в основной строке, без копии в подробностях.
+  project.issued = { items: [] };
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.evaluate(id => localStorage.setItem('dc-ui-' + id, JSON.stringify({ detailW: 420 })), user.id);
+  await page.reload();
+  await summary.waitFor();
+  assert.ok(await summary.evaluate(cell => {
+    const table = cell.closest('table');
+    return table.parentElement.clientWidth <= 420 && table.scrollWidth <= table.parentElement.clientWidth + 1;
+  }));
+  await summary.getByText('Сосна', { exact: false }).click();
+  const details = panel.locator('.k-pos-more');
+  await details.waitFor();
+  assert.ok((await summary.innerText()).includes(changed));
+  assert.doesNotMatch(await details.innerText(), /Сосна|Характеристики/);
+  assert.equal(await details.locator('textarea').count(), 0);
+  assert.equal(writes.length, 1);
   assert.deepEqual(errors, []);
 });

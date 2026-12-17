@@ -189,7 +189,7 @@ function issue(p, ctx) {
 function detail(p, line) {
   return stack(
     readonlyGroup({ title: 'Позиция', rows: [
-      ['Название', line.name], ['Характеристики', line.description], [line.productId ? 'Артикул' : 'Код из пакета', line.article || 'Не указан'],
+      ['Название', line.name], [line.productId ? 'Артикул' : 'Код из пакета', line.article || 'Не указан'],
       ['Количество', line.quantity + ' ' + line.unit],
     ] }),
     readonlyGroup({ title: 'Цена и расчёт', rows: [
@@ -207,6 +207,7 @@ function detail(p, line) {
 
 function positions(p, ctx, editor) {
   const box = p.focusTable?.box || stack();
+  box.dataset.offerPositions = '';
   const thumbnail = p.focusTable?.thumbnail || projectThumbnails(p, box);
   const forms = new Map(), anchors = new Map();
   const missing = p.lines.filter(l => l.issues.length).length;
@@ -227,7 +228,9 @@ function positions(p, ctx, editor) {
         const estimate = !p.issued && estimatedPrice(parsed || line);
         for (const cell of name.closest('tr')?.cells || []) cell.classList.toggle('g-note-warn', estimate);
         const note = line.productId ? line.article : line.article ? 'Проверить · ' + line.article : 'Без кода';
-        name.replaceChildren(clamp(line.name || 'Без названия', { lines: 2 }),
+        const description = line.description?.trim();
+        const title = clamp(h('strong', null, line.name || 'Без названия'), { lines: 2 });
+        name.replaceChildren(description ? h('div', null, title, h('div', { class: 'u-pre small' }, description)) : title,
           hint(clamp(note, { lines: 2 }), line.productId ? undefined : 'warn'));
         quantity.replaceChildren(String(line.quantity ?? '').replace('.', ','), clamp(line.unit));
         const calc = forms.get(i)?.calc;
@@ -262,7 +265,7 @@ function positions(p, ctx, editor) {
       } }];
     });
     box.replaceChildren(positionsTable({ label: 'Позиции проекта до наценки фирмы',
-      columns: [{ label: '№' }, { label: 'Фото' }, { label: 'Позиция', wrap: true }, { label: 'Кол-во' },
+      columns: [{ label: '№' }, { label: 'Фото', pic: true }, { label: 'Позиция' }, { label: 'Кол-во' },
         { label: 'Сумма и проверка', num: true, money: true }],
       groups: [{ rows }],
     }));
