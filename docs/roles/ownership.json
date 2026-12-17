@@ -1,45 +1,178 @@
 {
-  "version": 1,
+  "version": 2,
+  "skills": {
+    "coordinator": ["handoff", "verify", "docs-sync"],
+    "architect": ["handoff", "verify"],
+    "security": ["verify", "handoff"],
+    "backend": ["verify", "new-module", "docs-sync", "handoff"],
+    "frontend": ["design", "verify", "docs-sync", "handoff"],
+    "qa": ["verify", "handoff"],
+    "designer": ["design", "handoff"],
+    "analyst": ["handoff", "docs-sync"],
+    "data-steward": ["verify", "handoff"],
+    "site-manager": ["handoff", "verify"],
+    "platform": ["deploy", "verify", "handoff"],
+    "tooling": ["pult", "verify", "handoff"],
+    "access": ["handoff"]
+  },
   "zones": [
     {
       "id": "governance",
       "owner": "coordinator",
       "paths": [
-        ".agents/**", ".claude/**", ".codex/**", ".cursor/**", ".github/workflows/**", ".githooks/**", "docs/roles/**",
-        "AGENTS.md", "CLAUDE.md", "MANUS.md",
-        "backend/scripts/review-scope.mjs", "backend/scripts/review-scope.test.mjs", "deploy/synology/preflight.sh",
-        "tools/project-guard.mjs", "tools/instruction-mirrors.mjs", "tools/instruction-mirrors.test.mjs"
+        ".agents/**",
+        ".claude/**",
+        ".codex/**",
+        ".cursor/**",
+        ".github/workflows/**",
+        ".githooks/**",
+        "docs/roles/**",
+        "AGENTS.md",
+        "CLAUDE.md",
+        "MANUS.md",
+        "backend/scripts/review-scope.mjs",
+        "backend/scripts/review-scope.test.mjs",
+        "deploy/synology/preflight.sh",
+        "tools/project-guard.mjs",
+        "tools/instruction-mirrors.mjs",
+        "tools/instruction-mirrors.test.mjs",
+        "backend/scripts/audit-cycles.js",
+        "backend/scripts/audit-cycles.test.mjs",
+        "backend/scripts/audit-domain-boundaries.js",
+        "backend/scripts/audit-domain-boundaries.test.mjs",
+        "tools/commit-msg.test.mjs"
       ],
       "reviewers": [
         {
           "role": "architect",
           "paths": [
-            ".github/workflows/**", ".githooks/**", "docs/roles/ownership.json", "backend/scripts/review-scope.mjs",
-            "deploy/synology/preflight.sh", "tools/project-guard.mjs", "tools/instruction-mirrors.mjs", "tools/instruction-mirrors.test.mjs"
+            ".agents/**",
+            ".claude/**",
+            ".codex/**",
+            ".cursor/**",
+            ".github/workflows/**",
+            ".githooks/**",
+            "docs/roles/**",
+            "AGENTS.md",
+            "CLAUDE.md",
+            "MANUS.md",
+            "backend/scripts/review-scope.mjs",
+            "backend/scripts/review-scope.test.mjs",
+            "deploy/synology/preflight.sh",
+            "tools/project-guard.mjs",
+            "tools/instruction-mirrors.mjs",
+            "tools/instruction-mirrors.test.mjs",
+            "backend/scripts/audit-cycles.js",
+            "backend/scripts/audit-cycles.test.mjs",
+            "backend/scripts/audit-domain-boundaries.js",
+            "backend/scripts/audit-domain-boundaries.test.mjs",
+            "tools/commit-msg.test.mjs"
           ]
         }
-      ]
+      ],
+      "fallbackReviewer": "architect"
     },
     {
       "id": "backend",
       "owner": "backend",
       "paths": [
-        "backend/src/**", "backend/assets/**", "backend/eslint-rules/**", "backend/.eslintrc.js", "backend/.prettierrc",
-        "backend/README.md", "backend/jest.config.ts", "backend/nest-cli.json", "backend/package.json",
-        "backend/pnpm-lock.yaml", "backend/tsconfig.build.json", "backend/tsconfig.json",
-        "docs/MAP.md", "docs/data-model.md", "docs/openapi.json"
+        "backend/src/**",
+        "backend/assets/**",
+        "backend/eslint-rules/**",
+        "backend/.eslintrc.js",
+        "backend/.prettierrc",
+        "backend/README.md",
+        "backend/jest.config.ts",
+        "backend/nest-cli.json",
+        "backend/package.json",
+        "backend/pnpm-lock.yaml",
+        "backend/tsconfig.build.json",
+        "backend/tsconfig.json",
+        "docs/MAP.md",
+        "docs/data-model.md",
+        "docs/openapi.json"
       ],
       "reviewers": [
         {
           "role": "architect",
           "paths": [
-            "backend/src/common/**", "backend/src/config/**", "backend/src/database/**",
-            "backend/src/app.module.ts", "backend/src/main.ts", "backend/src/modules/product-passport/**",
-            "backend/src/modules/finance/**", "backend/src/modules/supply/**", "docs/openapi.json"
+            "backend/src/common/**",
+            "backend/src/config/**",
+            "backend/src/database/**",
+            "backend/src/app.module.ts",
+            "backend/src/main.ts",
+            "backend/src/modules/product-passport/**",
+            "backend/src/modules/finance/**",
+            "backend/src/modules/supply/**",
+            "docs/openapi.json",
+            "backend/src/modules/offers/**",
+            "backend/src/modules/stock/**",
+            "backend/src/modules/stock-zones/**",
+            "backend/src/modules/salesorders/**",
+            "backend/src/modules/shipments/**",
+            "backend/src/modules/incomes/**",
+            "backend/src/modules/expenses/**",
+            "backend/src/modules/payroll/**",
+            "backend/src/modules/control/**",
+            "backend/src/modules/product-requests/**",
+            "backend/src/modules/material-requests/**",
+            "backend/src/modules/order-line-plan/**",
+            "backend/src/modules/work/**",
+            "backend/src/modules/product/**",
+            "backend/src/modules/product-module/**",
+            "backend/src/modules/pdm-import/**",
+            "backend/src/modules/document-render/**",
+            "backend/src/modules/photos/**",
+            "backend/src/modules/product-photo/**",
+            "backend/src/modules/counter/**",
+            "backend/src/modules/matching/**",
+            "backend/src/modules/material/**"
+          ],
+          "excludeSuffixes": [".spec.ts"]
+        },
+        {
+          "role": "security",
+          "paths": [
+            "backend/src/modules/auth/**",
+            "backend/src/modules/offers/**",
+            "backend/src/modules/admin/**",
+            "backend/src/modules/permissions/**",
+            "backend/src/modules/user/**",
+            "backend/src/modules/role/**",
+            "backend/src/modules/role-org/**",
+            "backend/src/modules/role-counterparty/**",
+            "backend/src/modules/control/**",
+            "backend/src/modules/device-enrollment/**",
+            "backend/src/modules/rate-limit/**",
+            "backend/src/modules/productattachments/**",
+            "backend/src/modules/disk/**",
+            "backend/src/modules/apps/**",
+            "backend/src/modules/organization/**",
+            "backend/src/modules/pdm-files/**",
+            "backend/src/common/guards/**",
+            "backend/src/main.ts",
+            "backend/src/config/**"
+          ],
+          "excludeSuffixes": [".spec.ts"]
+        },
+        {
+          "role": "analyst",
+          "paths": [
+            "backend/src/modules/supply/**",
+            "backend/src/modules/offers/**",
+            "backend/src/modules/stock/**",
+            "backend/src/modules/product-passport/**",
+            "backend/src/modules/finance/**",
+            "backend/src/modules/salesorders/**",
+            "backend/src/modules/shipments/**",
+            "backend/src/modules/incomes/**",
+            "backend/src/modules/expenses/**",
+            "backend/src/modules/payroll/**"
           ],
           "excludeSuffixes": [".spec.ts"]
         }
-      ]
+      ],
+      "fallbackReviewer": "qa"
     },
     {
       "id": "frontend",
@@ -48,34 +181,79 @@
       "reviewers": [
         {
           "role": "designer",
-          "paths": ["backend/pwa/ui/**", "backend/pwa/sections/**", "backend/admin/**", "backend/pwa/index.html", "backend/pwa/theme.js", "docs/DESIGN.md", "docs/DESIGN-MOBILE.md"],
+          "paths": ["backend/pwa/**", "backend/admin/**", "apps/**", "docs/DESIGN.md", "docs/DESIGN-MOBILE.md"],
           "excludeSuffixes": [".test.js", ".test.mjs", ".spec.js", ".spec.mjs"]
+        },
+        {
+          "role": "site-manager",
+          "paths": ["backend/pwa/sections/requests.js", "backend/pwa/sections/offers/**", "backend/pwa/sections/offers.js", "backend/pwa/sections/stock.js"],
+          "excludeSuffixes": [".test.mjs", ".test.js"]
         }
-      ]
+      ],
+      "fallbackReviewer": "qa"
     },
     {
       "id": "qa",
       "owner": "qa",
-      "paths": ["backend/test/**", "tools/ai-tester/**", "tools/design-checks/**", "docs/TEST-LOG.md"]
+      "paths": ["backend/test/**", "tools/ai-tester/**", "tools/design-checks/**", "docs/TEST-LOG.md"],
+      "fallbackReviewer": "architect"
     },
     {
       "id": "data",
       "owner": "data-steward",
       "paths": ["backend/scripts/**", "backend/scripts-fields-helpers/**", "docs/DB-AUDIT.md", "docs/DATA-FIX-USER.md", "docs/PASSPORT-TEXTS-ETALON.xlsx"],
       "exclude": [
-        "backend/scripts/review-scope.mjs", "backend/scripts/review-scope.test.mjs", "backend/scripts/check-map.mjs",
-        "backend/scripts/pwa-import-check.mjs", "backend/scripts/pwa-preload.mjs", "backend/scripts/design-lint.mjs",
-        "backend/scripts/design-lint.l3.test.mjs", "backend/scripts/design-allow.json", "backend/scripts/design-baseline.json",
-        "backend/scripts/qa-english.mjs", "backend/scripts/qa-nav-scenarios.js", "backend/scripts/qa-screenshot.mjs",
-        "backend/scripts/qa-search-scenarios.js", "backend/scripts/qa-smoke.mjs", "backend/scripts/ui-inventory.mjs"
-      ]
+        "backend/scripts/review-scope.mjs",
+        "backend/scripts/review-scope.test.mjs",
+        "backend/scripts/check-map.mjs",
+        "backend/scripts/pwa-import-check.mjs",
+        "backend/scripts/pwa-preload.mjs",
+        "backend/scripts/design-lint.mjs",
+        "backend/scripts/design-lint.l3.test.mjs",
+        "backend/scripts/design-allow.json",
+        "backend/scripts/design-baseline.json",
+        "backend/scripts/qa-english.mjs",
+        "backend/scripts/qa-nav-scenarios.js",
+        "backend/scripts/qa-screenshot.mjs",
+        "backend/scripts/qa-search-scenarios.js",
+        "backend/scripts/qa-smoke.mjs",
+        "backend/scripts/ui-inventory.mjs",
+        "backend/scripts/audit-cycles.js",
+        "backend/scripts/audit-cycles.test.mjs",
+        "backend/scripts/audit-domain-boundaries.js",
+        "backend/scripts/audit-domain-boundaries.test.mjs",
+        "backend/scripts/backup-decrypt.js",
+        "backend/scripts/mongo-bootstrap-auth.js",
+        "backend/scripts/mongo-create-appuser.js",
+        "backend/scripts/stand-test-user.js"
+      ],
+      "reviewers": [
+        {
+          "role": "architect",
+          "paths": ["backend/scripts/ensure-indexes.js", "backend/scripts/drop-archive-collections.js", "backend/scripts/merge-duplicate-invoices.js", "backend/scripts/incomes-payments-migrate.js"]
+        }
+      ],
+      "fallbackReviewer": "backend"
     },
     {
       "id": "deploy",
-      "owner": "coordinator",
+      "owner": "platform",
       "paths": [
-        "deploy/**", "SRV-ERP/**", "remote-access/**", ".env.example", "backend/.env.example", "backend/.dockerignore",
-        "backend/Dockerfile", "backend/reset-password.js", "docker-compose.yml", "docker-compose.qa.yml", "docker-compose.prod.yml"
+        "deploy/**",
+        "SRV-ERP/**",
+        "remote-access/**",
+        ".env.example",
+        "backend/.env.example",
+        "backend/.dockerignore",
+        "backend/Dockerfile",
+        "backend/reset-password.js",
+        "docker-compose.yml",
+        "docker-compose.qa.yml",
+        "docker-compose.prod.yml",
+        "backend/scripts/backup-decrypt.js",
+        "backend/scripts/mongo-bootstrap-auth.js",
+        "backend/scripts/mongo-create-appuser.js",
+        "backend/scripts/stand-test-user.js"
       ],
       "exclude": ["deploy/synology/preflight.sh"],
       "reviewers": [
@@ -83,38 +261,101 @@
           "role": "architect",
           "paths": ["deploy/ha/**", "deploy/synology/release.sh", "deploy/synology/api.sh", "backend/Dockerfile", "docker-compose.yml", "docker-compose.prod.yml"],
           "excludeSuffixes": [".md"]
+        },
+        {
+          "role": "security",
+          "paths": [
+            "deploy/synology/api.sh",
+            "deploy/ha/**",
+            "remote-access/**",
+            "backend/reset-password.js",
+            "backend/scripts/backup-decrypt.js",
+            "backend/scripts/mongo-bootstrap-auth.js",
+            "backend/scripts/mongo-create-appuser.js",
+            "backend/scripts/stand-test-user.js"
+          ]
         }
-      ]
+      ],
+      "fallbackReviewer": "architect"
     },
     {
       "id": "tooling",
-      "owner": "coordinator",
+      "owner": "tooling",
       "paths": [
-        "tools/**", "pult/**", "mcp/**", "starozhil/**", ".gitignore", ".gitattributes",
-        "backend/scripts/check-map.mjs", "backend/scripts/pwa-import-check.mjs", "backend/scripts/pwa-preload.mjs",
-        "backend/scripts/design-lint.mjs", "backend/scripts/design-lint.l3.test.mjs", "backend/scripts/design-allow.json",
-        "backend/scripts/design-baseline.json", "backend/scripts/qa-english.mjs", "backend/scripts/qa-nav-scenarios.js",
-        "backend/scripts/qa-screenshot.mjs", "backend/scripts/qa-search-scenarios.js", "backend/scripts/qa-smoke.mjs", "backend/scripts/ui-inventory.mjs"
+        "tools/**",
+        "pult/**",
+        "mcp/**",
+        "starozhil/**",
+        ".gitignore",
+        ".gitattributes",
+        "backend/scripts/check-map.mjs",
+        "backend/scripts/pwa-import-check.mjs",
+        "backend/scripts/pwa-preload.mjs",
+        "backend/scripts/design-lint.mjs",
+        "backend/scripts/design-lint.l3.test.mjs",
+        "backend/scripts/design-allow.json",
+        "backend/scripts/design-baseline.json",
+        "backend/scripts/qa-english.mjs",
+        "backend/scripts/qa-nav-scenarios.js",
+        "backend/scripts/qa-screenshot.mjs",
+        "backend/scripts/qa-search-scenarios.js",
+        "backend/scripts/qa-smoke.mjs",
+        "backend/scripts/ui-inventory.mjs"
       ],
-      "exclude": [
-        "tools/ai-tester/**", "tools/design-checks/**", "tools/project-guard.mjs",
-        "tools/instruction-mirrors.mjs", "tools/instruction-mirrors.test.mjs"
-      ]
+      "exclude": ["tools/ai-tester/**", "tools/design-checks/**", "tools/project-guard.mjs", "tools/instruction-mirrors.mjs", "tools/instruction-mirrors.test.mjs", "tools/commit-msg.test.mjs", "starozhil/PLAN.md"],
+      "reviewers": [
+        {
+          "role": "architect",
+          "paths": [
+            "tools/area-gate.mjs",
+            "tools/areas.mjs",
+            "tools/e2e-proof.mjs",
+            "tools/release-qa.mjs",
+            "tools/dc.mjs",
+            "tools/check-backend-deps.mjs",
+            "backend/scripts/check-map.mjs",
+            "backend/scripts/design-lint.mjs",
+            "backend/scripts/pwa-import-check.mjs"
+          ]
+        },
+        {
+          "role": "security",
+          "paths": ["tools/set-control-key.mjs", "tools/stand-look.mjs", "tools/screen-walk.mjs", "tools/document-intake/**", "mcp/**"]
+        },
+        {
+          "role": "designer",
+          "paths": ["pult/ui/**"]
+        }
+      ],
+      "fallbackReviewer": "qa"
     },
     {
       "id": "product",
       "owner": "analyst",
-      "paths": ["VISION.md", "ROADMAP.md", "docs/PRODUCT.md", "docs/QUESTIONS.md", "docs/PATTERNS.md", "docs/PASSPORTS-STANDARD.md"]
+      "paths": ["VISION.md", "ROADMAP.md", "docs/PRODUCT.md", "docs/QUESTIONS.md", "docs/PATTERNS.md", "docs/PASSPORTS-STANDARD.md"],
+      "fallbackReviewer": "site-manager"
     },
     {
       "id": "docs",
       "owner": "coordinator",
-      "paths": ["README.md", "docs/**"],
+      "paths": ["README.md", "docs/**", "starozhil/PLAN.md"],
       "exclude": [
-        "docs/roles/**", "docs/MAP.md", "docs/data-model.md", "docs/openapi.json", "docs/DESIGN.md", "docs/DESIGN-MOBILE.md",
-        "docs/TEST-LOG.md", "docs/DB-AUDIT.md", "docs/DATA-FIX-USER.md", "docs/PASSPORT-TEXTS-ETALON.xlsx",
-        "docs/PRODUCT.md", "docs/QUESTIONS.md", "docs/PATTERNS.md", "docs/PASSPORTS-STANDARD.md"
-      ]
+        "docs/roles/**",
+        "docs/MAP.md",
+        "docs/data-model.md",
+        "docs/openapi.json",
+        "docs/DESIGN.md",
+        "docs/DESIGN-MOBILE.md",
+        "docs/TEST-LOG.md",
+        "docs/DB-AUDIT.md",
+        "docs/DATA-FIX-USER.md",
+        "docs/PASSPORT-TEXTS-ETALON.xlsx",
+        "docs/PRODUCT.md",
+        "docs/QUESTIONS.md",
+        "docs/PATTERNS.md",
+        "docs/PASSPORTS-STANDARD.md"
+      ],
+      "fallbackReviewer": "qa"
     }
   ]
 }

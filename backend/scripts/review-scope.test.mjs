@@ -46,11 +46,17 @@ function fixture(t) {
   git('add', '--', backend, doc);
   const legacy = commit('До введения реестра', {});
   copy(ownership, registry);
-  for (const role of ['architect', 'analyst', 'backend', 'data-steward', 'designer', 'frontend', 'qa']) {
+  const { skills } = JSON.parse(readFileSync(ownership, 'utf8'));
+  for (const [role, names] of Object.entries(skills)) {
+    write(role === 'coordinator' ? 'docs/roles/README.md' : 'docs/roles/maps/' + role + '.md', 'Карта');
+    for (const name of names) {
+      for (const root of ['.claude', '.agents']) write(root + '/skills/datacore-' + name + '/SKILL.md', 'Навык');
+    }
+    if (role === 'coordinator') continue;
     write('.claude/agents/datacore-' + role + '.md', 'fixture\n');
     write('.codex/agents/datacore-' + role + '.toml', 'name = "fixture"\n');
   }
-  git('add', '--', registry, script, '.claude', '.codex');
+  git('add', '--', registry, script, '.claude', '.codex', '.agents', 'docs/roles');
   return { git, run, cli, write, message, commit, marks, legacy };
 }
 
@@ -67,6 +73,10 @@ test('реестр в индексе, независимые владелец и
   assert.match(f.cli('--verify-message', 'message.txt', 1), /Не распознана строка/);
   f.message('Пустой итог', current, 'PASS <итог проверки или ссылка>');
   assert.match(f.cli('--verify-message', 'message.txt', 1), /Нужен актуальный итог/);
+  f.message('Чужой отчёт', current, 'PASS docs/crew/does-not-exist.md');
+  assert.match(f.cli('--verify-message', 'message.txt', 1), /нет отчёта/);
+  f.message('Проверка по существующему отчёту', current, 'PASS ' + doc);
+  f.cli('--verify-message', 'message.txt');
   f.message('Обе квитанции', current);
   f.cli('--verify-message', 'message.txt');
   const first = f.commit('Введение реестра', current);
@@ -108,6 +118,9 @@ test('ворота проекта требуют архитектора с мо�
   architect.paths = architect.paths.filter(path => path !== '.github/workflows/**' && path !== 'tools/project-guard.mjs');
   f.write(registry, JSON.stringify(legacy));
   f.git('add', '--', registry);
+  legacy.version = 1;
+  f.write(registry, JSON.stringify(legacy));
+  f.git('add', '--', registry);
   const before = f.commit('Реестр до появления ворот проекта');
   f.cli('--all');
 
@@ -142,7 +155,7 @@ test('смена каталога и владельца назначает D п�
   const docs = rules.zones.find(zone => zone.id === 'docs');
   docs.owner = 'analyst';
   docs.exclude.push(doc);
-  rules.zones.push({ id: 'handover', owner: 'qa', paths: ['handover/**'] });
+  rules.zones.push({ id: 'handover', owner: 'qa', fallbackReviewer: 'architect', paths: ['handover/**'] });
   f.write(registry, JSON.stringify(rules));
   f.write('docs/crew/осталась.md', 'после смены владельца\n');
   f.write(newFile, 'новый каталог\n');
@@ -280,4 +293,61 @@ test('merge с разрешённым конфликтом получает со
   assert.equal(f.git('rev-parse', 'HEAD^1'), main);
   assert.match(f.cli('--commit', merge), /M backend\/src\/modules\/sample\/engine\.js/);
   assert.match(f.cli('--verify-range', start + '..' + merge), /Проверено коммитов: 3/);
+});
+
+test('план до правки и индекс требуют один и тот же независимый маршрут', t => {
+  const f = fixture(t);
+  f.commit('Реестр');
+  const cases = [
+    ['backend/src/modules/offers/project-export.ts', 'backend', ['architect', 'security', 'analyst']],
+    ['backend/scripts/audit-cycles.js', 'coordinator', ['architect']],
+    ['backend/src/modules/auth/login.ts', 'backend', ['security']],
+    ['backend/pwa/sections/requests.js', 'frontend', ['designer', 'site-manager']],
+    ['backend/pwa/sections/a.test.mjs', 'frontend', ['qa']],
+    ['deploy/synology/api.sh', 'platform', ['architect', 'security']],
+    ['tools/dc.mjs', 'tooling', ['architect']],
+    ['docs/crew/Задача.md', 'coordinator', ['qa']],
+  ];
+  const plans = JSON.parse(f.cli('--plan', ['--json', ...cases.map(c => c[0])]));
+  for (const [i, [file, role, reviewers]] of cases.entries()) {
+    assert.equal(plans[i].owner, role);
+    assert.deepEqual(plans[i].reviewers, reviewers);
+    assert.ok(plans[i].roles.every(r => r.skills.length && r.map));
+    f.write(file, 'изменение');
+    f.git('add', '--', file);
+    const marks = f.marks();
+    const prefix = plans[i].zone + ' ';
+    assert.deepEqual(Object.keys(marks).sort(), [role, ...reviewers].map(r => prefix + r).sort());
+    delete marks[prefix + reviewers[0]];
+    f.message('Нет проверки', marks);
+    assert.match(f.cli('--verify-message', 'message.txt', 1), /Нужен актуальный итог/);
+    f.git('reset', '--', file);
+  }
+  assert.match(f.cli('--plan', 'backend/src/../x', 1), /Нужен путь/);
+  assert.match(f.cli('--plan', 'unknown/a.ts', 1), /Нет владельца/);
+});
+
+test('нельзя потерять карту, оставить роль вне реестра, проверить себя или понизить версию', t => {
+  const f = fixture(t);
+  f.commit('Реестр');
+  f.git('rm', 'docs/roles/README.md');
+  assert.match(f.cli('--staged', null, 1), /roles\/README/);
+  f.git('restore', '--source=HEAD', '--staged', '--worktree', 'docs/roles/README.md');
+  f.git('rm', 'docs/roles/maps/access.md');
+  assert.match(f.cli('--staged', null, 1), /maps\/access/);
+  f.git('restore', '--source=HEAD', '--staged', '--worktree', 'docs/roles/maps/access.md');
+  const stray = '.codex/agents/datacore-orphan.toml';
+  f.write(stray, 'fixture');
+  f.git('add', stray);
+  assert.match(f.cli('--staged', null, 1), /Профиль без назначения/);
+  f.git('reset', '--', stray);
+  const v = JSON.parse(readFileSync(ownership, 'utf8'));
+  v.zones[1].fallbackReviewer = v.zones[1].owner;
+  f.write(registry, JSON.stringify(v));
+  f.git('add', registry);
+  assert.match(f.cli('--staged', null, 1), /независимый проверяющий/);
+  v.version = 1;
+  f.write(registry, JSON.stringify(v));
+  f.git('add', registry);
+  assert.match(f.cli('--staged', null, 1), /понижение версии/);
 });

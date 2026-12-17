@@ -22,6 +22,7 @@ jobs:
         with:
           # В pull_request это пробное слияние, в push — опубликованный SHA.
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -31,11 +32,22 @@ jobs:
         run: npm exec --yes --ignore-scripts --package=pnpm@9.15.0 -- pnpm --dir backend install --dev --frozen-lockfile --ignore-scripts
       - name: Проверить содержимое
         shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           if [[ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]]; then
             echo 'Checkout отличается от SHA события.' >&2
             exit 1
           fi
-          # При создании main применяется та же проверка дерева. Команда --range
-          # доступна для истории выпуска, где нужны отпечатки и для merge-коммитов.
-          node tools/project-guard.mjs
+          # Для PR проверяем дерево пробного слияния и сообщения реальных коммитов ветки.
+          if [[ "$BASE" =~ ^0{40}$ && "$GITHUB_EVENT_NAME" == push ]]; then
+            node tools/project-guard.mjs
+            node backend/scripts/review-scope.mjs owners --verify-commit "$TIP"
+          else
+            [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$TIP" =~ ^[0-9a-f]{40}$ ]] || exit 1
+            if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+              git merge-base --is-ancestor "$BASE" "$TIP" || exit 1
+            fi
+            node tools/project-guard.mjs --range "$BASE..$TIP"
+          fi

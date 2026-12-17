@@ -14,7 +14,7 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const ID = /^[a-z][a-z0-9-]*$/;
 const MARKER = 'Проверка зоны:';
 const BASE_MARKER = 'База проверки зон:';
-const PROFILE = /^\.(claude|codex)\/agents\//;
+const PROFILE = /^(?:\.(?:claude|codex|agents)\/(?:agents|skills)|docs\/roles\/maps)\//;
 const RAW = ['--raw', '-z', '--no-abbrev', '--no-renames', '--no-color', '--no-ext-diff', '--no-textconv', '--no-relative', '--ignore-submodules=none'];
 const git = (...args) => UTF8.decode(execFileSync('git', ['--no-replace-objects', ...args], GIT_OPTIONS));
 const nul = (str) => str.split('\0').slice(0, -1);
@@ -49,11 +49,11 @@ function patterns(list, label) {
 
 function loadRegistry(source, files = []) {
   const registry = JSON.parse(source);
-  if (registry.version !== 1 || !Array.isArray(registry.zones) || registry.zones.length === 0) {
-    throw new Error('Нужен реестр зон версии 1: ' + REGISTRY);
+  if (![1, 2].includes(registry.version) || !Array.isArray(registry.zones) || registry.zones.length === 0) {
+    throw new Error('Нужен реестр зон версии 1 или 2: ' + REGISTRY);
   }
   const ids = new Set();
-  const zones = registry.zones.map(({ id, owner, paths, exclude, reviewers = [] }) => {
+  const zones = registry.zones.map(({ id, owner, paths, exclude, reviewers = [], fallbackReviewer }) => {
     if (typeof id !== 'string' || !ID.test(id) || typeof owner !== 'string' || !ID.test(owner) || ids.has(id)) {
       throw new Error('Неверное имя или повтор зоны/владельца: ' + id);
     }
@@ -70,13 +70,33 @@ function loadRegistry(source, files = []) {
       }
       return { role, matches: (file) => matches.some(match => match(file)) && !excludeSuffixes.some(suffix => file.endsWith(suffix)) };
     });
+    if (registry.version === 2) {
+      if (typeof fallbackReviewer !== 'string' || !ID.test(fallbackReviewer) || fallbackReviewer === owner) {
+        throw new Error('Нужен независимый проверяющий: ' + id);
+      }
+      const specific = [...checks];
+      checks.push({ fallback: true, role: fallbackReviewer, matches: file => !specific.some(check => check.matches(file)) });
+    }
     return { id, owner, checks, matches: (file) => includes.some(match => match(file)) && !excludes.some(match => match(file)) };
   });
+  if (registry.version === 2) {
+    const roles = new Set(['access', ...zones.flatMap(z => [z.owner, ...z.checks.map(c => c.role)])]);
+    for (const role of roles) {
+      const skills = registry.skills?.[role];
+      if (!Array.isArray(skills) || !skills.length || skills.some(s => typeof s !== 'string' || !ID.test(s))) {
+        throw new Error('Не назначены навыки роли: ' + role);
+      }
+    }
+    for (const role of Object.keys(registry.skills)) {
+      if (!roles.has(role)) throw new Error('Роль вне маршрутов: ' + role);
+    }
+    zones.skills = registry.skills;
+  }
   // Новые ворота требуют проверяющего с появления файла в индексе или проверяемом коммите.
   const present = new Set(files);
   for (const file of [...GATE_FILES, ...PROJECT_GATE_FILES.filter(path => present.has(path))]) {
     const zone = ownerOf(zones, file);
-    if (!zone.checks.some(check => check.role === 'architect' && check.matches(file))) {
+    if (!zone.checks.some(check => !check.fallback && check.role === 'architect' && check.matches(file))) {
       throw new Error('Для ворот нужен отдельный проверяющий architect: ' + file);
     }
   }
@@ -138,14 +158,35 @@ function coverage(zones, files) {
   return totals;
 }
 
+const roleMap = role => role === 'coordinator' ? 'docs/roles/README.md' : 'docs/roles/maps/' + role + '.md';
+
 function checkProfiles(zones, files, { worktree = false } = {}) {
   const trackedFiles = new Set(files);
   const roles = new Set(zones.flatMap(({ owner, checks }) => [owner, ...checks.map(check => check.role)]));
+  const required = new Set();
+  if (zones.skills) {
+    roles.add('access');
+    for (const role of roles) {
+      required.add(roleMap(role));
+      for (const skill of zones.skills[role]) {
+        for (const root of ['.claude', '.agents']) required.add(root + '/skills/datacore-' + skill + '/SKILL.md');
+      }
+    }
+    for (const file of trackedFiles) {
+      const name = /^\.(?:claude|codex)\/agents\/datacore-([^/]+)\.(?:md|toml)$/.exec(file)?.[1];
+      if (name && !roles.has(name)) throw new Error('Профиль без назначения: ' + file);
+      if (/^\.claude\/skills\/datacore-[^/]+\/SKILL.md$/.test(file) && !required.has(file)) {
+        throw new Error('Навык без назначения: ' + file);
+      }
+    }
+  }
   roles.delete('coordinator');
-  const missing = [...roles].sort().flatMap(role =>
-    ['.claude/agents/datacore-' + role + '.md', '.codex/agents/datacore-' + role + '.toml']
-      .filter(path => !trackedFiles.has(path) || (worktree && !existsSync(join(ROOT, path)))));
-  if (missing.length) throw new Error('Для назначенной роли требуется профиль:\n' + missing.join('\n'));
+  for (const role of roles) {
+    required.add('.claude/agents/datacore-' + role + '.md');
+    required.add('.codex/agents/datacore-' + role + '.toml');
+  }
+  const missing = [...required].filter(path => !trackedFiles.has(path) || (worktree && !existsSync(join(ROOT, path))));
+  if (missing.length) throw new Error('Для назначенной роли требуется профиль, карта и навыки:\n' + missing.join('\n'));
 }
 
 const tracked = () => [...new Set(nul(git('ls-files', '-z')))];
@@ -158,7 +199,7 @@ function registryInCommit(hash) {
 
 function reviewScope(registry, priorRegistry, records, files) {
   const changedRegistry = records.some(({ path }) => path === REGISTRY);
-  const checkTree = changedRegistry || records.some(({ path }) => PROFILE.test(path));
+  const checkTree = changedRegistry || records.some(({ path }) => path === roleMap('coordinator') || PROFILE.test(path));
   const tree = checkTree ? files() : records.filter(({ status }) => status !== 'D').map(({ path }) => path);
   const zones = loadRegistry(registry, tree);
   if (checkTree) {
@@ -166,7 +207,10 @@ function reviewScope(registry, priorRegistry, records, files) {
     checkProfiles(zones, tree);
   }
   const former = registry !== priorRegistry && priorRegistry ? loadRegistry(priorRegistry) : zones;
-  return scope(zones, records, former);
+  if (former.skills && !zones.skills) throw new Error('Запрещено понижение версии реестра');
+  const result = scope(zones, records, former);
+  if (zones.skills) result.requireEvidence = true;
+  return result;
 }
 
 function commitScope(hash) {
@@ -238,7 +282,7 @@ function stagedBase(head, requested) {
   return requested;
 }
 
-function verify(result, message, allowPartial = false) {
+function verify(result, message, allowPartial = false, revision = '') {
   if (!result) return;
   const receipts = new Map();
   for (const line of message.split(/\r?\n/)) {
@@ -251,6 +295,13 @@ function verify(result, message, allowPartial = false) {
     if (status === 'FAIL') throw new Error('Проверка завершилась FAIL: ' + key);
     if (status === 'PARTIAL' && !allowPartial) {
       throw new Error('PARTIAL допустим только в codex/wip-* со строкой «⚠ Недоделано: …»: ' + key);
+    }
+    if (result.requireEvidence && status === 'PASS') {
+      // Самостоятельная ссылка на отчёт должна вести в тот же снимок Git.
+      const report = /^(?:\.\/)?(docs\/[^#\r\n]+\.(?:md|json|txt|log|html))(?:#\S*)?$/iu.exec(text.trim())?.[1];
+      if (report && !maybeGit('rev-parse', '--verify', '--end-of-options', revision + ':' + report)) {
+        throw new Error('В проверяемом снимке нет отчёта: ' + report);
+      }
     }
     receipts.set(key, { digest, text: text.trim() });
   }
@@ -270,7 +321,7 @@ function verifyCommit(result, hash) {
   if (markedBase && markedBase !== result.base) {
     throw new Error('База проверки не совпадает с первым родителем коммита: ' + (result.base || 'корневой коммит'));
   }
-  verify(result.reviews, message);
+  verify(result.reviews, message, false, hash);
 }
 
 function rangeCommits(range) {
@@ -282,6 +333,30 @@ function rangeCommits(range) {
 }
 
 function runOwners(mode, value, extra) {
+  if (mode === '--plan') {
+    const paths = [value, ...extra];
+    const json = paths[0] === '--json';
+    if (json) paths.shift();
+    const zones = loadRegistry(readFileSync(join(ROOT, REGISTRY), 'utf8'));
+    if (!paths.length || !zones.skills) throw new Error('Для плана нужны пути и реестр v2');
+    const plan = [...new Set(paths)].map(path => {
+      if (!path || /[\\\x00-\x1f]/.test(path) || path.split('/').some(s => !s || s === '.' || s === '..')) {
+        throw new Error('Нужен путь от корня Git с разделителем /');
+      }
+      const zone = ownerOf(zones, path);
+      const reviewers = zone.checks.filter(c => c.matches(path)).map(c => c.role);
+      const roles = [zone.owner, ...reviewers].map(role => ({
+        role, map: roleMap(role), skills: zones.skills[role].map(s => 'datacore-' + s),
+      }));
+      return { path, zone: zone.id, owner: zone.owner, reviewers, roles };
+    });
+    if (json) console.log(JSON.stringify(plan));
+    else for (const row of plan) {
+      console.log(row.path + ' · ' + row.zone + ' · владелец ' + row.owner + ' · проверяют ' + row.reviewers.join(', '));
+      for (const r of row.roles) console.log('  ' + r.map + ' · ' + r.skills.join(', '));
+    }
+    return;
+  }
   const against = mode === '--staged' && value === '--against' && extra.length === 1 ? extra[0] : '';
   if (extra.length && !against) throw new Error('Лишние аргументы.');
   if (mode === '--all' && !value) {
@@ -321,7 +396,7 @@ function runOwners(mode, value, extra) {
     }
     if (mode === '--verify-range') console.log('Проверено коммитов: ' + verified + ' · до введения реестра: ' + legacy);
   } else {
-    throw new Error('owners --all | --staged [--against HEAD^] | --commit HASH | --range FROM..TO | --verify-message FILE | --verify-commit HASH | --verify-range FROM..TO');
+    throw new Error('owners --plan [--json] PATH... | --all | --staged [--against HEAD^] | --commit HASH | --range FROM..TO | --verify-message FILE | --verify-commit HASH | --verify-range FROM..TO');
   }
 }
 

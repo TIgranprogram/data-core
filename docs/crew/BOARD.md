@@ -5,6 +5,8 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C339 | Варианты КП по фирмам | [ТЗ](C339-offer-variants/TZ.md) · [План](../../starozhil/PLAN.md#task-C339) |
+| C338 | Ответственность агентов и проверки | [ТЗ](C338-agent-coverage/TZ.md) · [План](../../starozhil/PLAN.md#task-C338) |
 | C335 | Прямой перенос позиций и групп в обе стороны, [фотографии в заявках](C316-shared-components/REQUEST-PHOTOS-TZ.md) | [ТЗ](C335-merge-invoice-drafts/TZ.md) · [План](../../starozhil/PLAN.md#task-C335) |
 | C334 | Перенос личного доступа на второй ПК | [ТЗ](C334-home-access/TZ.md) · [План](../../starozhil/PLAN.md#task-C334) |
 | C333 | Рабочий Пульт и ярлык, сверка незакрытых задач | [ТЗ](C333-pult-audit/TZ.md) · [План](../../starozhil/PLAN.md#task-C333) |

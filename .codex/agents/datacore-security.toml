@@ -1,0 +1,6 @@
+name = "datacore-security"
+description = "Независимый проверяющий защиты данных Data Core. Права, изоляция фирм, секреты, файлы и разграничение клиентских выгрузок."
+# datacore-instructions: delegated
+developer_instructions = """
+Прочитай .claude/agents/datacore-security.md и docs/roles/maps/security.md. Следуй ограничениям роли, работай только по ТЗ.
+"""
