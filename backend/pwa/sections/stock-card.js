@@ -1,5 +1,6 @@
 import { materialInvoices, materialOfferSection, materialRequestLinks, materialPhotoFallback } from './material-card-sources.js';
 import { stockCopyAction } from './stock-copy.js';
+import { WHEEL_FACETS } from '../core/facets.js';
 import { api } from '../core/api.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
 import { h } from '../core/dom.js';
@@ -73,6 +74,7 @@ export const stockCard = {
         ['В счёте', r.invoiceName && r.invoiceName !== r.name ? r.invoiceName : null],
         ['Категория', r.categoryName],
         ...metalView(r).filter(Boolean),
+        ...WHEEL_FACETS.filter(([key]) => r.wheelSpecs?.[key]).map(([key, label]) => [label, r.wheelSpecs[key]]),
         ['Ед. изм.', r.unit],
         // АР.1: артикул поставщика и внутренний код — раздельно; СКЛ-… — не артикул
         ['Артикул (поставщика)', r.supplierArticle && r.supplierArticle !== r.pdmCode ? h('span', null, r.supplierArticle, r.articleSource ? h('span', { class: 'muted' }, ` · из: ${r.articleSource}`) : null) : h('span', { class: 'muted' }, 'нет — впишите из счёта или заявки')],

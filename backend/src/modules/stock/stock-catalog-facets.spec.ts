@@ -88,10 +88,10 @@ it('C318 — выдача и признаки по всему отбору, ск
     ...Array.from({ length: 42 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, article: 'A-' + i, name: `Болт М10×${i + 11} DIN 933` })),
     ...Array.from({ length: 3 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, article: 'N-' + i, name: `Гайка М10 DIN ${i + 934}` })),
     { _id: new Types.ObjectId(), ...category, name: 'Гайка без остатка М10' },
-    ...Array.from({ length: 13 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, name: `Круг лепестковый Р${i + 1}` })),
+    ...Array.from({ length: 13 }, (_, i) => ({ _id: new Types.ObjectId(), ...category, name: 'Круг лепестковый 125×22,2 Р' + (i + 1) })),
     { _id: new Types.ObjectId(), ...category, name: 'Круг полировальный', typeName: 'Насадка' },
     { _id: new Types.ObjectId(), ...category, name: 'Круг TOYEV FBZ, 125 мм' },
-    { _id: new Types.ObjectId(), ...category, categoryId: foreign, name: 'Круг чужой' },
+    { _id: new Types.ObjectId(), ...category, categoryId: foreign, name: 'Круг чужой лепестковый 230×22,2 Р80' },
     { _id: new Types.ObjectId(), ...category, categoryId: foreign, name: 'Гайка чужая М10' },
   ];
   const find = (name: string, filter: Record<string, unknown>) => ({
@@ -112,6 +112,22 @@ it('C318 — выдача и признаки по всему отбору, ск
   const landing = await svc.listItems(gallery, scope);
   const circle = landing.catalogFacets?.type.find(t => t.id === 'круг');
   expect(circle).toEqual({ id: 'круг', label: 'Круг', count: 13 });
+  expect(landing.catalogFacets).not.toHaveProperty('grit');
+  const wheel = { ...gallery, catalogType: circle!.id, catalogWheelKind: 'лепестковый' };
+  const wheelPage = await svc.listItems({ ...wheel, page: 2 }, scope);
+  expect(wheelPage.total).toBe(13);
+  expect(wheelPage.items).toHaveLength(1);
+  expect(wheelPage.catalogFacets?.outerDiameter).toEqual([{ id: '125', label: '125', count: 13 }]);
+  expect(wheelPage.catalogFacets?.grit?.map(e => e.id)).toEqual(Array.from({ length: 13 }, (_, i) => 'P' + (i + 1)));
+  const filtered = await svc.listItems({ ...wheel, catalogGrit: 'P10', catalogBore: '22.2' }, scope);
+  expect(filtered).toMatchObject({ total: 1, counts: { all: 1, ok: 1 }, items: [
+    { wheelSpecs: { wheelKind: 'Лепестковый', outerDiameter: '125', bore: '22,2', grit: 'P10' } },
+  ] });
+  expect(filtered.catalogFacets?.grit).toEqual(wheelPage.catalogFacets?.grit);
+  expect((await svc.listItems({ ...wheel, catalogGrit: 'P80' }, scope)).total).toBe(0);
+  expect((await svc.listItems({ ...wheel, availability: 'none' }, scope)).catalogFacets?.grit).toEqual([]);
+  expect((await svc.listItems({ ...wheel, status: 'low' }, scope)).catalogFacets?.grit).toEqual([]);
+  expect((await svc.listItems({ catalogGrit: 'P10' }, scope)).total).toBe(1);
   const result = await svc.listItems({ ...gallery, catalogType: circle!.id, limit: 30 }, scope);
   expect(result.total).toBe(circle!.count);
   expect(result.items.map(i => i.id).sort()).toEqual(mats.filter(m => m.name.startsWith('Круг лепестковый')).map(m => String(m._id)).sort());

@@ -37,7 +37,7 @@ const catalogSamples = [
 ].map(item => ({ ...item, categoryId: 'fasteners', categoryName: 'Метизы', article: item.id, quantity: 1, unit: 'шт', status: 'ok' }));
 
 function mockCatalog(rows, query) {
-  const axes = ['family', 'type', 'thread', 'length', 'pitch', 'standard'];
+  const axes = ['family', 'type', 'thread', 'length', 'pitch', 'standard', 'wheelKind', 'outerDiameter', 'wheelThickness', 'bore', 'grit'];
   const applied = Object.fromEntries(axes.map(axis => [axis, query['catalog' + axis[0].toUpperCase() + axis.slice(1)]]));
   const matches = (item, keys) => keys.every(key => !applied[key] || item.axes[key] === applied[key]);
   const found = rows.filter(item => matches(item, axes));
@@ -116,7 +116,11 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
         if (query.catalogDiameter) found = found.filter(item => item.dims?.diameter === Number(query.catalogDiameter));
         if (query.categoryId) found = found.filter(item => query.categoryId.split(',').includes(item.categoryId || 'none'));
         if (landing) found = found.map(item => ({ ...item, axes: {
-          family: 'tool', type: item.name.split(' ').slice(0, query.catalogGrouping === 'gallery' ? 1 : 2).join(' ').toLowerCase(),
+          family: item.name.startsWith('Диск') ? 'chem' : 'tool',
+          wheelKind: item.name.includes('лепестковый') ? 'Лепестковый' : 'Отрезной',
+          outerDiameter: item.id === 'tool-12' ? '230' : '125',
+          ...(item.name.includes('отрезной') ? { wheelThickness: item.id === 'tool-12' ? '1.8' : '1.2' } : {}),
+          type: item.name.split(' ').slice(0, query.catalogGrouping === 'gallery' ? 1 : 2).join(' ').toLowerCase(),
         } }));
         const catalogResult = catalog || landing ? mockCatalog(found, query) : null;
         if (catalogResult) found = catalogResult.found;
@@ -149,6 +153,27 @@ async function fixture(t, { kind = 'pipe', theme = 'light', many = false, width 
   await page.goto(origin + '/app/#stock?view=' + view);
   return { page, calls, records, errors };
 }
+
+test('C346: от типа к подходящим признакам, снятие типа сбрасывает уточнения', async t => {
+  const { page, calls, errors } = await fixture(t, { kind: 'main', landing: true, width: 1440 });
+  page.setDefaultTimeout(6000);
+  await page.goto(origin + '/app/#stock?view=table&categoryId=tools&ft=type:круг&galleryType=круг');
+  const rows = page.locator('.ls-main table.list tr[data-i]');
+  await rows.nth(12).waitFor();
+  await page.locator('.filter-tools').getByRole('button', { name: /^Фильтры/u }).click();
+  const panel = page.locator('aside.list-side');
+  await panel.getByRole('group', { name: 'Вид', exact: true }).waitFor();
+  assert.equal(await panel.locator('[aria-label="Группа товаров"]').count(), 0);
+  await panel.getByRole('button', { name: 'Отрезной, позиций: 3' }).click();
+  await panel.getByRole('button', { name: '125, позиций: 2', exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.ls-main table.list tr[data-i]').length === 2);
+  assert.equal(calls.findLast(c => c.query.catalogOuterDiameter)?.query.catalogWheelKind, 'Отрезной');
+  await page.waitForSelector('[data-fk="x:outerDiameter"]');
+  await panel.locator('[data-fk="x:type"]').click();
+  await rows.nth(13).waitFor();
+  assert.doesNotMatch(page.url(), /galleryType|wheelKind|outerDiameter/);
+  assert.deepEqual(errors, []);
+});
 
 test('C340: тип из галереи сохраняет выборку при смене склада и повторном входе', async t => {
   const { page, calls, errors } = await fixture(t, { kind: 'sheet', landing: true, width: 1440 });
@@ -337,6 +362,79 @@ test('полная подгрузка не обрезает 10123 позиций
   });
   assert.equal(result.count, 10123); assert.equal(result.ids, 10123); assert.equal(result.mutated, false);
   assert.equal(calls.filter(call => call.query.zoneId === 'pipe' && call.query.limit === '1000').length, 11);
+});
+
+test('C346: признаки кругов без ложной толщины, без доступа к заявкам нет кнопки поставки', async t => {
+  const { page, records } = await fixture(t, { kind: 'main', width: 1024 });
+  records.main = [
+    { id: 'flap', name: 'Круг лепестковый', wheelSpecs: { wheelKind: 'Лепестковый', outerDiameter: '125', bore: '22,2', grit: 'P40' } },
+    { id: 'cut', name: 'Круг отрезной', wheelSpecs: { wheelKind: 'Отрезной', outerDiameter: '125', wheelThickness: '1,2', bore: '22,2' } },
+    { id: 'unknown', name: 'Круг без маркировки' },
+  ].map(item => ({ ...item, categoryName: 'Расходники', quantity: 0, unit: 'шт', dims: { thickness: 22.2 }, ordered: 2 }));
+  await page.goto(origin + '/app/#stock?view=table&ft=type:круг&galleryType=круг');
+  await page.reload();
+  const rows = page.locator('table.list tbody tr');
+  const specs = name => rows.filter({ hasText: name }).locator('td.stock-wheel').textContent();
+  assert.equal(await specs('лепестковый'), 'Лепестковый · P40\nØ 125 мм\nПосадка 22,2 мм');
+  assert.equal(await specs('отрезной'), 'Отрезной\nØ 125 мм\nТолщина 1,2 мм\nПосадка 22,2 мм');
+  assert.equal(await specs('без маркировки'), '—');
+  if (process.env.C346_PROOF_DIR) {
+    await mkdir(process.env.C346_PROOF_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(process.env.C346_PROOF_DIR, 'wheel-1024.png') });
+  }
+  assert.equal(await page.evaluate(async () => {
+    const { stock } = await import('/app/sections/stock.js');
+    const { session } = await import('/app/core/api.js');
+    const original = session.user;
+    try {
+      session.user = { ...original, role: 'manager', sections: ['stock'] };
+      return stock.list.rowAction({ ordered: 2, free: 0 }).length;
+    } finally { session.user = original; }
+  }), 0);
+});
+
+for (const [width, theme] of [[1024, 'light'], [1024, 'dark'], [1440, 'dark']]) test('C346: Поставка по открытой заявке, без прихода / ' + width + ' ' + theme, async t => {
+  const { page, records, calls } = await fixture(t, { kind: 'main', width, theme });
+  const open = [{ id: 'one', num: 25, qty: 6, unit: 'шт', statusLabel: 'В работе' }];
+  const reads = [];
+  await page.route('**/api/stock/items/tool/ordered*', route => {
+    reads.push(route.request().method());
+    return route.fulfill({ json: { open } });
+  });
+  Object.assign(records.main[0], { ordered: 6, name: 'Круг лепестковый торцевой для обработки металла 125×22,2 мм P40',
+    dims: { thickness: 22.2 }, wheelSpecs: { wheelKind: 'Лепестковый', outerDiameter: '125', bore: '22,2', grit: 'P40' } });
+  records.main.push({ id: 'spare', name: 'Резервная позиция', quantity: 3, ordered: 0 });
+  await page.reload();
+  const row = page.locator('table.list tbody tr', { hasText: 'Круг лепестковый' });
+  const supply = row.getByRole('button', { name: 'Поставка', exact: true });
+  await supply.waitFor();
+  assert.equal(await page.locator('table.list .act').getByText('Поставка', { exact: true }).count(), 1);
+  assert.equal(await page.locator('table.list .act').getByText(/Принять/).count(), 0);
+  assert.ok(await page.getByRole('button', { name: 'Принять на склад', exact: true }).isVisible());
+  assert.ok(await row.getByRole('button', { name: 'Выдать', exact: true }).isVisible());
+  assert.ok(await page.locator('table.list .act').getByText('Забронировать', { exact: true }).isVisible());
+  assert.match(await row.textContent(), /Посадка 22,2 мм/);
+  assert.equal((await row.textContent()).match(/22,2/g).length, 2); // название + посадка, без ложной толщины
+  assert.equal(await row.locator('.stock-name span').evaluate(el => getComputedStyle(el).webkitLineClamp), '4');
+  for (const action of await page.locator('table.list .act button').all()) {
+    assert.ok(await action.evaluate(el => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.right - 4, r.y + r.height / 2));
+    }), 'Правая граница действия должна быть видна без прокрутки');
+  }
+  if (process.env.C346_PROOF_DIR) {
+    await mkdir(process.env.C346_PROOF_DIR, { recursive: true });
+    await page.screenshot({ path: path.join(process.env.C346_PROOF_DIR, 'supply-' + width + '-' + theme + '.png') });
+  }
+  if (width === 1024) {
+    open.push({ id: 'two', num: 26, qty: 2, unit: 'уп', statusLabel: 'Оплачено' });
+    await supply.click();
+    await page.getByRole('combobox', { name: 'Открытая заявка' }).selectOption('two');
+    await page.getByRole('button', { name: 'Открыть заявку', exact: true }).click();
+  } else await supply.click();
+  await page.waitForURL(url => url.hash === '#requests?open=' + (width === 1024 ? 'two' : 'one'));
+  assert.deepEqual(reads, ['GET']);
+  assert.deepEqual(calls.filter(c => /^\/api\/(stock|supply)\//.test(c.path) && c.method !== 'GET'), []);
 });
 
 test('основные колонки выбираются по полному scope, стабильны при подгрузке; missing размеры не скрываются', async t => {

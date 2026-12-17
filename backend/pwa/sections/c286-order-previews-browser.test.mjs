@@ -84,9 +84,9 @@ for (const [theme, prefix] of [['light', ''], ['dark', '/db']]) {
     }
     await page.locator('.drawer').getByRole('row').filter({ hasText: titles[0] }).waitFor();
     const drawer = page.locator('.drawer');
-    if (theme === 'light') await drawer.getByRole('button', { name: 'Распределить', exact: true }).click();
-    await page.waitForFunction(() => document.activeElement?.textContent === 'Подобрать изделие');
-    assert.equal(await drawer.locator('[data-order-distribution] .ol-name').innerText(), titles[0] + ' · 1');
+    if (theme === 'dark') await page.waitForFunction(() => document.activeElement?.textContent === 'Подобрать изделие');
+    assert.equal(await drawer.getByRole('row').filter({ hasText: titles[0] }).locator('[data-order-distribution]').getAttribute('data-order-distribution'), 'line-0');
+    assert.equal(await drawer.locator('[data-order-distribution]').count(), 1);
     await drawer.getByRole('button', { name: 'Это услуга' }).click();
     await page.getByRole('button', { name: 'Сохранить', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Отмена', exact: true }).click();

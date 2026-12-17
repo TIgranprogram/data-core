@@ -49,7 +49,7 @@ function planSummary(line, plan, productBasketBlock) {
 
 export const workLaunch = sideForm({
   id: 'worklaunch', title: 'Запуск в работу', noun: 'запуск',
-  canEdit: () => !!session.canEdit,
+  canEdit: () => !!session.canEditOrders,
   saveLabel: 'Запустить в работу',
   get: async (key) => {
     const p = pending.get(key);
@@ -80,7 +80,10 @@ export const workLaunch = sideForm({
     toast(res.created ? `Запущено в работу: ${res.created}${skip ? `, не запущено: ${skip}` : ''}` : `Не запущено: ${skip}`, { sub: skip ? 'Причины — в карточке заказа, блок «Работа»' : warn ? 'Есть предупреждения — в карточке заказа, блок «В работе»' : undefined });
     pending.delete(row.key);
     p?.done?.(res);
-    if (p?.back) setTimeout(() => patch({ of: undefined, open: p.back }), 50); // панель закрылась — снова карточка заказа
-    return { id: row.key };
+    return { ...row, back: p?.back };
+  },
+  onSaved: (saved) => {
+    window.dispatchEvent(new Event('data-changed'));
+    setTimeout(() => patch({ of: undefined, open: saved.back || undefined }), 0);
   },
 });

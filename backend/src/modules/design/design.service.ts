@@ -273,14 +273,16 @@ export class DesignService {
   async fromOrder(dto: FromOrderDto, userId?: string, fromBoard = false) {
     const orderId = oid(dto.orderId, 'заказа');
     const want = dto.lineIds?.length ? oids(dto.lineIds.join(',')) : undefined;
-    return this.distributeFromOrder(orderId, fromBoard ? 'board' : 'manual', userId, want);
+    return this.distributeFromOrder(orderId, fromBoard || dto.onlyMissing ? 'board' : 'manual', userId, want);
   }
 
   private async distributeFromOrder(orderId: Types.ObjectId, mode: DistributionMode, userId?: string, want?: Types.ObjectId[]) {
     const { created, skipped, markManually } = await withOrderWrite(this.connection, [], async session => {
       const claimOrder = async () => {
         await claimWritableOrders(this.db(), session, [orderId]);
-        if (!(await this.db().collection('salesorders').findOne({ _id: orderId, deletedAt: null }, { session, projection: { _id: 1 } }))) throw new NotFoundException('Заказ не найден');
+        const order = await this.db().collection('salesorders').findOne({ _id: orderId, deletedAt: null }, { session, projection: { stage: 1 } });
+        if (!order) throw new NotFoundException('Заказ не найден');
+        if (['closed', 'cancelled'].includes(order.stage)) throw new ConflictException('Договор закрыт или отменён');
       };
       if (mode !== 'auto') await claimOrder();
       const lines = await this.db().collection('incomes').find({ orderId, deletedAt: null, cancelledAt: null, ...(want ? { _id: { $in: want } } : {}) },

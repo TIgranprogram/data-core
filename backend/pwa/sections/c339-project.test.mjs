@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { amountOf, canDownloadIssuedZip, canIssue, percentage, projectReview, templateBody, totalOf } from './offers/project-model.js';
+import { amountOf, applyTemplateBody, canDownloadIssuedZip, canIssue, percentage, previewBody, projectReview, templateBody, totalOf } from './offers/project-model.js';
 
 const sample = { layout: 'compact', photoSide: 'right', accent: '#245182', fontSize: '9',
   payment: '  По договору  ', delivery: 'До склада', warranty: '', details: 'Строка 1\nСтрока 2' };
@@ -54,4 +54,50 @@ test('Ровно 3000 знаков с заголовками и переноса
   const t = { ...sample, payment: 'а'.repeat(1000), delivery: 'б'.repeat(1000), warranty: 'в'.repeat(970), details: 'г'.repeat(1000) };
   assert.equal(templateBody(t).warranty.length, 970);
   assert.throws(() => templateBody({ ...t, warranty: t.warranty + 'в' }), /3001 знаков из 3000/);
+});
+
+const designProject = {
+  version: 7, customer: 'Заказчик',
+  lines: ['row1', 'row2'].map(sourceKey => ({
+    sourceNo: '9', sourceKey, unit: 'шт', quantity: 3, name: 'Позиция', basePrice: 15.26, markupPct: 10, review: 'АНАЛОГ · сверить',
+  })),
+  companies: ['a', 'b', 'c'].map((companyId, i) => ({
+    companyId, approved: true, markupPct: i / 10, template: { ...sample, details: 'Фирма ' + companyId },
+  })),
+};
+
+test('Просмотр изолирован от проекта, чужих настроек и внутренних расчётов', () => {
+  const draft = { ...sample, details: 'Текст для проверки', companyId: 'c', version: 42, approved: true };
+  const body = previewBody(designProject, 'b', draft);
+  assert.deepEqual(body, { version: 7, companyId: 'b', template: templateBody(draft) });
+  draft.details = 'Новая правка';
+  assert.equal(body.template.details, 'Текст для проверки');
+  assert.equal(designProject.companies[1].template.details, 'Фирма b');
+});
+
+test('Применение одной фирме сохраняет соседей, наценки, замечания и строки с повторяющимся номером', () => {
+  const original = structuredClone(designProject);
+  const draft = { ...sample, details: 'Новые реквизиты', accent: '#aabbcc' };
+  const body = applyTemplateBody(designProject, 'b', draft);
+  assert.deepEqual(designProject, original);
+  assert.equal(body.version, 7);
+  assert.equal(body.customer, original.customer);
+  assert.deepEqual(body.lines.map(l => [l.sourceKey, l.basePrice, l.review]),
+    original.lines.map(l => [l.sourceKey, l.basePrice, l.review]));
+  assert.deepEqual(body.companies, original.companies.map(f => ({
+    companyId: f.companyId, markupPct: f.markupPct, ...(f.companyId === 'b' ? { template: templateBody(draft) } : {}),
+  })));
+  assert.equal('template' in body.companies[0], false);
+  assert.equal('template' in body.companies[2], false);
+});
+
+test('Нельзя просматривать правки и применять шаблон к выпуску, неизвестной фирме или неверной версии', () => {
+  for (const make of [previewBody, applyTemplateBody]) {
+    for (const override of [{ version: 0 }, { issued: { items: [] } }, { companies: [] },
+      { companies: [...designProject.companies, designProject.companies[1]] }]) {
+      assert.throws(() => make({ ...designProject, ...override }, 'b', sample));
+    }
+    assert.throws(() => make(designProject, 'foreign', sample));
+    assert.throws(() => make(designProject, 'b', { ...sample, accent: 'cyan' }));
+  }
 });

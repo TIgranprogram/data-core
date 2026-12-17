@@ -6,7 +6,7 @@ export function offerPaper(onError, paintSurface) {
   const sheet = h('div', { class: 'offer-sheet' }, overlay);
   const stage = h('main', { class: 'bk-scroll offer-stage', tabindex: 0, 'aria-label': 'Страницы печатного КП' }, sheet);
   let document, pending, rendering, props, fileToken = 0, paintToken = 0, current = 1, mode = 'width';
-  let paintKey = '';
+  let paintKey = '', signal;
   function stopDrawing() {
     paintToken++;
     rendering?.cancel();
@@ -17,7 +17,7 @@ export function offerPaper(onError, paintSurface) {
   }
   async function draw(number = current, zoom = mode) {
     current = number; mode = zoom;
-    if (!document || !stage.isConnected) return;
+    if (!document || !stage.isConnected || signal?.aborted) return;
     const key = [fileToken, number, zoom, stage.clientWidth, stage.clientHeight, window.devicePixelRatio].join('/');
     if (key === paintKey) return;
     paintKey = key;
@@ -25,7 +25,7 @@ export function offerPaper(onError, paintSurface) {
     const token = paintToken;
     try {
       const page = await document.getPage(number);
-      if (token !== paintToken) return;
+      if (token !== paintToken || signal?.aborted) return;
       const original = page.getViewport({ scale: 1 });
       const width = (stage.clientWidth - 32) / original.width;
       const fit = Math.min(width, (stage.clientHeight - 24) / original.height);
@@ -37,7 +37,7 @@ export function offerPaper(onError, paintSurface) {
         role: 'img', 'aria-label': 'Лист ' + number });
       rendering = page.render({ canvas, viewport, transform: ratio === 1 ? undefined : [ratio, 0, 0, ratio, 0, 0] });
       await rendering.promise;
-      if (token !== paintToken) return;
+      if (token !== paintToken || signal?.aborted) return;
       sheet.style.setProperty('--offer-paper-width', viewport.width + 'px');
       sheet.querySelector('canvas')?.remove();
       sheet.prepend(canvas);
@@ -45,23 +45,26 @@ export function offerPaper(onError, paintSurface) {
       props = { width: original.width, height: original.height, page: number, fileToken };
       updateSurface();
     } catch (e) {
-      if (token === paintToken && e.name !== 'RenderingCancelledException') { paintKey = ''; onError(e); }
+      if (token === paintToken && !signal?.aborted && e.name !== 'RenderingCancelledException') { paintKey = ''; onError(e); }
     }
   }
   const observer = new ResizeObserver(() => draw());
   observer.observe(stage);
-  async function load(blob) {
+  async function load(blob, requestSignal) {
+    signal = requestSignal;
     const token = ++fileToken;
     stopDrawing();
     const old = pending;
     pending = null; document = null;
     if (old) await old.destroy();
     const [pdfjs, data] = await Promise.all([import('../../vendor/pdfjs-6.5.438/pdf.min.mjs'), blob.arrayBuffer()]);
-    if (token !== fileToken) return;
+    if (token !== fileToken || signal?.aborted) return;
     pdfjs.GlobalWorkerOptions.workerSrc = new URL('../../vendor/pdfjs-6.5.438/pdf.worker.min.mjs', import.meta.url).href;
     pending = pdfjs.getDocument({ data, useWasm: false, isEvalSupported: false, disableFontFace: true, useSystemFonts: false });
     const loaded = await pending.promise;
-    if (token === fileToken) document = loaded;
+    if (token !== fileToken || signal?.aborted) return;
+    document = loaded;
+    return loaded.numPages;
   }
   function close() {
     observer.disconnect(); fileToken++; stopDrawing(); void pending?.destroy(); document = null;

@@ -31,6 +31,8 @@ export class DesignTaskDto {
 }
 
 export class FromOrderDto {
+  @ApiPropertyOptional({ description: 'Передать только позиции, у которых ещё нет задачи, включая завершённые' })
+  @IsOptional() @IsBoolean() onlyMissing?: boolean;
   @ApiProperty({ description: 'Заказ (salesorders)' }) @IsMongoId() orderId!: string;
   @ApiPropertyOptional({ type: [String], description: 'Только эти позиции; пусто — все позиции заказа' }) @IsOptional() @IsArray() @ArrayMaxSize(500) @IsMongoId({ each: true }) lineIds?: string[];
 }

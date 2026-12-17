@@ -20,10 +20,11 @@ import { promises as fs } from 'fs';
 import sharp from 'sharp';
 import { safeUploadPath } from '../../common/uploads/safe-path';
 import { renderOrderPdf, ruDate, ruNum } from './order-pdf';
+import { orderDesignStates } from './order-design-states';
 import { orderPositionThumbs } from './order-position-thumbs';
 
 type Doc = Record<string, unknown>;
-type See = { requests?: boolean; stock?: boolean };
+type See = { requests?: boolean; stock?: boolean; design?: boolean };
 const SORT = ['productionNo', 'deadline', 'customer', 'createdAt'];
 const FIELDS = { activeArchiveVersion: 1, cancelledAt: 1, 'legal.state':1, orderNo: 1, customer: 1, companyId: 1, stage: 1, priority: 1, productionNo: 1, productionAddedAt: 1, createdAt: 1, shipDate: 1, productionDeadline: 1, deliveryDeadline: 1 };
 const ts = (d: unknown) => (d ? new Date(d as Date).getTime() : Infinity);
@@ -220,7 +221,10 @@ export class ProductionOrdersService {
     const [agg, companies, previews] = await Promise.all([
       ids.length ? this.connection.db!.collection('incomes').aggregate([
         { $match: { orderId: { $in: ids }, deletedAt: null, cancelledAt: null } },
-        { $group: { _id: '$orderId', lines: { $sum: 1 }, unassigned: { $sum: { $cond: [UNASSIGNED, 1, 0] } }, amount: { $sum: '$amount' }, paid: { $sum: { $cond: [{ $ifNull: ['$paidDate', false] }, '$amount', { $ifNull: ['$paidAmount', 0] }] } } } },
+        { $group: { _id: '$orderId', lines: { $sum: 1 }, unassigned: { $sum: { $cond: [{ $or: [UNASSIGNED, { $and: [
+          { $eq: ['$matchStatus', 'auto'] }, { $ne: ['$lineType', 'service'] },
+        ] }] }, 1, 0] } },
+          waitingDesign: { $sum: { $cond: [{ $and: [UNASSIGNED, { $eq: ['$lineType', 'new_product'] }] }, 1, 0] } }, amount: { $sum: '$amount' }, paid: { $sum: { $cond: [{ $ifNull: ['$paidDate', false] }, '$amount', { $ifNull: ['$paidAmount', 0] }] } } } },
       ]).toArray() : [],
       ourCompanies(this.connection),
       withPreviews ? orderPositionThumbs(this.connection.db!, new Map(page.map(g => [g.key, g.docs.map(d => d._id as Types.ObjectId)]))) : null,
@@ -233,17 +237,22 @@ export class ProductionOrdersService {
     const shipRows = ids.length ? await this.connection.db!.collection('shipments').aggregate([{ $match: { orderId: { $in: ids }, deletedAt: null } }, { $group: { _id: '$orderId', n: { $sum: 1 } } }]).toArray() : [];
     const ships = new Map(shipRows.map((r) => [String(r._id), r.n as number]));
     const items = page.map((g) => {
-      const part = g.docs.map((d) => sum.get(String(d._id)));
+      const actionable = g.docs.filter(d => !d.activeArchiveVersion && ['new', 'production'].includes(String(d.stage || 'new')));
+      const choices = actionable.map(d => sum.get(String(d._id)));
+      const financial = g.docs.map(d => sum.get(String(d._id)));
+      const part = g.docs.filter(d => d.stage !== 'cancelled').map((d) => sum.get(String(d._id)));
       return {
         key: g.key, productionNo: String(g.docs[0]?.productionNo ?? '').trim() || null,
         orderIds: g.docs.map((d) => String(d._id)), orderNos: g.docs.map((d) => (d.orderNo as string | undefined) ?? ''),
         customers: uniq(g.docs.map((d) => d.customer)), companyNames: uniq(g.docs.map((d) => (d.companyId ? cname.get(String(d.companyId)) : null))),
-        lineCount: part.reduce((a, s) => a + (s?.lines ?? 0), 0), amount: part.reduce((a, s) => a + (s?.amount ?? 0), 0), paidAmount: part.reduce((a, s) => a + (s?.paid ?? 0), 0),
+        lineCount: part.reduce((a, s) => a + (s?.lines ?? 0), 0), amount: financial.reduce((a, s) => a + (s?.amount ?? 0), 0), paidAmount: financial.reduce((a, s) => a + (s?.paid ?? 0), 0),
         archived: g.archived, deadline: g.deadline, stage: g.stage, stageLabel: STAGE_LABELS[g.stage], stagesDiffer: g.stagesDiffer, priority: g.priority,
         createdAt: new Date(created(g)), coverPhoto: null,
         ...(previews && { positionThumbs: previews.get(g.key) ?? [] }),
         readiness: { ready: readinessChecks(facts.get(g.key)!, g.key, String(g.docs[0]._id)).ready },
-        unassignedCount: part.reduce((a, s) => a + (s?.unassigned ?? 0), 0),
+        emptyContractCount: actionable.filter(d => (d.stage || 'new') === 'new' && !sum.get(String(d._id))?.lines).length,
+        waitingDesignCount: choices.reduce((a, s) => a + (s?.waitingDesign ?? 0), 0),
+        unassignedCount: choices.reduce((a, s) => a + (s?.unassigned ?? 0), 0),
         counts: { design: facts.get(g.key)!.openDesign, requests: facts.get(g.key)!.openRequests, inWork: facts.get(g.key)!.openWork, reservations: facts.get(g.key)!.activeReservations, shipments: g.docs.reduce((a, d) => a + (ships.get(String(d._id)) ?? 0), 0) },
       };
     });
@@ -305,17 +314,19 @@ export class ProductionOrdersService {
     const docs = await this.members(key);
     const cards = await Promise.all(docs.map((d) => this.orders.get(String(d._id), see)));
     const seq = numberLines(docs as never, (oid) => (cards.find((c) => c.id === oid)?.lines ?? []) as never);
+    const states = see.design ? await orderDesignStates(this.connection.db!, cards) : null;
     const lines: ProduceLine[] = [];
     const orders = cards.map((c) => {
       const ls = sortLines(c.lines as never[]) as unknown as Array<Doc & { id: string }>;
-      const withSeq = ls.map((l) => ({ ...l, seqNo: seq.get(l.id) ?? null, matched: isMatched(l) })) as Array<Doc & { id: string; seqNo: number | null }>;
+      const withSeq = ls.map((l) => ({ ...l, ...(states?.get(designLineKey(c.id, l.id)) ?? {}), seqNo: seq.get(l.id) ?? null, matched: isMatched(l) })) as Array<Doc & { id: string; seqNo: number | null }>;
       if (c.stage !== 'cancelled') {
         for (const l of withSeq) {
+          if (l.cancelledAt) continue;
           const p = l.product as { name?: string; sku?: string } | null;
           lines.push({ seqNo: l.seqNo as number, title: String(l.title ?? ''), unit: l.unit as string | undefined, qty: l.qty as number | undefined, productId: l.productId ? String(l.productId) : null, productName: p?.name, sku: p?.sku ?? null, photo: l.photo as ProduceLine['photo'] });
         }
       }
-      return { ...c, lines: withSeq, unmatchedCount: withSeq.filter((l) => !(l as unknown as { matched: boolean }).matched).length };
+      return { ...c, lines: withSeq, unmatchedCount: c.stage === 'cancelled' ? 0 : withSeq.filter((l) => !l.cancelledAt && !(l as unknown as { matched: boolean }).matched).length };
     });
     const sum = summarize(docs);
     // C041 Э3: срок изготовления заказа — максимум по договорам (у каждого leadDays из /salesorders/:id)
@@ -454,14 +465,27 @@ export class ProductionOrdersService {
   }
 
   /** Этап «ко всем договорам»: подтягивает отстающие договоры до `stage` (опережающие и отменённые не трогает), пишет историю каждого. */
-  async setStage(key: string, stage: string, see: See = {}) {
+  async setStage(key: string, stage: string, see: See = {}, requireDistribution = false, expected?: string[], selected?: string[]) {
     if (!(ORDER_STAGES as readonly string[]).includes(stage)) throw new BadRequestException(`Неизвестный этап «${stage}»`);
     if (stage === 'cancelled') throw new BadRequestException('Отменить можно только договор — откройте его и отмените там');
     const docs = await this.members(key);
     const target = ORDER_STAGES.indexOf(stage as OrderStage);
-    await this.orders.assertHasLines(docs as never, stage);
-    const todo = docs.filter((d) => d.stage !== 'cancelled' && ORDER_STAGES.indexOf((d.stage as OrderStage) || 'new') < target);
+    const changed = () => new ConflictException('Состав или этап заказа изменился. Откройте заказ заново.');
+    if (expected && (expected.length !== docs.length || docs.some(d => !expected.includes(String(d._id))))) throw changed();
+    const todo = docs.filter(d => d.stage !== 'cancelled' && ORDER_STAGES.indexOf((d.stage as OrderStage) || 'new') < target
+      && (!selected || selected.includes(String(d._id))));
+    if (selected && (!selected.length || selected.length !== todo.length)) throw changed();
+    await this.orders.assertHasLines(todo as never, stage);
     if (todo.length) await withOrderWrite(this.connection, todo.map(d => d._id), async session => {
+      // Переводим только выбранные договоры и сверяем принадлежность после захвата.
+      if (expected || selected) {
+        const current = await this.connection.db!.collection('salesorders').find(
+          { _id: { $in: todo.map(d => d._id as Types.ObjectId) }, deletedAt: null },
+          { session, projection: { productionNo: 1, stage: 1 } },
+        ).toArray();
+        if (current.length !== todo.length || current.some(d => groupKey(d) !== groupKey(docs[0]))) throw changed();
+      }
+      if (requireDistribution && stage === 'production') await this.orders.assertDistributed(todo.map(d => d._id as Types.ObjectId), session);
       for (const d of todo) {
         await this.orders.advanceStage(d._id, d.stage ?? null, stage, session);
       }

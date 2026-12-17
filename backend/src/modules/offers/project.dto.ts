@@ -7,6 +7,12 @@ export class ProjectVersion {
   @ApiProperty() @IsInt() @Min(1) version!: number;
 }
 
+export class ProjectTemplatePreview extends ProjectVersion {
+  @ApiProperty() @IsMongoId() companyId!: string;
+  @ApiProperty({ type: ProjectTemplate }) @IsObject() @ValidateNested() @Type(() => ProjectTemplate)
+  template!: ProjectTemplate;
+}
+
 export class ProjectCompany {
   @ApiProperty() @IsMongoId() companyId!: string;
   @ApiProperty() @IsNumber({ maxDecimalPlaces: 2 }) @Min(-50) @Max(200) markupPct!: number;

@@ -16,15 +16,17 @@ export function archiveOrderConflict() {
  * Нет документа — 404. Повтор увеличивает барьер, поля человека не меняет.
  * Сессия обязательна: вместе с записью, которая этот захват открыла.
  */
-export async function claimWritableOrders(db: Db, session: ClientSession, orderIds: readonly unknown[]) {
+export async function claimWritableOrders(db: Db, session: ClientSession, orderIds: readonly unknown[], distribution = false) {
   const ids = [...new Set(orderIds.filter(id => id != null).map(String))].sort();
   for (const id of ids) {
     const _id = new Types.ObjectId(id);
     const result = await db.collection('salesorders').updateOne(
-      { _id, activeArchiveVersion: null }, { $inc: { passportGuard: 1 } }, { session },
+      { _id, activeArchiveVersion: null, ...(distribution && { deletedAt: null, stage: { $nin: ['closed', 'cancelled', 'shipped', 'ready', 'partly'] } }) }, { $inc: { passportGuard: 1 } }, { session },
     );
     if (!result.matchedCount) {
-      if (await db.collection('salesorders').findOne({ _id }, { session, projection: { _id: 1 } })) throw archiveOrderConflict();
+      const order = await db.collection('salesorders').findOne({ _id }, { session, projection: { activeArchiveVersion: 1 } });
+      if (order && distribution && order.activeArchiveVersion == null) throw new ConflictException('Этап договора изменился. Обновите заказ.');
+      if (order) throw archiveOrderConflict();
       throw new NotFoundException('Договор не найден');
     }
   }

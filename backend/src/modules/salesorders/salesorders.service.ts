@@ -27,7 +27,7 @@ import { ORDER_PRIORITIES, type OrderPriority } from '../../common/text/order-ke
 import { loadSeq } from '../../common/text/production-seq';
 import { dayOf, leadDays } from '../../common/work-schedule';
 import { suggestProducts } from '../../common/catalog/product-match';
-import { isUnassigned } from '../matching/matching-rules';
+import { isMatched, isUnassigned } from '../matching/matching-rules';
 import { SalesOrder, SalesOrderDocument } from './sales-order.schema';
 
 type Doc = Record<string, unknown>;
@@ -211,8 +211,8 @@ export class SalesOrdersService {
     for (const r of issuedByLine) r.photo = linePh.get(r.salesOrderLineId) ?? null;
     // Изделие каждой позиции одним $in (образец — incomes.present): {id, name, sku, photoId}; фото — products.photoIds[0], как в витрине
     const prodIds = [...new Set(lines.map((l) => l.productId).filter(Boolean).map(String))].map((x) => new Types.ObjectId(x));
-    const prods = prodIds.length ? await db.collection('products').find({ _id: { $in: prodIds } }, { projection: { name: 1, sku: 1, photoIds: 1 } }).toArray() : [];
-    const prodOf = new Map(prods.map((p) => [String(p._id), { id: String(p._id), name: String(p.name ?? p.sku ?? ''), sku: (p.sku as string | undefined) ?? null, photoId: ((p.photoIds as Types.ObjectId[] | undefined) ?? [])[0] ? String((p.photoIds as Types.ObjectId[])[0]) : null }]));
+    const prods = prodIds.length ? await db.collection('products').find({ _id: { $in: prodIds } }, { projection: { name: 1, sku: 1, photoIds: 1, kind: 1 } }).toArray() : [];
+    const prodOf = new Map(prods.map((p) => [String(p._id), { id: String(p._id), kind: p.kind, name: String(p.name ?? p.sku ?? ''), sku: (p.sku as string | undefined) ?? null, photoId: ((p.photoIds as Types.ObjectId[] | undefined) ?? [])[0] ? String((p.photoIds as Types.ObjectId[])[0]) : null }]));
     for (const l of lines as Doc[]) l.product = l.productId ? prodOf.get(String(l.productId)) ?? null : null;
     // отгрузки (ОТГ): по каждой позиции «отгружено / осталось»; legacyShipped — этап «отгружен» без записей отгрузок (до учёта)
     const ships = await this.connection.db!.collection('shipments').find({ orderId: _id, deletedAt: null }, { projection: { lines: 1 } }).toArray();
@@ -466,6 +466,16 @@ export class SalesOrdersService {
     } catch { /* уведомление не ломает создание */ }
   }
 
+  /** В карточке повторяем проверку под той же блокировкой, что и запись этапа. */
+  async assertDistributed(ids: Types.ObjectId[], session: ClientSession) {
+    if (!ids.length) return;
+    const rows = await this.incomes().find({ orderId: { $in: ids }, deletedAt: null, cancelledAt: null },
+      { session, projection: { orderId: 1, productId: 1, lineType: 1, matchStatus: 1 } }).toArray();
+    const seen = new Set(rows.map(line => String(line.orderId)));
+    if (ids.some(id => !seen.has(String(id)))) throw new ConflictException('Добавьте позиции в каждый договор заказа');
+    if (rows.some(line => !isMatched(line))) throw new ConflictException('Состав заказа изменился. Распределите позиции и подтвердите выбор изделий.');
+  }
+
   /** Договор без живых позиций нельзя отправить в производство и дальше (заказ 22-26 ушёл «пустым»). */
   async assertHasLines(docs: Doc[], target?: string) {
     if (!target || ORDER_STAGES.indexOf(target as OrderStage) < ORDER_STAGES.indexOf('production') || target === 'cancelled') return;
@@ -519,8 +529,13 @@ export class SalesOrdersService {
       if (f.productionNo) set.productionAddedAt = new Date(); else unset.productionAddedAt = '';
     }
     await withOrderWrite(this.connection, [cur._id], async session => {
+      if (dto.requireDistribution && dto.stage === 'production' && (cur.stage || 'new') === 'new') {
+        await this.assertDistributed([cur._id as Types.ObjectId], session);
+      }
       if (cur.productionNo && 'productionNo' in f && f.productionNo !== cur.productionNo) await this.ensureDetachable(cur._id as Types.ObjectId, session);
-      await this.model.updateOne({ _id: cur._id }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session }).exec();
+      const unchanged = dto.stage === undefined ? {} : { stage: cur.stage ?? null, deletedAt: null };
+      const updated = await this.model.updateOne({ _id: cur._id, ...unchanged }, { $set: set, ...(Object.keys(unset).length ? { $unset: unset } : {}) }, { session }).exec();
+      if (dto.stage !== undefined && !updated.matchedCount) throw new ConflictException('Этап договора изменился. Обновите заказ.');
       await this.syncLines(cur._id as Types.ObjectId, f, session);
     });
     if ('responsibleId' in f) await this.zones?.recordHandoff({ entity: 'salesorder', entityId: cur._id, field: 'responsibleId', from: cur.responsibleId, to: f.responsibleId, byUserId: userId });

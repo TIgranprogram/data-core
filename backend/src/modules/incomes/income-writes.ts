@@ -68,10 +68,12 @@ export async function confirmOrderLineProduct(db: Db, lineId: Types.ObjectId, or
 /** Сопоставление: подтвердить изделие или снять («не изделие»). Эпоха паспорта растёт только при смене изделия. */
 export async function matchIncomeLine(db: Db, lineId: Types.ObjectId, productId: Types.ObjectId | null, by: Types.ObjectId | undefined, now: Date, session: ClientSession) {
   const set: Doc = { productId: productId ?? '$$REMOVE', matchStatus: productId ? 'confirmed' : 'none', matchedAt: now, editedInApp: true, ...(by ? { matchedBy: by } : {}) };
-  await db.collection('incomes').updateOne({ _id: lineId }, [
+  const changed = await db.collection('incomes').updateOne({ _id: lineId, deletedAt: null, cancelledAt: null }, [
     passportContextStage({ $ne: [{ $ifNull: ['$productId', null] }, productId] }),
     { $set: Object.fromEntries(Object.entries(set).map(([key, value]) => [key, value === '$$REMOVE' ? value : { $literal: value }])) },
+    { $set: { updatedAt: '$$NOW', version: { $add: [{ $ifNull: ['$version', 0] }, 1] } } },
   ], { session });
+  if (!changed.matchedCount) throw new ConflictException('Позиция изменилась — перечитайте договор');
 }
 
 /** Возврат позиции договора в очередь сопоставления. Выпущенные паспорта хранят исходную связь. */

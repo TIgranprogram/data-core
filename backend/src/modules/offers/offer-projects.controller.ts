@@ -1,10 +1,10 @@
 import { ProjectParts, ProjectAssembly, PART_BYTES } from './project-parts';
 import {
   BadRequestException, Body, CanActivate, PayloadTooLargeException, Controller, ExecutionContext, ForbiddenException, Get, Param, ParseIntPipe,
-  Patch, Post, Put, Query, StreamableFile, UploadedFiles, UseGuards, UseInterceptors, Header,
+  Patch, Post, Put, Query, StreamableFile, UploadedFiles, UseGuards, UseInterceptors, Header, HttpCode,
 } from '@nestjs/common';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
-import { ApiBody, ApiConsumes, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { ApiBody, ApiConsumes, ApiOkResponse, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { memoryStorage } from 'multer';
 import { AppSection } from '../../common/decorators/app-section.decorator';
@@ -13,7 +13,7 @@ import { CurrentUser, getAuthenticatedUser, type AuthenticatedUser } from '../..
 import { Roles } from '../../common/decorators/roles.decorator';
 import { canOpenProjects } from './project-card-access';
 import { OfferProjectsService } from './offer-projects.service';
-import { ProjectEdit, ProjectVersion } from './project.dto';
+import { ProjectEdit, ProjectTemplatePreview, ProjectVersion } from './project.dto';
 import { ProjectTemplateEdit } from './project-template';
 import type { ExportType } from './project-download';
 
@@ -34,6 +34,7 @@ class ProjectAccess implements CanActivate {
   }
 }
 type Upload = { originalname: string; buffer: Buffer };
+const previewTracker = (_req: unknown, ctx: ExecutionContext) => getAuthenticatedUser(ctx).id;
 const mime: Record<string, string> = {
   pdf: 'application/pdf', jpg: 'image/jpeg', zip: 'application/zip',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -191,6 +192,20 @@ export class OfferProjectsController {
   @ApiQuery({ name: 'companyId', required: true })
   previewPdf(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Query('version', ParseIntPipe) version: number, @Query('companyId') companyId: string) {
     return this.export(user, id, 'preview-pdf', version, companyId);
+  }
+
+  @Post(':id/preview-pdf')
+  @HttpCode(200)
+  @Header('Cache-Control', 'private, no-store')
+  @Throttle({
+    short: { limit: 3, ttl: 1000, getTracker: previewTracker },
+    long: { limit: 30, ttl: 60000, getTracker: previewTracker },
+  })
+  @ApiOkResponse({ description: 'Проверочный PDF с временным оформлением без сохранения и выпуска',
+    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } } })
+  async previewTemplate(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: ProjectTemplatePreview) {
+    const bytes = await this.projects.previewTemplate(user, id, dto);
+    return new StreamableFile(bytes, { type: 'application/pdf', length: bytes.length, disposition: 'inline' });
   }
 
   @Header('Cache-Control', 'private, no-store')

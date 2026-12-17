@@ -105,3 +105,24 @@ export function projectReview(original, sent) {
 export function estimatedPrice(line) {
   return Number(line.basePrice) > 0 && /^АНАЛОГ\s*·/iu.test((line.review || '').trimStart());
 }
+
+// В просмотр передаём только снимок оформления. Идентификатор и версия берутся из карточки.
+export function previewBody(project, companyId, draft) {
+  if (project.issued || !Number.isInteger(project.version) || project.version < 1 ||
+      !companyId || project.companies.filter(f => f.companyId === companyId).length !== 1) {
+    throw new Error('Проверьте фирму и версию проекта КП.');
+  }
+  return { version: project.version, companyId, template: templateBody(draft) };
+}
+
+// PATCH принимает весь проект. Сохраняем исходную последовательность строк и всех фирм.
+export function applyTemplateBody(project, companyId, draft) {
+  const { version, template } = previewBody(project, companyId, draft);
+  return {
+    version, customer: project.customer ?? '', lines: project.lines.map(lineBody),
+    companies: project.companies.map(f => ({
+      // Без template сервер оставляет исходный снимок соседней фирмы без нормализации.
+      companyId: f.companyId, markupPct: f.markupPct, ...(f.companyId === companyId ? { template } : {}),
+    })),
+  };
+}

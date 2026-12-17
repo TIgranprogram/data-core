@@ -19,11 +19,11 @@ const fixture = ({ canEditOrders = true, role = 'manager' } = {}) => {
   const h = (tag, opts, ...children) => ({ tag, opts, children });
   const stack = () => ({ dataset: {}, children: [], append(...nodes) { this.children.push(...nodes.filter(Boolean)); } });
   const sandbox = vm.createContext({
-    session: { canEditOrders, role, sees: () => true },
+    session: { canEditOrders, canMoney: true, role, sees: () => true },
     h, stack, button: (opts) => h('button', opts), actions: (...nodes) => h('actions', {}, ...nodes),
     positionsTable: (opts) => h('positionsTable', opts), orderArchiveActions: () => [],
     attachLinePassports: () => ({ markOf: () => '', whenReady() {} }),
-    reloadKeep: () => {}, distribBlock: () => null, produceBlock: () => null,
+    reloadKeep: () => {}, distributionRow: () => null, produceBlock: () => null,
     kitRow: (opts) => h('kitRow', opts), badge: () => '', due: () => '', STAGE: {},
     seq: () => 1, cancelledRow: () => ({ cancelled: true }), posPic: () => '', ourLine: () => '', qty: String,
     canShip: () => false,
@@ -55,20 +55,18 @@ test('у пустого заказа одна кнопка, она открыв�
   assert.equal(patches[0].orderId, 'a');
 });
 
-test('несколько договоров: пустые и отменённые имеют адресные кнопки, заполненный — пункт меню', () => {
+test('несколько договоров: у каждого доступного договора своя кнопка добавления без дубля в меню', () => {
   const { render, buttons, menu, patches } = fixture();
   const a = contract('a');
   const b = contract('b', { lines: [{ id: 'old', cancelledAt: '2026-11-21' }] });
   const c = contract('c', { lines: [{ id: 'live', title: 'Скамья', qty: 1 }] });
   const [table] = render([a, b, c]).children;
   const options = buttons(table);
-  assert.equal(options.map((button) => button.label).join(', '), '+ Позиция в договор A, + Позиция в договор B');
+  assert.equal(options.map((button) => button.label).join(', '), '+ Позиция в договор A, + Позиция в договор B, + Позиция в договор C');
   options.forEach((button) => button.onClick());
   assert.equal(table.opts.groups[1].rows[0].cancelled, true);
   assert.equal(table.opts.groups[2].rows[0].key, 'live');
-  const item = menu(c, 'Договор C: ');
-  assert.equal(item.label, 'Договор C: + Позиция');
-  item.onSelect();
+  assert.equal(menu(c, 'Договор C: '), undefined);
   assert.deepEqual(patches.map((p) => p.orderId), ['a', 'b', 'c']);
 });
 

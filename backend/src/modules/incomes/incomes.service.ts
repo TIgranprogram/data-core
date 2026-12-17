@@ -67,7 +67,7 @@ export class IncomesService {
     @Optional() private readonly articles?: ExpenseArticlesService,
   ) {}
 
-  private async withArticleReferences<T>(fields: Record<string, unknown>, current: Record<string, unknown>, write: (session?: ClientSession) => Promise<T>, forceTransaction = false): Promise<T> {
+  private async withArticleReferences<T>(fields: Record<string, unknown>, current: Record<string, unknown>, write: (session?: ClientSession) => Promise<T>, forceTransaction = false, distribute = false): Promise<T> {
     const oldIds = new Set(((current.payments || []) as IncomePayment[]).map(p => p.paymentId));
     const newPayments = ((fields.payments || []) as IncomePayment[]).filter(p => !oldIds.has(p.paymentId));
     const synthetic = !current.legacyPaymentMetadata && fields.legacyPaymentMetadata ? fields.legacyPaymentMetadata as Record<string, unknown> : null;
@@ -75,7 +75,7 @@ export class IncomesService {
     if (!forceTransaction && !fields.orderId && !current.orderId && !fields.articleId && !newPayments.some(p => p.articleId) && !syntheticOriginal?.articleId) return write();
     const session = await this.connection.startSession(); let result!: T;
     try { await session.withTransaction(async () => {
-      await claimWritableOrders(this.connection.db!, session, [current.orderId, fields.orderId]);
+      await claimWritableOrders(this.connection.db!, session, [current.orderId, fields.orderId], distribute);
       if (fields.articleId) await this.articles!.assertSelectable(String(fields.articleId), 'income', { session });
       for (const payment of newPayments) if (payment.articleId) {
         try { await this.articles!.assertSelectable(String(payment.articleId), 'income', { session }); }
@@ -103,7 +103,7 @@ export class IncomesService {
   private async maybeAutoDesign(orderId: unknown, userId?: string) {
     if (!orderId) return;
     try {
-      if(await this.model.exists({orderId,matchingMode:'manual',deletedAt:null}))return;
+      if (await this.model.exists({ orderId, matchingMode: 'manual', deletedAt: null, cancelledAt: null })) return;
       const design = this.moduleRef.get(DesignService, { strict: false });
       await design.autoFromOrderIfReady(orderId as string | Types.ObjectId, userId);
     } catch { /* DesignModule ещё не готов */ }
@@ -397,10 +397,6 @@ export class IncomesService {
       // КМ6: позиция добавлена в договор, уже вошедший в заказ производства, — «не сопоставлена» до подтверждения
       const head = await this.connection.db!.collection("salesorders").findOne({ _id: f.orderId as Types.ObjectId }, { projection: { productionNo: 1 } });
       if (String(head?.productionNo ?? "").trim()) f.matchStatus = "auto";
-      if (f.lineNo === undefined) {
-        const last = await this.model.findOne({ orderId: f.orderId, deletedAt: null }).sort({ lineNo: -1 }).lean().exec();
-        f.lineNo = (last?.lineNo ?? 0) + 1;
-      }
     }
     this.markService(f);
     protectIncomePaymentWrites({}, f, dto);
@@ -413,7 +409,19 @@ export class IncomesService {
     const requests = f.lineType === 'new_product' ? this.productRequests() : undefined;
     if (f.lineType === 'new_product' && !requests) throw new BadRequestException('Сервис заявок на изделие не доступен');
     const write = () => this.withArticleReferences(f, {}, async (session) => {
-      const doc = session ? (await this.model.create([document], { session }))[0] : await this.model.create(document);
+      // При повторе транзакции номер и результат одновременного добавления читаем заново.
+      const insert: Record<string, unknown> = { ...document };
+      if (session && f.orderId) {
+        if (dto.clientUid && !dto.sourceLine) {
+          const prior = await this.model.findOne({ orderId: f.orderId, clientUid: dto.clientUid }).session(session).lean().exec();
+          if (prior) return { doc: prior, duplicate: true, attached: undefined };
+        }
+        if (f.lineNo === undefined) {
+          const last = await this.model.findOne({ orderId: f.orderId, deletedAt: null }).sort({ lineNo: -1 }).session(session).lean().exec();
+          insert.lineNo = (last?.lineNo ?? 0) + 1;
+        }
+      }
+      const doc = session ? (await this.model.create([insert], { session }))[0] : await this.model.create(insert);
       const attached = requests && session ? await requests.attachIncomeInSession(doc._id, session, userId, false) : undefined;
       return { doc, attached };
     }, !!requests);
@@ -429,6 +437,7 @@ export class IncomesService {
       return this.get(String(duplicate._id));
     }
     const { doc, attached } = result;
+    if ('duplicate' in result && result.duplicate) return this.get(String(doc._id));
     if (attached) await requests!.notifyCreated(attached, userId);
     if(dto.matchingMode!=='manual')await this.maybeAutoDesign((doc as { orderId?: unknown }).orderId ?? f.orderId, userId);
     return this.get(String(doc._id));
@@ -494,7 +503,7 @@ export class IncomesService {
       if (!requests || !session) return;
       if (attachRequest) return requests.attachIncomeInSession(cur._id, session, actor?.id, false);
       if (requestAffected) await requests.recalc(cur.productRequestId, session);
-    }, !!requests);
+    }, !!requests, dto.version !== undefined && f.lineType === 'service' && cur.lineType !== 'service' && !cur.productId);
     const attached = await (attachRequest && requests ? requests.retryCreation(write) : write());
     if (attached) await requests!.notifyCreated(attached, actor?.id);
     await this.notifyNoContract(cur as Record<string, unknown>, f, actor).catch(() => undefined);

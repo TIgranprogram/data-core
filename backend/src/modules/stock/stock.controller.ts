@@ -18,7 +18,7 @@ import { StockZonesService } from '../stock-zones/stock-zones.service';
 import { StockCoordinateDto } from './stock-coordinate.dto';
 import { StockService } from './stock.service';
 import { StockItemReservationsDto } from './stock-item-reservations.dto';
-import { StockItemsPageDto, StockLookupResultDto } from './stock-search-response.dto';
+import { StockItemsPageDto, StockItemsRowDto, StockLookupResultDto } from './stock-search-response.dto';
 import { ITEM_SORT } from './stock.types';
 
 const NO_ACTIVE_WAREHOUSE = { type: HttpErrorResponseDto, description: 'STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке' };
@@ -120,6 +120,11 @@ export class StockController {
   @ApiQuery({ name: 'catalogLength', required: false, description: 'ID длины из catalogFacets.length' })
   @ApiQuery({ name: 'catalogPitch', required: false, description: 'ID шага резьбы из catalogFacets.pitch' })
   @ApiQuery({ name: 'catalogStandard', required: false, description: 'ID стандарта из catalogFacets.standard' })
+  @ApiQuery({ name: 'catalogWheelKind', required: false, description: 'ID вида круга или диска из catalogFacets.wheelKind' })
+  @ApiQuery({ name: 'catalogOuterDiameter', required: false, description: 'ID наружного диаметра в мм из catalogFacets.outerDiameter' })
+  @ApiQuery({ name: 'catalogWheelThickness', required: false, description: 'ID толщины в мм из catalogFacets.wheelThickness' })
+  @ApiQuery({ name: 'catalogBore', required: false, description: 'ID посадочного диаметра в мм из catalogFacets.bore' })
+  @ApiQuery({ name: 'catalogGrit', required: false, description: 'ID зернистости из catalogFacets.grit' })
   @ApiQuery({ name: 'catalogPipe', required: false, description: 'Точный складской ключ вида трубы, сортамента и длины; длина 0 — обрезок' })
   @ApiQuery({ name: 'catalogDiameter', required: false, description: 'Диаметр в мм вне отдельных признаков для труб и листов' })
   list(@Query() q: Record<string, string>, @StockScoped() own: StockScope | null) {
@@ -193,6 +198,7 @@ export class StockController {
 
   @Get('items/:id')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiOkResponse({ type: StockItemsRowDto })
   @ApiConflictResponse(NO_ACTIVE_WAREHOUSE)
   get(@Param('id') id: string, @StockScoped() scope: StockScope | null) {
     return this.stock.getItem(id, scope);

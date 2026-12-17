@@ -13,7 +13,7 @@ import { createExport, createProjectZip, type ExportType } from './project-downl
 import { prepareProjectFiles, readProjectFile, readProjectFiles, type ProjectFile } from './project-files';
 import { editLine, projectCatalog, type SavedLine } from './project-match';
 import { prepareIssueSnapshots, type IssuedPack, type IssueSnapshot } from './project-issue';
-import type { ProjectEdit } from './project.dto';
+import type { ProjectEdit, ProjectTemplatePreview } from './project.dto';
 import { defaultProjectTemplate, type ProjectTemplateEdit } from './project-template';
 import { canApprove, projectSnapshot, projectTerms, requireApprover, type SavedCompany } from './project-approval';
 
@@ -193,6 +193,23 @@ export class OfferProjectsService {
     if (row.version !== version) throw stale();
     const view = await this.exportView(user, row);
     return createExport(this.db, this.bgs, view, row.lines, kind, companyId);
+  }
+
+  async previewTemplate(user: Actor, id: string, dto: ProjectTemplatePreview) {
+    const row = await this.find(user, id);
+    if (row.issued || row.version !== dto.version) throw stale();
+    const selected = row.companies.filter(c => c.companyId === dto.companyId);
+    if (selected.length !== 1) throw new BadRequestException('Выберите фирму проекта');
+    // Как при сохранении проверяем условия, но заменяем шаблон только в копии для печати.
+    const draft = projectSnapshot({ ...selected[0], template: dto.template });
+    const companies = row.companies.map(c => c.companyId === dto.companyId ? draft : c);
+    const view = await this.exportView(user, { ...row, companies });
+    const bytes = await createExport(this.db, this.bgs, view, row.lines, 'preview-pdf', dto.companyId);
+    // Пока собирались фотографии и PDF, проект могли изменить или выпустить.
+    if (!await this.projects.findOne({
+      _id: row._id, scope: scopeOf(user), version: dto.version, issued: { $exists: false },
+    }, { projection: { _id: 1 } })) throw stale();
+    return bytes;
   }
 
   async cardPdf(user: Actor, projectId: string, companyId: string, cardId: string) {

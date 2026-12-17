@@ -51,7 +51,7 @@ describe('incomeDerived', () => {
 
 describe('IncomesService', () => {
   let colls: Record<string, Array<Record<string, unknown>>>;
-  let model: { find: jest.Mock; findOne: jest.Mock; countDocuments: jest.Mock; aggregate: jest.Mock; create: jest.Mock; updateOne: jest.Mock; distinct: jest.Mock };
+  let model: { find: jest.Mock; findOne: jest.Mock; countDocuments: jest.Mock; aggregate: jest.Mock; create: jest.Mock; updateOne: jest.Mock; distinct: jest.Mock; exists: jest.Mock };
   let service: IncomesService;
   /** Что вернёт findOne по _id (текущая запись) и по clientUid (дубль). */
   let current: Record<string, unknown> | null;
@@ -69,6 +69,7 @@ describe('IncomesService', () => {
     });
     const connection = { db: { collection: jest.fn(collection) }, startSession: async () => ({ withTransaction: async (fn: () => Promise<unknown>) => fn(), endSession: async () => undefined }) };
     model = {
+      exists: jest.fn(async () => null),
       find: jest.fn(() => chain([])),
       findOne: jest.fn((f: Record<string, unknown>) => chain(f.clientUid ? dup : current)),
       countDocuments: jest.fn(() => chain(0)),
@@ -187,6 +188,7 @@ describe('IncomesService', () => {
       const cur = { _id: new Types.ObjectId(), title: 'x' };
       model.findOne.mockImplementation((f: Record<string, unknown>) => chain(f.orderId ? { lineNo: 4 } : f.clientUid ? null : cur));
       await service.create({ title: 'Скамья', orderId: String(orderId) } as never);
+      expect(model.exists).toHaveBeenCalledWith({ orderId, matchingMode: 'manual', deletedAt: null, cancelledAt: null });
       const arg = model.create.mock.calls[0][0][0];
       expect(arg).toMatchObject({ orderNo: '123', customer: 'ООО Ромашка', paymentForm: 'б/р', lineNo: 5 });
     });

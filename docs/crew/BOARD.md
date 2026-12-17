@@ -5,6 +5,10 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C348 | Распределение позиций и передача в проектирование | [ТЗ](C348-production/TZ.md) · [План](../../starozhil/PLAN.md#task-C348) |
+| C347 | Оформление КП и предварительный просмотр | [ТЗ](C347-offer-template/TZ.md) · [План](../../starozhil/PLAN.md#task-C347) |
+| C346 | Фильтры и таблица остатков | [ТЗ](C346-stock-filters/TZ.md) · [План](../../starozhil/PLAN.md#task-C346) |
+| C345 | Характеристики под названием в строке КП | [ТЗ](C345-offer-specs/TZ.md) · [План](../../starozhil/PLAN.md#task-C345) |
 | C344 | Конструктор изделия | [ТЗ](C344-product-builder/TZ.md) · [План](../../starozhil/PLAN.md#task-C344) |
 | C340 | Галерея остатков | [ТЗ](C340-stock-gallery/TZ.md) · [План](../../starozhil/PLAN.md#task-C340) |
 | C339 | Варианты КП по фирмам | [ТЗ](C339-offer-variants/TZ.md) · [План](../../starozhil/PLAN.md#task-C339) |

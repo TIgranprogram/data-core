@@ -2,11 +2,29 @@
 // Возвращает { text, tone, btn?: { label, href | stage } }; stage — смена этапа (кнопка только при праве правки).
 const q = encodeURIComponent;
 
+export const liveLines = (o) => (o.lines || []).filter(l => !l.cancelledAt);
+export const isService = l => l.lineType === 'service' || l.matchStatus === 'none' || ['service', 'work'].includes(l.product?.kind);
+export const waitingDesign = l => !isService(l) && l.lineType === 'new_product' && !l.productId && !l.product?.id;
+export const needsChoice = l => !isService(l) && !waitingDesign(l)
+  && (l.unassigned || l.matched === false || l.matchStatus === 'auto');
+
+/** Учитываем состояние каждой строки договора, а не общее число строк в заказе. */
+export function distribution(r) {
+  const active = (r.orders || [r]).filter(o => ['new', 'production'].includes(o.stage || 'new')
+    && !o.archived && !o.activeArchiveVersion);
+  const lines = active.flatMap(liveLines);
+  const empty = active.filter(o => !liveLines(o).length);
+  const choice = lines.filter(needsChoice);
+  const waiting = lines.filter(waitingDesign);
+  return { empty, choice, waiting, ready: active.length > 0 && !empty.length && !choice.length && !waiting.length };
+}
+
 /** Счётчики с сервера (могут отсутствовать — тогда считаем нулём). */
 export function orderCounts(r) {
   const c = r?.counts || {};
   return {
-    unassigned: Number(r?.unassignedCount) || 0,
+    unassigned: Math.max(0, (Number(r?.unassignedCount) || 0) - (Number(r?.waitingDesignCount) || 0)),
+    waiting: Number(r?.waitingDesignCount) || 0,
     design: Number(c.design) || 0,
     requests: Number(c.requests) || 0,
     work: Number(c.inWork ?? c.work) || 0,
@@ -31,12 +49,13 @@ export function nextStep(r) {
   const n = orderCounts(r);
   const open = { label: 'Открыть заказ', href: `#salesorders?open=${k}` };
   let s;
-  if (r.stage === 'new' && !r.lineCount) s = { text: 'Добавьте позиции', tone: 'neg', btn: open };
+  if (r.stage === 'new' && (!r.lineCount || r.emptyContractCount > 0)) s = { text: 'Добавьте позиции', tone: 'neg', btn: { ...open, label: '+ Позиция', href: open.href + '&tab=add' } };
   else if (n.unassigned > 0 && ['new', 'production'].includes(r.stage)) s = { text: `Распределите ${n.unassigned} поз.: выберите изделие или услугу`, tone: 'neg', btn: { label: 'Распределить', href: `#salesorders?open=${k}&tab=distribute` } };
-  else if (r.stage === 'new' && n.design > 0) s = { text: `Проектирование: ${n.design} задач в работе`, tone: 'muted', btn: { label: 'В проектирование', href: `#design?q=${q(r.productionNo || r.key || '')}` } };
-  else if (r.stage === 'new') s = { text: 'Позиции распределены — заказ появится в «Проектирование» сам', tone: 'muted' };
+  else if (n.waiting > 0 && ['new', 'production'].includes(r.stage)) s = { text: `Ждут проектировщика: ${n.waiting}`, tone: 'muted', btn: open };
+  else if (r.stage === 'new' && n.design > 0 && r.orderIds?.length === 1) s = { text: `Проектирование: ${n.design} задач в работе`, tone: 'muted', btn: { label: 'В проектирование', href: `#design?orderId=${q(r.orderIds[0])}` } };
+  else if (r.stage === 'new') s = { text: 'Проверьте позиции и задачи проектирования', tone: 'muted', btn: open };
   else if (r.stage === 'production' && n.requests > 0) s = { text: `Ждём материалы: ${n.requests} заявок`, tone: 'muted', btn: { label: 'Заявки', href: `#requests?q=${k}` } };
-  else if (r.stage === 'production' && n.work > 0) s = { text: `Изготовление: ${n.work} заданий в работе`, tone: 'muted', btn: { label: 'Работа', href: `#work?q=${k}` } };
+  else if (r.stage === 'production' && n.work > 0) s = { text: `Изготовление: ${n.work} заданий в работе`, tone: 'muted', btn: r.orderIds?.length === 1 ? { label: 'Работа', href: `#work?orderId=${q(r.orderIds[0])}` } : r.orderIds?.length ? open : { label: 'Работа', href: `#work?q=${k}` } };
   else if (r.stage === 'production' && r.readiness?.ready) s = { text: 'Всё готово — отметьте готовность к отгрузке', tone: 'ok', btn: { label: 'Готов к отгрузке', stage: 'ready' } };
   else if (r.stage === 'production') s = { text: 'Не готово: см. «Готовность» в заказе', tone: 'muted', btn: open };
   else if (r.stage === 'ready') s = passportsStep(r, k);

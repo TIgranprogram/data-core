@@ -2,7 +2,34 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { nextStep } = await import('./salesorders-next.js');
+const { distribution, nextStep } = await import('./salesorders-next.js');
+
+test('C348: список различает добавление, выбор, ожидание и точную доску договора', () => {
+  const row = { stage: 'new', key: '36-26', lineCount: 11, orderIds: ['a'], counts: { design: 1 } };
+  assert.equal(nextStep({ ...row, lineCount: 0 }).btn.label, '+ Позиция');
+  assert.equal(nextStep({ ...row, emptyContractCount: 1 }).btn.label, '+ Позиция');
+  const some = { ...row, waitingDesignCount: 1, unassignedCount: 4 };
+  assert.match(nextStep(some).text, /Распределите 3 поз/);
+  assert.equal(nextStep({ ...some, waitingDesignCount: 4 }).btn.label, 'Открыть заказ');
+  assert.equal(nextStep(row).btn.href, '#design?orderId=a');
+  assert.equal(nextStep({ ...row, orderIds: ['a', 'b'] }).btn.href, '#salesorders?open=36-26');
+});
+
+test('C348: действующие позиции каждого договора, ожидание отдельно от выбора', () => {
+  const done = { stage: 'closed', lines: [{ unassigned: true }] };
+  const service = { lineType: 'service' };
+  const waiting = { lineType: 'new_product', unassigned: true };
+  const product = { productId: 'p' };
+  const choice = { unassigned: true };
+  const state = (...lines) => distribution({ orders: [done, { stage: 'new', lines }] });
+  assert.equal(state({ cancelledAt: '2026-12-17' }).ready, false);
+  const mixed = state(waiting, service, choice, product);
+  assert.deepEqual(mixed.choice, [choice]);
+  assert.deepEqual(mixed.waiting, [waiting]);
+  assert.equal(state({ ...product, matchStatus: 'auto' }).ready, false);
+  assert.equal(state(waiting).ready, false);
+  assert.equal(state(product, service).ready, true);
+});
 
 test('готов и отгружено ведут к паспортам заказа', () => {
   const ready = nextStep({ stage: 'ready', key: '21-26', orderIds: ['abc'] });

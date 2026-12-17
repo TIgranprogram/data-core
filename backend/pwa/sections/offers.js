@@ -327,6 +327,7 @@ export const offers = {
     export: false,
     createLabel: 'КП', headActions: () => [...projectEntry(), funnelButton()],
     searchPlaceholder: 'Поиск: номер, заказчик…',
+    wrapChips: true,
     emptyText: 'КП пока нет.',
     emptyHint: 'Добавьте изделия из «Продукции» кнопкой «В КП» или нажмите «+ КП».',
     filters: [

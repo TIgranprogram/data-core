@@ -10,6 +10,18 @@ S — маленькая правка, S/M — небольшое изменен
 
 ### Ежедневные сценарии сотрудников
 
+<a id="task-C348"></a>
+- [x] **C348** · Распределение позиций и передача в проектирование. · L · P1 · [ТЗ](../docs/crew/C348-production/TZ.md) · [Приёмка](../docs/crew/C348-production/UI-REVIEW.md) · участок: salesorders, matching, design, work
+
+<a id="task-C347"></a>
+- [x] **C347** · Оформление КП и предварительный просмотр. · M · P1 · [ТЗ](../docs/crew/C347-offer-template/TZ.md) · [Приёмка](../docs/crew/C347-offer-template/UI-REVIEW.md) · участок: offers
+
+<a id="task-C346"></a>
+- [x] **C346** · Фильтры и таблица остатков. · M · P1 · [ТЗ](../docs/crew/C346-stock-filters/TZ.md) · [Приёмка](../docs/crew/C346-stock-filters/UI-REVIEW.md) · участок: stock
+
+<a id="task-C345"></a>
+- [x] **C345** · Характеристики под названием в строке КП. · M · P1 · [ТЗ](../docs/crew/C345-offer-specs/TZ.md) · [Приёмка](../docs/crew/C345-offer-specs/UI-REVIEW.md) · участок: offers
+
 <a id="task-C344"></a>
 - [x] **C344** · Конструктор изделия, общие части и выбор замен. · L · P1 · [ТЗ](../docs/crew/C344-product-builder/TZ.md) · [Отчёт](../docs/crew/C344-product-builder/REPORT.md) · участок: products
 

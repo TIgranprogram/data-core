@@ -1,8 +1,10 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsMongoId, IsOptional, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsMongoId, IsOptional, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export class ConfirmMatchDto {
+  @ApiPropertyOptional({ description: 'Версия позиции при выборе (0, если версии ещё нет)', minimum: 0 })
+  @ValidateIf((_, value) => value !== undefined) @IsInt() @Min(0) expectedVersion?: number;
   @ApiProperty({ description: 'Позиция договора (incomes)' }) @IsMongoId() lineId!: string;
   @ApiProperty({ description: 'Изделие (products)' }) @IsMongoId() productId!: string;
 }

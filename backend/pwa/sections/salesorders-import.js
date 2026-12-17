@@ -3,6 +3,7 @@
  * Формат: один лист, шапка «ключ | значение», затем строка «№ | НАИМЕНОВАНИЕ | …» и позиции.
  */
 import { h } from '../core/dom.js';
+import { newUid } from '../core/format.js';
 import { api, session } from '../core/api.js';
 import { downloadXlsx } from '../core/xlsx-write.js';
 import { normalizeDelimitedTable, readTableFile } from '../core/xlsx-read.js';
@@ -129,7 +130,7 @@ function previewBody(parsed) {
   );
 }
 
-async function uploadParsed(parsed) {
+async function uploadParsed(parsed, receipt) {
   const h0 = parsed.header;
   const companyName = /ссю|спортстрой/i.test(h0.companyName || '') ? 'ССЮ'
     : /сию|спортин/i.test(h0.companyName || '') ? 'СИЮ'
@@ -146,15 +147,16 @@ async function uploadParsed(parsed) {
     ...(h0.productionDeadline ? { productionDeadline: h0.productionDeadline } : {}),
     ...(h0.deliveryDeadline ? { deliveryDeadline: h0.deliveryDeadline } : {}),
     ...(h0.shipDate ? { shipDate: h0.shipDate } : {}),
-    clientUid: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()),
+    clientUid: receipt.header,
   };
-  const order = await api('/salesorders', { method: 'POST', body });
+  const order = receipt.order ||= await api('/salesorders', { method: 'POST', body });
   const orderId = order.id || order._id;
-  for (const l of parsed.lines) {
+  for (; receipt.next < parsed.lines.length; receipt.next++) {
+    const l = parsed.lines[receipt.next];
     await api('/incomes', {
       method: 'POST',
       body: {
-        orderId,
+        orderId, clientUid: receipt.rows[receipt.next],
         title: l.title,
         qty: l.qty,
         unit: l.unit,
@@ -180,6 +182,8 @@ export async function importOrderExcel() {
   let parsed;
   try { parsed = parseOrderImport(await readTableFile(file)); }
   catch (e) { toastError(e); return null; }
+  // При повторе внутри того же окна продолжаем с первой неподтверждённой строки.
+  const receipt = { header: newUid(), rows: parsed.lines.map(() => newUid()), next: 0 };
   const saved = await modal({
     title: 'Импорт заказа из Excel',
     okText: parsed.ok ? 'Загрузить на сайт' : 'Понятно',
@@ -188,7 +192,7 @@ export async function importOrderExcel() {
     body: previewBody(parsed),
     onOk: async () => {
       if (!parsed.ok) return true;
-      const order = await uploadParsed(parsed);
+      const order = await uploadParsed(parsed, receipt);
       toast(`Заказ загружен: ${order.productionNo || order.orderNo || ''} · позиций ${parsed.lines.length}`);
       return order;
     },

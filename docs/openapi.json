@@ -2923,6 +2923,41 @@
             "schema": {}
           },
           {
+            "name": "catalogGrit",
+            "required": false,
+            "in": "query",
+            "description": "ID зернистости из catalogFacets.grit",
+            "schema": {}
+          },
+          {
+            "name": "catalogBore",
+            "required": false,
+            "in": "query",
+            "description": "ID посадочного диаметра в мм из catalogFacets.bore",
+            "schema": {}
+          },
+          {
+            "name": "catalogWheelThickness",
+            "required": false,
+            "in": "query",
+            "description": "ID толщины в мм из catalogFacets.wheelThickness",
+            "schema": {}
+          },
+          {
+            "name": "catalogOuterDiameter",
+            "required": false,
+            "in": "query",
+            "description": "ID наружного диаметра в мм из catalogFacets.outerDiameter",
+            "schema": {}
+          },
+          {
+            "name": "catalogWheelKind",
+            "required": false,
+            "in": "query",
+            "description": "ID вида круга или диска из catalogFacets.wheelKind",
+            "schema": {}
+          },
+          {
             "name": "catalogStandard",
             "required": false,
             "in": "query",
@@ -3573,6 +3608,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockItemsRowDto"
+                }
+              }
+            }
+          },
           "409": {
             "description": "STOCK_DEFAULT_REQUIRED — нет действующего склада, а запись сейчас недоступна на этой площадке",
             "content": {
@@ -16831,6 +16876,45 @@
         "tags": [
           "КП"
         ]
+      },
+      "post": {
+        "operationId": "OfferProjectsController_previewTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectTemplatePreview"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Проверочный PDF с временным оформлением без сохранения и выпуска",
+            "content": {
+              "application/pdf": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "КП"
+        ]
       }
     },
     "/api/offers/projects/{id}/client-pdf": {
@@ -26004,6 +26088,26 @@
           }
         }
       },
+      "StockWheelSpecsDto": {
+        "type": "object",
+        "properties": {
+          "wheelKind": {
+            "type": "string"
+          },
+          "outerDiameter": {
+            "type": "string"
+          },
+          "wheelThickness": {
+            "type": "string"
+          },
+          "bore": {
+            "type": "string"
+          },
+          "grit": {
+            "type": "string"
+          }
+        }
+      },
       "StockDimensionsDto": {
         "type": "object",
         "properties": {
@@ -26142,6 +26246,14 @@
           },
           "free": {
             "type": "number"
+          },
+          "wheelSpecs": {
+            "description": "Маркировка абразивного круга или диска из названия. Только распознанные признаки, размеры в мм.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/StockWheelSpecsDto"
+              }
+            ]
           },
           "article": {
             "type": "string",
@@ -26410,7 +26522,7 @@
           "count"
         ]
       },
-      "CatalogFacetsResponseDto": {
+      "StockCatalogFacetsDto": {
         "type": "object",
         "properties": {
           "family": {
@@ -26444,6 +26556,36 @@
             }
           },
           "standard": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "wheelKind": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "outerDiameter": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "wheelThickness": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "bore": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "grit": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/CatalogChoiceDto"
@@ -26487,10 +26629,10 @@
             "type": "string"
           },
           "catalogFacets": {
-            "description": "Присутствует при catalogFacets=1",
+            "description": "При catalogFacets=1. Дополнительные признаки при выборе типа «Круг», «Диск» или фильтра маркировки.",
             "allOf": [
               {
-                "$ref": "#/components/schemas/CatalogFacetsResponseDto"
+                "$ref": "#/components/schemas/StockCatalogFacetsDto"
               }
             ]
           }
@@ -29949,6 +30091,55 @@
           "updatedAt"
         ]
       },
+      "CatalogFacetsResponseDto": {
+        "type": "object",
+        "properties": {
+          "family": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "type": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "thread": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "length": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "pitch": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          },
+          "standard": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CatalogChoiceDto"
+            }
+          }
+        },
+        "required": [
+          "family",
+          "type",
+          "thread",
+          "length",
+          "pitch",
+          "standard"
+        ]
+      },
       "SupplierCatalogPageDto": {
         "type": "object",
         "properties": {
@@ -31245,6 +31436,10 @@
       "SalesOrderDto": {
         "type": "object",
         "properties": {
+          "requireDistribution": {
+            "type": "boolean",
+            "description": "Проверить распределение перед сменой этапа в Рабочем месте"
+          },
           "productionAssignment": {
             "type": "string",
             "enum": [
@@ -31394,6 +31589,24 @@
       "ProductionStageDto": {
         "type": "object",
         "properties": {
+          "expectedOrderIds": {
+            "description": "Договоры заказа в момент выбора",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "selectedOrderIds": {
+            "description": "Перевести только выбранные договоры",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "requireDistribution": {
+            "type": "boolean",
+            "description": "Проверить распределение перед сменой этапа в Рабочем месте"
+          },
           "stage": {
             "type": "string",
             "enum": [
@@ -31656,6 +31869,11 @@
       "CreateProductRequestDto": {
         "type": "object",
         "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "description": "Версия позиции incomeId при выборе (0, если версии ещё нет)",
+            "minimum": 0
+          },
           "incomeId": {
             "type": "string",
             "description": "Позиция заказа (incomes): она станет «Новым изделием» и привяжется к заявке (нужны количество и цена)"
@@ -32371,6 +32589,11 @@
       "ConfirmMatchDto": {
         "type": "object",
         "properties": {
+          "expectedVersion": {
+            "type": "number",
+            "description": "Версия позиции при выборе (0, если версии ещё нет)",
+            "minimum": 0
+          },
           "lineId": {
             "type": "string",
             "description": "Позиция договора (incomes)"
@@ -32446,6 +32669,10 @@
       "FromOrderDto": {
         "type": "object",
         "properties": {
+          "onlyMissing": {
+            "type": "boolean",
+            "description": "Передать только позиции, у которых ещё нет задачи, включая завершённые"
+          },
           "orderId": {
             "type": "string",
             "description": "Заказ (salesorders)"
@@ -33481,6 +33708,25 @@
         },
         "required": [
           "version"
+        ]
+      },
+      "ProjectTemplatePreview": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "companyId": {
+            "type": "string"
+          },
+          "template": {
+            "$ref": "#/components/schemas/ProjectTemplate"
+          }
+        },
+        "required": [
+          "version",
+          "companyId",
+          "template"
         ]
       },
       "UploadBackgroundDto": {

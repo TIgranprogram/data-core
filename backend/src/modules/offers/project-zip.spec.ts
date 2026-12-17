@@ -12,6 +12,8 @@ import { projectTerms } from './project-approval';
 import { prepareIssueSnapshots } from './project-issue';
 import { OfferProjectsService } from './offer-projects.service';
 
+type ServiceArgs = ConstructorParameters<typeof OfferProjectsService>;
+
 type Args = Parameters<typeof createProjectZip>;
 const id = () => new Types.ObjectId().toHexString();
 const picture = (background: string) => sharp({ create: { width: 80, height: 100, channels: 3, background } }).jpeg().toBuffer();
@@ -77,6 +79,74 @@ async function fixture(issued = false, count = issued ? 1 : 42) {
   }
   return { db, bgs, view, saved, cards, blanks, next, read, parts };
 }
+
+describe('C347 · пробное оформление проекта КП', () => {
+  async function setup() {
+    const { db, bgs, view, saved, blanks, read } = await fixture(false, 1);
+    const row = { ...view, _id: new Types.ObjectId(view.id), scope: '', lines: saved,
+      companies: view.companies.map(f => ({ ...f, approval: { by: id(), username: 'admin', at: new Date() } })) };
+    const findOne = jest.fn(async (query: { scope: string; version?: number }) =>
+      query.scope === row.scope && (query.version === undefined || query.version === row.version) ? row : null);
+    const connection = { db: { collection: (name: string) => name === 'offerprojects' ? { findOne } : db.collection(name) } };
+    const firms = row.companies.map(f => ({ id: f.companyId, name: f.name, hasBlank: true }));
+    const offers = { companies: async () => ({ items: firms }) };
+    const service = new OfferProjectsService(connection as unknown as ServiceArgs[0], offers as unknown as ServiceArgs[1], bgs);
+    const actor = { id: id(), username: 'manager', role: 'manager' };
+    const dto = { version: row.version, companyId: row.companies[1].companyId, template: {
+      ...defaultProjectTemplate(), payment: 'Пробный аванс', delivery: 'Послезавтра', warranty: 'Два года', details: 'Новый адрес',
+    } };
+    const preview = () => service.previewTemplate(actor, row.id, dto);
+    return { row, blanks, read, findOne, actor, dto, service, preview };
+  }
+
+  it('показывает новый текст, бланк и фото только выбранной фирмы, оставляет проект и согласования в исходном виде', async () => {
+    const { row, blanks, read, preview, dto, actor, service } = await setup();
+    const before = JSON.stringify(row);
+    const text = jest.spyOn(PDFKit.prototype, 'text');
+    try {
+      const file = await preview();
+      const pdf = await PDFDocument.load(file);
+      expect(pdf.getPageCount()).toBe(1);
+      const commands = inflateSync((pdf.getPage(0).node.Contents() as PDFRawStream).getContents()).toString('ascii');
+      expect(commands.match(/\/I\d+ Do/g)).toHaveLength(2);
+      expect(blanks.map(b => file.includes(b))).toEqual([false, true, false]);
+      const printed = text.mock.calls.map(([value]) => value).join(' ');
+      for (const value of ['Для проверки', 'Ориентировочно', 'СИЮ', 'Пробный аванс', 'Послезавтра', 'Два года', 'Новый адрес']) {
+        expect(printed).toContain(value);
+      }
+      expect(printed).not.toMatch(noSecrets);
+      expect(printed).not.toMatch(/ССЮ|Приват-деал|Условие-/);
+      text.mockClear();
+      await service.download(actor, row.id, 'preview-pdf', row.version, dto.companyId);
+      const saved = text.mock.calls.map(([value]) => value).join(' ');
+      expect(saved).toContain('Условие-1');
+      expect(saved).not.toContain('Пробный аванс');
+      expect(JSON.stringify(row)).toEqual(before);
+      expect(new Set(read.mock.calls.map(([name]) => name))).toEqual(new Set(['products', 'offerprojectfiles']));
+    } finally { text.mockRestore(); }
+  });
+
+  it('проверяет область, фирму, версию, условия и выпуск до чтения файлов', async () => {
+    const { row, read, actor, service, dto, preview } = await setup();
+    await expect(service.previewTemplate({ ...actor, organizationId: id() }, row.id, dto)).rejects.toThrow('не найден');
+    await expect(service.previewTemplate(actor, row.id, { ...dto, companyId: id() })).rejects.toThrow('Выберите фирму');
+    await expect(service.previewTemplate(actor, row.id, { ...dto, version: 1 })).rejects.toThrow('изменился');
+    const long = 'а'.repeat(1000);
+    await expect(service.previewTemplate(actor, row.id, { ...dto, template: {
+      ...dto.template, payment: long, delivery: long, warranty: long,
+    } })).rejects.toThrow('3000');
+    row.issued = { packId: id(), items: [] };
+    await expect(preview()).rejects.toThrow('изменился');
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('отбрасывает готовый PDF, если во время печати изменилась версия проекта', async () => {
+    const { row, dto, findOne, preview } = await setup();
+    findOne.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
+    await expect(preview()).rejects.toThrow('изменился');
+    expect(findOne.mock.calls[1][0]).toEqual({ _id: row._id, scope: row.scope, version: dto.version, issued: { $exists: false } });
+  });
+});
 
 describe('C339 · комплект проектов КП', () => {
   it.each([false, true])('отдаёт три изолированные пары PDF и Excel, выпуск %s', async issued => {

@@ -8,7 +8,7 @@ import { actions, badge, button, clamp, confirmDlg, errText, fileButton, hint, l
 import { screenCard } from '../../ui/kit/screens/card.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
 import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, lineBody, projectReview } from './project-model.js';
-import { savedTemplate } from './project-template.js';
+import { savedTemplate } from './project-design.js';
 import { lineEditor, projectThumbnails } from './project-line.js';
 import { firmName, projectForm, totals } from './project-form.js';
 
@@ -133,7 +133,7 @@ function approval(p, firm, name, ctx) {
 
 function previews(p, ctx) {
   if (!p.companies.length) return hint('Чтобы проверить вид КП для заказчика, выберите фирму и сохраните проект.');
-  return section({ title: 'КП по фирмам', count: p.companies.length, fixed: true, body: stack(
+  return section({ title: 'Как увидит заказчик', count: p.companies.length, fixed: true, body: stack(
     allFiles(p),
     ...p.companies.map(f => {
       const name = firmName(p, f.companyId);
@@ -146,7 +146,8 @@ function previews(p, ctx) {
           }) }),
           download('Образец Excel', path(p) + '/preview-excel', 'Образец.xlsx', query),
           download('Образец PDF', path(p) + '/preview-pdf', 'Образец.pdf', query),
-        ), approval(p, f, name, ctx), savedTemplate(f, name, ctx)),
+          savedTemplate(p, f, name, ctx),
+        ), approval(p, f, name, ctx)),
       });
     }),
   ) });

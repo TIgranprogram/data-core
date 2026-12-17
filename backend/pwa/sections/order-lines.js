@@ -1,10 +1,12 @@
-import { api, patchVersioned } from '../core/api.js';
+import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
+import { patch } from '../core/router.js';
 import { qty } from '../core/format.js';
 import { modal } from '../ui/kit/dialog.js';
 import { toast } from '../ui/kit/toast.js';
-import { patch } from '../core/router.js';
-import { button, select } from '../ui/kit/index.js';
+import { actions, badge, button, enhanceSelect, field, link, select, stack, toastError } from '../ui/kit/index.js';
+import { openProductPicker } from './order-product-picker.js';
+import { isService, needsChoice, waitingDesign } from './salesorders-next.js';
 
 /**
  * Позиции заказа трёх видов: изделие / новое изделие (ждёт проектировщика) / услуга (справочник «Услуги»).
@@ -109,60 +111,85 @@ export function lineBody(body, v) {
 
 /** Состояние позиции словами менеджера (null — обычная распределённая). */
 export function lineMark(l) {
-  if (l.lineType === 'service') return h('span', { class: 'badge info', title: 'Услуга: в производство не идёт' }, 'Услуга');
-  if (l.lineType === 'new_product' && l.unassigned !== false && !l.productId) return h('span', { class: 'badge warn', title: 'Заявка ушла проектировщику. Пока изделие не подтверждено, «В производство» недоступно.' }, 'Новое изделие, ждёт проектировщика');
-  if (l.unassigned) return h('span', { class: 'badge warn', title: 'Позиция не связана с изделием и не услуга: распределите её ниже.' }, 'Не распределена');
+  if (isService(l)) return badge(l.lineType === 'service' || ['service', 'work'].includes(l.product?.kind) ? 'Услуга' : 'Не изделие', 'info');
+  if (waitingDesign(l)) return l.productRequestId && session.sees('design')
+    ? link({ href: '#design?of=prodreq&open=' + encodeURIComponent(l.productRequestId), label: 'Ждёт проектировщика', title: 'Открыть заявку на новое изделие' })
+    : badge('Ждёт проектировщика', 'warn');
+  if (needsChoice(l)) return badge('Не распределена', 'warn');
   return null;
 }
 
-export const countOf = (o) => Number(o?.unassignedCount ?? (o?.orders ? o.orders.reduce((s, x) => s + countOf(x), 0) : (o?.lines || []).filter((l) => l.unassigned && !l.cancelledAt).length)) || 0;
-
 /** Плашка-счётчик «не распределено: N». */
-export const countBadge = (n) => (n > 0 ? h('span', { class: 'badge warn', title: 'Позиции без изделия и не услуги. Пока они есть, «В производство» недоступно.' }, qty(n)) : null);
+export const countBadge = (n) => (n > 0 ? h('span', { class: 'badge warn', title: 'Позиции без изделия и не услуги. Пока они есть, «В производство» недоступно.' }, 'Без изделия: ' + qty(n)) : null);
 
 /** «Это услуга»: 2 поля в окне — услуга и цена. */
-function serviceDialog(l) {
-  const sel = select({ label: 'Услуга', options: [['', 'Выберите…']] });
+async function serviceDialog(l, owner) {
+  const types = await serviceTypes();
+  if (!owner.isConnected) return;
+  const sel = select({ label: 'Услуга', options: [['', 'Выберите…'], ...types] });
+  const service = field('Услуга', sel);
+  enhanceSelect(sel);
   const price = h('input', { type: 'number', min: '0', step: 'any', placeholder: 'Цена за единицу, ₽', value: l.unitPrice ? String(l.unitPrice) : '' });
   const note = h('p', { class: 'hint' }, 'Услуга не идёт в производство и не требует изделия. Список — из Справочники → Услуги.');
-  serviceTypes().then((ts) => { sel.append(...ts.map((t) => h('option', { value: t.value }, t.label))); if (!ts.length) note.textContent = NO_TYPES; });
+  if (!types.length) note.textContent = NO_TYPES;
   return modal({
     title: 'Это услуга', okText: 'Сохранить',
-    body: h('div', null, note, h('label', { class: 'field' }, h('span', null, 'Услуга'), sel), h('label', { class: 'field' }, h('span', null, 'Цена, ₽'), price)),
+    body: stack(h('b', null, l.title), note, service, field('Цена за единицу, ₽', price)),
     onOk: async () => {
       if (!sel.value) throw new Error('Выберите услугу из справочника');
       if (!(Number(price.value) > 0)) throw new Error('Впишите цену услуги');
-      return patchVersioned(`/incomes/${l.id}`, l, { lineType: 'service', serviceId: sel.value, unitPrice: Number(price.value) });
+      return api(`/incomes/${l.id}`, { method: 'PATCH', body: {
+        version: Number(l.version ?? 0), lineType: 'service', serviceId: sel.value, unitPrice: Number(price.value),
+      } });
     },
   });
 }
 
-async function newProduct(l) {
-  await api('/product-requests', { method: 'POST', body: { incomeId: l.id } });
-  toast('Заявка ушла проектировщику. Позиция ждёт нового изделия.');
-  return true;
-}
-
 export function focusDistribution(root) {
-  const block = root?.querySelector('[data-order-distribution]');
-  if (!block) { toast('Нет позиций, для которых сейчас можно выбрать распределение.'); return; }
-  block.querySelector('button')?.focus({ preventScroll: true });
-  block.scrollIntoView({ block: 'start' });
+  const first = root.querySelector('[data-order-distribution] button');
+  if (!first) return;
+  first.focus({ preventScroll: true });
+  first.closest('tr').scrollIntoView({ block: 'center' });
 }
 
-/** Блок «Распределение» в договоре: позиции без изделия, у каждой три выхода. Нет таких — null. */
-export function distribBlock(o, reload) {
-  const open = (o.lines || []).filter((l) => l.unassigned && !l.cancelledAt && !(l.lineType === 'new_product' && l.productRequestId));
-  if (!open.length) return null;
-  const done = (r) => { if (r) { window.dispatchEvent(new CustomEvent('data-changed')); reload?.(); } };
-  const fail = (e) => toast(e?.message || 'Не получилось');
-  const row = (l) => h('li', { class: 'ol-row' },
-    h('div', { class: 'ol-name' }, h('b', null, l.title || 'Без названия'), h('span', { class: 'muted' }, ` · ${qty(l.qty)} ${l.unit || ''}`.trimEnd())),
-    h('div', { class: 'ol-acts' },
-      button({ label: 'Подобрать изделие', size: 'S', title: 'Найти изделие в «Продукции» и связать с позицией', onClick: () => patch({ of: 'matching', open: o.id, new: undefined }, { replace: false }) }),
-      button({ label: 'Новое изделие', size: 'S', title: 'Изделия ещё нет: проектировщик получит заявку', onClick: (e) => { const b = e.currentTarget; b.classList.add('is-busy'); newProduct(l).then(done).catch(fail).finally(() => b.classList.remove('is-busy')); } }),
-      button({ label: 'Это услуга', size: 'S', title: 'Услуга из справочника — изделие не нужно', onClick: () => serviceDialog(l).then(done).catch(fail) })));
-  return h('div', { class: 'ol-box', 'data-order-distribution': '' },
-    h('div', { class: 'ol-head' }, h('b', null, 'Позиции без изделия')),
-    h('ul', { class: 'ol-list' }, ...open.map(row)));
+/** Эти действия относятся к одной строке, в том числе при одинаковых названиях в разных договорах. */
+export function distributionRow(l, editable, reload) {
+  if (!editable || !needsChoice(l)) {
+    const mark = lineMark(l);
+    return mark ? h('div', null, mark) : null;
+  }
+  const refresh = () => { if (controls.isConnected) return reload(); };
+  const pick = e => openProductPicker(l, {
+    allowCurrent: l.matchStatus === 'auto',
+    save: productId => api('/matching/confirm', { method: 'POST', body: { lineId: l.id, productId, expectedVersion: Number(l.version ?? 0) } }),
+    onSaved: () => { toast('Изделие привязано'); refresh(); },
+    onConflict: refresh,
+  }, e.currentTarget);
+  const run = fn => async e => {
+    const btn = e.currentTarget;
+    if (controls.inert) return;
+    controls.inert = true;
+    btn.classList.add('is-busy');
+    try { if (await fn(btn)) await refresh(); }
+    catch (error) { toastError(error); if (error.status === 409) await refresh(); }
+    finally { controls.inert = false; btn.classList.remove('is-busy'); }
+  };
+  const request = async () => {
+    if (!(Number(l.qty) > 0) || !(Number(l.unitPrice) > 0)) {
+      const open = await modal({ title: 'Уточните позицию', okText: 'Открыть позицию',
+        body: h('p', null, `«${l.title}». Укажите количество и цену за единицу через «Изменить», затем отправьте заявку.`) });
+      if (open && controls.isConnected) patch({ of: 'orders', open: l.id, new: undefined }, { kind: 'card' });
+      return false;
+    }
+    await api('/product-requests', { method: 'POST', body: { incomeId: l.id, expectedVersion: Number(l.version ?? 0) } });
+    toast('Заявка ушла проектировщику');
+    return true;
+  };
+  const controls = actions(
+    button({ label: 'Подобрать изделие', size: 'S', onClick: pick }),
+    !l.productId && l.matchingMode !== 'manual' && button({ label: 'Новое изделие', size: 'S', title: 'Отправить заявку проектировщику', onClick: run(request) }),
+    !l.productId && session.canMoney && button({ label: 'Это услуга', size: 'S', onClick: run(btn => serviceDialog(l, btn)) }));
+  controls.dataset.orderDistribution = l.id;
+  controls.addEventListener('click', e => e.stopPropagation());
+  return controls;
 }

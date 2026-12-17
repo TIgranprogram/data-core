@@ -1,5 +1,5 @@
 import { ApiExtraModels, ApiProperty, ApiPropertyOptional, getSchemaPath } from '@nestjs/swagger';
-import { CatalogFacetsResponseDto } from '../../common/catalog/catalog-facets-response.dto';
+import { CatalogChoiceDto, CatalogFacetsResponseDto } from '../../common/catalog/catalog-facets-response.dto';
 
 const noObject = { type: 'object', nullable: true, enum: [null] };
 
@@ -49,7 +49,25 @@ class StockSearchRowDto {
   @ApiProperty() free!: number;
 }
 
-class StockItemsRowDto extends StockSearchRowDto {
+class StockWheelSpecsDto {
+  @ApiPropertyOptional() wheelKind?: string;
+  @ApiPropertyOptional() outerDiameter?: string;
+  @ApiPropertyOptional() wheelThickness?: string;
+  @ApiPropertyOptional() bore?: string;
+  @ApiPropertyOptional() grit?: string;
+}
+
+class StockCatalogFacetsDto extends CatalogFacetsResponseDto {
+  @ApiPropertyOptional({ type: [CatalogChoiceDto] }) wheelKind?: CatalogChoiceDto[];
+  @ApiPropertyOptional({ type: [CatalogChoiceDto] }) outerDiameter?: CatalogChoiceDto[];
+  @ApiPropertyOptional({ type: [CatalogChoiceDto] }) wheelThickness?: CatalogChoiceDto[];
+  @ApiPropertyOptional({ type: [CatalogChoiceDto] }) bore?: CatalogChoiceDto[];
+  @ApiPropertyOptional({ type: [CatalogChoiceDto] }) grit?: CatalogChoiceDto[];
+}
+
+export class StockItemsRowDto extends StockSearchRowDto {
+  @ApiPropertyOptional({ type: StockWheelSpecsDto, description: 'Маркировка абразивного круга или диска из названия. Только распознанные признаки, размеры в мм.' })
+  wheelSpecs?: StockWheelSpecsDto;
   @ApiPropertyOptional({ type: String, nullable: true }) article?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) sku?: string | null;
   @ApiPropertyOptional({ type: String, nullable: true }) unit?: string | null;
@@ -106,8 +124,8 @@ export class StockItemsPageDto {
   @ApiProperty({ type: StockItemsCountsDto }) counts!: StockItemsCountsDto;
   @ApiProperty() warehouseId!: string;
   @ApiProperty() warehouseName!: string;
-  @ApiPropertyOptional({ type: CatalogFacetsResponseDto, description: 'Присутствует при catalogFacets=1' })
-  catalogFacets?: CatalogFacetsResponseDto;
+  @ApiPropertyOptional({ type: StockCatalogFacetsDto, description: 'При catalogFacets=1. Дополнительные признаки при выборе типа «Круг», «Диск» или фильтра маркировки.' })
+  catalogFacets?: StockCatalogFacetsDto;
 }
 
 class StockOpenPurchaseDto {

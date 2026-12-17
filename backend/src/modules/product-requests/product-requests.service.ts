@@ -1,5 +1,6 @@
 import { attachIncomeNewProductRequest, confirmRequestLines, pendingRequestLinesFilter } from '../../common/income-owner-port';
-import { claimWritableOrders, withLineWrite, withOrderWrite } from '../../common/order-archive/write';
+import { claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
+import { isStale, staleError } from '../../common/versioned';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, type OnModuleInit } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Connection, Model } from 'mongoose';
@@ -86,10 +87,20 @@ export class ProductRequestsService implements OnModuleInit {
     return { id: req._id, created: false };
   }
 
+  private async liveIncome(incomeId: Types.ObjectId, session: ClientSession, expectedVersion?: number) {
+    const income = await this.db.collection('incomes').findOne({ _id: incomeId, deletedAt: null }, { session });
+    if (!income) throw new NotFoundException('Позиция не найдена');
+    if (isStale({ version: income.version }, expectedVersion)) throw staleError('Позицию');
+    if (income.cancelledAt) throw new NotFoundException('Позиция не найдена');
+    return income;
+  }
+
   /** Договор уже захвачен владельцем операции. Данные позиции читаются из той же сессии. */
   async attachIncomeInSession(incomeId: Types.ObjectId, session: ClientSession, userId?: string, bumpVersion = true): Promise<AttachedRequest> {
-    const income = await this.db.collection('incomes').findOne({ _id: incomeId, ...LIVE }, { session });
-    if (!income) throw new NotFoundException('Позиция не найдена');
+    return this.attachIncome(await this.liveIncome(incomeId, session), session, userId, bumpVersion);
+  }
+
+  private async attachIncome(income: Doc & { _id: Types.ObjectId }, session: ClientSession, userId?: string, bumpVersion = true): Promise<AttachedRequest> {
     if (income.matchingMode === 'manual') throw new ConflictException('Для исходной строки вручную выберите существующее изделие');
     checkLine('new_product', (k) => (k === 'productId' ? undefined : income[k]));
     const title = String(income.title).trim();
@@ -97,7 +108,7 @@ export class ProductRequestsService implements OnModuleInit {
     if (!key) throw new BadRequestException('Укажите наименование');
     const photos = (income.photoIds as Types.ObjectId[] | undefined) ?? [];
     const request = await this.openByKey(title, key, photos, String(income.notes ?? '').trim() || undefined, session, userId);
-    await attachIncomeNewProductRequest(this.db, incomeId, request.id, session, bumpVersion);
+    await attachIncomeNewProductRequest(this.db, income._id, request.id, session, bumpVersion);
     await this.recalc(request.id, session);
     if (income.productRequestId && String(income.productRequestId) !== String(request.id)) await this.recalc(income.productRequestId, session);
     return { ...request, title, key, orderNo: String(income.orderNo ?? '') };
@@ -116,7 +127,11 @@ export class ProductRequestsService implements OnModuleInit {
   async create(dto: CreateProductRequestDto, userId?: string) {
     if (dto.incomeId) {
       const incomeId = oid(dto.incomeId, 'позиции');
-      const r = await this.retryCreation(() => withLineWrite(this.connection, incomeId, session => this.attachIncomeInSession(incomeId, session, userId)));
+      const r = await this.retryCreation(() => withOrderWrite(this.connection, [], async session => {
+        const income = await this.liveIncome(incomeId, session, dto.expectedVersion);
+        await claimWritableOrders(this.db, session, [income.orderId], dto.expectedVersion !== undefined);
+        return this.attachIncome(income, session, userId);
+      }));
       await this.notifyCreated(r, userId);
       return { ...(await this.get(String(r.id))), created: r.created, similar: await this.similar(r.key, String(r.id)) };
     }

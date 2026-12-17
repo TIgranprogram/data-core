@@ -229,6 +229,7 @@ describe('DesignService', () => {
     incomes.rows.push({ _id: next, orderId, productId: prodId });
     expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 1, skipped: 2, items: [{ incomeId: String(next) }] });
     expect(await service.autoFromOrderIfReady(orderId)).toMatchObject({ created: 0, skipped: 3 });
+    await expect(service.fromOrder({ orderId: String(orderId), lineIds: [String(line1)], onlyMissing: true })).resolves.toMatchObject({ created: 0 });
     await expect(service.fromOrder({ orderId: String(orderId), lineIds: [String(line1)] })).resolves.toMatchObject({ created: 1 });
   });
 

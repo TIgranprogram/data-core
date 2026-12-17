@@ -1,6 +1,7 @@
 import { matchIncomeLine, unlinkIncomeProduct } from '../../common/income-owner-port';
 import { fillEmptyOrderName } from '../product';
 import { claimWritableOrders, withOrderWrite } from '../../common/order-archive/write';
+import { isStale, staleError } from '../../common/versioned';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { Connection, Model } from 'mongoose';
@@ -13,7 +14,7 @@ import { aliasKey, isConfident, lineState, suggest, type MatchProduct, type Sugg
 import { ProductAlias, ProductAliasDocument } from './product-alias.schema';
 
 type Doc = Record<string, unknown>;
-type Pick = { lineId: string; productId: string | null };
+type Pick = { lineId: string; productId: string | null; expectedVersion?: number };
 type Photo = { url: string; thumb: string };
 const NO_ORDER = '-'; // значение фильтра «заказ без №»
 
@@ -152,8 +153,8 @@ export class MatchingService {
     return rows.map((p) => ({ id: String(p._id), name: p.name as string | undefined, sku: p.sku as string | undefined, orderName: p.orderName as string | undefined, fullName: p.fullName as string | undefined }));
   }
 
-  async confirm(lineId: string, productId: string, userId?: string) {
-    return (await this.bulk([{ lineId, productId }], userId)).items[0];
+  async confirm(lineId: string, productId: string, userId?: string, expectedVersion?: number) {
+    return (await this.bulk([{ lineId, productId, expectedVersion }], userId)).items[0];
   }
 
   async none(lineId: string, userId?: string) {
@@ -187,22 +188,27 @@ export class MatchingService {
     const pids = [...new Set(picks.map((p) => p.productId).filter(Boolean) as string[])];
     const by = userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : undefined;
     const now = new Date();
-    const lines = await withOrderWrite(this.connection, [], async session => {
+    const lineBy = await withOrderWrite(this.connection, [], async session => {
       const rows = await db.collection('incomes').find({ _id: { $in: lineIds.map((i) => oid(i, 'позиции')) }, deletedAt: null }, { session }).toArray() as Doc[];
       if (rows.length !== lineIds.length) throw new NotFoundException('Позиция не найдена — обновите список');
+      const byId = new Map(rows.map(row => [String(row._id), row]));
+      for (const pick of picks) {
+        const row = byId.get(pick.lineId.toLowerCase())!;
+        if (isStale(row, pick.expectedVersion)) throw staleError('Позицию');
+        if (row.cancelledAt) throw new ConflictException('Отменённую позицию сначала верните');
+      }
       const prods = pids.length ? await db.collection('products').countDocuments({ _id: { $in: pids.map((i) => oid(i, 'изделия')) }, deletedAt: null }, { session }) : 0;
       if (prods !== pids.length) throw new NotFoundException('Изделие не найдено — выберите из списка');
-      await claimWritableOrders(db, session, rows.map(row => row.orderId));
+      await claimWritableOrders(db, session, rows.map(row => row.orderId), picks.some(p => p.expectedVersion !== undefined));
       for (const p of picks) {
         const productId = p.productId ? new Types.ObjectId(p.productId) : null;
         await matchIncomeLine(db, oid(p.lineId, 'позиции'), productId, by, now, session);
       }
-      return rows;
+      return byId;
     });
-    const lineBy = new Map(lines.map((line) => [String(line._id), line]));
     const items: Array<{ lineId: string; state: string; productId: string | null }> = [];
     for (const p of picks) {
-      const cur = lineBy.get(p.lineId)!;
+      const cur = lineBy.get(p.lineId.toLowerCase())!;
       const state = p.productId ? 'confirmed' : 'none';
       if (p.productId) await this.remember(String(cur.title ?? ''), p.productId, now);
       if (p.productId) await this.fillOrderName(p.productId, String(cur.title ?? ''));
@@ -211,8 +217,11 @@ export class MatchingService {
     }
     // полное распределение → задачи проектирования сами
     if (this.design) {
+      const lines = [...lineBy.values()];
       const orderIds = [...new Set(lines.filter(l=>l.matchingMode!=='manual').map((l) => l.orderId).filter(Boolean).map(String))];
-      const manualOrders=orderIds.length?await db.collection('incomes').find({orderId:{$in:orderIds.map(i=>new Types.ObjectId(i))},matchingMode:'manual',deletedAt:null},{projection:{orderId:1}}).toArray():[];
+      const manualOrders = orderIds.length ? await db.collection('incomes').find({
+        orderId: { $in: orderIds.map(i => new Types.ObjectId(i)) }, matchingMode: 'manual', deletedAt: null, cancelledAt: null,
+      }, { projection: { orderId: 1 } }).toArray() : [];
       const manual=new Set([...lines.filter(l=>l.matchingMode==='manual').map(l=>String(l.orderId)),...manualOrders.map(l=>String(l.orderId))]);
       for (const oidStr of orderIds.filter(i=>!manual.has(i))) await this.design.autoFromOrderIfReady(oidStr, userId).catch(() => undefined);
     }

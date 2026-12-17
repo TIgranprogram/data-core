@@ -90,11 +90,11 @@ export class ProductionOrdersController {
   @HttpCode(200)
   @Roles('admin', 'manager')
   setStage(@Param('key') key: string, @Body() dto: ProductionStageDto, @CurrentUser() user?: AuthenticatedUser) {
-    return this.svc.setStage(key, dto.stage, this.see(user));
+    return this.svc.setStage(key, dto.stage, this.see(user), dto.requireDistribution, dto.expectedOrderIds, dto.selectedOrderIds);
   }
 
   private see(user?: AuthenticatedUser) {
     const open = openSectionsFor(user);
-    return { requests: sectionOpen(open, 'requests'), stock: sectionOpen(open, 'stock') };
+    return { requests: sectionOpen(open, 'requests'), stock: sectionOpen(open, 'stock'), design: sectionOpen(open, 'design') };
   }
 }

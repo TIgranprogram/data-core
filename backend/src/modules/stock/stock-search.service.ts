@@ -13,7 +13,7 @@ import { Material, MaterialDocument } from '../material/material.schema';
 import { articleView } from './article';
 import { dimsOf, metalKind } from './metal';
 import { sectionProfile, compareDimensions, isDimensionSort } from './stock-dimensions';
-import { createStockCatalogCollector, stockCatalogDiameter, stockCatalogPipe, stockCatalogRequest, stockSearchMatcher, stockSearchTokens } from '../../common/catalog/catalog-selection';
+import { createStockCatalogCollector, stockCatalogDiameter, stockCatalogPipe, stockCatalogRequest, stockSearchMatcher, stockSearchTokens, stockWheelSpecs } from '../../common/catalog/catalog-selection';
 import { StockCoreService } from './stock-core.service';
 import { StorageItem, StorageItemDocument } from './schemas/storage-item.schema';
 import { ITEM_SORT } from './stock.types';
@@ -61,8 +61,8 @@ export class StockSearchService {
     // склады (WZ): чужие позиции отсекаются здесь, после общего кэша строк; нулевой металл роль со складом видит (своя работа)
     const seen = scope ? found.filter((r) => inScope(scope, r)) : found;
     // C242: нулевая номенклатура остаётся видимой; held=1 — отдельный явный отбор наличия.
-    const { selection, includeCounts } = stockCatalogRequest(q);
-    const catalog = includeCounts || Object.keys(selection).length ? createStockCatalogCollector(selection, includeCounts, q.catalogGrouping === 'gallery') : null;
+    const { selection, includeCounts } = stockCatalogRequest(q, true);
+    const catalog = includeCounts || Object.keys(selection).length ? createStockCatalogCollector(selection, includeCounts, q.catalogGrouping === 'gallery', true) : null;
     const counts = { all: 0, ok: 0, low: 0, none: 0, reserved: 0, ordered: 0 };
     const countStatus = (row: typeof seen[number]) => {
       counts.all++;
@@ -106,6 +106,7 @@ export class StockSearchService {
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
     const items = page.map(({ photoIds, offcuts, isProfile: _isProfile, ...r }) => ({
       ...r,
+      wheelSpecs: stockWheelSpecs(r),
       offcuts: offcuts.filter((o) => !(held || hideParts) || inScope(scope, o)).map(({ id, name, qty, length }) => ({ id, name, qty, length })),
       hangingQty: hang.get(r.materialId) ?? 0,
       photos: photoIds.flatMap((id) => {

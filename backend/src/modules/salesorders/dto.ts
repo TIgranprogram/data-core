@@ -6,6 +6,7 @@ import { ORDER_PRIORITIES, ORDER_STAGES, type OrderPriority, type OrderStage } f
 
 /** Шапка заказа заказчика. Даты: ГГГГ-ММ-ДД / ДД.ММ.ГГГГ, '' — очистить; текст '' — очистить. */
 export class SalesOrderDto {
+  @ApiPropertyOptional({ description: 'Проверить распределение перед сменой этапа в Рабочем месте' }) @IsOptional() @IsBoolean() requireDistribution?: boolean;
   @ApiPropertyOptional({enum:['unassigned','new','existing']}) @IsOptional() @IsIn(['unassigned','new','existing']) productionAssignment?: 'unassigned'|'new'|'existing';
   @ApiPropertyOptional() @IsOptional() @IsMongoId() counterpartyId?: string|null;
   @ApiPropertyOptional() @IsOptional() @IsString() @Length(1,100) intakeUid?: string;
@@ -46,6 +47,11 @@ export class MatchProductsDto {
 
 /** Этап «ко всем договорам» заказа производства. */
 export class ProductionStageDto {
+  @ApiPropertyOptional({ type: [String], description: 'Договоры заказа в момент выбора' })
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @IsMongoId({ each: true }) expectedOrderIds?: string[];
+  @ApiPropertyOptional({ type: [String], description: 'Перевести только выбранные договоры' })
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @IsMongoId({ each: true }) selectedOrderIds?: string[];
+  @ApiPropertyOptional({ description: 'Проверить распределение перед сменой этапа в Рабочем месте' }) @IsOptional() @IsBoolean() requireDistribution?: boolean;
   @ApiPropertyOptional({ enum: ORDER_STAGES, description: "new | production | ready | partly | shipped | closed" }) @IsIn(ORDER_STAGES as unknown as string[]) stage!: OrderStage;
 }
 

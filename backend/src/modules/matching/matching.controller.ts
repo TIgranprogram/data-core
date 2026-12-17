@@ -44,7 +44,7 @@ export class MatchingController {
   @HttpCode(200)
   @Roles('admin', 'manager')
   confirm(@Body() dto: ConfirmMatchDto, @CurrentUser() user?: AuthenticatedUser) {
-    return this.svc.confirm(dto.lineId, dto.productId, user?.id);
+    return this.svc.confirm(dto.lineId, dto.productId, user?.id, dto.expectedVersion);
   }
 
   @Post('unlink')

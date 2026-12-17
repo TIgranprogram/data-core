@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { STOCK_CATALOG_AXES } from './catalog-selection';
 
-class CatalogChoiceDto {
+export class CatalogChoiceDto {
   @ApiProperty() id!: string;
   @ApiProperty() label!: string;
   @ApiProperty({ type: 'integer' }) count!: number;

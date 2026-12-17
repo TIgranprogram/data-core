@@ -1,4 +1,5 @@
 import { galleryType } from './gallery-type';
+import { WHEEL_AXES, wheelSpecs, type WheelAxis } from './catalog-wheel';
 import { normSearch } from '../text/search-norm';
 
 const METRIC_TOKEN = /^м\d+(?:\.\d+)?(?:х\d+(?:\.\d+)?)*$/u;
@@ -62,12 +63,13 @@ const LENGTH_FAMILIES = new Set(['bolt', 'screw', 'vint', 'rivet']);
 const STANDARD = /(?:DIN|ГОСТ(?:\s+Р)?|GOST|ISO|ИСО|EN)\s*\d+(?:[.-]\d+)*(?:[A-ZА-Я])?(?:\s*[-–]\s*\d{2,4})?/iu;
 
 export const STOCK_CATALOG_AXES = ['family', 'type', 'thread', 'length', 'pitch', 'standard'] as const;
-type Axis = typeof STOCK_CATALOG_AXES[number];
+const WITH_WHEELS = [...STOCK_CATALOG_AXES, ...WHEEL_AXES] as const;
+type Axis = typeof WITH_WHEELS[number];
 export interface StockCatalogChoice { id: string; label: string }
 type CountedChoice = StockCatalogChoice & { count: number; keep?: Axis[] };
 type CatalogFacets = Partial<Record<Axis, StockCatalogChoice>>;
 export type StockCatalogSelection = Partial<Record<Axis, string>>;
-export type StockCatalogCounts = Record<Axis, CountedChoice[]>;
+export type StockCatalogCounts = Record<typeof STOCK_CATALOG_AXES[number], CountedChoice[]> & Partial<Record<WheelAxis, CountedChoice[]>>;
 
 export interface StockCatalogRow {
   name?: string | null;
@@ -109,8 +111,15 @@ function displayName(row: StockCatalogRow): string {
   return titles.map(value => String(value ?? '').trim()).find(title => title && !codes.includes(title)) || name;
 }
 
+export function stockWheelSpecs(row: StockCatalogRow) {
+  if (realMetal(row)) return;
+  const name = displayName(row);
+  if ([row.article, row.pdmCode, row.sku].some(code => String(code ?? '').trim() === name)) return;
+  return wheelSpecs(name);
+}
+
 /** Метрики гайки и стержневого крепежа читаются по-разному. Размеры других товаров остаются в штатных признаках. */
-export function stockCatalogFacets(row: StockCatalogRow, gallery = false): CatalogFacets {
+export function stockCatalogFacets(row: StockCatalogRow, gallery = false, wheels = false): CatalogFacets {
   const name = displayName(row);
   const manual = String(row.typeName ?? '').trim();
   const brief = gallery && !manual && realMetal(row) !== 'sheet' && !stockCatalogPipe(row) ? galleryType(name) : '';
@@ -122,6 +131,13 @@ export function stockCatalogFacets(row: StockCatalogRow, gallery = false): Catal
   const leading = source.split(/,\s|[;,](?!\d)|\s+[mм]\s*\d|\s*\b(?:DIN|ISO|GOST)\s*\d|\s+ГОСТ\s*\d/iu, 1)[0].trim();
   const kind = manual || (gallery ? brief : (family && leading ? leading.replace(/\s+(?:[Øø]?\d.*|мм)$/iu, '').trim() : ''));
   if (kind) facets.type = choice(kind[0].toLocaleUpperCase('ru') + kind.slice(1), kind.toLocaleLowerCase('ru').replace(/ё/g, 'е'));
+  if (wheels) {
+    const specs = stockWheelSpecs(row);
+    if (specs) for (const axis of WHEEL_AXES) {
+      const label = specs[axis];
+      if (label) facets[axis] = choice(label, axis === 'wheelKind' ? label.toLowerCase() : label.replace(',', '.'));
+    }
+  }
 
   const standard = (row.standardRef || name.match(STANDARD)?.[0] || '').trim().replace(/\s+/gu, ' ').toUpperCase();
   if (standard) {
@@ -145,11 +161,11 @@ export function stockCatalogFacets(row: StockCatalogRow, gallery = false): Catal
 
 const DEPENDS_ON_FAMILY = ['family', 'type', 'length', 'pitch', 'standard'] as const;
 const dependentAxes: Partial<Record<Axis, readonly Axis[]>> = { family: DEPENDS_ON_FAMILY };
-const choiceKey = (axis: Axis, id: string) => axis === 'type' || axis === 'standard' ? normalizeStockSearch(id) : id;
+const choiceKey = (axis: Axis, id: string) => axis === 'type' || axis === 'standard' || axis === 'wheelKind' ? normalizeStockSearch(id) : id;
 
-export function stockCatalogRequest(query: Record<string, unknown>): { selection: StockCatalogSelection; includeCounts: boolean } {
+export function stockCatalogRequest(query: Record<string, unknown>, stock = false): { selection: StockCatalogSelection; includeCounts: boolean } {
   const selection: StockCatalogSelection = {};
-  for (const axis of STOCK_CATALOG_AXES) {
+  for (const axis of stock ? WITH_WHEELS : STOCK_CATALOG_AXES) {
     const value = query['catalog' + axis[0].toUpperCase() + axis.slice(1)];
     if (typeof value === 'string' && value.trim()) selection[axis] = value.trim();
   }
@@ -157,21 +173,23 @@ export function stockCatalogRequest(query: Record<string, unknown>): { selection
 }
 
 /** Накопление по потоку: потребитель подаёт только доступные строки и сам выбирает страницу. */
-export function createStockCatalogCollector(selection: StockCatalogSelection, includeCounts: boolean, gallery = false) {
-  const active = STOCK_CATALOG_AXES.flatMap(axis => {
+export function createStockCatalogCollector(selection: StockCatalogSelection, includeCounts: boolean, gallery = false, stock = false) {
+  const wheels = stock && (/^(круг|диск)(?:\s|$)/iu.test(selection.type ?? '') || WHEEL_AXES.some(axis => selection[axis]));
+  const axes = wheels ? WITH_WHEELS : STOCK_CATALOG_AXES;
+  const active = axes.flatMap(axis => {
     const id = selection[axis];
     return id ? [{ axis, key: choiceKey(axis, id) }] : [];
   });
-  const counts = Object.fromEntries(STOCK_CATALOG_AXES.map(axis => [axis, new Map()])) as Record<Axis, Map<string, CountedChoice>>;
+  const counts = Object.fromEntries(axes.map(axis => [axis, new Map()])) as Record<Axis, Map<string, CountedChoice>>;
   const accept = (row: StockCatalogRow, countRow = true) => {
     if (!includeCounts && !active.length) return true;
-    const values = stockCatalogFacets(row, gallery);
+    const values = stockCatalogFacets(row, gallery, wheels);
     const unmatched = active.flatMap(({ axis, key }) => {
       const value = values[axis];
       return value && choiceKey(axis, value.id) === key ? [] : [axis];
     });
     if (includeCounts && countRow) {
-      for (const axis of STOCK_CATALOG_AXES) {
+      for (const axis of axes) {
         const value = values[axis];
         const dependencies = dependentAxes[axis];
         if (!value || unmatched.some(key => dependencies ? !dependencies.includes(key) : key !== axis)) continue;
@@ -190,11 +208,11 @@ export function createStockCatalogCollector(selection: StockCatalogSelection, in
     }
     return !unmatched.length;
   };
-  const catalogFacets = (): StockCatalogCounts | undefined => includeCounts ? Object.fromEntries(STOCK_CATALOG_AXES.map(axis => [
+  const catalogFacets = (): StockCatalogCounts | undefined => includeCounts ? Object.fromEntries(axes.map(axis => [
     axis, [...counts[axis].values()].sort((a, b) => {
-      if (axis === 'type' || axis === 'family') return b.count - a.count || a.label.localeCompare(b.label, 'ru', { numeric: true });
+      if (axis === 'type' || axis === 'family' || axis === 'wheelKind') return b.count - a.count || a.label.localeCompare(b.label, 'ru', { numeric: true });
       if (axis === 'standard') return a.label.localeCompare(b.label, 'ru', { numeric: true });
-      return Number(a.id.replace(/^M/, '')) - Number(b.id.replace(/^M/, ''));
+      return Number(a.id.replace(/^[MP]/, '')) - Number(b.id.replace(/^[MP]/, ''));
     }),
   ])) as StockCatalogCounts : undefined;
   return { accept, catalogFacets };
@@ -203,7 +221,7 @@ export function createStockCatalogCollector(selection: StockCatalogSelection, in
 export function selectStockCatalog<T extends StockCatalogRow>(
   rows: readonly T[], selection: StockCatalogSelection, includeCounts: boolean,
 ): { rows: T[]; catalogFacets?: StockCatalogCounts } {
-  const collector = createStockCatalogCollector(selection, includeCounts);
+  const collector = createStockCatalogCollector(selection, includeCounts, false, true);
   const chosen = rows.filter(row => collector.accept(row));
   return { rows: chosen, catalogFacets: collector.catalogFacets() };
 }

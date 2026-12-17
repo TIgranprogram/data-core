@@ -52,12 +52,16 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     return data;
   }
 
-  async function binary(url: string, type: string, query: object = {}): Promise<Buffer> {
-    const response = await get(url).query(query).buffer(true).parse((res, callback) => {
+  function readBinary(call: request.Test) {
+    return call.buffer(true).parse((res, callback) => {
       const parts: Buffer[] = [];
       res.on('data', (part: Buffer) => parts.push(part));
       res.on('end', () => callback(null, Buffer.concat(parts)));
     }).expect(200);
+  }
+
+  async function binary(url: string, type: string, query: object = {}): Promise<Buffer> {
+    const response = await readBinary(get(url).query(query));
     expect(response.headers['content-type']).toContain(type);
     return response.body;
   }
@@ -172,6 +176,32 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     expect(project.lines[1].candidates).toContainEqual(expect.objectContaining({ id: products[1], sku: sku[1] }));
     await patch(url, edit(project.version)).expect(400);
     expect((await get(url).expect(200)).body.version).toBe(project.version);
+  });
+
+  it('C347 · проверяет права и шаблон для пробного PDF без изменения согласований, бланков и проекта', async () => {
+    const project = (await upload(await archive('preview-template')).expect(201)).body;
+    const url = base + '/' + project.id;
+    const ready = (await patch(url, edit(project.version)).expect(200)).body;
+    const agreed = (await approve(url, 0, ready.version).expect(201)).body;
+    const companyId = companies[0].companyId;
+    const savedTemplate = (await get(base + '/templates/' + companyId).expect(200)).body;
+    const template = { ...agreed.companies[0].template, layout: 'photo', payment: 'По счёту', accent: '#117733' };
+    const dto = { version: agreed.version, companyId, template };
+    const preview = url + '/preview-pdf';
+    await post(preview, noMoney).send(dto).expect(403);
+    await post(preview, scoped).send(dto).expect(404);
+    await post(preview).send({ ...dto, version: ready.version }).expect(409);
+    await post(preview).send({ ...dto, companyId: new Types.ObjectId().toHexString() }).expect(400);
+    await post(preview).send({ ...dto, template: { ...template, fontSize: 13 } }).expect(400);
+    await post(preview).send({ ...dto, template: { ...template, markupPct: 0 } }).expect(400);
+    const result = await readBinary(post(preview).send(dto));
+    expect(result.headers['content-type']).toContain('application/pdf');
+    expect(result.headers['cache-control']).toContain('no-store');
+    expect((await PDFDocument.load(result.body)).getPageCount()).toBeGreaterThan(0);
+    expect(result.body.includes(blanks[0])).toBe(true);
+    expect(result.body.includes(blanks[1])).toBe(false);
+    expect((await get(url).expect(200)).body).toEqual(agreed);
+    expect((await get(base + '/templates/' + companyId).expect(200)).body).toEqual(savedTemplate);
   });
 
   it('открывает проверочные документы, разделяет фирмы и выдаёт при гонке один пакет без отправки', async () => {

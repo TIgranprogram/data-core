@@ -1,7 +1,7 @@
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { failBlock } from '../ui/kit/busy.js';
-import { link, openSide, button, section } from '../ui/kit/index.js';
+import { link, openSide, button, stack } from '../ui/kit/index.js';
 import { openLaunch } from './work-launch.js';
 import { planLink } from './work-composition.js';
 
@@ -11,8 +11,6 @@ import { planLink } from './work-composition.js';
  * Отказы (`refused`) и предупреждения (`warnings`) показываются словами под кнопками и тостом.
  * Блок виден тем, у кого открыт раздел «В работе»; кнопки — тем, кто может править.
  */
-/** Секция блока: раскрытость переживает перерисовку. */
-const wrap = (box, title, count, body) => section({ title, count, tone: 'main', open: box.querySelector('details.k-sec')?.open || false, body });
 const lineName = (l, i) => `${l.seqNo ?? l.lineNo ?? i + 1}. ${l.title || 'Без названия'}`;
 
 /** Итог запуска словами: что запущено, что не запущено и почему, на что обратить внимание. */
@@ -28,7 +26,8 @@ export function launchResult(res, titleOf) {
 /** orders — договоры заказа: [{ id, orderNo, lines:[{ id, title, seqNo, lineNo }] }]. */
 export function orderWork(orders) {
   if (!session.sees('work')) return null;
-  const all = (orders || []).filter((o) => o.stage !== 'cancelled').flatMap((o) => (o.lines || []).map((l) => ({ ...l, _order: o })));
+  const all = (orders || []).filter((o) => o.stage !== 'cancelled').flatMap((o) => (o.lines || []).filter(l => !l.cancelledAt && l.productId && l.lineType !== 'service'
+    && !['service', 'work'].includes(l.product?.kind)).map((l) => ({ ...l, _order: o })));
   if (!all.length) return null;
   const many = (orders || []).length > 1;
   const box = h('div', { class: 'so-sec wk-order' });
@@ -40,7 +39,7 @@ export function orderWork(orders) {
     try {
       const ids = [...new Set(all.map((l) => l._order.id))].join(',');
       tasks = (await api('/work-tasks', { query: { orderId: ids, status: 'waiting,work,done', limit: 500, sort: '-seq' } })).items || [];
-    } catch (e) { box.replaceChildren(wrap(box, 'В работе', null, failBlock(e, () => load()))); return; }
+    } catch (e) { box.replaceChildren(failBlock(e, () => load())); return; }
     const byLine = new Map();
     const modules = new Map();
     for (const t of tasks) {
@@ -53,7 +52,7 @@ export function orderWork(orders) {
     const blocked = (id) => (modules.get(String(id)) || []).some((job) => job.status !== 'done');
     const free = all.filter((l) => !byLine.has(String(l.id)) && !blocked(l.id));
     for (const id of [...picked]) if (!free.some((l) => String(l.id) === id)) picked.delete(id);
-    const can = session.canEdit;
+    const can = session.canEditOrders && free.length > 0 && orders.every(o => !o.activeArchiveVersion && o.stage === 'production');
     // запуск — через панель «Запуск в работу»: там видно и выбирается, как делается каждая позиция
     const send = (lineIds) => openLaunch(all.filter((l) => lineIds.includes(String(l.id))).map((l) => ({ id: String(l.id), name: titleOf(l.id), productId: l.productId || l.product?.id || null, qty: l.qty })),
       (res) => { picked.clear(); if (box.isConnected) load({ created: res.created || 0, refused: res.refused || [], warnings: res.warnings || [] }); }, openSide);
@@ -74,13 +73,14 @@ export function orderWork(orders) {
     const pickHint = h('span', { class: 'muted' }, 'Отметьте позиции галочками');
     const paint = () => { sendSel.disabled = !picked.size; pickHint.hidden = !!picked.size || !free.length; sendSel.textContent = picked.size ? `Запустить выбранные (${picked.size})` : 'Запустить выбранные'; };
     paint();
-    box.replaceChildren(wrap(box, 'В работе', `${byLine.size} из ${all.length}`, [
+    box.replaceChildren(stack(
       h('ul', { class: 'spec-list' }, ...rows),
       result ? launchResult(result, titleOf) : null,
       link({ href: '#work?orderId=' + all[0]._order.id, title: 'Доска «В работе» с этим заказом', label: 'Открыть в «В работе»' }),
-      can ? h('div', { class: 'spec-acts' }, sendSel, pickHint, sendAll, free.length ? null : h('span', { class: 'muted' }, 'Все позиции уже запущены.')) : null]));
+      can ? h('div', { class: 'spec-acts' }, sendSel, pickHint, sendAll)
+        : session.canEditOrders && free.some(l => l._order.stage === 'new') ? h('p', { class: 'muted' }, 'Для запуска переведите договор в производство.') : null));
   }
-  box.replaceChildren(wrap(box, 'В работе', null, h('p', { class: 'muted small' }, 'Загружаю…')));
+  box.replaceChildren(h('p', { class: 'muted small' }, 'Загружаю…'));
   load();
   return box;
 }

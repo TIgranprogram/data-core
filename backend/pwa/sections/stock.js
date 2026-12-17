@@ -4,14 +4,15 @@ import { stockCard } from './stock-card.js';
 import { stockTableColumns, stockRowClass } from './stock-table-columns.js';
 import { catalogueStockList, catalogueStockQuery, heldStockList, heldStockQuery, stockScopeKey } from '../core/stock-list.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
-import { api, PREFIX } from '../core/api.js';
+import { api, PREFIX, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { newUid, qty, plural } from '../core/format.js';
 import { go, patch, current } from '../core/router.js';
 import { STOCK_STATUS } from '../ui/kit/badges.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { lookups, UNITS, unitList } from './lookups.js';
-import { facetFilter } from '../ui/kit/index.js';
+import { facetFilter, field, modal, select } from '../ui/kit/index.js';
+import { ordered } from './item-orders.js';
 import { parseFt, stockFacetQuery } from '../core/facets.js';
 import { typeExpand } from './stock-types.js';
 import { stockRequestsBox, requestFromHash, catalogFromHash, closeRequest } from './stock-requests.js';
@@ -77,6 +78,26 @@ const photoThumb = (r) => posPic((r.photos || [])[0], 'sm');
 
 /** Шапка «Остатков» (УПР-1/Д5): одна синяя «Принять на склад» + «Ещё ▾» (Бронь по списку, Пересчёт, Движения; ⇩ Excel добавляет list.js автоматически). */
 const stockActions = () => kitButton({ label: 'Принять на склад', onClick: () => openStockOp('in') });
+/** «Поставка» только открывает заявку. Количество и единицу берём из каждой её строки. */
+async function openSupply(row) {
+  const origin = location.hash;
+  const { open } = await ordered(row.id);
+  if (location.hash !== origin || !session.sees('requests')) return false;
+  if (!open.length) {
+    toast('Открытых заявок по позиции больше нет.');
+    return true; // перечитать остатки, убрать устаревшую кнопку
+  }
+  let id = open[0].id;
+  if (open.length > 1) {
+    const choice = select({ label: 'Открытая заявка', options: open.map(x => [x.id,
+      [`№${x.num ?? '—'}`, x.supplier, [qty(x.qty), x.unit].filter(Boolean).join(' '), x.statusLabel].filter(Boolean).join(' · ')]) });
+    id = await modal({ title: 'Поставка', body: stack(h('p', null, stockPositionName(row)), field('Открытая заявка', choice)),
+      okText: 'Открыть заявку', onOk: () => choice.value });
+  }
+  if (id && location.hash === origin && session.sees('requests')) go('requests', { open: id });
+  return false;
+}
+
 const stockMore = () => [
   { items: [
     { label: 'Бронь по списку', onSelect: () => openStockOp('reserve') },
@@ -190,7 +211,7 @@ export const stock = {
     top: stockTop,
     sortDefault: 'name',
     sortFor: P => ({ pipe: 'sectionSize', sheet: 'sheetSize', wood: 'woodSize' }[stockKind(P)] || 'name'),
-    columnsFor: P => stockTableColumns(stockKind(P), pic, columnScope(P)),
+    columnsFor: P => stockTableColumns(stockKind(P), pic, columnScope(P), parseFt(P.ft).type),
     rowClass: stockRowClass,
     createLabel: 'Новая позиция склада',
     searchPlaceholder: 'Название, размер, стандарт…',
@@ -211,12 +232,11 @@ export const stock = {
     // C266: подсказки над таблицей убраны — занимали место, смысл и так в чипах/кнопках строк
     hints: undefined,
     rowAction: (r) => {
-      // УПР-1/Д5: ≤ 2 кнопки. Главная — «Выдать» (если есть бронь) или «Забронировать»; вторая — «+ Принять». «Списать» только в карточке.
-      const inc = { label: '+ Принять', title: 'Поступление на склад', run: (row) => { openStockOp('in', row.id); return false; } };
-      const main = r.reservedQty > 0
-        ? { label: 'Выдать', title: 'Выдать из брони', run: (row) => { openStockOp('fromres', row.id); return false; } }
-        : { label: 'Забронировать', title: 'Забронировать под заказ', run: (row) => { openStockOp('reserve', row.id); return false; } };
-      return Number(r.free ?? r.quantity) > 0 || r.reservedQty > 0 ? [main, inc] : [inc];
+      const actions = [];
+      if (r.reservedQty > 0) actions.push({ label: 'Выдать', title: 'Выдать из брони', run: row => { openStockOp('fromres', row.id); return false; } });
+      else if (Number(r.free ?? r.quantity) > 0) actions.push({ label: 'Забронировать', title: 'Забронировать под заказ', run: row => { openStockOp('reserve', row.id); return false; } });
+      if (r.ordered > 0 && session.sees('requests')) actions.push({ label: 'Поставка', title: 'Открыть заявки по позиции', run: openSupply });
+      return actions;
     },
     tiles: {
       key: 'categoryId', title: 'Категории',

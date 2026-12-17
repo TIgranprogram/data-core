@@ -50,7 +50,7 @@ describe('MatchingService (КМ2–КМ3)', () => {
   let rows: Record<string, Array<Record<string, unknown>>>;
   let incUpdate: jest.Mock, aliasUpdate: jest.Mock, svc: MatchingService;
   beforeEach(() => {
-    incUpdate = jest.fn(); aliasUpdate = jest.fn(() => ({ exec: async () => ({}) }));
+    incUpdate = jest.fn().mockResolvedValue({ matchedCount: 1 }); aliasUpdate = jest.fn(() => ({ exec: async () => ({}) }));
     rows = {
       salesorders: [{ _id: orderId, orderNo: '12', customer: 'ООО' }],
       incomes: [{ _id: l1, orderId, lineNo: 1, title: 'Скамейка парковая, цвет: графит' }, { _id: l2, orderId, lineNo: 2, title: 'Монтаж' }],
@@ -129,7 +129,8 @@ describe('MatchingService (КМ2–КМ3)', () => {
     expect((await svc.unmatched({ stage: 'production', orderNo: '12' })).total).toBe(0);
   });
   it('confirm: пишет productId/matchStatus и алиас (повтор — счётчик)', async () => {
-    await svc.confirm(String(l1), String(prod), String(new Types.ObjectId()));
+    await svc.confirm(String(l1), String(prod), String(new Types.ObjectId()), 0);
+    expect(incUpdate.mock.calls[0][1][2].$set.version).toEqual({ $add: [{ $ifNull: ['$version', 0] }, 1] });
     expect(incUpdate.mock.calls[0][1][1].$set).toMatchObject({ matchStatus: { $literal: 'confirmed' }, productId: { $literal: prod } });
     expect(aliasUpdate.mock.calls[0][0]).toEqual({ key: 'скамейка парковая' });
     expect(aliasUpdate.mock.calls[0][1].$inc).toEqual({ count: 1 });

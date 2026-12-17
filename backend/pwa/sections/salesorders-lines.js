@@ -6,6 +6,7 @@ import { busyBlock, failBlock } from '../ui/kit/busy.js';
 import { positionsTable } from '../ui/kit/screens/blocks.js';
 import { posPic } from '../ui/kit/pos-pic.js';
 import { ourLine, seq } from './order-blocks.js';
+import { distributionRow } from './order-lines.js';
 import { orders } from './orders.js';
 import { parseContractLines } from './salesorders-import.js';
 
@@ -127,10 +128,11 @@ export function contractLinesBlock(r, { canAdd, addLineBtn, openLine, onAdded })
     const live = lines.filter((l) => !l.cancelledAt);
     const hasPic = (l) => !!(l.photo && (l.photo.url || l.photo.thumb));
     const rows = live.map((l, i) => ({ onOpen: openLine(l), cells: [{ v: seq(l, i), cls: 'muted' }, posPic(hasPic(l) ? l.photo : null, hasPic(l) ? 'lg' : 'sm'),
-      h('span', null, l.title, ourLine(l), l.color || l.notes ? h('div', { class: 'muted small' }, [l.color && 'Цвет: ' + l.color, l.notes].filter(Boolean).join(' · ')) : null),
+      h('div', null, l.title, ourLine(l), l.color || l.notes ? h('div', { class: 'muted small' }, [l.color && 'Цвет: ' + l.color, l.notes].filter(Boolean).join(' · ')) : null,
+        distributionRow(l, editable && !l.cancelledAt, onAdded)),
       { v: `${qty(l.qty)} ${l.unit || ''}`, cls: 'num nowrap' }] }));
     body.replaceChildren(
-      positionsTable({ columns: [{ label: '№' }, { label: '', phoneHide: true }, { label: 'Название' }, { label: 'Кол-во', num: true }], groups: [{ rows }], label: 'Позиции договора', empty: { title: 'В договоре позиций пока нет.', hint: editable ? 'Нажмите «+ Позиция» — поля откроются справа.' : 'Менять позиции может администратор.' } }),
+      positionsTable({ columns: [{ label: '№' }, { label: '', phoneHide: true }, { label: 'Название', wrap: true }, { label: 'Кол-во', num: true }], groups: [{ rows }], label: 'Позиции договора', empty: { title: 'В договоре позиций пока нет.', hint: editable ? 'Нажмите «+ Позиция» — поля откроются справа.' : '' } }),
       controls);
   };
   const load = () => api(`/production-orders/${encodeURIComponent(r.productionNo || r.id)}`)
