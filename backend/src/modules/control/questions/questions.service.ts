@@ -14,7 +14,7 @@ import type { ControlRegistry } from './question.registry';
 import {
   AGENT_WAIT_DAYS, DAY, LEASE_SEC, NEW_PER_SOURCE_PER_DAY, OPEN_MAX, SNOOZE_MAX, checkParams, hashOf, plural, questionKey,
 } from './question.rules';
-import { runDaily, runHousekeeping } from './question.daily';
+import { refreshDataQuestions, runDaily, runHousekeeping } from './question.daily';
 import { QuestionStore, UNDO_KEEP_DAYS, type UndoDoc } from './question.store';
 import {
   ACTIVE_STATUSES, Q_STATUSES, type ActorInfo, type Candidate, type Severity, type Touched, type QuestionDoc, type QStatus,
@@ -52,7 +52,7 @@ export class QuestionsService implements OnModuleInit {
   ) {
     const db = connection.db!;
     this.reg = buildRegistry({ db, partners, dicts, fillSummary: async () => { const r = await this.fillReport(); return { total: r.total, keys: r.groups.map((g) => g.key) }; } });
-    this.store = new QuestionStore(db, this.reg);
+    this.store = new QuestionStore(db, this.reg, () => connection.startSession());
   }
 
   async onModuleInit() {
@@ -60,7 +60,7 @@ export class QuestionsService implements OnModuleInit {
   }
 
   async fillReport() {
-    if (!this.fill) return { total: 0, groups: [] as Array<{ key: string; title: string; count: number }> };
+    if (!this.fill) throw new Error('Проверка заполнения недоступна');
     const r = await this.fill.report({ role: 'admin', isOwner: true }, { limit: 1 });
     return { total: r.total, groups: r.groups.map((g) => ({ key: g.key, title: g.title, count: g.count })) };
   }
@@ -73,7 +73,15 @@ export class QuestionsService implements OnModuleInit {
     }, now);
   }
   /** Часто и дёшево: пробуждение отложенных, возврат от помощника, зависшие исполнения. */
-  housekeeping(now = new Date()) { return runHousekeeping(this.store, now); }
+  private nextDataCheck = 0;
+  async housekeeping(now = new Date()) {
+    const result = await runHousekeeping(this.store, now);
+    if (now.getTime() >= this.nextDataCheck) {
+      this.nextDataCheck = now.getTime() + 15 * 60_000;
+      await refreshDataQuestions(this.store, () => this.fillReport(), now);
+    }
+    return result;
+  }
 
   // ─────────────────────────── чтение ───────────────────────────
 

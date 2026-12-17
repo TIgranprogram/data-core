@@ -1,8 +1,9 @@
 import type { mongo } from 'mongoose';
-import { DICTS } from '../../dicts/dicts.defs';
+import { DICTS, type DictDef, type Doc } from '../../dicts/dicts.defs';
+import { dictionaryDuplicateKey } from '../../dicts/dicts-merge-policy';
 import { ymd } from '../control.rollup';
 import { hashOf, normName, plural } from './question.rules';
-import type { Candidate } from './question.types';
+import type { Candidate, DictCheckCache } from './question.types';
 
 type Db = mongo.Db;
 const SYSTEM = (name: string) => ({ kind: 'system' as const, name });
@@ -15,8 +16,8 @@ export function fillCandidate(s: { total: number; groups: Array<{ key: string; t
   const top = [...s.groups].sort((a, b) => b.count - a.count)[0];
   return {
     type: 'fill_audit', source: SYSTEM('Проверка заполнения'), subject: { kind: 'fill-audit', ids: ['all'] },
-    what: `Не заполнено: ${plural(s.total, ['запись', 'записи', 'записей'])} в ${plural(s.groups.length, ['группе', 'группах', 'группах'])}.`,
-    need: 'Откройте «Требуют заполнения» и впишите недостающее. Группа исчезает сама, когда всё заполнено.',
+    what: `${plural(s.total, ['замечание', 'замечания', 'замечаний'])} в ${plural(s.groups.length, ['группе', 'группах', 'группах'])}.`,
+    need: 'Откройте «Требуют заполнения». Одна запись может попасть в несколько групп. Сверьте сведения с документами перед заполнением.',
     advice: top ? `Начните с самой большой группы: «${top.title}» — ${top.count}.` : 'Начните с самой большой группы.',
     evidence: hashOf(s.groups.map((g) => g.key).sort()),
   };
@@ -65,12 +66,10 @@ export async function errorCandidates(db: Db, top: ErrorTop[], now: Date): Promi
   return out;
 }
 
-interface Row { _id: unknown; name: string }
-
-function groupDups(rows: Row[]): string[][] {
+function groupDups<T extends { _id: unknown }>(rows: T[], key: (row: T) => string): string[][] {
   const by = new Map<string, string[]>();
   for (const r of rows) {
-    const k = normName(r.name);
+    const k = key(r);
     if (!k) continue;
     by.set(k, [...(by.get(k) ?? []), String(r._id)]);
   }
@@ -80,7 +79,7 @@ function groupDups(rows: Row[]): string[][] {
 /** CC-16: дубли контрагентов — полное совпадение названия без учёта регистра и пробелов, без нечёткого поиска. */
 export async function dupPartnerCandidates(db: Db): Promise<Candidate[]> {
   const rows = await db.collection('organizations').find({ deletedAt: null, isOurCompany: { $ne: true } }, { projection: { name: 1 } }).toArray();
-  return groupDups(rows.map((r) => ({ _id: r._id, name: String(r.name ?? '') }))).slice(0, SOURCE_BATCH).map((ids) => {
+  return groupDups(rows, (r) => normName(r.name)).slice(0, SOURCE_BATCH).map((ids) => {
     const name = String(rows.find((r) => String(r._id) === ids[0])?.name ?? '');
     return {
       type: 'dup_partners', source: SYSTEM('Поиск дублей'), subject: { kind: 'partner', ids },
@@ -92,23 +91,53 @@ export async function dupPartnerCandidates(db: Db): Promise<Candidate[]> {
   });
 }
 
-/** CC-16: повторы значений в справочниках — то же правило полного совпадения. */
-export async function dupDictCandidates(db: Db): Promise<Candidate[]> {
+/** Сравниваем только в пределах одного назначения. Два старых представления
+ * финансового дерева ссылаются на те же ID, что и financialArticles. */
+export function questionDictKey(def: DictDef, row: Doc): string {
+  const name = normName(def.name(row));
+  if (!name || row.deletedAt || row.mergedInto || row.isActive === false) return '';
+  if (def.key === 'financialArticles') {
+    if (row.archivedAt) return '';
+    return JSON.stringify([row.type || 'expense', String(row.parentId || ''), name]);
+  }
+  const key = dictionaryDuplicateKey(def, row);
+  if (def.key === 'passportPhrases') {
+    const ids = (v: unknown) => Array.isArray(v) ? v.map(String).sort() : [];
+    return JSON.stringify([key, name, normName(row.text), String(row.installTypeId || ''), row.slot || '',
+      !!row.allCategories, String(row.categories || '').split(/[,;\n]/).map(normName).filter(Boolean).sort(),
+      ids(row.facetValueIds), ids(row.groupIds), ids(row.partIds), ids(row.kindIds)]);
+  }
+  return def.key === 'passportSortament' ? key : JSON.stringify([key, name]);
+}
+
+export const canonicalDict = (key: string) => ['expenseArticles', 'incomeArticles'].includes(key) ? 'financialArticles' : key;
+
+export function dictGroups(def: DictDef, docs: Doc[]): Candidate[] {
+  const names = new Map(docs.map(x => [String(x._id), def.name(x)]));
+  return groupDups(docs, (x) => questionDictKey(def, x)).map(ids => ({
+    type: 'dup_dicts', source: SYSTEM('Поиск дублей'), subject: { kind: `dict:${def.key}`, ids },
+    what: `В справочнике «${def.title}» совпадают ${plural(ids.length, ['значение', 'значения', 'значений'])} «${names.get(ids[0])}».`,
+    need: 'Откройте справочник и проверьте назначение и связи каждой записи.',
+    advice: 'Если у записей разное назначение, сохраните их и выберите «Не проблема».',
+    evidence: hashOf(ids),
+  }));
+}
+
+/** Период жизни кэша ограничен одним проходом проверки. */
+export function readDictGroups(db: Db, def: DictDef, cache: DictCheckCache = new Map()) {
+  const found = cache.get(def.key);
+  if (found) return found;
+  const groups = db.collection(def.coll).find(def.match as never).toArray().then(docs => dictGroups(def, docs));
+  cache.set(def.key, groups);
+  return groups;
+}
+
+export async function dupDictCandidates(db: Db, cache?: DictCheckCache): Promise<Candidate[]> {
   const out: Candidate[] = [];
   for (const def of DICTS) {
     if (out.length >= SOURCE_BATCH) break;
-    const docs = await db.collection(def.coll).find(def.match as never).toArray();
-    for (const ids of groupDups(docs.map((x) => ({ _id: x._id, name: def.name(x as never) })))) {
-      if (out.length >= SOURCE_BATCH) break;
-      const name = def.name(docs.find((x) => String(x._id) === ids[0]) as never);
-      out.push({
-        type: 'dup_dicts', source: SYSTEM('Поиск дублей'), subject: { kind: `dict:${def.key}`, ids },
-        what: `В справочнике «${def.title}» ${plural(ids.length, ['значение', 'значения', 'значений'])} «${name}» — повтор.`,
-        need: 'Откройте справочник и объедините повторы в одно значение: записи, где оно используется, перейдут к оставленному.',
-        advice: 'Оставляйте то значение, которое уже используется чаще.',
-        evidence: hashOf(ids),
-      });
-    }
+    if (canonicalDict(def.key) !== def.key) continue;
+    out.push(...(await readDictGroups(db, def, cache)).slice(0, SOURCE_BATCH - out.length));
   }
   return out;
 }

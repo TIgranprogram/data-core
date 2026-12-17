@@ -10,6 +10,9 @@ S — маленькая правка, S/M — небольшое изменен
 
 ### Ежедневные сценарии сотрудников
 
+<a id="task-C349"></a>
+- [ ] **C349** · Достоверность вопросов помощника и проверка пропусков. · L · P1 · [ТЗ](../docs/crew/C349-questions/TZ.md) · [Проверка](../docs/crew/C349-questions/REPORT.md) · участок: admin, fill
+
 <a id="task-C348"></a>
 - [x] **C348** · Распределение позиций и передача в проектирование. · L · P1 · [ТЗ](../docs/crew/C348-production/TZ.md) · [Приёмка](../docs/crew/C348-production/UI-REVIEW.md) · участок: salesorders, matching, design, work
 

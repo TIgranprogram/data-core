@@ -6,7 +6,7 @@ import type { mongo } from 'mongoose';
 import { ymd } from '../control.rollup';
 import type { ControlRegistry } from './question.registry';
 import { DAY, DISMISS_OPTION, SNOOZE_OPTION, bumpSeverity, hashOf, questionKey, severityRank } from './question.rules';
-import type { ActorInfo, Candidate, EventDoc, QOption, QStatus, QuestionDoc, RecheckResult } from './question.types';
+import type { ActorInfo, Candidate, DictCheckCache, EventDoc, QOption, QStatus, QuestionDoc, RecheckResult } from './question.types';
 import { isActiveStatus } from './question.types';
 
 type Db = mongo.Db;
@@ -34,7 +34,7 @@ export const actorName = (a: ActorInfo | 'system') => (a === 'system' ? 'сис�
 
 /** Доступ к трём коллекциям «Разбора» и общие операции над вопросом. Мягкого удаления и аудита здесь нет — только драйвер. */
 export class QuestionStore {
-  constructor(readonly db: Db, readonly reg: ControlRegistry) {}
+  constructor(readonly db: Db, readonly reg: ControlRegistry, private readonly startSession: () => Promise<mongo.ClientSession>) {}
 
   questions() { return this.db.collection<QuestionDoc>(COL_QUESTIONS); }
   events() { return this.db.collection<EventDoc>(COL_EVENTS); }
@@ -56,8 +56,8 @@ export class QuestionStore {
     await this.events().updateMany({ expireAt: { $exists: false } }, [{ $set: { expireAt: { $add: ['$at', EVENT_KEEP_DAYS * DAY] } } }]);
   }
 
-  async log(q: Pick<QuestionDoc, '_id'>, kind: string, by: ActorInfo | 'system', before?: string, after?: string, note?: string, data?: Record<string, unknown>, now = new Date()) {
-    await this.events().insertOne({ _id: new ObjectId(), questionId: q._id, at: now, expireAt: new Date(now.getTime() + EVENT_KEEP_DAYS * DAY), by: actorName(by), kind, ...(before ? { before } : {}), ...(after ? { after } : {}), ...(note ? { note } : {}), ...(data ? { data } : {}) });
+  async log(q: Pick<QuestionDoc, '_id'>, kind: string, by: ActorInfo | 'system', before?: string, after?: string, note?: string, data?: Record<string, unknown>, now = new Date(), session?: mongo.ClientSession) {
+    await this.events().insertOne({ _id: new ObjectId(), questionId: q._id, at: now, expireAt: new Date(now.getTime() + EVENT_KEEP_DAYS * DAY), by: actorName(by), kind, ...(before ? { before } : {}), ...(after ? { after } : {}), ...(note ? { note } : {}), ...(data ? { data } : {}) }, { session });
   }
 
   async load(id: string): Promise<QuestionDoc> {
@@ -74,14 +74,20 @@ export class QuestionStore {
   }
 
   /** Проверка «проблема ещё есть?». Сбой проверки = неизвестно (null), вопрос не закрываем. */
-  async recheck(q: QuestionDoc): Promise<RecheckResult | null> {
-    try { return (await this.reg.type(q.type)?.recheck(q)) ?? null; } catch { return null; }
+  async recheck(q: QuestionDoc, cache?: DictCheckCache): Promise<RecheckResult | null> {
+    try { return (await this.reg.type(q.type)?.recheck(q, cache)) ?? null; } catch { return null; }
   }
 
   async close(q: QuestionDoc, status: QStatus, closeReason: string, by: ActorInfo | 'system', note?: string, extra: Record<string, unknown> = {}, now = new Date()) {
-    const r = await this.questions().updateOne({ _id: q._id, status: q.status }, { $set: { status, active: isActiveStatus(status), closeReason, expireAt: isActiveStatus(status) ? null : new Date(now.getTime() + CLOSED_KEEP_DAYS * DAY), ...extra } });
-    if (!r.matchedCount) throw new ConflictException('Вопрос уже изменён другим действием: обновите список');
-    await this.log(q, status, by, q.status, status, note, undefined, now);
+    const write = async (session?: mongo.ClientSession) => {
+      const r = await this.questions().updateOne({ _id: q._id, status: q.status }, { $set: { status, active: isActiveStatus(status), closeReason, expireAt: isActiveStatus(status) ? null : new Date(now.getTime() + CLOSED_KEEP_DAYS * DAY), ...extra } }, { session });
+      if (!r.matchedCount) throw new ConflictException('Вопрос уже изменён другим действием: обновите список');
+      await this.log(q, status, by, q.status, status, note, undefined, now, session);
+    };
+    if (status !== 'resolved_auto') return write();
+    const session = await this.startSession();
+    try { await session.withTransaction(() => write(session)); }
+    finally { await session.endSession(); }
   }
 
   /**
@@ -99,10 +105,14 @@ export class QuestionStore {
     const bump = async (q: QuestionDoc, reopen = false) => {
       const same = opts.sameDayOnce && ymd(q.seen.last) === ymd(now) && !reopen;
       const set: Record<string, unknown> = { 'seen.last': now };
+      if (q.active && (c.type === 'fill_audit' || c.type === 'dup_dicts')) {
+        Object.assign(set, { what: c.what, need: c.need, advice: c.advice, evidenceHash });
+      }
       if (reopen) Object.assign(set, { status: 'open', active: true, evidenceHash, dueAt: new Date(now.getTime() + def.dueDays * DAY), escalated: false, severity: c.severity ?? def.severity, severityRank: severityRank(c.severity ?? def.severity), what: c.what, need: c.need, advice: c.advice, closeReason: null, snoozeUntil: null, expireAt: null });
       const count = q.seen.count + (same ? 0 : 1);
       Object.assign(set, same ? {} : { 'seen.count': count }, opts.patchOnBump?.(count) ?? {});
-      await col.updateOne({ _id: q._id }, { $set: set });
+      const updated = await col.updateOne({ _id: q._id, status: q.status }, { $set: set });
+      if (!updated.matchedCount) throw new ConflictException('Вопрос уже изменён другим действием');
       if (reopen) await this.log(q, 'reopened', 'system', q.status, 'open', 'Данные изменились после «Не проблема»', undefined, now);
       return { id: String(q._id), created: false };
     };

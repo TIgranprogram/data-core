@@ -114,6 +114,18 @@ export class FakeColl {
 
 export class FakeDb {
   colls = new Map<string, FakeColl>();
+  async startSession() {
+    return {
+      withTransaction: async (run: () => Promise<void>) => {
+        const before = new Map([...this.colls].map(([key, col]) => [key, copy(col.rows)]));
+        try { await run(); } catch (e) {
+          for (const [key, col] of this.colls) col.rows = before.get(key) ?? [];
+          throw e;
+        }
+      },
+      endSession: async () => undefined,
+    };
+  }
   collection(name: string) {
     let c = this.colls.get(name);
     if (!c) { c = new FakeColl(); if (name === 'app_control_questions') c.unique = { field: 'key', flag: 'active' }; this.colls.set(name, c); }

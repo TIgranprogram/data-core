@@ -15,6 +15,25 @@ function cursor(rows: unknown[]) {
 type Call = { name: string; op: string; filter?: unknown; options?: unknown };
 
 describe('fill-audit — чтение shared через слой', () => {
+  it('для сборки черновика проверяется действующий тип, готовый файл исключён', async () => {
+    let query;
+    const collection = (name: string) => ({
+      find: () => cursor([]),
+      countDocuments: async (filter: unknown) => {
+        if (name === 'productpassports') query = filter;
+        return 1;
+      },
+    });
+    const svc = new FillAuditService({ db: { collection } } as never);
+    const res = await svc.report({ role: 'admin', isOwner: true }, { only: 'pp-category' });
+    expect(res.groups[0]).toMatchObject({ field: 'passportCategory', key: 'pp-category' });
+    expect(query).toMatchObject({
+      deletedAt: null, 'printFile.path': { $in: [null, ''] },
+      $or: [{ passportCategory: null }, { passportCategory: { $exists: false } }, { passportCategory: '' }],
+      $and: [{ $or: expect.arrayContaining([{ status: 'draft' }]) }],
+    });
+  });
+
   it('позиция без категории читается целиком и только живая', async () => {
     const calls: Call[] = [];
     const col = (name: string) => ({

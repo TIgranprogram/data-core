@@ -30,7 +30,7 @@ function harness() {
   const dicts = { merge: jest.fn(async () => ({ moved: 3 })), restore: jest.fn(async () => ({})), usage: jest.fn(async () => ({ busy: true, sections: ['заявки'], locked: null })) };
   const fill = { report: jest.fn(async () => ({ total: 5, groups: [{ key: 'g1', title: 'Заявки без категории', count: 5 }] })) };
   const errors = { top: jest.fn(async () => ({ items: [] as any[] })) };
-  const svc = new QuestionsService({ db } as never, partners as never, dicts as never, fill as never, errors as never);
+  const svc = new QuestionsService({ db, startSession: () => db.startSession() } as never, partners as never, dicts as never, fill as never, errors as never);
   return { db, svc, a, b, partners, dicts, fill, errors, qs: () => db.collection('app_control_questions').rows, ev: () => db.collection('app_control_events').rows };
 }
 
@@ -394,11 +394,90 @@ describe('CC-16: поставщики (только «Не проблема», �
     await h.svc.daily(new Date(NOW.getTime() + 3600_000));
     const q = h.qs().find((x) => x.type === 'fill_audit')!;
     expect(q.seen.count).toBe(1);
-    expect(q.what).toContain('5 записей');
+    expect(q.what).toContain('5 замечаний');
     expect(q.options.map((o: any) => o.code)).toEqual(['open', 'dismiss', 'snooze']);
     expect(q.options.some((o: any) => o.actionId)).toBe(false);
     await h.svc.daily(later(1));
     expect(h.qs().find((x) => x.type === 'fill_audit')!.seen.count).toBe(2);
+  });
+
+  it('C349: меняет устаревшие числа, совет и доказательство без новой встречи или переноса срока', async () => {
+    const h = harness();
+    await h.svc.daily(NOW);
+    const q = h.qs().find((x) => x.type === 'fill_audit')!;
+    const before = { id: String(q._id), hash: q.evidenceHash, due: q.dueAt };
+    h.fill.report.mockResolvedValue({ total: 14, groups: [{ key: 'other', title: 'Отгрузка', count: 14 }] });
+    await h.svc.housekeeping(later(1));
+    expect(await h.svc.get(before.id)).toMatchObject({ what: '14 замечаний в 1 группе.', advice: expect.stringContaining('Отгрузка'),
+      dueAt: before.due, seen: { count: 1 }, evidenceHash: expect.not.stringMatching(before.hash) });
+    h.fill.report.mockResolvedValue({ total: 21, groups: [{ key: 'other', title: 'Отгрузка', count: 21 }] });
+    await h.svc.daily(later(1));
+    expect(await h.svc.get(before.id)).toMatchObject({ what: '21 замечание в 1 группе.', seen: { count: 2 } });
+    h.fill.report.mockRejectedValue(new Error('нет источника'));
+    await expect(h.svc.housekeeping(later(2))).rejects.toThrow('Не удалось сверить');
+    expect((await h.svc.get(before.id)).status).toBe('open');
+  });
+
+  it('C349: после смены материала старый вопрос закрывается один раз, справочник не меняется', async () => {
+    const h = harness();
+    const dict = 'passportSortament';
+    const a = oid(), b = oid();
+    h.db.seed('dict_values', [a, b].map((_id) => ({ _id, dict, deletedAt: null, name: '40×40', material: 'WOOD' })));
+    await h.svc.daily(NOW);
+    const q = h.qs().find((x) => x.type === 'dup_dicts')!;
+    expect(q.subject.kind).toBe('dict:passportSortament');
+    const rows = h.db.collection('dict_values').rows;
+    rows[1].material = 'PIPE';
+    const before = JSON.stringify(rows);
+    await h.svc.housekeeping(later(1));
+    await h.svc.daily(later(2));
+    expect(h.qs().filter((x) => x.type === 'dup_dicts').map(x => x.status)).toEqual(['resolved_auto']);
+    expect(h.ev().filter(x => x.kind === 'resolved_auto' && String(x.questionId) === String(q._id))).toHaveLength(1);
+    expect(JSON.stringify(rows)).toBe(before);
+    expect(h.dicts.merge).not.toHaveBeenCalled();
+  });
+
+  it('C349: отказ журнала отменяет автозакрытие, повтор создаёт ровно одно событие', async () => {
+    const h = harness();
+    await h.svc.daily(NOW);
+    const id = String(h.qs().find(x => x.type === 'fill_audit')!._id);
+    h.fill.report.mockResolvedValue({ total: 0, groups: [] });
+    jest.spyOn(h.db.collection('app_control_events'), 'insertOne').mockRejectedValueOnce(new Error('журнал недоступен'));
+    await expect(h.svc.housekeeping(later(1))).rejects.toThrow(id);
+    expect((await h.svc.get(id)).status).toBe('open');
+    await h.svc.housekeeping(later(2));
+    await h.svc.housekeeping(later(3));
+    expect((await h.svc.get(id)).status).toBe('resolved_auto');
+    expect(h.ev().filter(x => x.kind === 'resolved_auto' && String(x.questionId) === id)).toHaveLength(1);
+  });
+
+  it('C349: сохраняет пару из тройки даже при сбое сводки и не закрывает неизвестный источник', async () => {
+    const h = harness();
+    const ids = [oid(), oid(), oid()];
+    h.db.seed('dict_values', ids.map((_id) => ({ _id, dict: 'passportSortament', deletedAt: null, name: '40×40', material: 'WOOD' })));
+    await h.svc.daily(NOW);
+    const old = h.qs().find(x => x.type === 'dup_dicts')!;
+    const unknown = { ...old, _id: oid(), key: 'other', subject: { ...old.subject, kind: 'dict:unknown' } };
+    h.db.seed('app_control_questions', [unknown]);
+    h.db.collection('dict_values').rows[2].material = 'PIPE';
+    h.fill.report.mockRejectedValue(new Error('нет источника'));
+    await expect(h.svc.housekeeping(later(1))).rejects.toThrow(String(unknown._id));
+    expect((await h.svc.get(String(unknown._id))).status).toBe('open');
+    expect(old.status).toBe('resolved_auto');
+    expect(h.qs().find(x => x.type === 'dup_dicts' && x.key !== 'other' && x.active)?.subject.ids).toEqual(ids.slice(0, 2).map(String).sort());
+  });
+
+  it('C349: совпавшие имена в разных ветках не мешают заметить настоящий повтор статьи', async () => {
+    const h = harness();
+    const p = oid(), other = oid();
+    const article = { name: 'Иные затраты', type: 'expense', deletedAt: null, parentId: p };
+    h.db.seed('expensearticles', [article, article, { ...article, parentId: other }, { ...article, archivedAt: NOW },
+      { ...article, type: 'income' }].map(x => ({ ...x, _id: oid() })));
+    const phrase = { dict: 'passportPhrases', name: 'Монтаж', section: 'installation', parentId: p, text: 'А', deletedAt: null };
+    h.db.seed('dict_values', [phrase, { ...phrase, text: 'Б' }, { ...phrase, categories: 'ABC' }, { ...phrase, parentId: other }]
+      .map(x => ({ ...x, _id: oid() })));
+    await h.svc.daily(NOW);
+    expect(h.qs().filter(x => x.type === 'dup_dicts').map(x => [x.subject.kind, x.subject.ids.length])).toEqual([['dict:financialArticles', 2]]);
   });
 
   it('всё заполнено — вопрос закрывается сам', async () => {

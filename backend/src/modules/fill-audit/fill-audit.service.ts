@@ -97,8 +97,9 @@ export class FillAuditService {
       // ── Паспорта изделий (ПС.4): без этого паспорт нельзя выдать (PDF неполный) ──
       { key: 'pp-name', area: 'Паспорта', title: 'Паспорт без наименования', why: 'Наименование — на титуле, в талоне и в описании', section: 'passports', field: 'name', money: false,
         coll: 'productpassports', q: { ...ppLive, ...empty('name') }, item: ppItem, sort: { passportNo: -1 } },
-      { key: 'pp-category', area: 'Паспорта', title: 'Паспорт без категории', why: 'Фильтр и отчёты по категориям', section: 'passports', field: 'category', money: false,
-        coll: 'productpassports', q: { ...ppLive, ...empty('category') }, item: ppItem, sort: { passportNo: -1 } },
+      // Как в карточке паспорта. Старое поле category служит только подсказкой при выборе типа.
+      { key: 'pp-category', area: 'Паспорта', title: 'Не выбран тип паспорта', why: 'Для сборки PDF выберите тип паспорта в карточке', section: 'passports', field: 'passportCategory', money: false,
+        coll: 'productpassports', q: { ...ppLive, ...empty('passportCategory'), 'printFile.path': { $in: [null, ''] } }, item: ppItem, sort: { passportNo: -1 } },
       { key: 'pp-overview', area: 'Паспорта', title: 'Нет картинки общего вида', why: 'Общий вид — на титуле паспорта', section: 'passports', field: 'img_overview', money: false,
         coll: 'productpassports', q: { ...ppLive, 'images.kind': { $ne: 'overview' } }, item: ppItem, sort: { passportNo: -1 } },
       { key: 'pp-supplier', area: 'Паспорта', title: 'Поставщик — не наша компания', why: 'Реквизиты, печать и подпись в PDF берутся из организации-поставщика', section: 'passports', field: 'supplierOrgId', money: false,
@@ -123,7 +124,7 @@ export class FillAuditService {
         coll: 'supplyrequests', q: { ...inExpenses, ...empty('costCenter'), $and: [empty('salesOrderId')] }, item: reqItem, sort: { invoiceDate: -1 } },
       { key: 'exp-supplier', area: 'Аналитика расходов', title: 'Не указан поставщик', why: '«Кому платили» и сверка с поставщиками', section: 'requests', field: 'supplierName', money: true,
         coll: 'supplyrequests', q: { ...inExpenses, ...empty('supplierId') }, item: reqInvoiceItem, sort: { invoiceDate: -1 } },
-      { key: 'exp-article', area: 'Аналитика расходов', title: 'Оплачено, а статья расхода не определилась', why: 'В «Деньги → По статьям» такой расход стоит в строке «Без статьи» — выберите статью', section: 'requests', field: 'articleId', money: true,
+      { key: 'exp-article', area: 'Аналитика расходов', title: 'У оплаченной заявки нет статьи расхода', why: 'Статья не указана и не определяется по категории. Сверьте проведённую операцию в разделе «Деньги».', section: 'requests', field: 'articleId', money: true,
         coll: 'supplyrequests', q: { ...live, paid: true, priceHint: { $gt: 0 }, ...empty('articleId'), categoryId: { $nin: mappedCats } }, item: reqItem, sort: { paidAt: -1 } },
       { key: 'exp-category', area: 'Аналитика расходов', title: 'Не указана категория', why: '«На что тратили» — по категориям', section: 'requests', field: 'categoryName', money: true,
         coll: 'supplyrequests', q: { ...inExpenses, ...empty('categoryId') }, item: reqItem, sort: { invoiceDate: -1 } },

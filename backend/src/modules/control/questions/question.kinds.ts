@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { DICT } from '../../dicts/dicts.defs';
 import { buildActions, type ActionDeps } from './question.actions';
 import { ControlRegistry } from './question.registry';
+import { canonicalDict, readDictGroups } from './question.sources';
 import { hashOf, normName } from './question.rules';
 import type { QOption } from './question.types';
 
@@ -96,11 +97,13 @@ export function buildRegistry(d: KindDeps): ControlRegistry {
   });
   reg.addType({
     type: 'dup_dicts', title: 'Повторы в справочнике', ruleV: 1, dueDays: 14, severity: 'low', roles: admin, external: false,
-    recheck: async (q) => {
-      const def = DICT.get(q.subject.kind.replace(/^dict:/, ''));
-      if (!def) return gone(false);
-      const rows = await d.db.collection(def.coll).find({ ...def.match, _id: { $in: oids(q.subject.ids) } } as never).toArray();
-      return gone(rows.length >= 2 && new Set(rows.map((r) => normName(def.name(r as never)))).size === 1, hashOf(q.subject.ids));
+    recheck: async (q, cache) => {
+      const def = DICT.get(canonicalDict(q.subject.kind.replace(/^dict:/, '')));
+      const ids = new Set(q.subject.ids);
+      if (!def || ids.size < 2 || oids([...ids]).length !== ids.size) throw new Error('Не удалось определить справочник или значения');
+      const groups = (await readDictGroups(d.db, def, cache)).filter(g => g.subject.ids.some(id => ids.has(id)));
+      const current = groups.find(g => g.subject.kind === q.subject.kind && g.subject.ids.length === ids.size && g.subject.ids.every(id => ids.has(id)));
+      return { ...gone(!!current, hashOf(q.subject.ids)), current, replacements: current ? [] : groups };
     },
     options: () => [go('dicts')],
   });

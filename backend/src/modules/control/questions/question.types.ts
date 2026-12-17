@@ -95,7 +95,8 @@ export interface ActionDef {
   execute(params: Record<string, unknown>, ctx: { opId: string; actor: ActorInfo }): Promise<ExecResult>;
 }
 
-export interface RecheckResult { still: boolean; evidence?: string }
+export interface RecheckResult { still: boolean; evidence?: string; replacements?: Candidate[]; current?: Candidate }
+export type DictCheckCache = Map<string, Promise<Candidate[]>>;
 
 /** Описание нового вопроса от поставщика или из POST. */
 export interface Candidate {
@@ -121,7 +122,7 @@ export interface TypeDef {
   /** ИИ или скрипт могут прислать вопрос этого типа через POST. */
   external: boolean;
   /** Проверка «проблема ещё есть?». Без неё тип не регистрируется. */
-  recheck(q: Pick<QuestionDoc, 'subject' | 'params' | 'type'>): Promise<RecheckResult>;
+  recheck(q: Pick<QuestionDoc, 'subject' | 'params' | 'type'>, cache?: DictCheckCache): Promise<RecheckResult>;
   /** Тип можно прислать через POST: тема вопроса строится из проверенных параметров, а не со слов клиента. */
   subjectFor?(params: Record<string, unknown>): { kind: string; ids: string[] };
   /** Кнопки типа; «Не проблема» и «Отложить» добавляет сервер. */
