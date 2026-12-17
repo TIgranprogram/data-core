@@ -11,7 +11,7 @@ S — маленькая правка, S/M — небольшое изменен
 ### Ежедневные сценарии сотрудников
 
 <a id="task-C344"></a>
-- [~] **C344** · Конструктор изделия, общие части и выбор замен. · L · P1 · [ТЗ](../docs/crew/C344-product-builder/TZ.md) · участок: products
+- [x] **C344** · Конструктор изделия, общие части и выбор замен. · L · P1 · [ТЗ](../docs/crew/C344-product-builder/TZ.md) · [Отчёт](../docs/crew/C344-product-builder/REPORT.md) · участок: products
 
 <a id="task-C343"></a>
 - [x] **C343** · Переход из карточки товара к счетам по закупкам. · M · P1 · [ТЗ](../docs/crew/C343-stock-invoices/TZ.md) · [Отчёт](../docs/crew/C343-stock-invoices/REPORT.md) · участок: stock
