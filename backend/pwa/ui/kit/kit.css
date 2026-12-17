@@ -1341,6 +1341,13 @@ table.list td.k-col-act .k-actions { justify-content: flex-end; flex-wrap: nowra
 .pp-slot-replace .pd-text { font-size: var(--fs-label); }
 .fill-note.fill-warn { background: var(--warn-soft); border: 1px solid var(--warn); border-radius: var(--radius-sm); padding: var(--s2) var(--s3); margin-bottom: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
 .u-pre { white-space: pre-wrap; }
+[data-offer-positions] .u-pre { overflow-wrap: anywhere; }
+[data-offer-positions] { container: offer-positions / inline-size; }
+@container offer-positions (max-width: 34rem) {
+  [data-offer-positions] table.list :is(th, td):not([colspan]) { padding-inline: var(--s1); white-space: normal; }
+  [data-offer-positions] table.list .badge { white-space: normal; }
+  [data-offer-positions] table.list :is(th, td).num { width: 26%; overflow-wrap: anywhere; }
+}
 .hint.u-tight { margin: 0; }
 
 /* Панель в отдельном окне браузера (popout.js, 2026-11-10): на всё окно, без затемнения и полоски ширины */
