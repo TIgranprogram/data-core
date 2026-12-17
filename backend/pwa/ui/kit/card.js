@@ -36,11 +36,8 @@ const docked = () => window.innerWidth >= DOCK_MIN;
 const parts = (x) => [].concat(x ?? []).filter((n) => n !== null && n !== undefined && n !== false && n !== '');
 let cardTitleSequence = 0;
 export function openCard(section, { id, mode = 'view', initial, fill, parent, host, resizable = true }, ctx) {
-  let row = null;
-  let form = null;
-  let saving = false;
-  let building = false;
-  let disposed = false;
+  let row = null, form = null;
+  let saving = false, building = false, disposed = false;
   const inlineEdits = new WeakMap(); // счётчик редакторов для конкретной кнопки текущего просмотра
   let openTab = null, railSelection = null; // вкладки: боковой выбор сохраняется при перерисовке той же записи
   let refreshHistory = null;
@@ -303,6 +300,7 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       saving = true; cancel.disabled = true;
       const controls = [...body.querySelectorAll('input,textarea,select,button')].map((el) => ({ el, disabled: el.disabled }));
       const finish = () => {
+        if (editor.lockWhileSaving) editor.el.inert = false;
         controls.forEach(({ el, disabled }) => { el.disabled = disabled; });
         saving = false; cancel.disabled = false; done(); save.disabled ||= editor.conflicted || submit.blocked; save.textContent = submit.label;
       };
@@ -310,6 +308,8 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
         const r = form.read();
         if (r.errors) { finish(); return; }
         controls.forEach(({ el }) => { el.disabled = true; });
+        // В раскрываемых таблицах после снимка controls могут появиться новые поля.
+        if (editor.lockWhileSaving) editor.el.inert = true;
         sent = section.form.toBody(r.values, isNew ? null : record);
         if (replay && !replay.matches(sent)) { finish(); replay.changed(); return; }
         writeScope = captureRequestSession();
