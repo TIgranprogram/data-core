@@ -210,7 +210,43 @@ describe('C158: факты оплат и календарь без дублей'
     const reqs = (await http().get('/api/supply/requests').set(auth()).query({ articleId: String(root) }).expect(200)).body;
     expect(reqs.items.filter((x: any) => [...a.ids, ...b.ids].some((id) => String(id) === x.id))).toHaveLength(2);
   });
-  it('статья скрытой строки не раскрывает счёт; scoped агрегаты только по видимым allocations', async () => {
+  it('C342: позиции и номенклатура дают один счёт до подсчётов, пагинации и фильтров', async () => {
+    const a = await fixture(120, { no: 'C342.1+(2)/03', supplierName: 'Ёлка C342' }, 2);
+    const b = await fixture(90, { no: 'C342Б12/03', supplierName: 'Ёлка C342' }, 3);
+    const articleId = new Types.ObjectId(), materialId = new Types.ObjectId();
+    await db().collection('expensearticles').insertOne({ _id: articleId, name: 'C342 статья', deletedAt: null });
+    await db().collection('materials').insertOne({ _id: materialId, name: 'Трибуна C342', fullName: 'Уличное C342', invoiceName: 'Модель C342', article: 'АР+342', deletedAt: null });
+    const line = (_id: Types.ObjectId, fields: Record<string, unknown>) =>
+      db().collection('supplyrequests').updateOne({ _id }, { $set: fields });
+    await line(a.ids[0], { title: 'Сидение АРЕНА', article: 'СД(342)', articleId });
+    await line(a.ids[1], { title: 'Сиденье АРЕНА' });
+    await line(b.ids[0], { title: 'Сидение АРЕНА', materialId });
+    await line(b.ids[1], { title: 'Снятый C342', status: 'cancelled' });
+    await line(b.ids[2], { title: 'Архив C342', deletedAt: new Date() });
+    const list = async (q: string, extra = {}) => (await http().get('/api/supply/invoices').set(auth())
+      .query({ supplierId: 'Ёлка C342', q, limit: 1, ...extra }).expect(200)).body;
+    const first = await list('АРЕНА сиденья');
+    expect(first).toMatchObject({ total: 2, sum: 210, limit: 1 });
+    expect((await list('АРЕНА сиденья', { page: 2 })).items[0].id).not.toBe(first.items[0].id);
+    expect(await list('АРЕНА сиденья')).toEqual(first);
+    for (const q of [' ', 'C342 елка']) expect(await list(q)).toMatchObject({ total: 2, sum: 210 });
+    for (const q of ['СД(342)', 'C342.1+(2)/03']) expect(await list(q)).toMatchObject({ total: 1, items: [{ id: a.id }] });
+    for (const q of ['АР+342', 'сидения для трибуны', 'уличное', 'модель']) expect(await list(q)).toMatchObject({ total: 1, items: [{ id: b.id }] });
+    for (const q of ['Снятый', 'Архив', '.*']) expect(await list(q)).toMatchObject({ total: 0, sum: 0 });
+    expect(await list('СД(342)', { articleId: 'none' })).toMatchObject({ total: 0 });
+    expect(await list('СД(342)', { articleId: String(articleId) })).toMatchObject({ total: 1, sum: 120 });
+    await db().collection('materials').updateOne({ _id: materialId }, { $set: { deletedAt: new Date() } });
+    expect(await list('трибуна')).toMatchObject({ total: 0 });
+  });
+  it('C342: нет доступа к заявкам — поиск запрещён', async () => {
+    const role = (await http().post('/api/roles').set(auth())
+      .send({ label: 'Без заявок C342', baseRole: 'user', appSections: ['stock'] }).expect(201)).body;
+    const credentials = { username: 'observer-c342', password: 'local-c342-only' };
+    await http().post('/api/admin/users').set(auth()).send({ ...credentials, role: role.name }).expect(201);
+    const session = (await http().post('/api/auth/login').send(credentials).expect(200)).body;
+    await http().get('/api/supply/invoices').query({ q: 'сиденья' }).set(authHeader(session.access)).expect(403);
+  });
+  it('C342: поиск и статья скрытой строки не раскрывают счёт; scoped агрегаты только по видимым allocations', async () => {
     const visible = new Types.ObjectId(), hidden = new Types.ObjectId(), article = new Types.ObjectId();
     await db().collection('expensearticles').insertOne({ _id: article, name: 'C158 скрытая', deletedAt: null });
     const x = await fixture(100, {}, 2);
@@ -221,6 +257,10 @@ describe('C158: факты оплат и календарь без дублей'
     const service = ctx.module.get(SupplyInvoiceService);
     const excluded = await service.list({ articleId: String(article), q: 'C158-' + x.id }, scope);
     expect(excluded.total).toBe(0);
+    expect(await service.list({ q: 'строка1' }, scope)).toMatchObject({ total: 0, sum: 0, items: [] });
+    expect(await service.list({ q: 'строка0' }, scope)).toMatchObject({
+      total: 1, sum: 50, items: [{ id: x.id, amount: 50, partial: true, requestsCount: 1 }],
+    });
     const shown: any = await service.get(x.id, scope);
     expect(shown).toMatchObject({ partial: true, amount: 50, paidAmount: 30, sourcePaidAmount: 30, balanceDue: 20 });
     expect(shown.payments[0].allocations).toHaveLength(1);

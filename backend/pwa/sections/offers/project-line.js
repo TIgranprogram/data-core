@@ -1,26 +1,63 @@
 import { api, apiBlob } from '../../core/api.js';
 import { h } from '../../core/dom.js';
-import { money } from '../../core/format.js';
-import { actions, badge, buildForm, button, clamp, errText, hint, posPic, row, scroll, searchBox, section, stack } from '../../ui/kit/index.js';
-import { amountOf, estimatedPrice, lineBody } from './project-model.js';
+import { buildForm, button, clamp, errText, hint, posPic, row, scroll, searchBox, section, stack } from '../../ui/kit/index.js';
 
-// Только при раскрытии. URL из пакета не используем в браузере.
-export function projectImage(project, index) {
-  if (!project.lines[index].image) return posPic(null);
-  const photo = h('div', null, hint('Загружаю фото…'));
+// Очередь принадлежит одной карточке. После её закрытия отложенные чтения прекращаются.
+export function projectThumbnails(project, box) {
+  const images = new Map(), queue = [];
+  let running = 0;
+  function pump() {
+    // На время загрузки редактора таблица отсоединена. Очередь нужна при повторном показе.
+    if (!box.isConnected) return;
+    while (running < 4 && queue.length) {
+      const load = queue.shift();
+      running++;
+      load().finally(() => { running--; pump(); });
+    }
+  }
+  function schedule(load) {
+    queue.push(load);
+    if (queue.length === 1) requestAnimationFrame(pump);
+  }
+  let scheduled = false;
+  return index => {
+    if (queue.length && !scheduled) {
+      scheduled = true;
+      requestAnimationFrame(() => { scheduled = false; pump(); });
+    }
+    if (!images.has(index)) images.set(index, projectImage(project, index, schedule));
+    return images.get(index);
+  };
+}
+
+// В таблице читаем защищённый файл только при приближении строки к видимой области.
+export function projectImage(project, index, schedule) {
+  const size = schedule ? 'sm' : 'lg';
+  if (!project.lines[index].image) return posPic(null, size);
+  const photo = h('div', null, size === 'sm' ? h('span', { class: 'pic', title: 'Загрузка фото' }) : hint('Загружаю фото…'));
   async function load() {
     try {
       const { blob } = await apiBlob('/offers/projects/' + project.id + '/images/' + index);
       const reader = new FileReader();
-      reader.onload = () => photo.replaceChildren(posPic({ url: reader.result }));
+      reader.onload = () => photo.replaceChildren(posPic({ url: reader.result }, size));
       reader.onerror = failed;
       reader.readAsDataURL(blob);
     } catch { failed(); }
   }
-  function failed() {
-    photo.replaceChildren(button({ label: 'Загрузить фото повторно', size: 'S', onClick: load }));
+  function start() {
+    if (schedule) schedule(load); else load();
   }
-  load();
+  function failed() {
+    photo.replaceChildren(button({ label: size === 'sm' ? 'Повторить' : 'Загрузить фото повторно', size: 'S', onClick: () => { photo.replaceChildren(hint('…')); start(); } }));
+  }
+  if (size === 'sm' && typeof IntersectionObserver !== 'undefined') {
+    const observer = new IntersectionObserver(entries => {
+      if (!photo.isConnected || !entries.some(entry => entry.isIntersecting)) return;
+      observer.disconnect();
+      start();
+    });
+    observer.observe(photo);
+  } else start();
   return photo;
 }
 
@@ -64,65 +101,40 @@ function productMatch(line, onChange) {
 }
 
 const fields = [
+  { section: 'Позиция', fixed: true },
   { key: 'name', label: 'Название', wide: true, required: true, max: 300 },
   { key: 'description', label: 'Характеристики', type: 'textarea', wide: true, max: 1000, rows: 4 },
   { key: 'quantity', label: 'Количество', type: 'number', required: true },
   { key: 'unit', label: 'Единица', required: true, max: 20 },
+  { section: 'Цена и расчёт', fixed: true },
   { key: 'basePrice', label: 'Базовая цена, ₽', type: 'number' },
   { key: 'markupPct', label: 'Наценка строки, %', type: 'number' },
+  { section: 'Источник и проверка', fixed: true },
   { key: 'priceSource', label: 'Источник цены', max: 300 },
   { key: 'priceUrl', label: 'Ссылка на цену', max: 2048 },
   { key: 'review', label: 'Замечание к строке', type: 'textarea', wide: true, rows: 2, max: 1000 },
 ];
 
-export function lineSection(project, index, line, update) {
-  const host = stack();
-  const status = h('span');
-  const label = h('span');
-  const panel = section({ title: label, plain: true, sub: 'Строка ' + (index + 1) + ' · ' + line.sourceKey,
-    side: status, body: host });
+// Одна форма на позицию в пределах текущей правки проекта. Смена отбора не теряет ввод.
+export function lineEditor(line, update) {
+  const checks = stack(...line.issues.map(message => hint(message, 'warn')));
+  const form = buildForm(fields, line);
   const errors = stack(), calc = stack();
-  function show(sku) {
-    label.textContent = '№ ' + line.sourceNo + ' · ' + line.name;
-    const result = lineBodySafe();
-    status.replaceChildren(badge(sku ? (sku.length > 18 ? 'Привязано' : sku) : 'Без кода', sku ? 'ok' : 'warn'));
-    const estimate = !!result && estimatedPrice(result);
-    panel.querySelector('summary').classList.toggle('g-note-warn', estimate);
-    if (estimate) status.prepend(badge('Цена по аналогу', 'warn'), ' ');
-    const amount = result && amountOf(result);
-    calc.replaceChildren(hint(amount ? 'До наценки фирмы · ' + money(amount.price) + ' за единицу · ' + money(amount.sum) : 'Цена не рассчитана'));
+  function changed() {
+    checks.replaceChildren(hint('Проверка обновится после сохранения.'));
+    errors.replaceChildren();
+    update();
   }
-  function lineBodySafe() {
-    try { return lineBody(line); } catch { return null; }
-  }
-  let code = line.productId ? line.article : '';
-  show(code);
-  function open() {
-    if (host.childElementCount) return;
-    const form = buildForm(fields, line);
-    const checks = stack(...line.issues.map(message => hint(message, 'warn')));
-    const changed = () => {
-      checks.replaceChildren(hint('Проверка обновится после сохранения.'));
-      errors.replaceChildren();
-      show(code);
-      update();
-    };
-    const match = productMatch(line, (id, sku) => {
-      line.productId = id;
-      code = sku;
-      changed();
-    });
-    form.el.addEventListener('input', () => {
-      for (const f of fields) line[f.key] = form.get(f.key);
-      changed();
-    });
-    host.append(actions(projectImage(project, index), checks), match, form.el, calc, errors);
-  }
-  panel.addEventListener('toggle', () => { if (panel.open) open(); });
-  return { panel, reveal: (error) => {
-    panel.open = true;
-    open();
-    if (error) errors.replaceChildren(hint(error, 'danger'));
-    requestAnimationFrame(() => (error ? errors : panel).scrollIntoView({ block: error ? 'nearest' : 'start' }));
-  } };
+  const match = productMatch(line, (id, sku) => {
+    line.productId = id;
+    line.article = sku || '';
+    changed();
+  });
+  form.el.addEventListener('input', () => {
+    for (const f of fields) if (f.key) line[f.key] = form.get(f.key);
+    changed();
+  });
+  const catalogue = section({ title: 'Изделие в каталоге', open: !line.productId, body: match });
+  form.el.children[1].append(calc);
+  return { el: stack(form.el, catalogue, checks, errors), errors, calc };
 }

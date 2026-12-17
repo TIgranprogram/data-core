@@ -22,6 +22,7 @@ function normalized(value) {
 
 function matcher(query) {
   const criteria = normalized(query).split(' ').filter(Boolean).map(token => {
+    if (/^сиден(?:[иь](?:[еяюй]|ем|ям[и]?|ях)?)$/u.test(token)) return value => value.includes('сидени') || value.includes('сидень');
     if (nutWord.test(token)) return value => value.includes('гайк');
     const before = metric.test(token) ? 'а-яa-z\\d.' : dimensions.test(token) ? '\\d.' : '';
     if (!before) return value => value.includes(token);

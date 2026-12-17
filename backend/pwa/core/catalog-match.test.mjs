@@ -56,3 +56,13 @@ test('C318: число значений не ограничено страниц
   assert.equal(result.catalogFacets.length.length, 48);
   assert.deepEqual(result.catalogFacets.length.map(choice => Number(choice.id)), rows.map((_, index) => index + 20));
 });
+
+test('названия сидений из счёта и каталога совпадают без потери цвета и артикула', () => {
+  const item = ['Сидение "АРЕНА" (цвет синий)', 'СКЛ-2026-027'];
+  for (const word of ['сиденья', 'сидения', 'сидение', 'сиденье', 'сидени', 'сидений', 'сидениями', 'сиденьями']) {
+    assert(catalogSearchMatches(item, word + ' арена син'));
+    assert(catalogSearchMatches(['Сиденье'], word));
+  }
+  assert(!catalogSearchMatches(item, 'сиденья белый'));
+  assert(!catalogSearchMatches(item, 'сидения СКЛ-2026-635'));
+});

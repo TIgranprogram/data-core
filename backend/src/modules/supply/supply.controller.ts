@@ -74,7 +74,7 @@ export class SupplyController {
   @ApiQuery({ name: 'articleId', required: false, description: 'Статья с потомками; none — есть видимая строка без статьи. Суммы целых отобранных счетов' })
   @Roles('admin', 'director', 'manager', 'user')
   @ApiQuery({ name: 'status', required: false, description: 'через запятую: draft, issued, paid, cancelled' })
-  @ApiQuery({ name: 'supplierId', required: false }) @ApiQuery({ name: 'q', required: false, description: '№ счёта или поставщик' })
+  @ApiQuery({ name: 'supplierId', required: false }) @ApiQuery({ name: 'q', required: false, description: '№ счёта, поставщик, название или артикул видимой позиции (до 256 символов и 12 разных слов)' })
   @ApiQuery({ name: 'contract', required: false, description: 'none — без договора, has — с договором' })
   @ApiQuery({ name: 'from', required: false }) @ApiQuery({ name: 'to', required: false }) @ApiQuery({ name: 'page', required: false }) @ApiQuery({ name: 'limit', required: false })
   listInvoices(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null) {

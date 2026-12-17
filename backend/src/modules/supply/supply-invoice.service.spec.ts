@@ -819,3 +819,13 @@ describe('ЗЯ-1: администратор правит сумму строк�
     expect(await svc.adminEditLine(String(lineId), { priceHint: 50, reason: 'поправка' }, admin)).toBe(false);
   });
 });
+
+it('C342: при потере последней доступной строки во время расчёта не возвращает полную сумму', async () => {
+  const id = new Types.ObjectId();
+  const { svc, requests } = makeSvc({ invoices: { [String(id)]: { _id: id, amount: 450 } }, lines: [] });
+  const scope = { zones: [], categoryIds: [], noCategory: true };
+  // Счёт был в доступной выборке, к моменту чтения строк последнюю уже сняли.
+  Object.assign(requests, { distinct: () => chain([id]) });
+  await expect(svc.list({}, scope)).rejects.toBeInstanceOf(ConflictException);
+  await expect(svc['scopedSum']({}, scope)).rejects.toBeInstanceOf(ConflictException);
+});

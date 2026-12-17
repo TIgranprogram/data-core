@@ -7,9 +7,9 @@ import { patch } from '../../core/router.js';
 import { actions, badge, button, clamp, confirmDlg, errText, fileButton, hint, link, openPdfPreview, readonlyGroup, row, searchBox, section, segmented, stack, toast, toastError } from '../../ui/kit/index.js';
 import { screenCard } from '../../ui/kit/screens/card.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
-import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, projectReview } from './project-model.js';
+import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, lineBody, projectReview } from './project-model.js';
 import { savedTemplate } from './project-template.js';
-import { projectImage } from './project-line.js';
+import { lineEditor, projectThumbnails } from './project-line.js';
 import { firmName, projectForm, totals } from './project-form.js';
 
 const root = '/offers/projects';
@@ -186,48 +186,99 @@ function issue(p, ctx) {
   return stack(actions(submit, button({ label: 'Изменить проект', onClick: () => ctx.edit() })), explanation);
 }
 
-function detail(p, line, index, ctx) {
-  return stack(actions(projectImage(p, index), hint(clamp('Строка ' + (index + 1) + ' · ' + line.sourceKey))),
-    readonlyGroup({ rows: [
-      ['Позиция', line.name], ['Характеристики', line.description], [line.productId ? 'Артикул' : 'Код из пакета', line.article || 'Не указан'],
+function detail(p, line) {
+  return stack(
+    readonlyGroup({ title: 'Позиция', rows: [
+      ['Название', line.name], ['Характеристики', line.description], [line.productId ? 'Артикул' : 'Код из пакета', line.article || 'Не указан'],
       ['Количество', line.quantity + ' ' + line.unit],
+    ] }),
+    readonlyGroup({ title: 'Цена и расчёт', rows: [
       ['Базовая цена', line.basePrice == null ? 'Нет цены' : money(line.basePrice)], ['Наценка', (line.markupPct ?? 0) + ' %'],
       ...p.companies.map(f => {
         const value = amountOf(line, f.markupPct);
         return [firmName(p, f.companyId), value && money(value.price) + ' × ' + String(line.quantity).replace('.', ',') + ' = ' + money(value.sum)];
       }),
+    ] }),
+    readonlyGroup({ title: 'Источник и проверка', rows: [
       ['Источник цены', line.priceSource], ['Ссылка', line.priceUrl], ['Замечание', line.review],
       ['Проверка', line.issues.join(' · ')],
-    ] }),
-    editable(p) ? actions(button({ label: 'Изменить строку', size: 'S', onClick: () => ctx.edit({ focusKey: line.sourceKey }) })) : null);
+    ] }));
 }
 
-function positions(p, ctx) {
-  const box = stack();
+function positions(p, ctx, editor) {
+  const box = p.focusTable?.box || stack();
+  const thumbnail = p.focusTable?.thumbnail || projectThumbnails(p, box);
+  const forms = new Map(), anchors = new Map();
   const missing = p.lines.filter(l => l.issues.length).length;
+  const initial = p.focusFilter || 'all';
+  const tabs = missing ? segmented({ label: 'Позиции проекта', fit: true, value: initial, onChange: paint,
+    items: [{ key: 'all', label: 'Все · ' + p.lines.length }, { key: 'issues', label: 'Уточнить · ' + missing }] }) : null;
+
   function paint(filter) {
-    const rows = p.lines.flatMap((line, i) => {
+    anchors.clear();
+    const rows = (editor?.lines || p.lines).flatMap((line, i) => {
       if (filter === 'issues' && !line.issues.length) return [];
-      const value = amountOf(line);
-      const note = line.productId ? line.article : line.article ? 'Проверить · ' + line.article : 'Без кода';
-      const estimate = !p.issued && estimatedPrice(line);
-      const cells = [clamp(line.sourceNo), h('div', null, clamp(line.name, { lines: 2 }),
-        hint(clamp(note, { lines: 2 }), line.productId ? undefined : 'warn')),
-      h('div', null, String(line.quantity).replace('.', ','), clamp(line.unit)),
-      h('div', null, value ? money(value.sum) : '—', h('div', null,
-        estimate ? badge('Цена по аналогу', 'warn') : line.issues.length ? badge('Уточнить', 'warn') : badge('Готово', 'ok')))];
-      return [{ cells: estimate ? cells.map(v => ({ v, cls: 'g-note-warn' })) : cells,
-      expand: () => detail(p, line, i, ctx) }];
+      const name = stack(), quantity = stack(), sum = stack();
+      anchors.set(i, name);
+      function refresh() {
+        let parsed;
+        try { parsed = lineBody(line); } catch { /* Пользователь ещё вводит значение. */ }
+        const value = parsed && amountOf(parsed);
+        const estimate = !p.issued && estimatedPrice(parsed || line);
+        for (const cell of name.closest('tr')?.cells || []) cell.classList.toggle('g-note-warn', estimate);
+        const note = line.productId ? line.article : line.article ? 'Проверить · ' + line.article : 'Без кода';
+        name.replaceChildren(clamp(line.name || 'Без названия', { lines: 2 }),
+          hint(clamp(note, { lines: 2 }), line.productId ? undefined : 'warn'));
+        quantity.replaceChildren(String(line.quantity ?? '').replace('.', ','), clamp(line.unit));
+        const calc = forms.get(i)?.calc;
+        if (calc) {
+          try {
+            calc.replaceChildren(...editor.companies().map(f => {
+              const price = parsed && amountOf(parsed, f.markupPct);
+              return hint(firmName(p, f.companyId) + ' · ' + (price ? money(price.price) + ' за единицу · ' + money(price.sum) : 'Нет расчёта'));
+            }));
+          } catch (e) { calc.replaceChildren(hint(e.message, 'warn')); }
+        }
+        sum.replaceChildren(value ? money(value.sum) : '—',
+          estimate ? badge('Цена по аналогу', 'warn') : line.issues.length ? badge('Уточнить', 'warn') : badge('Готово', 'ok'));
+      }
+      refresh();
+      const values = [clamp(line.sourceNo), thumbnail(i), name, quantity, sum];
+      const cells = !p.issued && estimatedPrice(line) ? values.map(v => ({ v, cls: 'g-note-warn' })) : values;
+      if (!editor && editable(p)) return [{ cells, onOpen: e => {
+        if (e.target.closest('button, a, input')) return;
+        ctx.edit({ focusKey: line.sourceKey, focusFilter: filter, focusTable: { box, thumbnail } });
+      } }];
+      return [{ cells, expand: () => {
+        if (!editor) return detail(p, line);
+        if (!forms.has(i)) forms.set(i, lineEditor(line, () => {
+          editor.update();
+          forms.get(i).refresh();
+        }));
+        const current = forms.get(i);
+        current.refresh = refresh;
+        refresh();
+        return current.el;
+      } }];
     });
     box.replaceChildren(positionsTable({ label: 'Позиции проекта до наценки фирмы',
-      columns: [{ label: '№' }, { label: 'Позиция', wrap: true }, { label: 'Кол-во' },
+      columns: [{ label: '№' }, { label: 'Фото' }, { label: 'Позиция', wrap: true }, { label: 'Кол-во' },
         { label: 'Сумма и проверка', num: true, money: true }],
       groups: [{ rows }],
     }));
   }
-  paint('all');
-  return stack(missing ? segmented({ label: 'Позиции проекта', fit: true, onChange: paint,
-    items: [{ key: 'all', label: 'Все · ' + p.lines.length }, { key: 'issues', label: 'Уточнить · ' + missing }] }).el : null, box, hint('Суммы строк показаны до дополнительной наценки фирмы.'));
+  paint(initial);
+  function reveal(i, error) {
+    if (!anchors.has(i)) { tabs?.set('all'); paint('all'); }
+    const anchor = anchors.get(i);
+    if (!forms.get(i)?.el.isConnected) anchor.click();
+    if (error) forms.get(i).errors.replaceChildren(hint(error, 'danger'));
+    requestAnimationFrame(() => (error ? forms.get(i).errors : anchor).scrollIntoView({ block: error ? 'nearest' : 'start' }));
+  }
+  function refresh() {
+    for (const form of forms.values()) if (form.el.isConnected) form.refresh();
+  }
+  return { el: stack(tabs?.el, box, hint('Суммы строк показаны до дополнительной наценки фирмы.')), reveal, refresh };
 }
 
 function view(p, ctx) {
@@ -240,7 +291,7 @@ function view(p, ctx) {
       row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'Проект.zip') }),
       ...p.documents.map(doc => row({ title: doc.name, wrap: true, action: download('Скачать', path(p) + '/documents/' + doc.index, doc.name) })),
     ] }),
-    positions(p, ctx));
+    positions(p, ctx).el);
 }
 
 export const offerProject = {
@@ -252,7 +303,7 @@ export const offerProject = {
     noHistory: true, facts: () => [], body: view,
   }), editable: p => editable(p) && !canIssue(p), editLabel: 'Изменить проект', editTitle: p => p.title, editSub: () => 'Изменение проекта' },
   form: {
-    editable, build: projectForm, toBody: values => values,
+    editable, build: (project, ctx) => projectForm(project, ctx, positions), toBody: values => values,
     update: (id, body) => api(root + '/' + id, { method: 'PATCH', body }),
     writeOutcomeReview: (record, sent) => ({ read: get, ...projectReview(record, sent) }),
     readAfterUnconfirmed: get,

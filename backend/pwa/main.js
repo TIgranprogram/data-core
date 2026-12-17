@@ -251,7 +251,7 @@ function shell() {
     go('search', { q }, { replace: current().section === 'search' });
   };
   // общий поиск (ПО.3): от 2 знаков (1 — подсказка), пауза 0,4 с, крестик / Esc — очистить и вернуться
-  gsb = searchBox({ placeholder: 'Найти заявку, позицию, поставщика…', label: 'Поиск по всему', delay: 400, minLength: 2, className: 'gs-box', onSearch: runSearch, onEnter: (q) => { if (q.length >= 2) gsb.input.blur(); } });
+  gsb = searchBox({ placeholder: 'Найти заявку, счёт, товар, поставщика…', label: 'Поиск по всему', delay: 400, minLength: 2, className: 'gs-box', onSearch: runSearch, onEnter: (q) => { if (q.length >= 2) gsb.input.blur(); } });
   const gs = gsb.input;
   document.addEventListener('keydown', (e) => {
     if (allowed('search') && e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) { e.preventDefault(); gs.focus(); }

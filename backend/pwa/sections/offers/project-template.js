@@ -19,7 +19,7 @@ export function projectTemplate(id, name, saved, changed) {
   const body = stack();
   const notice = stack();
   const panel = section({ title: 'Шаблон · ' + name, plain: true, body });
-  let draft;
+  let draft, initial;
   function edit(source) {
     draft = templateBody(source);
     const form = buildForm(fields, draft);
@@ -48,7 +48,7 @@ export function projectTemplate(id, name, saved, changed) {
   }
   async function load() {
     body.replaceChildren(hint('Загружаю шаблон…'));
-    try { edit((await api(endpoint(id))).template); }
+    try { edit((await api(endpoint(id))).template); initial = JSON.stringify(draft); }
     catch (e) {
       body.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Загрузить шаблон повторно', onClick: load }));
       panel.open = true;
@@ -57,7 +57,7 @@ export function projectTemplate(id, name, saved, changed) {
   }
   if (saved) edit(saved);
   else load();
-  return { panel, snapshot: () => draft, read: () => templateBody(draft), reveal(message) {
+  return { panel, snapshot: () => JSON.stringify(draft) === initial ? undefined : draft, read: () => templateBody(draft), reveal(message) {
     panel.open = true;
     if (draft) notice.replaceChildren(hint(name + ' · ' + message, 'danger'));
     requestAnimationFrame(() => (draft ? notice : panel).scrollIntoView({ block: 'center' }));

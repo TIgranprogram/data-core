@@ -11,6 +11,7 @@ import { hasUndatedPayment, undatedLocked } from './undated-payment';
 import { UndatedInvoicePaymentDto, RevokeUndatedInvoicePaymentDto } from './dto-invoice';
 import { invoicePaymentSummaries } from './invoice-payment-summary';
 import { expenseArticleMatch } from './expense-article-filter';
+import { invoiceSearch } from './invoice-search';
 import { SupplyInvoicePaymentsService } from './supply-invoice-payments.service';
 import { FINANCIAL_META, SOURCE_LINE_KEYS, cents, financials, visibleDelivery, factDate, legacyReconciliation, type FinancialRecord } from './invoice-financials';
 import { CreateInvoicePaymentDto, ReceiveInvoiceDto, VoidInvoicePaymentDto } from './dto-invoice';
@@ -256,7 +257,6 @@ export class SupplyInvoiceService {
     return new Map(docs.map((d) => [String(d._id), { orderNo: (d.orderNo as string) ?? null, productionNo: (d.productionNo as string) ?? null, contractNo: (d.contractNo as string) ?? null }]));
   }
 
-  /** Список счетов: статус (через запятую), поставщик, поиск по № / поставщику, период по дате счёта; sum — по всем найденным. */
   /** Склады (WZ): какие из заявок видны в доступе (null — все). */
   private async visibleRequests(ids: Types.ObjectId[], scope: StockScope | null): Promise<Set<string> | null> {
     if (!scope) return null;
@@ -296,7 +296,8 @@ export class SupplyInvoiceService {
     }
     return invs.reduce((total, inv) => {
       const group = by.get(String(inv._id));
-      if (!vis || !group || group.mine === group.rows.length) return total + (Number(inv.amount) || 0);
+      if (!group?.mine) throw new ConflictException('Состав счёта изменился. Обновите список.');
+      if (!vis || group.mine === group.rows.length) return total + (Number(inv.amount) || 0);
       const service = visibleDelivery(inv, group.rows, vis);
       return total + group.sum + (service.deliveryAmountRub || 0);
     }, 0);
@@ -318,22 +319,33 @@ export class SupplyInvoiceService {
       if (!['none', 'has'].includes(q.contract)) throw new BadRequestException('Договор: none (без договора) или has (с договором)');
       f.contractId = q.contract === 'none' ? null : { $ne: null };
     }
-    if (q.q?.trim()) { const re = new RegExp(escapeRe(q.q.trim()), 'i'); f.$or = [{ no: re }, { supplierName: re }]; }
+    const search = invoiceSearch(q.q);
     const range: Lean = {};
     if (q.from) { const d = parseSheetDate(q.from); if (!d) throw new BadRequestException('Дата «с» — в формате ГГГГ-ММ-ДД'); range.$gte = d; }
     if (q.to) { const d = parseSheetDate(q.to); if (!d) throw new BadRequestException('Дата «по» — в формате ГГГГ-ММ-ДД'); range.$lt = new Date(d.getTime() + 86400000); }
     if (Object.keys(range).length) f.date = range;
-    if (scope || q.articleId) {
+    if (scope || q.articleId || search) {
       // Наличие подходящей видимой строки отбирает весь счёт; итог не режется статьёй.
       const conditions: Lean[] = [];
       if (scope) conditions.push(await docScopeMatch(this.connection, scope));
       if (q.articleId) conditions.push(await expenseArticleMatch(this.connection, q.articleId));
-      f._id = { $in: await this.requests.distinct('invoiceId', { invoiceId: { $ne: null }, deletedAt: null, status: { $ne: 'cancelled' }, $and: conditions }).exec() };
+      const active = { invoiceId: { $ne: null }, deletedAt: null, status: { $ne: 'cancelled' }, ...(conditions.length ? { $and: conditions } : {}) };
+      if (conditions.length) f._id = { $in: await this.requests.distinct('invoiceId', active).exec() };
+      if (search) {
+        const matches = await this.requests.aggregate<{ _id: Types.ObjectId }>([
+          { $match: active },
+          { $project: { invoiceId: 1, title: 1, article: 1, materialId: 1 } },
+          { $lookup: { from: 'materials', localField: 'materialId', foreignField: '_id', as: 'material' } },
+          { $match: search.line },
+          { $group: { _id: '$invoiceId' } },
+        ]).exec();
+        f.$or = [...search.header, { _id: { $in: matches.map(row => row._id) } }];
+      }
     }
     const [rows, total, agg] = await Promise.all([
-      this.model.find(f).sort({ date: -1, createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean().exec() as Promise<Lean[]>,
+      this.model.find(f).sort({ date: -1, createdAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean().exec() as Promise<Lean[]>,
       this.model.countDocuments(f).exec(),
-      this.model.aggregate([{ $match: f }, { $group: { _id: null, sum: { $sum: '$amount' } } }]).exec(),
+      scope ? [] : this.model.aggregate([{ $match: f }, { $group: { _id: null, sum: { $sum: '$amount' } } }]).exec(),
     ]);
     const allReqs = rows.length ? await this.requests.find({ invoiceId: { $in: rows.map((r) => r._id) }, deletedAt: null, status: { $ne: 'cancelled' } }).lean().exec() as Lean[] : [];
     const vis = await this.visibleRequests(allReqs.map((x) => x._id as Types.ObjectId), scope);
@@ -345,6 +357,7 @@ export class SupplyInvoiceService {
     for (const row of allReqs) { const key = String(row.invoiceId); if (!fullByInvoice.has(key)) fullByInvoice.set(key, []); fullByInvoice.get(key)!.push(row); }
     const items = rows.map((r) => {
       const mine = byInvoice.get(String(r._id)) || [];
+      if (scope && !mine.length) throw new ConflictException('Состав счёта изменился. Обновите список.');
       const full = fullByInvoice.get(String(r._id)) || [];
       const partial = mine.length < full.length;
       const nos = [...new Set(mine.map((x) => orders.get(String(x.salesOrderId))).filter(Boolean).map((o) => o!.productionNo || o!.orderNo).filter(Boolean))] as string[];

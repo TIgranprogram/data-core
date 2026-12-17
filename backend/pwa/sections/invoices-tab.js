@@ -17,7 +17,7 @@ const invoiceHref = (id) => {
   return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '')).toString();
 };
 export function mountInvoicesTab(params = {}) {
-  const F = { status: '', supplierId: '', q: '', from: '', to: '', contract: '', articleId: params.articleId || '', needsPaymentDate: params.needsPaymentDate === '1' ? '1' : '' };
+  const F = { status: '', supplierId: '', q: params.q || '', from: '', to: '', contract: '', articleId: params.articleId || '', needsPaymentDate: params.needsPaymentDate === '1' ? '1' : '' };
   const sel = (opts, key, title) => {
     const select = h('select', { class: 'invl-f', 'aria-label': title, onchange: () => { F[key] = select.value; if (key === 'articleId') patch({ articleId: F.articleId || undefined, page: undefined }); if (key === 'needsPaymentDate') patch({ needsPaymentDate: F.needsPaymentDate || undefined, page: undefined }); reload(); } }, ...opts.map(([value, label]) => h('option', { value }, label)));
     return enhanceSelect(select);
@@ -37,7 +37,11 @@ export function mountInvoicesTab(params = {}) {
   const fillArticles = () => articleTree(true).then(tree => { articleSel.replaceChildren(h('option', { value: '' }, 'Все статьи'), ...articleFilterOptions(tree).map(({ value, label }) => h('option', { value }, label))); articleSel.value = F.articleId; enhanceSelect(articleSel); }).catch(() => { articleSel.title = 'Статьи не загрузились; нажмите фильтр, чтобы повторить'; });
   articleSel.value = F.articleId; articleSel.addEventListener('focus', fillArticles); fillArticles();
   const ctrSel = sel([['', 'Договор поставщика: все'], ['has', 'Договор есть'], ['none', 'Без договора']], 'contract', 'Договор поставщика');
-  const q = searchBox({ placeholder: 'Поиск: № счёта, поставщик…', onSearch: (value) => { F.q = value; reload(); } });
+  const q = searchBox({ value: F.q, placeholder: '№ счёта, поставщик, товар, артикул…', onSearch: (value) => {
+    F.q = value;
+    patch({ q: value || undefined, page: undefined });
+    reload();
+  } });
   const from = h('input', { type: 'date', class: 'invl-f', 'aria-label': 'С даты', onchange: () => { F.from = from.value; reload(); } });
   const to = h('input', { type: 'date', class: 'invl-f', 'aria-label': 'По дату', onchange: () => { F.to = to.value; reload(); } });
   const rows = h('div', { class: 'invl-list' });
@@ -65,7 +69,7 @@ export function mountInvoicesTab(params = {}) {
       if (control.tagName === 'SELECT') enhanceSelect(control);
     }
     q.set('', true);
-    patch({ articleId: undefined, needsPaymentDate: undefined, page: undefined });
+    patch({ q: undefined, articleId: undefined, needsPaymentDate: undefined, page: undefined });
     reload();
   } });
   const filters = filterPanel({
@@ -85,5 +89,14 @@ export function mountInvoicesTab(params = {}) {
     return load();
   }
   reload();
-  return { el, reload: () => load({ keep: true }), update: (next = {}) => { const pending = next.needsPaymentDate === '1' ? '1' : ''; if (F.needsPaymentDate !== pending) { F.needsPaymentDate = pending; dateSel.value = pending; enhanceSelect(dateSel); reload(); } const articleId = next.articleId || ''; if (F.articleId !== articleId) { F.articleId = articleId; articleSel.value = articleId; enhanceSelect(articleSel); reload(); } }, focusSearch: q.focus, destroy: () => more.destroy() };
+  function update(next = {}) {
+    const pending = next.needsPaymentDate === '1' ? '1' : '';
+    const articleId = next.articleId || '', term = next.q || '';
+    if (pending === F.needsPaymentDate && articleId === F.articleId && term === F.q) return;
+    if (pending !== F.needsPaymentDate) { F.needsPaymentDate = pending; dateSel.value = pending; enhanceSelect(dateSel); }
+    if (articleId !== F.articleId) { F.articleId = articleId; articleSel.value = articleId; enhanceSelect(articleSel); }
+    if (term !== F.q) { F.q = term; q.set(term, true); }
+    reload();
+  }
+  return { el, reload: () => load({ keep: true }), update, focusSearch: q.focus, destroy: () => { q.destroy(); more.destroy(); } };
 }

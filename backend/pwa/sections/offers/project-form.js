@@ -2,7 +2,6 @@ import { warnCard } from '../../ui/kit/screens/blocks.js';
 import { api, session } from '../../core/api.js';
 import { money } from '../../core/format.js';
 import { fieldRow, hint, link, readonlyGroup, section, stack, tagPick, textInput } from '../../ui/kit/index.js';
-import { lineSection } from './project-line.js';
 import { estimatedPrice, lineBody, percentage, projectReview, totalOf } from './project-model.js';
 import { projectTemplate } from './project-template.js';
 
@@ -26,7 +25,7 @@ export function totals(project, lines, companies) {
   });
 }
 
-export async function projectForm(project, ctx) {
+export async function projectForm(project, ctx, positions) {
   const scope = session.user?.organizationId;
   const { items } = await api('/offers/companies');
   project.firms = items.filter(f => !scope || f.id === scope);
@@ -49,6 +48,7 @@ export async function projectForm(project, ctx) {
       return { companyId, markupPct };
     });
   }
+  let table;
   function render() {
     try {
       result.replaceChildren(totals(project, lines.map(lineBody), companies()));
@@ -62,9 +62,10 @@ export async function projectForm(project, ctx) {
     }
     inputs.replaceChildren(fieldRow(...ids.map(id => textInput({
       label: 'Наценка для ' + firmName(project, id) + ', %', value: percentages.get(id) ?? 0, inputmode: 'decimal',
-      onInput: v => { percentages.set(id, v); render(); },
+      onInput: v => { percentages.set(id, v); render(); table?.refresh(); },
     }).el)), ...ids.map(id => templates.get(id).panel));
     render();
+    table?.refresh();
   }
   tags.el.addEventListener('change', showFirms);
   showFirms();
@@ -76,22 +77,22 @@ export async function projectForm(project, ctx) {
     !options.length || absent.length ? hint('Нет бланка КП' + (absent.length ? ' · ' + absent.join(', ') : ''), 'warn') : null,
     !options.length || absent.length ? link({ label: 'Бланки в «Контрагентах»', href: '#partners', target: '_blank' }) : null,
   ) });
-  const panels = lines.map((line, i) => lineSection(project, i, line, render));
+  table = positions(project, ctx, { lines, update: render, companies });
   const target = lines.findIndex(l => l.sourceKey === project.focusKey);
   const hasApprovals = project.companies.some(f => f.approved);
   const warning = hint('После изменения проекта цены всех фирм нужно согласовать заново.', 'warn');
   const notice = stack(warning);
-  const el = stack(hasApprovals ? notice : null, parties, result, ...panels.map(x => x.panel));
+  const el = stack(hasApprovals ? notice : null, parties, result, table.el);
   if (hasApprovals) {
     const resetNotice = () => { if (notice.childElementCount > 1) notice.replaceChildren(warning); };
     el.addEventListener('input', resetNotice);
     el.addEventListener('change', resetNotice);
   }
-  if (target >= 0) panels[target].reveal();
+  if (target >= 0) table.reveal(target);
   const snapshot = () => JSON.stringify([customer.value, currentIds().map(id => [id, percentages.get(id) ?? 0, templates.get(id).snapshot()]), lines]);
   const start = snapshot();
   return {
-    el, dirty: () => snapshot() !== start, focus: () => customer.focus(),
+    el, lockWhileSaving: true, dirty: () => snapshot() !== start, focus: () => { if (target < 0) customer.focus(); },
     onError(e) {
       if (e.status !== 409) return false;
       this.conflicted = true;
@@ -122,7 +123,7 @@ export async function projectForm(project, ctx) {
       }
       for (const [i, line] of lines.entries()) {
         try { body.lines.push(lineBody(line)); }
-        catch (e) { panels[i].reveal(e.message); return { errors: { lines: e.message } }; }
+        catch (e) { table.reveal(i, e.message); return { errors: { lines: e.message } }; }
       }
       if (hasApprovals && projectReview(project, body).matches(project)) {
         const message = 'Изменений нет. Согласования сохранены. Нажмите «Отмена», чтобы вернуться к проекту.';

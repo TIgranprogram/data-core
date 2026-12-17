@@ -65,6 +65,13 @@ async function fixture(t, { role = 'director', route }) {
       case '/api/finance/needs-fill': return json({ needsPaymentDate: { total: 1, items: [
         { id: 'not-an-invoice-id', invoiceId: undatedInvoice.id, title: 'Учебная оплата без даты' },
       ] } });
+      case '/api/supply/invoices': {
+        if (searchParams.get('q') !== 'сиденья') return json(rows());
+        const page = Number(searchParams.get('page') || 1), limit = Number(searchParams.get('limit') || 10);
+        const all = Array.from({ length: 12 }, (_, i) => i
+          ? { ...undatedInvoice, id: 'test-' + i, no: 'ТЕСТ-' + i } : undatedInvoice);
+        return json({ items: all.slice((page - 1) * limit, page * limit), total: all.length, page, limit });
+      }
       case '/api/supply/invoices/invoice-fixture': return json(undatedInvoice);
       case '/api/fill-audit': {
         const groups = searchParams.has('only') ? [expense] : [expense, passport];
@@ -127,4 +134,36 @@ test('C309: из «Требуют заполнения» открывается 
   await drawer.locator('.drawer-head').getByRole('button', { name: 'Закрыть', exact: true }).click();
   await page.waitForURL(url => url.hash === '#fill?g=invoicePaymentDate');
   await page.getByText('Учебная оплата без даты', { exact: true }).waitFor();
+});
+
+test('по товару можно перейти из общего поиска в счёт, открыть все результаты и снять отбор', async t => {
+  const { page, queries } = await fixture(t, { role: 'user', route: 'requests' });
+  await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
+  const search = page.getByLabel('Поиск по всему', { exact: true });
+  await search.fill('сиденья для трибуны');
+  await search.press('Enter');
+  const suggestion = page.getByText('Искать счета по «сиденья»', { exact: true });
+  assert.equal(await suggestion.getAttribute('href'), '#requests?tab=invoices&q=' + encodeURIComponent('сиденья'));
+  await search.fill('сиденья');
+  await search.press('Enter');
+  const title = 'Счёт № ' + undatedInvoice.no;
+  const first = page.getByText(title, { exact: true }).first();
+  await first.waitFor();
+  const calls = () => queries.filter(r => r.pathname === '/api/supply/invoices');
+  assert.equal(calls().at(-1).query.q, 'сиденья');
+  assert.equal(calls().at(-1).query.limit, '10');
+  await first.click();
+  await page.waitForURL(u => u.hash.includes('of=invoicecard&open=invoice-fixture'));
+  await page.locator('.drawer').waitFor();
+  assert.ok(queries.some(r => r.pathname.endsWith('/invoices/invoice-fixture')));
+  await page.goBack();
+  await page.getByText('Все результаты в разделе «Счета» (12) →', { exact: true }).click();
+  const field = page.locator('.invl-tab input[inputmode=search]');
+  await field.waitFor();
+  assert.equal(await field.inputValue(), 'сиденья');
+  await page.locator('.invl-tab').getByText(title, { exact: true }).waitFor();
+  assert.equal(calls().at(-1).query.q, 'сиденья');
+  await page.locator('.invl-tab').getByText('Сбросить всё', { exact: true }).click();
+  await page.waitForURL(u => u.hash === '#requests?tab=invoices');
+  assert.equal(await field.inputValue(), '');
 });
