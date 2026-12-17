@@ -8,8 +8,8 @@ function fixture() {
   const document = { activeElement: null, addEventListener() {} };
   const classList = { add() {}, remove() {} };
   let box;
-  const input = { value: 'Ногоступ', classList, parentElement: { classList },
-    insertAdjacentElement(_, node) { box = node; }, setAttribute() {}, addEventListener: (name, fn) => handlers.set(name, fn),
+  const input = { 'aria-label': 'Исполнение', getAttribute(key) { return this[key]; }, value: 'Ногоступ', classList, parentElement: { classList },
+    insertAdjacentElement(_, node) { box = node; }, setAttribute(key, value) { this[key] = value; }, addEventListener: (name, fn) => handlers.set(name, fn),
     dispatchEvent: (event) => handlers.get(event.type)?.(event) };
   const h = (tag, attrs = {}, ...children) => ({ tag, ...attrs, classList, children,
     contains(node) { return this.children.includes(node); }, replaceChildren(...items) { this.children = items; }, querySelector: () => null });
@@ -28,6 +28,9 @@ test('отложенный blur не закрывает новый подбор 
   f.handlers.get('blur')();
   f.document.activeElement = f.input;
   f.handlers.get('input')();
+  assert.equal(f.box['aria-label'], 'Исполнение');
+  assert.ok(f.box.id);
+  assert.equal(f.input['aria-controls'], f.box.id);
   assert.equal(f.box.hidden, false);
   f.timers.shift()();
   assert.equal(f.box.hidden, false);

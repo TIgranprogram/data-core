@@ -10,6 +10,7 @@ import { highlight, placeList } from '../popup.js';
 
 
 // Телефон (≤ 480 px, ВЫД.4): список — лист на весь экран с поиском сверху; экранная клавиатура поднимает низ панели (--kb)
+let comboIndex = 0;
 const narrow = () => window.matchMedia('(max-width: 480px)').matches;
 const syncKb = () => {
   const v = window.visualViewport;
@@ -34,7 +35,10 @@ document.addEventListener('focusin', (e) => {
  * выбор дописывает его и «, », уже вписанные не предлагаются; писать через запятую вручную по-прежнему можно.
  */
 export function attachCombo(input, { options, onPick, selectedValue, overlay = false, max = 60, empty, extra, multi = false }) {
-  const box = mark(h('div', { class: 'combo-list', hidden: true, role: 'listbox' }), 'pick');
+  const id = 'dc-pick-' + ++comboIndex;
+  const name = input.getAttribute('aria-label') || input.labels?.[0]?.textContent?.trim() || input.placeholder || 'Варианты';
+  const box = mark(h('div', { id, class: 'combo-list', hidden: true, role: 'listbox', 'aria-label': name }), 'pick');
+  input.setAttribute('aria-controls', id);
   const topLayer = overlay && typeof box.showPopover === 'function';
   if (topLayer) box.setAttribute('popover', 'manual');
   // поле ещё не в странице (форма собирается до вставки) — подключаемся, когда появится (ошибка с сайта «classList of null»)
