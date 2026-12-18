@@ -2,7 +2,8 @@
  * C071: «КП от других фирм» — правая панель (?of=offerpack&open=<id>), блок «Пакет», ZIP PDF.
  * Только фабрики kit и базовые классы (design-lint L2/L3).
  */
-import { api, apiBlob } from '../core/api.js';
+import { offerPdfArchive } from './offer-pack-zip.js';
+import { api, apiBlob, captureRequestSession } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { money } from '../core/format.js';
 import { go, patch } from '../core/router.js';
@@ -24,42 +25,18 @@ const STATUS = {
 const readPrefs = () => { try { return JSON.parse(localStorage.getItem(PREF_KEY) || '{}') || {}; } catch { return {}; } };
 const writePrefs = (o) => { try { localStorage.setItem(PREF_KEY, JSON.stringify(o)); } catch { /* приватный режим */ } };
 
-/** zip «stored» без сжатия — как в xlsx-write.js. */
-function zipStored(files) {
-  const enc = new TextEncoder();
-  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
-  const crc32 = (u8) => { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
-  const parts = []; const central = []; let offset = 0;
-  for (const f of files) {
-    const name = enc.encode(f.name); const crc = crc32(f.data); const size = f.data.length;
-    const local = new DataView(new ArrayBuffer(30));
-    local.setUint32(0, 0x04034b50, true); local.setUint16(4, 20, true); local.setUint16(6, 0x0800, true);
-    local.setUint32(14, crc, true); local.setUint32(18, size, true); local.setUint32(22, size, true); local.setUint16(26, name.length, true);
-    parts.push(new Uint8Array(local.buffer), name, f.data);
-    const cd = new DataView(new ArrayBuffer(46));
-    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true);
-    cd.setUint32(16, crc, true); cd.setUint32(20, size, true); cd.setUint32(24, size, true); cd.setUint16(28, name.length, true); cd.setUint32(42, offset, true);
-    central.push(new Uint8Array(cd.buffer), name);
-    offset += 30 + name.length + size;
-  }
-  const cdSize = central.reduce((s, p) => s + p.length, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
-  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+export async function downloadOfferZip(rows, { signal, onProgress } = {}) {
+  await downloadPackZip(rows, null, { signal, onProgress });
 }
 
-async function downloadPackZip(items, packLabel) {
-  const files = [];
-  for (const o of items) {
-    const { blob, name } = await apiBlob(`/offers/${o.id}/pdf`, { fallback: `КП-${o.number || o.id}.pdf` });
-    const buf = new Uint8Array(await blob.arrayBuffer());
-    const safe = String(name || `КП-${o.number}.pdf`).replace(/[\\/:*?"<>|]+/g, '_');
-    const firm = String(o.companyName || '').replace(/[\\/:*?"<>|]+/g, '_');
-    files.push({ name: firm ? `${firm}_${safe}` : safe, data: buf });
-  }
+async function downloadPackZip(items, packLabel, { signal, onProgress } = {}) {
+  const { check } = captureRequestSession('GET');
+  const archive = await offerPdfArchive(items, apiBlob, { signal, onProgress, check, byCompany: !!packLabel });
+  check();
+  signal?.throwIfAborted();
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(zipStored(files));
-  a.download = `КП-пакет-${packLabel || 'архив'}.zip`;
+  a.href = URL.createObjectURL(archive);
+  a.download = packLabel ? `КП-пакет-${packLabel}.zip` : `КП-${items.length}-PDF.zip`;
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }

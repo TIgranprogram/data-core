@@ -3,6 +3,7 @@ import { api, apiFile, apiBlob, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, isoDay, money, parseNum } from '../core/format.js';
 import { go } from '../core/router.js';
+import { offerSelection } from './offers/selection.js';
 import { projectEntry } from './offers/project-entry.js';
 import { badge } from '../ui/kit/badges.js';
 import { button, iconButton, enhanceSelect, section, stack, readonlyGroup, openPdfPreview, modal, buildForm } from '../ui/kit/index.js';
@@ -15,7 +16,6 @@ import { offerHistory, offerPositions, linkOfferContract } from './offer-source.
 import { isAdmin, withReason } from './admin-override.js';
 import { packBlock, openOfferPack, packListMark, funnelButton } from './offer-pack.js';
 import { LAST_KEYS, applyLastToForm, bindCustomer, lastOfferBanner, loadOfferParties, partyOptions, partyPick, rubWas } from './offer-memory.js';
-
 /** КП: исходный документ, согласованный состав и ручное сопоставление строк с каталогом. */
 export const STATUS = {
   draft: { label: 'Черновик', tone: 'dim' },
@@ -29,7 +29,6 @@ const ORDER = ['draft', 'sent', 'accepted', 'paid', 'rejected', 'cancelled'];
 const day = (v) => String(v || '').slice(0, 10);
 const num = (v) => { const n = parseNum(String(v ?? '')); return Number.isFinite(n) ? n : 0; };
 const lineSum = (l) => Math.round(num(l.quantity) * num(l.unitPrice) * 100) / 100;
-
 let bgP = null;
 const backgrounds = () => (bgP ||= api('/offers/backgrounds').then((r) => (Array.isArray(r) ? r : r?.items || [])).catch(() => { bgP = null; return []; }));
 
@@ -323,6 +322,7 @@ export const offers = {
   list: {
     path: '/offers',
     viewKey: 'offers',
+    downloadSelection: ctx => session.canMoney ? offerSelection(ctx) : null,
     sortDefault: '-date',
     export: false,
     createLabel: 'КП', headActions: () => [...projectEntry(), funnelButton()],
