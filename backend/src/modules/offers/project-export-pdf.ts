@@ -28,6 +28,7 @@ type Part = { value: string; size: number; color: string; bold: boolean; height:
 function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer | undefined)[], client: boolean, zones?: ProjectZones) {
   // PDFKit переиспользует один объект для всех страниц с тем же фоном.
   const backgrounds = [zones?.first, zones?.next].map(zone => zone?.jpeg && 'data:image/jpeg;base64,' + zone.jpeg.toString('base64'));
+  const currency = client ? ' руб.' : '';
   const rect = (x: number, y: number, w: number, h: number, color: string) => doc.rect(x, y, w, h).fill(color);
   function face(size: number, bold: boolean) {
     return doc.font(bold ? 'bold' : 'regular').fontSize(size);
@@ -39,7 +40,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
     const width = Math.min(w, measured);
     if (measured > w) doc.fontSize(size * w / measured);
     const offset = align === 'right' ? w - width : align === 'center' ? (w - width) / 2 : 0;
-    doc.fillColor(color).text(clean, x + offset, y, { lineBreak: false });
+    doc.fillColor(client ? '#000000' : color).text(clean, x + offset, y, { lineBreak: false });
     if (url) {
       doc.link(x + offset, y, width, size * 1.25, url);
       rect(x + offset, y + size * 1.1, width, 0.4, color);
@@ -82,7 +83,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
   for (const company of variants(project)) {
     const { rows, priced, total } = projectCalculation(project, company);
     const t = client ? company.template : undefined;
-    const accent = t?.accent ?? navy;
+    const accent = client ? '#E6E6E6' : navy;
     const contrast = accentText(accent);
     const size = t?.fontSize ?? 8;
     const photoWidth = t?.layout === 'compact' ? 54 : t?.layout === 'photo' ? 114 : 78;
@@ -137,7 +138,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
           text(tag, 460, y + h / 2 - 6, 103, 10.5, issued ? ink : rust, true, 'center');
         }
         y += h;
-        rect(left, y, body, 26, teal);
+        rect(left, y, body, 26, client ? white : teal);
         text('Коммерческое предложение', left + 10, y + 6, 350, 11, white, true);
         if (!client) text('Редакция ' + project.revision, 422, y + 7, 137, 9, white, false, 'right');
         y += 26;
@@ -149,8 +150,9 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         y += 23;
       }
       rect(left, y, body, 23, accent);
+      if (t) rect(left, y + 22, body, 1, t.accent);
       const headings: [string, number, number][] = [['№', 28, 29], ['Вид', photoX, photoWidth],
-        ['Наименование и характеристики', infoX, infoWidth], ['Кол-во', 376, 44], ['Цена, ₽', 424, 64], ['Сумма, ₽', 492, 73]];
+        ['Наименование и характеристики', infoX, infoWidth], ['Кол-во', 376, 44], [client ? 'Цена' : 'Цена, ₽', 424, 64], [client ? 'Сумма' : 'Сумма, ₽', 492, 73]];
       for (const [label, x, w] of headings) text(label, x, y + 7, w, 8, contrast, true, 'center');
       rect(left, footer, body, 0.6, lineColor);
       text([tag, issuerName.replace(/\s+/g, ' ')].filter(Boolean).join('   /   '), left, footer + 4, 436, 8, muted);
@@ -192,7 +194,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         while (offset < info.length && y + used + info[offset].height <= bottom) used += info[offset++].height;
         if (begin === offset) throw new BadRequestException('Слишком длинная шапка проекта для печати');
         const h = Math.max(minimum, used);
-        rect(left, y, body, h, i % 2 ? mist : white);
+        rect(left, y, body, h, i % 2 ? (client ? '#F7F7F7' : mist) : white);
         if (!client && (!line.article || !line.description || line.issues.length || !line.image || price == null)) rect(left, y, 2.5, h, '#D69727');
         paragraph(info.slice(begin, offset), infoX, y + 7, infoWidth);
         if (first) {
@@ -210,8 +212,8 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
               rect(421, y + h / 2 - 18, 143, 37, amber);
               text(client ? 'Ориентировочно' : 'Цена по аналогу', 423, y + h / 2 - 15, 138, 7.5, rust, true, 'center');
             }
-            text(money.format(price), 421, y + h / 2 - 5, 64, 8.5, ink, false, 'right');
-            text(money.format(amount), 489, y + h / 2 - 5, 73, 9, teal, true, 'right');
+            text(money.format(price) + currency, 421, y + h / 2 - 5, 64, 8.5, ink, false, 'right');
+            text(money.format(amount) + currency, 489, y + h / 2 - 5, 73, 9, teal, true, 'right');
           }
         } else text('Продолжение', photoX, y + 7, photoWidth, 7.5, muted);
         y += h;
@@ -221,7 +223,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
     if (y + 36 > bottom) y = start();
     rect(left, y, body, 34, accent);
     text(checking ? 'Итого по указанным ценам' : 'Итого', left + 10, y + 10, 288, 10, contrast, true);
-    text(total == null ? 'Нет цен' : money.format(total) + ' ₽', 334, y + 9, 225, 12, contrast, true, 'right');
+    text(total == null ? 'Нет цен' : money.format(total) + (client ? currency : ' ₽'), 334, y + 9, 225, 12, contrast, true, 'right');
     y += 42;
     for (const block of companyText(company)) {
       for (const p of wrap(block, body - 20, size, ink)) {

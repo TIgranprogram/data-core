@@ -216,7 +216,8 @@ describe('C339 · комплект проектов КП', () => {
       expect(sheet.getImages()).toHaveLength(saved.length);
       expect(sheet.getImages()[0].range.tl.nativeCol).toBe(i ? 3 : 1);
       expect(sheet.getCell(i ? 'B7' : 'C7').font.size).toBe(company.template!.fontSize);
-      expect(sheet.getCell('A6').fill).toMatchObject({ fgColor: { argb: 'FF' + company.template!.accent.slice(1) } });
+      expect(sheet.getCell('A6').fill).toMatchObject({ fgColor: { argb: 'FFE6E6E6' } });
+      expect(sheet.getCell('A6').border.bottom?.color?.argb).toBe('FF' + company.template!.accent.slice(1));
       expect(sheet.getCell('G7').value).toBe([110, 110.22, 110.33][i]);
       expect(sheet.getCell('H7').formula).toContain('ROUND(G7*F7,2)');
       expect(sheet.getCell('H' + (7 + saved.length)).result).toBeCloseTo(company.total!, 2);
@@ -227,7 +228,8 @@ describe('C339 · комплект проектов КП', () => {
       const commands = pdf.getPages().map(p => inflateSync((p.node.Contents() as PDFRawStream).getContents()).toString('ascii')).join('\n');
       expect(commands.match(/\/I\d+ Do/g)).toHaveLength(saved.length + pdf.getPageCount());
       const printedText = printed[i].join(' ');
-      expect(printedText.replace(/\s/g, '')).toContain(company.total!.toFixed(2).replace('.', ','));
+      expect(printedText.replace(/\s/g, '')).toContain(company.total!.toFixed(2).replace('.', ',') + 'руб.');
+      expect(printedText.match(/руб\./gu)).toHaveLength(2 * saved.length + 1);
       for (const content of [JSON.stringify(sheet.getSheetValues()), printedText]) {
         expect(content).not.toMatch(noSecrets);
         expect(content).toContain(company.name);

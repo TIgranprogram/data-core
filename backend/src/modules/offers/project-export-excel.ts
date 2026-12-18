@@ -69,13 +69,14 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
   book.calcProperties.fullCalcOnLoad = true;
   const images = (await thumbnails(project)).map(buffer => buffer && book.addImage({ base64: buffer.toString('base64'), extension: 'png' }));
   const companies = variants(project);
+  const priceFormat = client ? '#,##0.00" руб."' : money;
   const end = client ? 8 : 12;
   const checking = !client || (draft && !allPrices(project));
   const mergeArticle = client && !project.lines.some(line => line.article);
   for (const [index, company] of companies.entries()) {
     const { rows, priced, total } = projectCalculation(project, company);
     const t = client ? company.template : undefined;
-    const accent = t?.accent.slice(1) ?? navy;
+    const accent = client ? 'E6E6E6' : navy;
     const contrast = t ? accentText(t.accent).slice(1) : white;
     const size = t?.fontSize ?? 10;
     const lineHeight = Math.max(17, size * 1.8);
@@ -98,7 +99,7 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
     band(sheet, 1, 1, end - 2, client && !project.companies.length ? 'Спецификация' : company.name, accent, contrast, 15, true);
     band(sheet, 1, end - 1, end, checking ? 'ДЛЯ ПРОВЕРКИ' : 'СПЕЦИФИКАЦИЯ', checking ? amber : accent, checking ? rust : contrast, 11, true, true);
     const title = 'Коммерческое предложение' + (company.number && !checking ? ' № ' + company.number : '');
-    band(sheet, 2, 1, end, title, t ? mist : teal, t ? ink : white, 18, true);
+    band(sheet, 2, 1, end, title, client ? mist : teal, t ? ink : white, 18, true);
     band(sheet, 3, 1, end, project.title, mist, ink, 12, true);
     band(sheet, 4, 1, client ? end : 7, project.customer ? 'Заказчик  ·  ' + project.customer : client ? '' : 'Уточнить заказчика',
       project.customer || client ? white : amber, project.customer || client ? muted : rust, 11);
@@ -120,8 +121,9 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
     if (client && !project.customer) sheet.getRow(4).height = 5;
     columns.forEach((column, i) => {
       const cell = sheet.getCell(6, i + 1);
-      cell.value = labels[column];
+      cell.value = client ? labels[column].replace(', ₽', '') : labels[column];
       paint(cell, accent, contrast, 10, true, 'center');
+      if (t) cell.border = { bottom: { style: 'thin', color: color(t.accent.slice(1)) } };
     });
 
     if (mergeArticle) sheet.mergeCells(6, productCol, 6, article);
@@ -188,17 +190,17 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
           row.getCell(10).numFmt = pct;
           row.getCell(7).value = formula(`IF(ISNUMBER(I${n}),ROUND(ROUND(I${n}*(1+J${n}),2)*(1+$J$4),2),"")`, price);
         }
-        row.getCell(7).numFmt = money;
+        row.getCell(7).numFmt = priceFormat;
         row.getCell(8).value = formula(`IF(ISNUMBER(G${n}),ROUND(G${n}*F${n},2),"")`, amount);
-        row.getCell(8).numFmt = money;
+        row.getCell(8).numFmt = priceFormat;
       }
     }
     const range = 'H7:H' + (n - 1);
-    band(sheet, n, 1, 7, checking ? 'Итого по указанным ценам, ₽' : 'Итого, ₽', accent, contrast, 12, true, true);
+    band(sheet, n, 1, 7, (checking ? 'Итого по указанным ценам' : 'Итого') + (client ? '' : ', ₽'), accent, contrast, 12, true, true);
     const sum = sheet.getCell(n, 8);
     sum.value = formula(`IF(COUNT(${range}),ROUND(SUM(${range}),2),"")`, total);
-    sum.numFmt = money;
-    paint(sum, teal, white, 11, true, 'right');
+    sum.numFmt = priceFormat;
+    paint(sum, client ? accent : teal, white, 11, true, 'right');
     if (!client) band(sheet, n, 9, end, 'Для проверки', navy, white, 10);
     sheet.getRow(n).height = 36;
     for (const paragraph of companyText(company)) {
@@ -206,6 +208,11 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
         band(sheet, ++n, 1, end, part.text, n % 2 ? mist : white, ink, size);
         sheet.getRow(n).height = part.lines * lineHeight + 16;
       }
+    }
+    if (client) {
+      sheet.eachRow(row => row.eachCell({ includeEmpty: true }, cell => {
+        if (!cell.isMerged || cell.master === cell) cell.font = { ...cell.font, color: color('000000') };
+      }));
     }
     sheet.pageSetup.printArea = 'A1:' + (client ? 'H' : 'L') + n;
   }

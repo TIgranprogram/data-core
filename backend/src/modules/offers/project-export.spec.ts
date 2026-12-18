@@ -56,7 +56,11 @@ describe('КП из проекта', () => {
     d.customer = '';
     const complete = (await openExcel(await projectClientExcel(d, true))).worksheets[0];
     expect(complete.getCell('A2').text).toBe('Коммерческое предложение');
-    expect(complete.getCell('A9').text).toBe('Итого, ₽');
+    expect(complete.getCell('A9').text).toBe('Итого');
+    for (const address of ['G7', 'H7', 'H9']) expect(complete.getCell(address).numFmt).toContain('" руб."');
+    for (const address of ['A1', 'A6', 'C7', 'G7', 'H7', 'H9']) {
+      expect(complete.getCell(address).font.color?.argb).toBe('FF000000');
+    }
     expect(complete.getCell('H9').result).toBe(363);
     expect(complete.headerFooter.oddFooter).not.toMatch(/проверк/iu);
     expect(JSON.stringify(complete.getSheetValues())).not.toMatch(/проверк|ориентировочно|заказчик|наценка|закрытый/iu);
