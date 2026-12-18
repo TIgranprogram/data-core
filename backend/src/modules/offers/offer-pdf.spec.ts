@@ -24,8 +24,10 @@ describe('КП: PDF', () => {
     expect(rect('photo').w).toBeCloseTo(25 * 72 / 25.4, 0);
     expect(rect('photo').x > rect('productName').x).toBe(pdfStyle === 'compact');
     const desc = rect('description'), price = rect('unitPrice');
-    if (pdfStyle === 'photo') expect(price.y).toBeGreaterThanOrEqual(desc.y + desc.h - 1);
+    if (pdfStyle !== 'classic') expect(price.y).toBeGreaterThanOrEqual(desc.y + desc.h - 1);
     else expect(price.x).toBeGreaterThanOrEqual(desc.x + desc.w - 1);
+    if (pdfStyle === 'compact') expect(rect('customer').x).toBeGreaterThan(300);
+    else expect(rect('customer').x).toBeLessThan(80);
     expect(price.y + price.h).toBeCloseTo(rect('row').y + rect('row').h, 0);
   });
 

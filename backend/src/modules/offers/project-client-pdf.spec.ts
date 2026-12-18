@@ -34,8 +34,12 @@ describe('Печатные различия для одинакового зак
       expect(printed.match(/330,00 руб\./gu)).toHaveLength(1);
       expect(printed.match(/110,00 руб\./gu)).toHaveLength(1);
       const total = values.indexOf('Итого по указанным ценам');
-      const name = values.indexOf('Скамья');
+      const name = values.findIndex(v => v.endsWith('Скамья'));
       expect(name).toBeGreaterThan(0);
+      expect(values.includes('Кол-во')).toBe(layout === 'classic');
+      expect(printed.includes('Предлагаем поставить')).toBe(layout === 'compact');
+      expect(values.includes('1. Скамья')).toBe(layout === 'photo');
+      expect(printed).not.toContain('СМЕТА ПО ПОЗИЦИЯМ');
       expect(total).toBeGreaterThanOrEqual(0);
       expect(total < name).toBe(layout === 'compact');
       expect(values.indexOf('Код А-15') >= 0).toBe(layout === 'compact');

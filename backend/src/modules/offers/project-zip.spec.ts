@@ -294,9 +294,29 @@ describe('C339 · комплект проектов КП', () => {
     for (const [i, page] of pdf.getPages().entries()) {
       const commands = inflateSync((page.node.Contents() as PDFRawStream).getContents()).toString('ascii');
       const boxes = [...commands.matchAll(/^[\d.]+ ([\d.]+) [\d.]+ ([\d.]+) re$/gm)];
-      expect(boxes.length).toBeGreaterThan(2);
-      expect(+boxes[0][1]).toBeCloseTo((i ? 0.15 : 0.1) * 841.89, 2);
-      for (const [, y, height] of boxes) expect(+y + +height).toBeLessThanOrEqual((i ? 0.8 : 0.9) * 841.89);
+      // На первой странице над сеткой находится шапка без рамки. Проверяем также
+      // базовые линии текста (в PDF отсчёт снизу) и фото, исключив сам фон.
+      const top = (i ? 0.15 : 0.1) * 841.89, bottom = (i ? 0.8 : 0.9) * 841.89;
+      const text = [...commands.matchAll(/^1 0 0 1 [\d.]+ ([\d.]+) Tm$/gm)];
+      const photos = [...commands.matchAll(/^[\d.]+ 0 0 -([\d.]+) [\d.]+ ([\d.]+) cm\n\/I\d+ Do$/gm)].slice(1);
+      expect(text.length).toBeGreaterThan(0);
+      expect(841.89 - Number(text[0][1])).toBeLessThan(top + 18);
+      for (const [, baseline] of text) {
+        expect(841.89 - Number(baseline)).toBeGreaterThanOrEqual(top);
+        expect(841.89 - Number(baseline)).toBeLessThanOrEqual(bottom);
+      }
+      for (const [, h, end] of photos) {
+        expect(+end - +h).toBeGreaterThanOrEqual(top);
+        expect(+end).toBeLessThanOrEqual(bottom);
+      }
+      if (!i) {
+        expect(photos.length).toBeGreaterThan(0);
+        expect(boxes.length).toBeGreaterThan(2);
+      }
+      for (const [, y, h] of boxes) {
+        expect(+y).toBeGreaterThanOrEqual(top - 0.001);
+        expect(+y + +h).toBeLessThanOrEqual(bottom + 0.001);
+      }
     }
     const files = zipEntries(await service.zip(actor, view.id, view.version), 6, 32 * 1024 * 1024);
     expect([...files.keys()][0]).toContain('ССЮ');

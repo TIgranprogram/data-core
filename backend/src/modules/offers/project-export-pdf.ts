@@ -18,7 +18,13 @@ type ProjectZones = { [K in keyof Zones]: (NonNullable<Zones[K]> & { jpeg?: Buff
 const money = new Intl.NumberFormat('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
 
-function font(bold: boolean) {
+function font(bold: boolean, serif = false) {
+  if (serif) {
+    const file = bold ? 'DejaVuSerif-Bold.ttf' : 'DejaVuSerif.ttf';
+    const path = [join('/usr/share/fonts/truetype/dejavu', file), join('/usr/share/fonts/dejavu', file),
+      join('C:/Windows/Fonts', bold ? 'timesbd.ttf' : 'times.ttf')].find(p => existsSync(p));
+    if (path) return path;
+  }
   const file = bold ? 'DejaVuSans-Bold.ttf' : 'DejaVuSans.ttf';
   return [join('/usr/share/fonts/truetype/dejavu', file), join('/usr/share/fonts/dejavu', file),
     join('C:/Windows/Fonts', bold ? 'arialbd.ttf' : 'arial.ttf')].find(p => existsSync(p)) || join(fontDir(), 'gost-a.ttf');
@@ -249,8 +255,10 @@ export async function projectPdf(project: ProjectExport, client = false, zones?:
   if (client && project.companies.length > 1) throw new BadRequestException('Выберите только одну фирму');
   const images = await thumbnails(project);
   const doc = guardDoc(new PDFDocument({ autoFirstPage: false, margin: 0 }), 'Проверка КП');
-  doc.registerFont('regular', font(false));
-  doc.registerFont('bold', font(true));
+  const seller = project.companies[0];
+  const letter = client && seller?.pdfEdition === 2 && seller.template?.layout === 'compact';
+  doc.registerFont('regular', font(false, letter));
+  doc.registerFont('bold', font(true, letter));
   return new Promise<Buffer>((resolve, reject) => {
     const buffers: Buffer[] = [];
     doc.on('data', chunk => buffers.push(chunk));

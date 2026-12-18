@@ -3,7 +3,7 @@ import { actions, buildForm, button, confirmDlg, errText, hint, section, stack, 
 import { templateBody } from './project-model.js';
 
 export const templateEndpoint = id => '/offers/projects/templates/' + id;
-const layouts = { classic: 'Деловая спецификация', compact: 'Смета', photo: 'Каталог' };
+const layouts = { classic: 'Таблица', compact: 'Письмо', photo: 'Фотолист' };
 const styles = [
   { layout: 'classic', accent: '#245182', photoSide: 'left' },
   { layout: 'compact', accent: '#147362', photoSide: 'right' },
@@ -23,7 +23,7 @@ const fields = [
 // И форма проекта, и редактор PDF изменяют только собственную копию настроек.
 export function templateFields(draft, changed, singleColumn = false) {
   const form = buildForm(singleColumn ? fields.map(f => ({ ...f, wide: true })) : fields, draft);
-  const color = textInput({ label: 'Цвет оформления', type: 'color', value: draft.accent });
+  const color = textInput({ label: 'Цвет заголовка письма или фотолиста', type: 'color', value: draft.accent });
   const update = () => {
     draft.accent = color.value;
     for (const field of fields) draft[field.key] = form.get(field.key);
@@ -33,7 +33,7 @@ export function templateFields(draft, changed, singleColumn = false) {
     control.addEventListener('change', update);
     control.addEventListener('input', update);
   }
-  return [hint('Спецификация — деловая таблица. В смете первым идёт артикул. В каталоге крупные фото, цена под описанием.'), color.el, form.el];
+  return [hint('Таблица печатается с чёрной сеткой, как в Excel. В письме позиции идут списком. В фотолисте рядом с каждым изображением указаны характеристики и стоимость.'), color.el, form.el];
 }
 
 // Пока форма открыта, выбор другой фирмы и возврат не теряют локальные изменения.

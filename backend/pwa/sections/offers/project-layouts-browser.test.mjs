@@ -46,7 +46,7 @@ test('Проект КП: три стиля по порядку, четвёрта
   const { page, read, arrange } = await mount(t);
   const tag = name => page.getByRole('button', { name, exact: true });
   for (const firm of firms) await tag(firm.name).click();
-  for (const [index, title] of ['Деловая спецификация', 'Смета', 'Каталог', 'Деловая спецификация'].entries()) {
+  for (const [index, title] of ['Таблица', 'Письмо', 'Фотолист', 'Таблица'].entries()) {
     await page.locator('summary').filter({ hasText: firms[index].name }).filter({ hasText: title }).waitFor();
   }
   const values = await read();

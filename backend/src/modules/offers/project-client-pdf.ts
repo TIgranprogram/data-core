@@ -18,19 +18,17 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
   t: ProjectTemplate, images: (Buffer | undefined)[], zones?: Blanks) {
   const { rows, total, priced } = projectCalculation(project, firm);
   const checking = !allPrices(project);
-  const catalog = t.layout === 'photo', ledger = t.layout === 'compact';
-  const color = t.accent;
-  const tint = (fraction: number) => '#' + [1, 3, 5].map(i =>
-    Math.round(255 + (parseInt(color.slice(i, i + 2), 16) - 255) * fraction).toString(16).padStart(2, '0')).join('');
-  const pale = tint(0.09), rule = tint(0.33);
+  const letter = t.layout === 'compact', catalog = t.layout === 'photo';
+  const grid = !letter && !catalog;
   const backgrounds = [zones?.first, zones?.next].map(b => b?.jpeg && 'data:image/jpeg;base64,' + b.jpeg.toString('base64'));
-  const box = (x: number, y: number, w: number, h: number, fill = color) => doc.rect(x, y, w, h).fill(fill);
   const face = (size: number, bold: boolean) => doc.font(bold ? 'bold' : 'regular').fontSize(size);
-  function put(value: string, x: number, y: number, w: number, size: number, bold = false, right = false) {
+  const ink = t.accent.replace(/[a-f\d]{2}/gi, pair => Math.min(parseInt(pair, 16), 105).toString(16).padStart(2, '0'));
+  function put(value: string, x: number, y: number, w: number, size: number, bold = false, align: 'left' | 'center' | 'right' = 'left', color = '#000000') {
     const s = printSafe(value);
     const width = face(size, bold).widthOfString(s);
     if (width > w) doc.fontSize(size * w / width);
-    doc.fillColor('#000000').text(s, x + (right ? Math.max(0, w - width) : 0), y, { lineBreak: false });
+    const extra = Math.max(0, w - width);
+    doc.fillColor(color).text(s, x + (align === 'right' ? extra : align === 'center' ? extra / 2 : 0), y, { lineBreak: false });
   }
   function wrap(value: string, w: number, size: number, bold = false): Line[] {
     const lines: Line[] = [];
@@ -52,111 +50,106 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
     }
     return lines;
   }
-  function draw(lines: Line[], x: number, y: number, w: number) {
-    for (const l of lines) { put(l.value, x, y, w, l.size, l.bold); y += l.h; }
+  function draw(lines: Line[], x: number, y: number, w: number, align: 'left' | 'center' | 'right' = 'left', color?: string) {
+    for (const l of lines) { put(l.value, x, y, w, l.size, l.bold, align, color); y += l.h; }
     return y;
   }
-  const tag = [firm.number ? '№ ' + firm.number : '', checking ? 'Для проверки' : ''].filter(Boolean).join('   ·   ');
+  const tag = [firm.number ? '№ ' + firm.number : '', checking ? 'Для проверки' : ''].filter(Boolean).join('   ');
   const title = 'Коммерческое предложение';
   const sum = total == null ? 'Нет цен' : rub(total);
   const caption = checking ? 'Итого по указанным ценам' : 'Итого';
   const label = checking ? 'Позиций с ценой — ' + priced + ' из ' + rows.length : 'Позиций — ' + rows.length;
-  const hasImages = images.some(Boolean);
-  const photoW = !hasImages ? 0 : catalog ? 126 : ledger ? 46 : 68;
-  const gap = photoW ? photoW + 10 : 0;
-  const startX = X + (catalog ? 12 : ledger ? 36 : 32);
-  const endX = catalog ? R - 12 : ledger ? 328 : 321;
+  const photoW = !images.some(Boolean) ? 0 : catalog ? 164 : letter ? 59 : 51;
+  const gap = photoW ? photoW + (grid ? 8 : 20) : 0;
+  const startX = grid ? X + 28 : letter ? X + 52 : X;
+  const endX = grid ? 326 : letter ? R - 25 : R;
   const infoX = startX + (t.photoSide === 'left' ? gap : 0);
   const photoX = t.photoSide === 'left' ? startX : endX - photoW;
   const width = endX - startX - gap;
+  const edges = [X, X + 24, 330, 385, 470, R];
+  function cells(y: number, h: number, merged = false) {
+    doc.lineWidth(0.45).strokeColor('#222222').rect(X, y, W, h);
+    for (const at of merged ? [470] : edges.slice(1, -1)) doc.moveTo(at, y).lineTo(at, y + h);
+    doc.stroke();
+  }
   let page = 0, bottom = 0, top = 0;
   function sheet(withColumns = true) {
-    const zone = zones ? zoneOf(page, zones) : { top: 28, bottom: PAGE_H - 28 };
+    const zone = zones ? zoneOf(page, zones) : { top: letter ? 54 : 32, bottom: PAGE_H - 28 };
     const bg = backgrounds[page ? 1 : 0];
     if (page && zones && !bg && zones.next?.textBottom == null) zone.bottom = PAGE_H - zoneOf(1).top;
-    bottom = zone.bottom - 23;
+    bottom = zone.bottom - 20;
     let y = zone.top;
     if (y < 0 || zone.bottom > PAGE_H || bottom - y < 72) throw invalid();
     doc.addPage({ size: 'A4', margin: 0 });
     if (bg) doc.image(bg, 0, 0, { width: PAGE_W, height: PAGE_H });
     page++;
     const short = page > 1 || bottom - y < 245;
-    const headline = catalog ? project.title : ledger ? firm.name : title;
-    const sub = catalog ? firm.name : ledger ? title : firm.name;
-    const heading = short ? [firm.name, project.title, page === 1 ? title : ''].filter(Boolean).join('   /   ') : headline;
-    const leftWidth = tag ? W - 158 : W - 24;
-    const main = wrap(heading, leftWidth, short ? 9 : ledger ? 14 : catalog ? 19 : 17, true);
-    const meta = wrap(tag, 136, 9, true);
-    const band = Math.max(height(main), height(meta)) + 15;
-    const details = [
-      ...(!short ? wrap(sub, W - 24, 10, true) : []),
-      ...(!short && !catalog ? wrap(project.title, W - 24, ledger ? 10 : 12, !ledger) : []),
-      ...(page === 1 && project.customer ? wrap((catalog ? 'Для ' : 'Заказчик  ·  ') + project.customer, W - 24, 9) : []),
-    ];
-    const extra = ledger && page === 1 ? 43 : !short ? 21 : 0;
-    const headH = band + height(details) + 7 + extra;
-    const columns = withColumns && !catalog ? 23 : 0;
-    if (y + headH + columns + 24 > bottom) throw invalid();
-    if (ledger) {
-      box(X, y, W, 2);
-      box(X, y + band, W, 0.6, rule);
-    } else if (catalog) {
-      box(X, y, W, headH, pale);
-      box(X, y, 5, headH);
+    if (short) {
+      y = draw(wrap([firm.name, project.title, tag, page === 1 ? title : '', page === 1 ? project.customer : ''].filter(Boolean).join('   /   '), W, 9), X, y, W) + 8;
+    } else if (grid) {
+      y = draw(wrap([title, tag].filter(Boolean).join(' '), W, 13, true), X, y, W, 'center') + 12;
+      for (const [k,v] of [['От кого', firm.name], ['Заказчик', project.customer], ['Объект', project.title]]) {
+        if (!v) continue;
+        put(k + ':', X, y, 77, 10);
+        y = draw(wrap(v, W - 82, 10), X + 82, y, W - 82) + 3;
+      }
+      y += 6;
+    } else if (letter) {
+      const sender = draw(wrap(firm.name, 232, 12, true), X + 26, y, 232, 'left', ink);
+      const addr = draw(wrap(project.customer || '', 201, 12), R - 227, y, 201);
+      y = Math.max(addr, draw(wrap(tag, 232, 11), X + 26, sender + 4, 232)) + 24;
+      put(title, X, y, W, 15, true, 'center');
+      y = draw(wrap('Предлагаем поставить следующие изделия по проекту «' + project.title.replaceAll('«', '„').replaceAll('»', '“') + '».', W - 52, 12), X + 26, y + 34, W - 52) + 6;
     } else {
-      box(X, y, W, 3);
-      if (tag) box(R - 148, y + 3, 148, band - 3, pale);
+      const head = draw(wrap(project.title, 323, 20, true), X, y, 323, 'left', ink);
+      const sender = draw(wrap(firm.name, 185, 11, true), R - 185, y, 185, 'right');
+      const ref = draw(wrap([title, tag].filter(Boolean).join(' '), 185, 9), R - 185, sender + 3, 185, 'right');
+      y = Math.max(ref, project.customer ? draw(wrap('Для ' + project.customer, 323, 10), X, head + 5, 323) : head) + 20;
     }
-    draw(main, X + 10, y + 8, leftWidth);
-    draw(meta, R - 141, y + 8, 136);
-    draw(details, X + 10, y + band + 3, W - 24);
-    y += headH;
-    if (ledger && page === 1) {
-      box(X, y - 41, W, 38, pale);
-      box(X, y - 41, 5, 38);
-      put('СМЕТА ПО ПОЗИЦИЯМ', X + 12, y - 35, 205, 9, true);
-      put(label, X + 12, y - 21, 205, 8);
-      put(caption, R - 278, y - 36, 264, 8, false, true);
-      put(sum, R - 278, y - 25, 264, 15, true, true);
-    } else if (!short) {
-      put(catalog ? title : 'СПЕЦИФИКАЦИЯ', X + 10, y - 16, 300, 8, true);
-      put(label, R - 194, y - 16, 184, 8, true, true);
+    if (letter && page === 1) {
+      put(caption, X + 26, y, checking ? 158 : 34, 12);
+      put(sum, X + 26 + (checking ? 163 : 36), y, 280, 12, true);
+      y += 25;
     }
-    if (columns) {
-      box(X, y, W, columns, ledger ? tint(0.17) : pale);
-      put('№', X + 5, y + 6, 25, 8, true);
-      put(ledger ? 'Артикул и позиция' : 'Наименование и характеристики', startX, y + 6, endX - startX, 8, true);
-      put('Кол-во', 334, y + 6, 44, 8, true, true);
-      put('Цена', 383, y + 6, 78, 8, true, true);
-      put('Сумма', 470, y + 6, 87, 8, true, true);
+    if (page === 1 && checking) { put(label, X + (letter ? 26 : 0), y, W - 26, 9); y += 15; }
+    if (grid && withColumns) {
+      cells(y, 22);
+      ['№', 'Наименование и характеристики', 'Кол-во', 'Цена', 'Сумма'].forEach((s, j) =>
+        put(s, edges[j] + 2, y + 6, edges[j + 1] - edges[j] - 4, 9, false, 'center'));
+      y += 22;
     }
-    box(X, bottom + 5, W, 0.6, rule);
-    put(firm.name, X, bottom + 9, W - 100, 8);
-    put('Лист ' + page, R - 88, bottom + 9, 88, 8, true, true);
-    top = y + columns;
+    if (y + 22 > bottom) throw invalid();
+    put(String(page), X, bottom + 7, W, 9, false, letter ? 'center' : 'right');
+    top = y;
     return top;
   }
   let y = sheet();
   for (const [i, { line, price, amount }] of rows.entries()) {
-    const article = line.article ? wrap((ledger ? 'Код ' : 'Арт. ') + line.article, width, 8, ledger) : [];
-    const name = wrap(line.name, width, t.fontSize + (catalog ? 2 : 0), true);
-    const spec = wrap(description(line), width, t.fontSize);
-    const info = ledger ? [...article, ...name, ...spec] : catalog ? [...name, ...article, ...spec] : [...name, ...spec, ...article];
-    const no = wrap(line.sourceNo, catalog ? width : 24, 8, true);
-    const qty = wrap([unit.format(line.quantity), line.unit].filter(Boolean).join(' '), catalog ? 95 : 45, 8.5, true);
+    const article = line.article ? wrap((letter ? 'Код ' : 'Арт. ') + line.article, width, letter ? 10 : 9) : [];
+    const size = t.fontSize + (letter ? 2 : 0);
+    const name = wrap(catalog && line.sourceNo ? line.sourceNo + '. ' + line.name : line.name, width, catalog ? size + 3 : size, catalog);
+    const spec = wrap(description(line), width, size);
+    const info = letter ? [...name, ...spec, ...article] : [...name, ...article, ...spec];
+    const no = catalog ? [] : wrap(letter ? line.sourceNo + '.' : line.sourceNo, 20, grid ? 9 : 11);
+    const qty = wrap([unit.format(line.quantity), line.unit].filter(Boolean).join(' '), grid ? 49 : width, grid ? 9 : size);
     const estimated = checking && line.estimated && price != null;
-    const inset = ledger ? 6 : 10;
+    const inset = grid ? 4 : letter ? 8 : 12;
     const imageH = images[i] ? photoW * 5 / 6 : 0;
     const priceH = Math.max(height(qty), estimated ? 28 : 15);
+    if (!grid) {
+      const count = qty.map(l => l.value).join(' ');
+      const money = price == null || amount == null ? ['Цена уточняется'] :
+        [...(estimated ? ['Ориентировочно'] : []), ...(letter ? [count + ' по ' + rub(price) + ' на сумму ' + rub(amount)] : ['Цена  ' + rub(price), 'Стоимость  ' + rub(amount)])];
+      if (catalog || price == null || amount == null) info.push(...wrap('Количество  ' + count, width, size));
+      for (const value of money) info.push(...wrap(value, width, size, catalog && value === money.at(-1)));
+    }
     let offset = 0;
     do {
       const first = offset === 0;
-      const above = first && catalog ? height(no) + 3 : 0;
-      const below = first && catalog ? priceH + 10 : 0;
-      const overhead = inset * 2 + above + below;
-      const min = first ? Math.max(imageH + inset * 2, catalog ? 0 : Math.max(height(no), priceH) + inset * 2) : 0;
+      const overhead = inset * 2;
+      const min = first ? Math.max(imageH + inset * 2, catalog ? 0 : Math.max(height(no), grid ? priceH : 0) + inset * 2) : 0;
       const need = Math.max(min, overhead + height(info.slice(offset)));
-      if (y > top && y + need + (!ledger && i === rows.length - 1 ? 41 : 0) > bottom) y = sheet();
+      if (y > top && y + need + (!letter && i === rows.length - 1 ? 36 : 0) > bottom) y = sheet();
       if (page === 1 && y + Math.max(min, overhead + (info[offset]?.h ?? 0)) > bottom) y = sheet();
       if (y + min > bottom) throw invalid();
       const begin = offset;
@@ -164,66 +157,50 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
       while (offset < info.length && y + used + info[offset].h <= bottom) used += info[offset++].h;
       if (begin === offset) throw invalid();
       const h = Math.max(used, min);
-      if (catalog) {
-        box(X, y + 3, W, h - 6, '#FAFAFA');
-        box(t.photoSide === 'left' ? R - 3 : X, y + 3, 3, h - 6);
-      } else if (ledger) {
-        if (i % 2) box(X, y, W, h, pale);
-        for (const x of [X + 30, 331, 382, 466]) box(x, y, 0.5, h, rule);
-      } else box(X, y, 26, h, pale);
-      draw(info.slice(begin, offset), infoX, y + inset + above, width);
+      if (grid) cells(y, h);
+      draw(info.slice(begin, offset), infoX, y + inset, width);
       if (first) {
-        draw(no, catalog ? infoX : X + 4, y + inset, catalog ? width : 24);
+        if (!catalog) draw(no, letter ? X + 26 : X + 2, y + inset, 20, grid ? 'center' : 'left');
         if (images[i]) doc.image(images[i]!, photoX, y + (h - imageH) / 2, { width: photoW, height: imageH });
-        const at = catalog ? y + h - inset - priceH : y + (h - priceH) / 2;
-        if (catalog) box(infoX, at - 5, width, 0.7, rule);
-        draw(qty, catalog ? infoX : 335, at, catalog ? 95 : 45);
-        const edge = catalog ? infoX + width : R - 6;
-        if (price == null || amount == null) {
-          put('Цена уточняется', edge - 161, at, 161, 9, true, true);
-        } else {
-          if (estimated) put('Ориентировочно', edge - 161, at, 161, 8, true, true);
-          const baseline = at + (estimated ? 12 : 0);
-          put((catalog ? 'Цена  ' : '') + rub(price), catalog ? edge - 240 : 385, baseline, catalog ? 114 : 76, 8.5, false, true);
-          put(rub(amount), edge - (catalog ? 118 : 87), baseline, catalog ? 118 : 87, catalog ? 11 : 9, true, true);
+        if (grid) {
+          const at = y + (h - priceH) / 2;
+          draw(qty, 333, at, 49, 'center');
+          if (price == null || amount == null) put('Цена уточняется', 388, at, 79, 9, false, 'center');
+          else {
+            if (estimated) put('Ориентировочно', 388, at, 79, 8, false, 'center');
+            const baseline = at + (estimated ? 12 : 0);
+            put(rub(price), 388, baseline, 79, 9, false, 'right');
+            put(rub(amount), 473, baseline, 86, 9, false, 'right');
+          }
         }
       }
       y += h;
-      if (!catalog) box(X, y - 0.5, W, 0.5, rule);
     } while (offset < info.length);
   }
-  if (!ledger && y + 40 > bottom) y = sheet(false);
-  if (ledger) {
-    box(X, y - 1, W, 1);
-  } else if (catalog) {
-    box(X, y + 4, W, 32, pale);
-    put(sum, X + 12, y + 10, 260, 15, true);
-    put(caption, X + 280, y + 13, W - 292, 10, true, true);
-  } else {
-    box(X, y + 1, W, 2);
-    box(330, y + 3, R - 330, 32, pale);
-    put(caption, X + 5, y + 11, 280, 11, true);
-    put(sum, 335, y + 10, R - 342, 13, true, true);
+  if (!letter) {
+    if (y + 35 > bottom) y = sheet(false);
+    if (grid) {
+      cells(y, 22, true);
+      put(caption, X + 5, y + 6, 428, 10, true, 'right');
+      put(sum, 473, y + 6, 86, 10, true, 'right');
+      y += 34;
+    } else {
+      put(caption, X, y + 4, checking ? 192 : 50, 12);
+      put(sum, X + (checking ? 196 : 53), y + 2, 300, 15, true);
+      y += 35;
+    }
   }
-  y += ledger ? 10 : 40;
-  const labels = catalog ? ['Порядок оплаты', 'Условия поставки', 'Гарантия', 'Реквизиты']
-    : ledger ? ['Оплата', 'Поставка', 'Гарантия', 'Реквизиты'] : ['Условия оплаты', 'Поставка', 'Гарантия', 'Реквизиты'];
+  const labels = ['Оплата', 'Поставка', 'Гарантия', 'Реквизиты'];
+  const margin = letter ? 26 : 0;
+  const termsWidth = W - 2 * margin;
   for (const [idx, value] of [t.payment, t.delivery, t.warranty, t.details].entries()) {
     if (!value.trim()) continue;
-    const lines = wrap(value, ledger ? W - 116 : W - 24, t.fontSize);
-    let first = true;
+    const lines = wrap(labels[idx] + ': ' + value, termsWidth, t.fontSize + (letter ? 2 : 0));
     for (const line of lines) {
-      const above = first ? (ledger ? 6 : 18) : 0;
-      if (y + above + line.h + 3 > bottom) y = sheet(false);
-      if (y + above + line.h + 3 > bottom) throw invalid();
-      if (first) {
-        if (!catalog) box(X, y, W, 0.5, rule);
-        put(labels[idx], X + 8, y + 5, 103, 8, true);
-      }
-      if (catalog) box(X, y, 2, line.h + above, color);
-      y = draw([line], X + (ledger ? 110 : 8), y + above, ledger ? W - 116 : W - 24);
-      first = false;
+      if (y + line.h > bottom) y = sheet(false);
+      if (y + line.h > bottom) throw invalid();
+      y = draw([line], X + margin, y, termsWidth);
     }
-    y += 7;
+    y += letter ? 5 : 3;
   }
 }

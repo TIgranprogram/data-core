@@ -94,19 +94,24 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   const dir = fontDir();
   const d = guardDoc(new PDFDocument({ size: [W, H], margin: 0, info: { Title: `Коммерческое предложение № ${i.number}`, Author: i.companyName || '' } }), 'КП');
   const windowsFont = (file: string) => i.pdfStyle && existsSync('C:/Windows/Fonts/' + file) ? 'C:/Windows/Fonts/' + file : undefined;
-  d.registerFont('gost', windowsFont('arial.ttf') || offerFontPath(dir));
-  d.registerFont('gostb', windowsFont('arialbd.ttf') || offerBoldPath(dir));
+  const compact = i.pdfStyle === 'compact', catalog = i.pdfStyle === 'photo', classic = i.pdfStyle === 'classic';
+  const list = compact || catalog;
+  const serif = (bold: boolean) => compact && [
+    windowsFont(bold ? 'timesbd.ttf' : 'times.ttf'),
+    ...['/usr/share/fonts/truetype/dejavu/', '/usr/share/fonts/dejavu/'].map(path => path + (bold ? 'DejaVuSerif-Bold.ttf' : 'DejaVuSerif.ttf')),
+    '/usr/share/fonts/truetype/liberation2/LiberationSerif-' + (bold ? 'Bold' : 'Regular') + '.ttf',
+  ].find(path => path && existsSync(path));
+  d.registerFont('gost', serif(false) || windowsFont('arial.ttf') || offerFontPath(dir));
+  d.registerFont('gostb', serif(true) || windowsFont('arialbd.ttf') || offerBoldPath(dir));
   const chunks: Buffer[] = [];
   d.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((ok, fail) => { d.on('end', () => ok(Buffer.concat(chunks))); d.on('error', fail); });
 
-  const compact = i.pdfStyle === 'compact', catalog = i.pdfStyle === 'photo';
-  const accent = compact ? '#176451' : catalog ? '#984222' : '#234f7c';
   const hasPhoto = i.photos.size > 0;
   const pt = (mm: number) => mm * 72 / 25.4;
   const tableWidth = i.layout?.tableWidthMm ? pt(i.layout.tableWidthMm) : CW;
   const tableLeft = ML + (CW - tableWidth) / 2;
-  const imageSizes = i.items.map((row, index) => i.photos.has(index) ? (row.photoMm ? pt(row.photoMm) : compact ? 40 : catalog ? 105 : photoSize(i.items.length)) : 0);
+  const imageSizes = i.items.map((row, index) => i.photos.has(index) ? (row.photoMm ? pt(row.photoMm) : compact ? 48 : catalog ? 126 : photoSize(i.items.length)) : 0);
   const PHOTO = Math.max(0, ...imageSizes);
   const zones = i.pdfStyle && !i.bg1 && !i.bg2 && [i.zones?.first, i.zones?.next].every((zone) => zone?.textTop == null && zone?.textBottom == null)
     ? { first: { textTop: 0.07, textBottom: 0.93 }, next: { textTop: 0.07, textBottom: 0.93 } }
@@ -117,14 +122,15 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   const widths = fixed.map((w) => w || tableWidth - fixed.reduce((a, b) => a + b, 0));
   const xs = widths.reduce<number[]>((a, w, k) => [...a, k ? a[k - 1] + widths[k - 1] : tableLeft], []);
   const HEAD = ['№', ...(hasPhoto ? ['Фото'] : []), 'Наименование', 'Кол-во', 'Ед.', 'Цена, руб.', 'Сумма, руб.'];
-  if (compact && hasPhoto) {
-    xs[nameIdx] = xs[1];
-    xs[1] = xs[nameIdx] + widths[nameIdx];
-  }
-  if (catalog) {
-    const space = tableWidth - (xs[nameIdx] - tableLeft);
+  if (list) {
+    // В письме иллюстрация справа, на техническом листе — слева. Под описанием
+    // остаются четыре самостоятельные области редактора количества и стоимости.
+    if (compact && hasPhoto) {
+      xs[nameIdx] = xs[1];
+      xs[1] = tableLeft + tableWidth - widths[1];
+    }
+    const space = tableWidth - widths[0] - (hasPhoto ? widths[1] : 0);
     widths[nameIdx] = space;
-    HEAD.splice(nameIdx, 5, 'Изделие и стоимость в рублях');
     let left = xs[nameIdx];
     [0.14, 0.12, 0.34, 0.4].forEach((ratio, j) => {
       xs[nameIdx + j + 1] = left;
@@ -133,7 +139,7 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     });
   }
   if (i.pdfStyle && widths[nameIdx] < 30) throw new BadRequestException('Увеличьте ширину таблицы или уменьшите размер фото.');
-  const INK = '#111';
+  const INK = i.pdfStyle ? '#000000' : '#111';
 
   const map = i.pageMap;
   const geo = i.geometry;
@@ -159,28 +165,34 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   };
   const prices = (it: OfferPdfInput['items'][number]) => {
     const price = it.unitPrice == null ? '—' : money(it.unitPrice);
-    return [qty(it.quantity), it.unit || 'шт', catalog ? 'Цена ' + price : price, (catalog ? 'Сумма ' : '') + money(it.total)];
+    return [qty(it.quantity), it.unit || 'шт', list ? 'Цена ' + price + ' руб.' : price, list ? 'Сумма ' + money(it.total) + ' руб.' : money(it.total)];
   };
+  const nameSize = catalog ? 13 : compact ? 11.5 : 9.5;
+  const subSize = list ? 10 : 8;
+  const pad = list ? 10 : 4;
+  const priceSize = list ? 10 : 9;
   const priceHeights = i.items.map((it) => i.pdfStyle
-    ? 10 + Math.max(...prices(it).map((s, j) => hOf(s, widths[nameIdx + 1 + j] - 6, 9))) : 0);
+    ? 2 * pad + 2 + Math.max(...prices(it).map((s, j) => hOf(s, widths[nameIdx + 1 + j] - 6, priceSize))) : 0);
   const heights = i.items.map((it, k) => {
     const n = nameText(it);
     const w = widths[nameIdx] - 6;
-    const th = hOf(n.title, w, 9.5, catalog) + (n.sub ? hOf(n.sub, w, 8) + 1 : 0) + 8;
-    return Math.max(catalog ? th + priceHeights[k] : Math.max(th, priceHeights[k]), imageSizes[k] + 8, it.rowMm ? pt(it.rowMm) : 20);
+    const th = hOf(n.title, w, nameSize, list) + (n.sub ? hOf(n.sub, w, subSize) + (list ? 5 : 1) : 0) + 2 * pad;
+    return Math.max(list ? th + priceHeights[k] : Math.max(th, priceHeights[k]), imageSizes[k] + 2 * pad, it.rowMm ? pt(it.rowMm) : 20);
   });
 
   // шапка КП на стр. 1
   const z0 = zoneOf(0, zones);
   let y = z0.top + pt(i.layout?.header?.gapMm || 0);
-  if (i.pdfStyle) {
-    const heading = compact ? 'Расчёт стоимости' : catalog ? 'Предложение по изделиям' : 'Коммерческое предложение';
-    text(heading, ML, y, { size: catalog ? 18 : 14, color: accent, bold: true, align: compact ? 'right' : 'left' });
-    y = d.y + 3;
+  if (classic) {
+    text('Коммерческое предложение', ML, y, { size: 15, bold: true, align: 'center' });
+    y = d.y + 5;
     if (i.companyName) {
-      text(i.companyName, ML, y, { size: 11, bold: true, align: compact ? 'right' : 'left' });
-      y = d.y + 5;
+      text(i.companyName, ML, y, { size: 10, align: 'center' });
+      y = d.y + 10;
     }
+  } else if (list && i.companyName) {
+    text(i.companyName, ML, y, { size: compact ? 12 : 10, bold: true });
+    y = d.y + 5;
   }
   text(i.draft ? i.number : `№ ${i.number}`, ML, y, { size: 13, width: CW / 2 });
   const numberBottom = d.y;
@@ -188,14 +200,27 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   text(date, ML + CW / 2, y, { size: 11, width: CW / 2, align: 'right' });
   hitText('date', date, ML + CW / 2, y, CW / 2, true);
   y = i.pdfStyle ? Math.max(numberBottom + 3, y + 20) : y + 20;
-  text(`Заказчик: ${i.customer}`, ML, y, { size: 10.5 });
-  hitText('customer', `Заказчик: ${i.customer}`, ML, y);
+  const customer = (compact ? 'Кому: ' : 'Заказчик: ') + i.customer;
+  const customerX = compact ? ML + CW * 0.4 : ML;
+  const customerW = compact ? CW * 0.6 : CW;
+  text(customer, customerX, y, { size: compact ? 12 : 10.5, width: customerW, align: compact ? 'right' : 'left' });
+  hitText('customer', customer, customerX, y, customerW, compact);
   y = d.y + 3;
+  if (catalog) {
+    text('Технический лист   /   Коммерческое предложение', ML, y + 9, { size: 10 });
+    y = d.y + 5;
+  }
   if (i.objectName?.trim()) {
-    const object = `Объект: ${i.objectName.trim()}`;
-    text(object, ML, y, { size: 10.5, bold: true });
+    const object = (catalog ? '' : 'Объект: ') + i.objectName.trim();
+    text(object, ML, y, { size: catalog ? 19 : 10.5, bold: true });
     hitText('objectName', object, ML, y);
     y = d.y + 3;
+  }
+  if (compact) {
+    text('Уважаемые коллеги!', ML, y + 10, { size: 12, align: 'center' });
+    y = d.y + 9;
+    text('Направляем коммерческое предложение. Ниже указаны комплектация, количество и стоимость каждой позиции.', ML, y, { size: 11.5 });
+    y = d.y + 4;
   }
   y += 8;
 
@@ -214,15 +239,12 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     ...(days ? [`Срок действия коммерческого предложения — ${days} календарных дней.`] : []),
     i.vatMode === 'with' ? `Цены указаны в рублях РФ, с НДС ${qty(i.vatRate)} % (НДС включён в стоимость).` : 'Цены указаны в рублях РФ, без НДС.',
   ];
-  const HEAD_H = 22, TAIL_H = 46;
+  const HEAD_H = list ? 0 : 22, TAIL_H = 46;
   const breaks = new Set(i.items.flatMap((row, index) => row.pageBreakBefore ? [index] : []));
 
   const lineAt = (yy: number, h: number) => {
-    if (compact || catalog) {
-      d.lineWidth(0.6).strokeColor(accent).moveTo(tableLeft + dx, yy + h).lineTo(tableLeft + dx + tableWidth, yy + h).stroke();
-      return;
-    }
-    d.lineWidth(0.5).strokeColor('#555').rect(tableLeft + dx, yy, tableWidth, h).stroke();
+    if (list) return;
+    d.lineWidth(classic ? 0.35 : 0.5).strokeColor(classic ? '#000000' : '#555').rect(tableLeft + dx, yy, tableWidth, h).stroke();
     xs.slice(1).forEach((x) => d.moveTo(x + dx, yy).lineTo(x + dx, yy + h).stroke());
   };
   function drawTable() {
@@ -234,8 +256,7 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
       if (map && map.blocks.table == null) map.blocks.table = page + 1;
       let yy = p === 0 ? y : zoneOf(page, zones).top;
       geo?.add(page, 'table', tableLeft + dx, yy, tableWidth, HEAD_H + idxs.reduce((sum, k) => sum + heights[k], 0));
-      if (i.pdfStyle) d.rect(tableLeft + dx, yy, tableWidth, HEAD_H).fill(accent);
-      HEAD.forEach((c, k) => text(c, xs[k] + 3, yy + 6, { size: 8.5, color: i.pdfStyle ? '#ffffff' : INK, width: widths[k] - 6, align: 'center' }));
+      if (!list) HEAD.forEach((c, k) => text(c, xs[k] + 3, yy + 6, { size: 8.5, bold: classic, width: widths[k] - 6, align: 'center' }));
       lineAt(yy, HEAD_H);
       yy += HEAD_H;
       for (const k of idxs) {
@@ -244,7 +265,7 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
         const it = i.items[k], h = heights[k], n = nameText(it);
         geo?.add(page, 'row', tableLeft + dx, yy, tableWidth, h, k);
         let c = 0;
-        text(String(k + 1), xs[c] + 3, yy + 5, { size: 9, width: widths[c] - 6, align: 'center' });
+        text(String(k + 1) + (compact ? '.' : ''), xs[c] + 3, yy + pad + 1, { size: list ? 10 : 9, width: widths[c] - 6, align: 'center' });
         if (hasPhoto) {
           c += 1;
           const ph = i.photos.get(k);
@@ -259,22 +280,21 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
           }
         }
         c += 1;
-        const strip = catalog ? priceHeights[k] : 0;
-        text(n.title, xs[c] + 3, yy + 4, { size: 9.5, bold: catalog, color: catalog ? accent : INK, width: widths[c] - 6 });
-        const subTop = d.y + 1;
+        const strip = list ? priceHeights[k] : 0;
+        text(n.title, xs[c] + 3, yy + pad, { size: nameSize, bold: list, width: widths[c] - 6 });
+        const subTop = d.y + (list ? 5 : 1);
         geo?.add(page, 'productName', dx + xs[c], yy, widths[c], n.sub ? subTop - yy : h - strip, k);
         if (n.sub) {
-          text(n.sub, xs[c] + 3, subTop, { size: 8, width: widths[c] - 6 });
+          text(n.sub, xs[c] + 3, subTop, { size: subSize, width: widths[c] - 6 });
           if (geo && it.description) {
             const bottom = d.y;
             const meta = n.sub.slice(0, n.sub.length - it.description.length).trimEnd();
-            const top = subTop + (meta ? hOf(meta, widths[c] - 6, 8) : 0);
+            const top = subTop + (meta ? hOf(meta, widths[c] - 6, subSize) : 0);
             geo.add(page, 'description', dx + xs[c], top, widths[c], bottom - top, k);
           }
         }
-        const top = catalog ? yy + h - strip : yy;
-        if (catalog) d.rect(xs[c] + dx, top, widths[c], strip).fill('#f8ece5');
-        prices(it).forEach((s, j) => text(s, xs[c + 1 + j] + 3, top + 5, { size: 9, width: widths[c + 1 + j] - 6, align: j >= 2 ? 'right' : 'center' }));
+        const top = list ? yy + h - strip : yy;
+        prices(it).forEach((s, j) => text(s, xs[c + 1 + j] + 3, top + 5, { size: priceSize, width: widths[c + 1 + j] - 6, align: j >= 2 || (list && j === 0) ? 'right' : list ? 'left' : 'center' }));
         ['quantity', 'unit', 'unitPrice', 'total'].forEach((key, j) => geo?.add(page, key, dx + xs[c + 1 + j], top, widths[c + 1 + j], strip || h, k));
         lineAt(yy, h);
         yy += h;
@@ -284,7 +304,7 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     // «Итого» и текстовые блоки — после последней строки, переносятся целиком
     const at = placeBlock(startPage + pages.length - 1, endY, TAIL_H, zones);
     goto(at.page);
-    text(`Итого: ${rub(i.total)}`, tableLeft, at.y + 8, { width: tableWidth, size: 13, bold: true, color: i.pdfStyle ? accent : INK, align: compact ? 'left' : 'right' });
+    text(`Итого: ${rub(i.total)}`, tableLeft, at.y + 8, { width: tableWidth, size: 13, bold: true, align: compact ? 'left' : 'right' });
     text(i.vatMode === 'with' ? `в том числе НДС ${qty(i.vatRate)} %: ${rub(vatAmount(i.total, i.vatRate))}` : 'Без НДС', tableLeft, d.y + 3, { width: tableWidth, size: 9.5, align: compact ? 'left' : 'right' });
     geo?.add(page, 'total', tableLeft + dx, at.y + 8, tableWidth, d.y - at.y - 8);
     y = at.y + TAIL_H + 6;
@@ -292,6 +312,8 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
 
   // Делим длинные абзацы по реально измеренным строкам, в том числе на узком бланке.
   function paragraph(key: string, value: string, size: number, color?: string) {
+    const inset = catalog && key === 'terms' ? 100 : 0;
+    const width = CW - inset;
     let rest = value;
     while (rest) {
       const where = placeBlock(page, y, hOf('Я', CW, size), zones);
@@ -299,19 +321,19 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
       y = where.y;
       const room = zoneOf(page, zones).bottom - y;
       let end = rest.length;
-      if (hOf(rest, CW, size) > room) {
+      if (hOf(rest, width, size) > room) {
         let lo = 0, hi = end;
         while (lo < hi) {
           const mid = Math.ceil((lo + hi) / 2);
-          if (hOf(rest.slice(0, mid), CW, size) <= room) lo = mid;
+          if (hOf(rest.slice(0, mid), width, size) <= room) lo = mid;
           else hi = mid - 1;
         }
         if (!lo) throw new BadRequestException('Недостаточно места для текста на бланке');
         const word = rest.slice(0, lo).search(/\s+\S*$/u);
         end = word > 0 ? word : lo;
       }
-      text(rest.slice(0, end), ML, y, { size, color });
-      hitText(key, rest.slice(0, end), ML, y);
+      text(rest.slice(0, end), ML + inset, y, { size, color, width });
+      hitText(key, rest.slice(0, end), ML + inset, y, width);
       if (map && map.blocks[key] == null) map.blocks[key] = page + 1;
       y = d.y + 2;
       rest = rest.slice(end).trimStart();
@@ -339,14 +361,18 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     }
     const body = block === 'terms' ? cond.join('\n') : i.notes?.trim();
     if (!body) continue;
-    const heading = block === 'terms' ? 'Условия' : 'Примечание';
+    const heading = block === 'terms' ? (catalog ? 'Поставка и оплата' : 'Условия') : 'Примечание';
     const at = placeBlock(page, y, hOf(heading, CW, 10) + hOf('Я', CW, 9.5) + 4, zones);
     goto(at.page);
     if (map) map.blocks[block] = page + 1;
-    text(heading, ML, at.y, { size: 10 });
-    hitText(block, heading, ML, at.y);
-    y = d.y + 2;
+    const side = catalog && block === 'terms';
+    const headingWidth = side ? 90 : CW;
+    text(heading, ML, at.y, { size: 10, width: headingWidth, bold: side });
+    hitText(block, heading, ML, at.y, headingWidth);
+    const afterHeading = d.y + 2;
+    y = side ? at.y : afterHeading;
     body.split('\n').forEach((line) => paragraph(block, line, 9.5));
+    if (side && page === at.page) y = Math.max(y, afterHeading);
     y += 6;
   }
   d.end();
