@@ -117,7 +117,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   let rawRows = [];
   Promise.all(chipFilters.map((f) => Promise.resolve(f.options()))).then((o) => { chipOpts = o; renderChips(); });
   function renderChips() { paintChips({ chipsBox, chipFilters, chipOpts, sideChips, P, isBoard: st().board, lastResp, openTable }); }
-
   // ---------- Таблица и карточки ----------
   const theadRow = h('tr');
   function renderHead() {
@@ -142,16 +141,18 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const foot = h('div', { class: 'list-foot' });
   const quickBox = quick && canCreate ? quick : null;
   // БЗ-9: отметка записей и «Изменить выбранные» — только где раздел объявил L.bulk и есть право правки
-  const bulkOn = !!L.bulk && canEditSection(section);
+  const downloads = L.downloadSelection?.({ loadRows, path: L.path, repaint: () => { syncPicks(); paintBulk(); } });
+  const bulkOn = !!downloads || (!!L.bulk && canEditSection(section));
   const picked = new Set(); const canPick = (r) => !L.bulk?.can || L.bulk.can(r);
-  const bulkBar = bulkOn ? h('div', { class: L.bulk.actions ? 'board-bar' : 'bulk-bar', hidden: true, role: 'region', 'aria-label': 'Выбранные записи' }) : null;
-  const selection = selectionActions({ config: () => L.bulk, selected: picked, repaint: () => { syncPicks(); paintBulk(); },
+  const bulkBar = bulkOn ? h('div', { class: L.bulk?.actions ? 'board-bar' : 'bulk-bar', hidden: true, role: 'region', 'aria-label': 'Выбранные записи' }) : null;
+  const selection = downloads || selectionActions({ config: () => L.bulk, selected: picked, repaint: () => { syncPicks(); paintBulk(); },
     refresh: () => load({ keep: true }), clear: () => exitBulkMode(), active: () => !destroyed });
   const paintBulk = () => {
     if (!bulkBar) return;
     bulkBar.hidden = !picked.size;
     const pickedRows = () => rows.filter((r) => picked.has(r.id));
-    if (L.bulk.actions) {
+    if (downloads) downloads.paint(bulkBar, picked, rows);
+    else if (L.bulk.actions) {
       const selectedRows = pickedRows();
       bulkBar.hidden = !selectedRows.length || st().board || st().gantt;
       bulkBar.replaceChildren(...(bulkBar.hidden ? [] : selection.buttons(selectedRows)));
@@ -176,7 +177,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const exitBulkMode = () => { picked.clear(); syncPicks(); paintBulk(); };
   if (bulkOn) panel.classList.add('bulk-mode');
   const bindLong = bulkOn ? longPress(enterBulkMode) : null;
-
   // Плитки (категории склада)
   const tilesBox = L.tiles ? h('div', { class: side ? 'ls-list' : 'tiles' }) : null;
   const tileTagBox = tilesBox && side ? h('div', { class: 'ls-tile-tag', hidden: true }) : null;
@@ -222,7 +222,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     if (bn) { hintBox.replaceChildren(h('b', null, bn.text), ' ', h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => patch(Object.fromEntries([...bn.keys, 'page'].map((k) => [k, undefined]))) }, 'Показать все')); hintBox.hidden = false; hintBox.classList.add('banner'); }
     else { hintBox.classList.remove('banner'); hintBox.textContent = hint || ''; hintBox.hidden = !hint; }
   }
-
   function markSelected() {
     [...tbody.children].forEach((tr) => { const r = rows[Number(tr.dataset.i)]; tr.classList.toggle('selected', !!r && r.id === P.open); });
     [...cards.children].forEach((li, i) => li.classList.toggle('selected', !!rows[i] && rows[i].id === P.open));
@@ -230,14 +229,12 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     const sel = tbody.querySelector('tr.selected');
     if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
-
   function stateRow(make) {
     tbody.replaceChildren(h('tr', { class: 'state-row' }, h('td', { colspan: L.columns.length + (L.rowAction ? 1 : 0) + (bulkOn ? 1 : 0) }, make())));
     cards.replaceChildren(h('li', { class: 'state-row' }, make()));
     // галерея («Продукция», «Паспорта»): таблица скрыта — то же состояние («ничего не найдено», загрузка, ошибка) здесь
     galleryBox.replaceChildren(make());
   }
-
   let seq = 0; let destroyed = false;
   let loaded = false;
   const currentQuery = (isBoard = false) => listQuery(L, P, activeFilters(), isBoard);
@@ -322,6 +319,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     loaded = true; loadingMore = false;
     if (!timed) { timed = true; document.removeEventListener('visibilitychange', stopTiming); const ms = performance.now() - Math.max(t0, loadT0); if (ms > 2000) reportSlow(ms, Math.max(t0, loadT0)); }
     panel.classList.remove('loading');
+    downloads?.receive(resp.total, { ...query, sort });
     lastResp = resp; rawRows = resp.items;
     extra?.receive?.(resp);
     tableSnapshot = snapshot;
@@ -351,7 +349,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       sentinel].filter(Boolean));
     rewatch();
   }
-
   /* ---------- Галерея: карточки с фото по группам (ПС: паспорта по категориям) ---------- */
   const openOrPick = onOpen;
   const rowClick = (row, e) => { if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } onOpen(row); };
@@ -379,6 +376,10 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     const dataKeys = new Set([...Object.keys(prev), ...Object.keys(P)].filter((k) => !['open', 'new', 'title', 'unit', 'categoryName'].includes(k)));
     const onlyOpen = [...dataKeys].every(same);
     if (onlyOpen) { markSelected(); return; }
+    if (downloads && [...dataKeys].some(k => !same(k) && !['page', 'limit', 'sort'].includes(k))) {
+      downloads.reset();
+      exitBulkMode();
+    }
     if (L.bulk?.actions && picked.size) exitBulkMode();
     syncControls();
     extra?.update(P, st());
@@ -392,6 +393,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     // после записи (dc:changed): строки, числа плиток и шаги «Уточнить» обновляются на месте, без мигания
     reload: (row) => { if (tilesBox) loadTiles(true); extra?.update(P, st()); if (st().gantt && gantt) return gantt.reload(); return st().board && board ? (row && board.reloadFor ? board.reloadFor(row) : board.reload()) : load({ keep: true }); },
     focusSearch: () => sb.focus(),
-    destroy: () => { destroyed = true; seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); watch.destroy(); watchIn.destroy(); },
+    destroy: () => { destroyed = true; downloads?.reset(); seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); watch.destroy(); watchIn.destroy(); },
   };
 }
