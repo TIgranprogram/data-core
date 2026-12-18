@@ -62,6 +62,11 @@ export function projectCalculation(project: ProjectExport, company: ExportCompan
   return { rows, priced, total: priced ? Number(total) / 100 : null };
 }
 
+// Вид образца зависит от заполнения цен. Выпуск и номер проверяются отдельно.
+export function allPrices(project: ProjectExport) {
+  return project.lines.length > 0 && project.lines.every(l => (l.basePrice ?? 0) > 0);
+}
+
 export function variants(project: ProjectExport) {
   return project.companies.length ? project.companies : [{ name: 'Базовый расчёт', markupPct: 0 }];
 }

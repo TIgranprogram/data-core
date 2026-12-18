@@ -34,6 +34,11 @@ test('Каталог из КП · разные №9, пропуски, отме�
   const user = { id: '2'.repeat(24), role: 'manager', sections: ['offers', 'products'], canMoney: true };
   const product = { id: '4'.repeat(24), status: 'draft', name: 'Скамья у реки', sku: 'КП-0001', draftPhoto: true, photos: [] };
   const photos = [];
+  const downloads = [];
+  const companies = ['ССЮ', 'СИЮ', 'Приват-деал'].map((name, i) => ({
+    companyId: String(5 + i).repeat(24), name, total: 500, markupPct: 0, canApprove: true,
+    template: { layout: 'compact', photoSide: 'right', accent: '#245182', fontSize: 9 },
+  }));
   const jpeg = await page.evaluate(() => {
     const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
     ctx.fillStyle = '#d7e6ea';
@@ -59,6 +64,11 @@ test('Каталог из КП · разные №9, пропуски, отме�
       catch { return route.fulfill({ status: 404 }); }
     }
     const base = '/api/offers/projects/' + id;
+    if (path === '/api/offers/companies') return route.fulfill({ json: { items: companies.map(f => ({ id: f.companyId, name: f.name })) } });
+    if (['/preview-excel', '/preview-pdf', '/zip'].some(s => path === base + s)) {
+      downloads.push([req.method(), path.slice(base.length), Object.fromEntries(url.searchParams)]);
+      return route.fulfill({ contentType: 'application/octet-stream', body: 'fixture' });
+    }
     if (path === '/api/showcase/' + product.id + '/draft-photo') {
       photos.push([url.search, req.headers().authorization === 'Bearer local-fixture']);
       if (photos.length === 1) return route.fulfill({ status: 403, json: { message: 'Фото недоступно' } });
@@ -152,6 +162,37 @@ test('Каталог из КП · разные №9, пропуски, отме�
   await btn('Закрыть проверку').click();
   assert.equal(reads, 3);
   assert.equal(writes.length, 3);
+  project = { ...structuredClone(initial), customer: '', companies, ready: false };
+  await page.reload();
+  await page.getByText(/Не все цены заполнены/).waitFor();
+  project.lines.forEach(line => { line.basePrice = 100; });
+  await page.reload();
+  await page.getByText(/Файлы для заказчика без внутренних пометок/).waitFor();
+  assert.equal(await btn('Согласовать цены').count(), 0);
+  const getFile = async control => {
+    const [file] = await Promise.all([page.waitForEvent('download'), control.click()]);
+    assert.equal(await file.failure(), null);
+  };
+  const expected = [];
+  for (const [i, firm] of companies.entries()) {
+    for (const [label, path] of [['Скачать PDF', '/preview-pdf'], ['Скачать Excel', '/preview-excel']]) {
+      await getFile(btn(label).nth(i));
+      expected.push(['GET', path, { companyId: firm.companyId, version: '7' }]);
+    }
+  }
+  await getFile(btn('Скачать все КП'));
+  expected.push(['GET', '/zip', { version: '7' }]);
+  assert.deepEqual(downloads, expected);
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await btn('Скачать все КП').evaluate(el => el.closest('section')?.scrollIntoView());
+    await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL('download-' + theme + '.png', log)) });
+  }
+  await btn('Изменить проект').click();
+  await page.getByLabel('Заказчик', { exact: true }).fill('Несохранённая правка');
+  for (const label of ['Скачать PDF', 'Скачать Excel', 'Скачать все КП']) assert.equal(await btn(label).count(), 0);
+  assert.deepEqual(downloads, expected);
+  await page.reload();
   await page.goto(origin + '/app/#products?open=' + product.id);
   await btn('Загрузить фото повторно').click();
   const image = page.getByRole('dialog').locator('img[src^="data:image/jpeg"]').first();
@@ -170,14 +211,14 @@ test('Каталог из КП · разные №9, пропуски, отме�
   project.companies = [{ companyId: id, approved: true, markupPct: 0 }];
   await page.goto(href);
   await page.reload();
-  await page.getByText('Проверьте позиции', { exact: true }).waitFor();
+  await page.getByText(/Перед выпуском КП · Проверьте позиции/).waitFor();
   assert.equal(await preview.count(), 0);
   project.companies = [];
   for (const denial of [{ organizationId: id }, { organizationId: null, sections: ['offers'] }]) {
     Object.assign(user, denial);
     await page.evaluate(user => localStorage.setItem('dca_user', JSON.stringify(user)), user);
     await page.reload();
-    await page.getByText('Проверьте позиции', { exact: true }).waitFor();
+    await page.getByText(/Перед выпуском КП · Проверьте позиции/).waitFor();
     assert.equal(await preview.count(), 0);
   }
   assert.deepEqual(errors, []);

@@ -7,6 +7,7 @@ import { buffer } from 'node:stream/consumers';
 import { PDFDocument } from 'pdf-lib';
 import sharp from 'sharp';
 import request from 'supertest';
+import { zipEntries } from '../../src/modules/offers/project-import-zip';
 import { authHeader, loginAsAdmin } from '../setup/admin.fixture';
 import { createTestApp, type TestContext } from '../setup/test-db';
 
@@ -231,6 +232,11 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     const selected = await workbook(url + '/preview-excel', preview);
     expect(selected.worksheets).toHaveLength(1);
     expect(selected.worksheets[0].getCell('A5').text).toContain('Для проверки');
+    expect(selected.worksheets[0].getCell('A5').text).toContain('1 из 2');
+    expect(selected.worksheets[0].getCell('G8').fill).toMatchObject({ fgColor: { argb: 'FFFFF0C2' } });
+    const partialZip = zipEntries(await binary(url + '/zip', 'application/zip', { version: incomplete.version }), 4, 8 * 1024 * 1024);
+    expect(partialZip.size).toBe(4);
+    for (const name of partialZip.keys()) expect(name).toMatch(/КП для проверки\.(pdf|xlsx)$/);
     expect(selected.worksheets[0].getCell('G7').value).toBe(115.5);
     expect(selected.worksheets[0].getCell('G8').value).toBeNull();
     const selectedBytes = await binary(url + '/preview-pdf', 'application/pdf', preview);
@@ -454,6 +460,48 @@ describe('C337 · проект КП из комплекта Hermes', () => {
       post(route, token).send({ version, planHash, sourceKeys });
     return { project, url, route, plan, submit, rows };
   }
+
+  it('C350 · полные цены без заказчика и реестра дают чистые файлы без выпуска и потери замечаний', async () => {
+    const { project, url, rows } = await draftProject('client', 'Навес', 'Пергола');
+    const count = await db().collection('commercialoffers').countDocuments();
+    const saved = (await patch(url, { version: project.version, companies, customer: '',
+      lines: rows.map(row => ({ ...row, productId: null })) }).expect(200)).body;
+    const query = { version: saved.version, companyId: companies[0].companyId };
+    const yellow = { fgColor: { argb: 'FFFFF0C2' } };
+    const clean = (sheet: ExcelJS.Worksheet, price: number) => {
+      expect(sheet.getCell('A2').text).toBe('Коммерческое предложение');
+      expect(sheet.getCell('A4').text).toBe('');
+      expect(sheet.getCell('A5').text).toBe('Цены и суммы указаны в рублях');
+      expect(sheet.getCell('G8').value).toBe(price);
+      expect(sheet.getImages()).toHaveLength(2);
+      expect(JSON.stringify([sheet.headerFooter, sheet.getSheetValues()]))
+        .not.toMatch(/для проверки|ориентировочно|аналог|закрыто|заказчик|Закупка-C337|example\.org|наценка/iu);
+      for (const cell of ['G8', 'H8']) expect(sheet.getCell(cell).fill).not.toMatchObject(yellow);
+    };
+    clean((await workbook(url + '/preview-excel', query)).worksheets[0], 300);
+    const pdf = await binary(url + '/preview-pdf', 'application/pdf', query);
+    expect(pdf.includes(blanks[0])).toBe(true);
+    const files = zipEntries(await binary(url + '/zip', 'application/zip', { version: saved.version }), 4, 8 * 1024 * 1024);
+    expect(files.size).toBe(4);
+    for (const i of [0, 1]) {
+      const name = '0' + (i + 1) + ' — Фирма C337 ' + (i + 1) + ' — КП';
+      const bytes = await files.get(name + '.pdf')!.read();
+      expect(bytes.includes(blanks[i])).toBe(true);
+      expect(bytes.includes(blanks[1 - i])).toBe(false);
+      const book = await new ExcelJS.Workbook().xlsx.read(Readable.from([await files.get(name + '.xlsx')!.read()]));
+      clean(book.worksheets[0], i ? 315 : 300);
+    }
+    const internal = (await workbook(url + '/excel', { version: saved.version })).worksheets[0];
+    expect(internal.getCell('G8').fill).toMatchObject(yellow);
+    expect(internal.getCell('L8').text).toContain(rows[1].review);
+    await approve(url, 0, saved.version).expect(409);
+    await issue(url, saved.version).expect(409);
+    await get(url + '/client-excel').query(query).expect(409);
+    const reopened = (await get(url).expect(200)).body;
+    expect(reopened).toMatchObject({ customer: '', version: saved.version, lines: saved.lines });
+    expect(reopened.issued).toBeFalsy();
+    expect(await db().collection('commercialoffers').countDocuments()).toBe(count);
+  });
 
   it('C350 · два №9, права, фото выбранной строки, повтор и гонка внутри проекта', async () => {
     const catalog = db().collection('products');

@@ -7,7 +7,7 @@ import { guardDoc } from '../../common/print/safe-doc';
 import { printSafe } from '../../common/print/fill-text';
 import { PAGE_H, PAGE_W, zoneOf, type Zones } from './offer-layout';
 import {
-  accentText, companyText, description, projectCalculation, reviewText, sourceUrl, thumbnails, variants, type ProjectExport,
+  accentText, allPrices, companyText, description, projectCalculation, reviewText, sourceUrl, thumbnails, variants, type ProjectExport,
 } from './project-export-data';
 
 const navy = '#12344D', teal = '#036D70', ink = '#16364F', muted = '#486579', white = '#FFFFFF';
@@ -92,12 +92,14 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
     const photoX = right ? 368 - photoWidth : 60;
     const infoX = right ? 60 : 67 + photoWidth;
     const issued = client && !!company.number;
-    const tag = issued ? '№ ' + company.number : 'Для проверки';
+    const checking = !client || !allPrices(project);
+    const tag = issued ? '№ ' + company.number : checking ? 'Для проверки' : '';
+    const headerWidth = body - (tag ? 137 : 20);
     const title = wrap(project.title, body - 20, 11, ink, true);
     const customer = wrap(project.customer ? 'Заказчик  ·  ' + project.customer : client ? '' : 'Уточнить заказчика',
       body - 20, 9, project.customer ? muted : rust);
     const issuerName = client && !project.companies.length ? 'Спецификация' : company.name;
-    const issuer = wrap(issuerName, body - 137, 13, white, true);
+    const issuer = wrap(issuerName, headerWidth, 13, white, true);
     const companyInfo = client ? 'Цены и суммы указаны в рублях' : 'Наценка компании  ' + number.format(company.markupPct) + '%';
     const progress = 'Позиций с ценой — ' + priced + ' из ' + rows.length;
     let top = 0, bottom = 0;
@@ -117,19 +119,23 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
       let y = zone.top;
       if (zones && (page > 1 || bottom - y < 250)) {
         const label = page > 1 ? project.title : ['Коммерческое предложение', project.title, project.customer].filter(Boolean).join('  ·  ');
-        const short = wrap(label, body - 137, 9.5, white, true);
+        const short = wrap(label, headerWidth, 9.5, white, true);
         const h = height(short) + 10;
         rect(left, y, body, h, accent);
-        paragraph(short, left + 10, y + 5, body - 137, contrast);
-        rect(454, y, 115, h, issued ? mist : amber);
-        text(tag, 460, y + h / 2 - 6, 103, 10, issued ? ink : rust, true, 'center');
+        paragraph(short, left + 10, y + 5, headerWidth, contrast);
+        if (tag) {
+          rect(454, y, 115, h, issued ? mist : amber);
+          text(tag, 460, y + h / 2 - 6, 103, 10, issued ? ink : rust, true, 'center');
+        }
         y += h;
       } else {
         const h = Math.max(34, 16 + height(issuer));
         rect(left, y, body, h, accent);
-        paragraph(issuer, left + 10, y + 8, body - 137, contrast);
-        rect(454, y, 115, h, issued ? mist : amber);
-        text(tag, 460, y + h / 2 - 6, 103, 10.5, issued ? ink : rust, true, 'center');
+        paragraph(issuer, left + 10, y + 8, headerWidth, contrast);
+        if (tag) {
+          rect(454, y, 115, h, issued ? mist : amber);
+          text(tag, 460, y + h / 2 - 6, 103, 10.5, issued ? ink : rust, true, 'center');
+        }
         y += h;
         rect(left, y, body, 26, teal);
         text('Коммерческое предложение', left + 10, y + 6, 350, 11, white, true);
@@ -138,7 +144,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         rect(left, y, body, 17 + height(title) + height(customer), mist);
         y = paragraph(title, left + 10, y + 7, body - 20);
         y = paragraph(customer, left + 10, y + 3, body - 20) + 7;
-        text(issued ? 'Позиций — ' + rows.length : progress, left + 10, y + 6, 297, 8.5, teal, true);
+        text(checking ? progress : 'Позиций — ' + rows.length, left + 10, y + 6, 297, 8.5, teal, true);
         text(companyInfo, 334, y + 6, 225, 8.5, muted, false, 'right');
         y += 23;
       }
@@ -147,7 +153,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         ['Наименование и характеристики', infoX, infoWidth], ['Кол-во', 376, 44], ['Цена, ₽', 424, 64], ['Сумма, ₽', 492, 73]];
       for (const [label, x, w] of headings) text(label, x, y + 7, w, 8, contrast, true, 'center');
       rect(left, footer, body, 0.6, lineColor);
-      text(tag + '   /   ' + issuerName.replace(/\s+/g, ' '), left, footer + 4, 436, 8, muted);
+      text([tag, issuerName.replace(/\s+/g, ' ')].filter(Boolean).join('   /   '), left, footer + 4, 436, 8, muted);
       text('Лист ' + page, 470, footer + 4, 99, 8.5, teal, true, 'right');
       top = y + 23;
       if (zone.top < 0 || zone.bottom > PAGE_H || top + 36 > bottom) {
@@ -200,7 +206,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
             rect(422, y + h / 2 - 11, 140, 21, amber);
             text(client ? 'Цена уточняется' : 'Уточнить цену', 423, y + h / 2 - 5.5, 138, 8, rust, true, 'center');
           } else {
-            if (line.estimated) {
+            if (checking && line.estimated) {
               rect(421, y + h / 2 - 18, 143, 37, amber);
               text(client ? 'Ориентировочно' : 'Цена по аналогу', 423, y + h / 2 - 15, 138, 7.5, rust, true, 'center');
             }
@@ -214,7 +220,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
     }
     if (y + 36 > bottom) y = start();
     rect(left, y, body, 34, accent);
-    text(issued ? 'Итого' : 'Итого по указанным ценам', left + 10, y + 10, 288, 10, contrast, true);
+    text(checking ? 'Итого по указанным ценам' : 'Итого', left + 10, y + 10, 288, 10, contrast, true);
     text(total == null ? 'Нет цен' : money.format(total) + ' ₽', 334, y + 9, 225, 12, contrast, true, 'right');
     y += 42;
     for (const block of companyText(company)) {

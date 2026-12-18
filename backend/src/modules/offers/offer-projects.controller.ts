@@ -170,7 +170,7 @@ export class OfferProjectsController {
 
   private async export(user: AuthenticatedUser, id: string, kind: ExportType, version: number, companyId?: string) {
     const bytes = await this.projects.download(user, id, kind, version, companyId);
-    return download(bytes, (kind.startsWith('preview-') ? 'На проверку' : kind.startsWith('client-') ? 'КП' : 'Внутренний расчёт') + '-' + id.slice(-6) + (companyId ? '-' + companyId.slice(-6) : '') + '-v' + version + (kind.endsWith('pdf') ? '.pdf' : '.xlsx'));
+    return download(bytes, (kind.includes('-') ? 'КП' : 'Внутренний расчёт') + '-' + id.slice(-6) + (companyId ? '-' + companyId.slice(-6) : '') + '-v' + version + (kind.endsWith('pdf') ? '.pdf' : '.xlsx'));
   }
 
   @Header('Cache-Control', 'private, no-store')

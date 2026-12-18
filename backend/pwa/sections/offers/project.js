@@ -6,6 +6,7 @@ import { date, dateTime, money } from '../../core/format.js';
 import { patch } from '../../core/router.js';
 import { actions, badge, button, clamp, confirmDlg, errText, fileButton, hint, link, openPdfPreview, readonlyGroup, row, searchBox, section, segmented, stack, toast, toastError } from '../../ui/kit/index.js';
 import { screenCard } from '../../ui/kit/screens/card.js';
+import { busyBtn } from '../../ui/kit/busy.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
 import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, lineBody, projectReview } from './project-model.js';
 import { savedTemplate } from './project-design.js';
@@ -90,11 +91,21 @@ function projectList(p) {
   return stack(upload(false), section({ title: 'Проекты КП', count: p.items.length, fixed: true, body: stack(search.el, rows) }));
 }
 
-function download(label, url, fallback, query) {
-  return button({ label, size: 'S', onClick: async () => {
-    try { await apiFile(url, { fallback, query }); }
+function download(label, url, fallback, query, ctx) {
+  const control = button({ label, size: 'S', onClick: async () => {
+    if (!control.isConnected || control.disabled) return;
+    const done = busyBtn(control, null);
+    try {
+      const save = () => apiFile(url, { fallback, query });
+      if (!ctx) await save();
+      else await ctx.run(async () => {
+        if (control.isConnected && !document.querySelector('.offer-editor')) await save();
+      });
+    }
     catch (e) { toastError(e, 'скачать файл'); }
+    finally { done(); }
   } });
+  return control;
 }
 
 function exportsFor(p) {
@@ -106,9 +117,9 @@ function exportsFor(p) {
   ) });
 }
 
-function allFiles(p) {
-  return actions(download('Скачать все КП', path(p) + '/zip', (p.issued ? 'КП' : 'Образцы КП') + '.zip', { version: p.version }),
-    hint((p.issued ? 'ZIP' : 'ZIP образцов для проверки') + ' · PDF и Excel на каждую фирму'));
+function allFiles(p, ctx) {
+  return actions(download('Скачать все КП', path(p) + '/zip', 'КП.zip', { version: p.version }, ctx),
+    hint('ZIP · PDF и Excel на каждую фирму'));
 }
 
 function approval(p, firm, name, ctx) {
@@ -134,24 +145,30 @@ function approval(p, firm, name, ctx) {
 
 function previews(p, ctx) {
   if (!p.companies.length) return hint('Чтобы проверить вид КП для заказчика, выберите фирму и сохраните проект.');
-  return section({ title: 'Как увидит заказчик', count: p.companies.length, fixed: true, body: stack(
-    allFiles(p),
+  const complete = p.lines.length && p.lines.every(line => line.basePrice > 0);
+  return stack(section({ title: 'Как увидит заказчик', count: p.companies.length, fixed: true, body: stack(
+    complete ? hint('Файлы для заказчика без внутренних пометок. Скачивание не меняет согласования и не присваивает номер КП.')
+      : hint('Не все цены заполнены. В файлах для проверки указана неполная сумма.', 'warn'),
+    allFiles(p, ctx),
     ...p.companies.map(f => {
       const name = firmName(p, f.companyId);
       const query = { version: p.version, companyId: f.companyId };
       return row({ title: name, wrap: true, side: money(f.total),
-        meta: f.approved ? badge('Согласовано', 'ok') : badge(p.ready ? 'На согласование' : 'Для проверки', 'warn'),
-        below: stack(actions(
+        below: actions(
+          download('Скачать PDF', path(p) + '/preview-pdf', name + '.pdf', query, ctx),
+          download('Скачать Excel', path(p) + '/preview-excel', name + '.xlsx', query, ctx),
           button({ label: 'Посмотреть PDF', size: 'S', onClick: () => openPdfPreview({
-            title: 'Образец · ' + name, load: () => apiBlob(path(p) + '/preview-pdf', { query, fallback: 'Образец.pdf' }),
+            title: 'КП · ' + name, load: () => apiBlob(path(p) + '/preview-pdf', { query, fallback: 'КП.pdf' }),
           }) }),
-          download('Образец Excel', path(p) + '/preview-excel', 'Образец.xlsx', query),
-          download('Образец PDF', path(p) + '/preview-pdf', 'Образец.pdf', query),
           savedTemplate(p, f, name, ctx),
-        ), approval(p, f, name, ctx)),
+        ),
       });
     }),
-  ) });
+  ) }), p.ready || p.companies.some(f => f.approved) ? section({ title: 'Согласование цен для выпуска', fixed: true,
+    body: p.companies.map(f => {
+      const name = firmName(p, f.companyId);
+      return row({ title: name, wrap: true, side: money(f.total), below: approval(p, f, name, ctx) });
+    }) }) : null);
 }
 
 function issuedPack(p) {
@@ -290,7 +307,7 @@ function view(p, ctx) {
   if (p.list) return projectList(p);
   return stack(
     p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Для создания КП согласуйте цены каждой фирмы.', 'warn')
-      : hint(p.issues.join(' · ') || 'Проверьте отмеченные позиции перед созданием КП.', 'warn'),
+      : hint('Перед выпуском КП · ' + (p.issues.join(' · ') || 'Проверьте отмеченные позиции.'), 'warn'),
     editable(p) ? productDrafts(p, ctx) : null,
     totals(p, p.lines, p.companies), p.issued ? null : previews(p, ctx), exportsFor(p),
     section({ title: 'Документы проекта', count: p.documents.length + 1, body: [

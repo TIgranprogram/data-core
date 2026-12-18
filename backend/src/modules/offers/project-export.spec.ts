@@ -53,6 +53,22 @@ describe('КП из проекта', () => {
       expect(commands.match(/^421 [0-9.]+ 143 37 re$/gm)).toHaveLength(1);
     }
     d.lines.pop();
+    d.customer = '';
+    const complete = (await openExcel(await projectClientExcel(d, true))).worksheets[0];
+    expect(complete.getCell('A2').text).toBe('Коммерческое предложение');
+    expect(complete.getCell('A9').text).toBe('Итого, ₽');
+    expect(complete.getCell('H9').result).toBe(363);
+    expect(complete.headerFooter.oddFooter).not.toMatch(/проверк/iu);
+    expect(JSON.stringify(complete.getSheetValues())).not.toMatch(/проверк|ориентировочно|заказчик|наценка|закрытый/iu);
+    expect(complete.getCell('G7').fill).not.toEqual(preview.getCell('G7').fill);
+    const internalFull = (await openExcel(await projectExcel(d))).worksheets[0];
+    expect(internalFull.getCell('G7').fill).toEqual(preview.getCell('G7').fill);
+    for (const client of [true, false]) {
+      const pdf = await PDFDocument.load(await projectPdf(d, client));
+      const stream = pdf.getPage(0).node.Contents() as PDFRawStream;
+      const commands = inflateSync(stream.getContents()).toString('ascii');
+      expect(commands.match(/^421 [0-9.]+ 143 37 re$/gm) ?? []).toHaveLength(client ? 0 : 1);
+    }
     const final = (await openExcel(await projectClientExcel(d))).worksheets[0];
     expect(final.getCell('C7').text).not.toContain('Ориентировочно');
     expect(final.getCell('G7').fill).not.toEqual(preview.getCell('G7').fill);

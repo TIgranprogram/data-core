@@ -111,11 +111,11 @@ describe('C347 · пробное оформление проекта КП', () =
       expect(commands.match(/\/I\d+ Do/g)).toHaveLength(2);
       expect(blanks.map(b => file.includes(b))).toEqual([false, true, false]);
       const printed = text.mock.calls.map(([value]) => value).join(' ');
-      for (const value of ['Для проверки', 'Ориентировочно', 'СИЮ', 'Пробный аванс', 'Послезавтра', 'Два года', 'Новый адрес']) {
+      for (const value of ['Итого', 'СИЮ', 'Пробный аванс', 'Послезавтра', 'Два года', 'Новый адрес']) {
         expect(printed).toContain(value);
       }
       expect(printed).not.toMatch(noSecrets);
-      expect(printed).not.toMatch(/ССЮ|Приват-деал|Условие-/);
+      expect(printed).not.toMatch(/ССЮ|Приват-деал|Условие-|Для проверки|Ориентировочно|по указанным ценам/);
       text.mockClear();
       await service.download(actor, row.id, 'preview-pdf', row.version, dto.companyId);
       const saved = text.mock.calls.map(([value]) => value).join(' ');
@@ -207,7 +207,7 @@ describe('C339 · комплект проектов КП', () => {
     expect(printed).toHaveLength(3);
     for (const [i, company] of view.companies.entries()) {
       const number = view.issued?.items[i].number;
-      const key = '0' + (i + 1) + ' — ' + company.name.replace(' / ', ' ') + ' — ' + (number || 'КП для проверки');
+      const key = '0' + (i + 1) + ' — ' + company.name.replace(' / ', ' ') + ' — ' + (number || 'КП');
       const book = new ExcelJS.Workbook();
       await book.xlsx.load(Uint8Array.from(await files.get(key + '.xlsx')!.read()).buffer);
       expect(book.worksheets).toHaveLength(1);
@@ -231,9 +231,10 @@ describe('C339 · комплект проектов КП', () => {
       for (const content of [JSON.stringify(sheet.getSheetValues()), printedText]) {
         expect(content).not.toMatch(noSecrets);
         expect(content).toContain(company.name);
-        expect(content).toContain(number || 'Для проверки');
-        expect(content.match(/Ориентировочно/g) ?? []).toHaveLength(issued ? 0 : 30);
-        if (issued) expect(content).not.toMatch(/для проверки/iu);
+        if (number) expect(content).toContain(number);
+        else expect(content).not.toMatch(/КП-2026-|предложение №/iu);
+        expect(content).toContain('Итого');
+        expect(content).not.toMatch(/ориентировочно|для проверки|по указанным ценам|позиций с ценой/iu);
         for (const [j, other] of view.companies.entries()) {
           if (i !== j) expect(content).not.toContain(other.name);
           for (const field of ['delivery', 'payment', 'warranty', 'details'] as const) {

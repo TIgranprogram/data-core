@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types, type Connection } from 'mongoose';
-import { estimatedPrice, projectPrice, projectTotal, thumbnails } from './project-export-data';
+import { allPrices, estimatedPrice, projectPrice, projectTotal, thumbnails } from './project-export-data';
 import type { OfferBackgroundsService } from './offer-backgrounds.service';
 import type { OfferProjectsService } from './offer-projects.service';
 import { projectClientExcel, projectExcel, projectPdf, type ProjectExport } from './project-export';
@@ -133,7 +133,7 @@ export async function createProjectZip(db: Db, bgs: OfferBackgroundsService, pro
   const common = await prepare(db, project, saved, false, selected);
   // Один комплект миниатюр на весь архив, без повторного чтения или декодирования оригиналов.
   common.input.previews = await thumbnails(common.input);
-  return projectZip(firms, async firm => {
+  return projectZip(firms, allPrices(common.input), async firm => {
     const input = { ...common.input, companies: [firm] };
     return {
       pdf: await companyPdf(bgs, input, firm.companyId, common),

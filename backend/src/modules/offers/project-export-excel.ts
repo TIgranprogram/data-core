@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
 import ExcelJS from 'exceljs';
 import {
-  accentText, companyText, description, projectCalculation, reviewText, sourceUrl, thumbnails, variants, type ProjectExport,
+  accentText, allPrices, companyText, description, projectCalculation, reviewText, sourceUrl, thumbnails, variants, type ProjectExport,
 } from './project-export-data';
 
 const navy = '11334B', teal = '076C70', white = 'FFFFFF', mist = 'EFF5F8', muted = '456072';
@@ -70,7 +70,7 @@ async function workbook(project: ProjectExport, client: boolean, draft = false) 
   const images = (await thumbnails(project)).map(buffer => buffer && book.addImage({ base64: buffer.toString('base64'), extension: 'png' }));
   const companies = variants(project);
   const end = client ? 8 : 12;
-  const checking = !client || draft;
+  const checking = !client || (draft && !allPrices(project));
   const mergeArticle = client && !project.lines.some(line => line.article);
   for (const [index, company] of companies.entries()) {
     const { rows, priced, total } = projectCalculation(project, company);
