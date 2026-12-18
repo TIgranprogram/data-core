@@ -398,6 +398,7 @@ export const NOT_ON_BUTTONS = {
   'tools/etalon-gate.mjs': 'проверки принятых входов в карточки паспортов, заказов и склада',
   'tools/dc.mjs night': 'часть полной проверки (dc full); отдельной кнопки нет',
   'tools/hermes-data-core.ps1': 'локальная настройка и поручения аналитическому помощнику из CLI с явным файлом задачи',
+  'tools/table-inventory.mjs': 'поиск таблиц и проверка назначения ревьюера в составе project-guard',
   'tools/project-guard.mjs': 'статический прогон разработки и GitHub Actions; полный локальный прогон доступен в разделе «Тесты кода»',
   'tools/instruction-mirrors.mjs': 'служебный модуль проверки и синхронизации зеркал из project-guard',
   'tools/instruction-mirrors.test.mjs': 'изоляционные тесты зеркал, часть проверок проекта',

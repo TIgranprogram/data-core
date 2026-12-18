@@ -47,7 +47,8 @@ export function editLine(before: SavedLine, patch: ProjectLine): SavedLine {
 
 // Берём только идентификаторы, названия и коды витрины. Равный номер в ведомости не означает одинаковое изделие.
 export async function projectCatalog(db: NonNullable<Connection['db']>, session?: ClientSession) {
-  const rows = await db.collection('products').find({ deletedAt: null }, { projection: { name: 1, sku: 1, draftIdentity: 1 }, session }).toArray();
+  const rows = await db.collection('products').find({ deletedAt: null, status: { $ne: 'archived' } },
+    { projection: { name: 1, sku: 1, draftIdentity: 1 }, session }).toArray();
   const internal = new Set<string>();
   const byId = new Map<string, Card>(), bySku = new Map<string, Card[]>(), byName = new Map<string, Card[]>();
   function add(map: Map<string, Card[]>, key: string, c: Card) {

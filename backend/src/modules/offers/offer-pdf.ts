@@ -27,6 +27,7 @@ export interface OfferPageMap { count: number; blocks: Record<string, number>; r
 export const newOfferPageMap = (): OfferPageMap => ({ count: 1, blocks: { document: 1 }, rows: [] });
 
 export interface OfferPdfInput {
+  pdfStyle?: 'classic' | 'compact' | 'photo';
   pageMap?: OfferPageMap;
   geometry?: OfferGeometry;
   number: string;
@@ -92,25 +93,46 @@ const qty = (n: number) => String(Math.round(n * 1000) / 1000).replace('.', ',')
 export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   const dir = fontDir();
   const d = guardDoc(new PDFDocument({ size: [W, H], margin: 0, info: { Title: `Коммерческое предложение № ${i.number}`, Author: i.companyName || '' } }), 'КП');
-  d.registerFont('gost', offerFontPath(dir));
-  d.registerFont('gostb', offerBoldPath(dir));
+  const windowsFont = (file: string) => i.pdfStyle && existsSync('C:/Windows/Fonts/' + file) ? 'C:/Windows/Fonts/' + file : undefined;
+  d.registerFont('gost', windowsFont('arial.ttf') || offerFontPath(dir));
+  d.registerFont('gostb', windowsFont('arialbd.ttf') || offerBoldPath(dir));
   const chunks: Buffer[] = [];
   d.on('data', (c: Buffer) => chunks.push(c));
   const done = new Promise<Buffer>((ok, fail) => { d.on('end', () => ok(Buffer.concat(chunks))); d.on('error', fail); });
 
+  const compact = i.pdfStyle === 'compact', catalog = i.pdfStyle === 'photo';
+  const accent = compact ? '#176451' : catalog ? '#984222' : '#234f7c';
   const hasPhoto = i.photos.size > 0;
   const pt = (mm: number) => mm * 72 / 25.4;
   const tableWidth = i.layout?.tableWidthMm ? pt(i.layout.tableWidthMm) : CW;
   const tableLeft = ML + (CW - tableWidth) / 2;
-  const imageSizes = i.items.map((row, index) => i.photos.has(index) ? (row.photoMm ? pt(row.photoMm) : photoSize(i.items.length)) : 0);
+  const imageSizes = i.items.map((row, index) => i.photos.has(index) ? (row.photoMm ? pt(row.photoMm) : compact ? 40 : catalog ? 105 : photoSize(i.items.length)) : 0);
   const PHOTO = Math.max(0, ...imageSizes);
-  const zones = i.zones;
+  const zones = i.pdfStyle && !i.bg1 && !i.bg2 && [i.zones?.first, i.zones?.next].every((zone) => zone?.textTop == null && zone?.textBottom == null)
+    ? { first: { textTop: 0.07, textBottom: 0.93 }, next: { textTop: 0.07, textBottom: 0.93 } }
+    : i.zones;
   // колонки: №, [Фото], Наименование (остаток), Кол-во, Ед., Цена, Сумма
   const fixed = [24, ...(hasPhoto ? [PHOTO + 8] : []), 0, 44, 30, 62, 70];
   const nameIdx = hasPhoto ? 2 : 1;
   const widths = fixed.map((w) => w || tableWidth - fixed.reduce((a, b) => a + b, 0));
   const xs = widths.reduce<number[]>((a, w, k) => [...a, k ? a[k - 1] + widths[k - 1] : tableLeft], []);
   const HEAD = ['№', ...(hasPhoto ? ['Фото'] : []), 'Наименование', 'Кол-во', 'Ед.', 'Цена, руб.', 'Сумма, руб.'];
+  if (compact && hasPhoto) {
+    xs[nameIdx] = xs[1];
+    xs[1] = xs[nameIdx] + widths[nameIdx];
+  }
+  if (catalog) {
+    const space = tableWidth - (xs[nameIdx] - tableLeft);
+    widths[nameIdx] = space;
+    HEAD.splice(nameIdx, 5, 'Изделие и стоимость в рублях');
+    let left = xs[nameIdx];
+    [0.14, 0.12, 0.34, 0.4].forEach((ratio, j) => {
+      xs[nameIdx + j + 1] = left;
+      widths[nameIdx + j + 1] = space * ratio;
+      left += space * ratio;
+    });
+  }
+  if (i.pdfStyle && widths[nameIdx] < 30) throw new BadRequestException('Увеличьте ширину таблицы или уменьшите размер фото.');
   const INK = '#111';
 
   const map = i.pageMap;
@@ -132,24 +154,40 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   const hOf = (s: string, width: number, size: number, bold = false) => d.font(bold ? 'gostb' : 'gost').fontSize(size).heightOfString(s, { width });
 
   const nameText = (it: OfferPdfInput['items'][number]) => {
-    const meta = [it.productSku ? `арт. ${it.productSku}` : '', it.color ? `цвет: ${it.color}` : '', it.size ? `размер: ${it.size}` : ''].filter(Boolean).join(', ');
-    return { title: it.productName, sub: [meta, it.description ?? ''].filter(Boolean).join('\n') };
+    const meta = [!compact && it.productSku ? `арт. ${it.productSku}` : '', it.color ? `цвет: ${it.color}` : '', it.size ? `размер: ${it.size}` : ''].filter(Boolean).join(', ');
+    return { title: compact && it.productSku ? it.productSku + '  /  ' + it.productName : it.productName, sub: [meta, it.description ?? ''].filter(Boolean).join('\n') };
   };
+  const prices = (it: OfferPdfInput['items'][number]) => {
+    const price = it.unitPrice == null ? '—' : money(it.unitPrice);
+    return [qty(it.quantity), it.unit || 'шт', catalog ? 'Цена ' + price : price, (catalog ? 'Сумма ' : '') + money(it.total)];
+  };
+  const priceHeights = i.items.map((it) => i.pdfStyle
+    ? 10 + Math.max(...prices(it).map((s, j) => hOf(s, widths[nameIdx + 1 + j] - 6, 9))) : 0);
   const heights = i.items.map((it, k) => {
     const n = nameText(it);
     const w = widths[nameIdx] - 6;
-    const th = hOf(n.title, w, 9.5) + (n.sub ? hOf(n.sub, w, 8) + 1 : 0) + 8;
-    return Math.max(th, imageSizes[k] + 8, it.rowMm ? pt(it.rowMm) : 20);
+    const th = hOf(n.title, w, 9.5, catalog) + (n.sub ? hOf(n.sub, w, 8) + 1 : 0) + 8;
+    return Math.max(catalog ? th + priceHeights[k] : Math.max(th, priceHeights[k]), imageSizes[k] + 8, it.rowMm ? pt(it.rowMm) : 20);
   });
 
   // шапка КП на стр. 1
   const z0 = zoneOf(0, zones);
   let y = z0.top + pt(i.layout?.header?.gapMm || 0);
+  if (i.pdfStyle) {
+    const heading = compact ? 'Расчёт стоимости' : catalog ? 'Предложение по изделиям' : 'Коммерческое предложение';
+    text(heading, ML, y, { size: catalog ? 18 : 14, color: accent, bold: true, align: compact ? 'right' : 'left' });
+    y = d.y + 3;
+    if (i.companyName) {
+      text(i.companyName, ML, y, { size: 11, bold: true, align: compact ? 'right' : 'left' });
+      y = d.y + 5;
+    }
+  }
   text(i.draft ? i.number : `№ ${i.number}`, ML, y, { size: 13, width: CW / 2 });
+  const numberBottom = d.y;
   const date = `Дата: ${ruDate(i.date)}`;
   text(date, ML + CW / 2, y, { size: 11, width: CW / 2, align: 'right' });
   hitText('date', date, ML + CW / 2, y, CW / 2, true);
-  y += 20;
+  y = i.pdfStyle ? Math.max(numberBottom + 3, y + 20) : y + 20;
   text(`Заказчик: ${i.customer}`, ML, y, { size: 10.5 });
   hitText('customer', `Заказчик: ${i.customer}`, ML, y);
   y = d.y + 3;
@@ -161,6 +199,7 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   }
   y += 8;
 
+  if (i.pdfStyle && y > z0.bottom) throw new BadRequestException('Заголовок не помещается на бланке. Уменьшите отступ или текст.');
   // блоки после таблицы
   const cond: string[] = [];
   const pre = Number(i.prepaymentPercent) || 0;
@@ -179,6 +218,10 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   const breaks = new Set(i.items.flatMap((row, index) => row.pageBreakBefore ? [index] : []));
 
   const lineAt = (yy: number, h: number) => {
+    if (compact || catalog) {
+      d.lineWidth(0.6).strokeColor(accent).moveTo(tableLeft + dx, yy + h).lineTo(tableLeft + dx + tableWidth, yy + h).stroke();
+      return;
+    }
     d.lineWidth(0.5).strokeColor('#555').rect(tableLeft + dx, yy, tableWidth, h).stroke();
     xs.slice(1).forEach((x) => d.moveTo(x + dx, yy).lineTo(x + dx, yy + h).stroke());
   };
@@ -191,7 +234,8 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
       if (map && map.blocks.table == null) map.blocks.table = page + 1;
       let yy = p === 0 ? y : zoneOf(page, zones).top;
       geo?.add(page, 'table', tableLeft + dx, yy, tableWidth, HEAD_H + idxs.reduce((sum, k) => sum + heights[k], 0));
-      HEAD.forEach((c, k) => text(c, xs[k] + 3, yy + 6, { size: 8.5, width: widths[k] - 6, align: 'center' }));
+      if (i.pdfStyle) d.rect(tableLeft + dx, yy, tableWidth, HEAD_H).fill(accent);
+      HEAD.forEach((c, k) => text(c, xs[k] + 3, yy + 6, { size: 8.5, color: i.pdfStyle ? '#ffffff' : INK, width: widths[k] - 6, align: 'center' }));
       lineAt(yy, HEAD_H);
       yy += HEAD_H;
       for (const k of idxs) {
@@ -215,9 +259,10 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
           }
         }
         c += 1;
-        text(n.title, xs[c] + 3, yy + 4, { size: 9.5, width: widths[c] - 6 });
+        const strip = catalog ? priceHeights[k] : 0;
+        text(n.title, xs[c] + 3, yy + 4, { size: 9.5, bold: catalog, color: catalog ? accent : INK, width: widths[c] - 6 });
         const subTop = d.y + 1;
-        geo?.add(page, 'productName', dx + xs[c], yy, widths[c], n.sub ? subTop - yy : h, k);
+        geo?.add(page, 'productName', dx + xs[c], yy, widths[c], n.sub ? subTop - yy : h - strip, k);
         if (n.sub) {
           text(n.sub, xs[c] + 3, subTop, { size: 8, width: widths[c] - 6 });
           if (geo && it.description) {
@@ -227,9 +272,10 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
             geo.add(page, 'description', dx + xs[c], top, widths[c], bottom - top, k);
           }
         }
-        const right = [qty(it.quantity), it.unit || 'шт', it.unitPrice === null || it.unitPrice === undefined ? '—' : money(it.unitPrice), money(it.total)];
-        right.forEach((s, j) => text(s, xs[c + 1 + j] + 3, yy + 5, { size: 9, width: widths[c + 1 + j] - 6, align: j === 2 || j === 3 ? 'right' : 'center' }));
-        ['quantity', 'unit', 'unitPrice', 'total'].forEach((key, j) => geo?.add(page, key, dx + xs[c + 1 + j], yy, widths[c + 1 + j], h, k));
+        const top = catalog ? yy + h - strip : yy;
+        if (catalog) d.rect(xs[c] + dx, top, widths[c], strip).fill('#f8ece5');
+        prices(it).forEach((s, j) => text(s, xs[c + 1 + j] + 3, top + 5, { size: 9, width: widths[c + 1 + j] - 6, align: j >= 2 ? 'right' : 'center' }));
+        ['quantity', 'unit', 'unitPrice', 'total'].forEach((key, j) => geo?.add(page, key, dx + xs[c + 1 + j], top, widths[c + 1 + j], strip || h, k));
         lineAt(yy, h);
         yy += h;
       }
@@ -238,8 +284,8 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     // «Итого» и текстовые блоки — после последней строки, переносятся целиком
     const at = placeBlock(startPage + pages.length - 1, endY, TAIL_H, zones);
     goto(at.page);
-    text(`Итого: ${rub(i.total)}`, tableLeft, at.y + 8, { width: tableWidth, size: 13, bold: true, align: 'right' });
-    text(i.vatMode === 'with' ? `в том числе НДС ${qty(i.vatRate)} %: ${rub(vatAmount(i.total, i.vatRate))}` : 'Без НДС', tableLeft, d.y + 3, { width: tableWidth, size: 9.5, align: 'right' });
+    text(`Итого: ${rub(i.total)}`, tableLeft, at.y + 8, { width: tableWidth, size: 13, bold: true, color: i.pdfStyle ? accent : INK, align: compact ? 'left' : 'right' });
+    text(i.vatMode === 'with' ? `в том числе НДС ${qty(i.vatRate)} %: ${rub(vatAmount(i.total, i.vatRate))}` : 'Без НДС', tableLeft, d.y + 3, { width: tableWidth, size: 9.5, align: compact ? 'left' : 'right' });
     geo?.add(page, 'total', tableLeft + dx, at.y + 8, tableWidth, d.y - at.y - 8);
     y = at.y + TAIL_H + 6;
   }

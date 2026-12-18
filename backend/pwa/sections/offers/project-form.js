@@ -1,7 +1,7 @@
 import { warnCard } from '../../ui/kit/screens/blocks.js';
 import { api, session } from '../../core/api.js';
 import { money } from '../../core/format.js';
-import { fieldRow, hint, link, readonlyGroup, section, stack, tagPick, textInput } from '../../ui/kit/index.js';
+import { button, fieldRow, hint, link, readonlyGroup, section, stack, tagPick, textInput } from '../../ui/kit/index.js';
 import { estimatedPrice, lineBody, percentage, projectReview, totalOf } from './project-model.js';
 import { projectTemplate } from './project-template.js';
 
@@ -48,6 +48,37 @@ export async function projectForm(project, ctx, positions) {
       return { companyId, markupPct };
     });
   }
+  const advice = stack();
+  const layoutStatus = stack();
+  layoutStatus.setAttribute('role', 'status');
+  function layouts() {
+    layoutStatus.replaceChildren();
+    const editors = currentIds().map(id => templates.get(id));
+    const selected = editors.map(item => item.layout);
+    if (selected.includes(undefined) || new Set(selected).size === Math.min(3, editors.length)) {
+      advice.replaceChildren();
+      return;
+    }
+    const arrange = button({ label: 'Расставить разные макеты', size: 'S', onClick: () => {
+      // Не заменяем условия недопустимым или устаревшим снимком формы.
+      for (const editor of editors) {
+        try { editor.read(); } catch (e) { editor.reveal(e.message); return; }
+      }
+      const free = ['classic', 'compact', 'photo'].filter(layout => !selected.includes(layout));
+      const returnFocus = document.activeElement === arrange;
+      const changed = [];
+      editors.forEach((editor, index) => {
+        if (!free.length || selected.indexOf(editor.layout) === index) return;
+        editor.setLayout(free.shift());
+        changed.push(editor);
+      });
+      advice.dispatchEvent(new Event('change', { bubbles: true }));
+      layouts();
+      if (returnFocus) changed[0]?.panel.querySelector('summary')?.focus();
+      layoutStatus.replaceChildren(hint('Макеты PDF изменены в черновике. Обновлено шаблонов — ' + changed.length + '.'));
+    } });
+    advice.replaceChildren(hint('Макеты PDF повторяются. Доступны три варианта. Изменятся только повторяющиеся макеты в черновике. Условия и цвета сохранятся.'), arrange);
+  }
   let table;
   function render() {
     try {
@@ -56,14 +87,15 @@ export async function projectForm(project, ctx, positions) {
   }
   function showFirms() {
     const ids = currentIds();
-    for (const id of ids) if (!templates.has(id)) {
+    for (const [index, id] of ids.entries()) if (!templates.has(id)) {
       const saved = project.companies.find(f => f.companyId === id);
-      templates.set(id, projectTemplate(id, firmName(project, id), saved?.template, render));
+      templates.set(id, projectTemplate(id, firmName(project, id), saved?.template, layouts, index));
     }
     inputs.replaceChildren(fieldRow(...ids.map(id => textInput({
       label: 'Наценка для ' + firmName(project, id) + ', %', value: percentages.get(id) ?? 0, inputmode: 'decimal',
       onInput: v => { percentages.set(id, v); render(); table?.refresh(); },
     }).el)), ...ids.map(id => templates.get(id).panel));
+    layouts();
     render();
     table?.refresh();
   }
@@ -73,7 +105,7 @@ export async function projectForm(project, ctx, positions) {
   const parties = section({ title: 'Заказчик и фирмы', open: !project.focusKey, tone: 'who', body: stack(
     customer.el, options.length ? tags.el : null,
     hint('Наценка фирмы применяется после наценки строки. Цена за единицу округляется до копеек на каждом шаге.'),
-    inputs,
+    advice, layoutStatus, inputs,
     !options.length || absent.length ? hint('Нет бланка КП' + (absent.length ? ' · ' + absent.join(', ') : ''), 'warn') : null,
     !options.length || absent.length ? link({ label: 'Бланки в «Контрагентах»', href: '#partners', target: '_blank' }) : null,
   ) });

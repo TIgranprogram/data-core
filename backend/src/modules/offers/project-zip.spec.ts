@@ -31,7 +31,7 @@ async function fixture(issued = false, count = issued ? 1 : 42) {
     review: !issued && i < 30 ? 'АНАЛОГ · секрет' : '', image: file,
   }));
   const companies = (['classic', 'compact', 'photo'] as const).map((layout, i) => ({
-    companyId: id(), name: ['ССЮ', 'СИЮ', 'ООО / Приват-деал'][i], markupPct: [0, 0.2, 0.3][i],
+    pdfEdition: 2, companyId: id(), name: ['ССЮ', 'СИЮ', 'ООО / Приват-деал'][i], markupPct: [0, 0.2, 0.3][i],
     template: {
       ...defaultProjectTemplate(), layout, accent: ['#244391', '#fffedd', '#502080'][i], fontSize: 8 + i * 2,
       photoSide: i ? 'right' as const : 'left' as const,

@@ -5,7 +5,7 @@ export interface ProjectExport {
   title: string;
   customer: string;
   revision: number;
-  companies: { name: string; markupPct: number; template?: ProjectTemplate; number?: string }[];
+  companies: { name: string; markupPct: number; pdfEdition?: number; template?: ProjectTemplate; number?: string }[];
   previews?: (Buffer | undefined)[];
   lines: {
     sourceKey?: string; sourceNo: string; name: string; description: string; unit: string; quantity: number;

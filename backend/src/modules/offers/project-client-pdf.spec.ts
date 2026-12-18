@@ -1,0 +1,45 @@
+import PDFKit from 'pdfkit';
+import { PDFDocument } from 'pdf-lib';
+import { projectPdf, type ProjectExport } from './project-export';
+import { defaultProjectTemplate } from './project-template';
+
+describe('Печатные различия для одинакового заказа', () => {
+  it.each(['classic', 'compact', 'photo'] as const)('%s · сохраняет факты, различается порядок, сумма печатается один раз', async layout => {
+    const input: ProjectExport = {
+      title: 'Парк', customer: 'Заказчик', revision: 1, issues: ['Скрыто'],
+      companies: [{ pdfEdition: 2, name: 'Фирма', markupPct: 10, template: {
+        ...defaultProjectTemplate(), layout, payment: 'Аванс 20 %', delivery: 'Со склада',
+        details: 'Реквизиты '.repeat(95) + 'КОНЕЦ',
+      } }],
+      lines: [100, 10, null].map((basePrice, index) => ({
+        sourceNo: String(index + 1), article: 'А-15', name: 'Скамья', unit: 'шт', quantity: 3,
+        description: index ? 'Описание' : 'Покрытие '.repeat(150) + 'ЛАК',
+        priceUrl: 'https://example.org', priceSource: 'Скрыто', basePrice, estimated: !index,
+        review: 'Скрыто', issues: [], markupPct: 0,
+      })),
+    };
+    const text = jest.spyOn(PDFKit.prototype, 'text');
+    try {
+      const pdf = await PDFDocument.load(await projectPdf(input, true, {
+        first: { textTop: 0.21, textBottom: 0.7 }, next: { textTop: 0.1, textBottom: 0.6 },
+      }));
+      expect(pdf.getPageCount()).toBeGreaterThan(1);
+      const values = text.mock.calls.map(([s]) => String(s).replace(/\s+/gu, ' '));
+      const printed = values.join(' ');
+      expect(printed).not.toMatch(/Скрыто|example.org/);
+      for (const word of ['Ориентировочно', 'Цена уточняется', 'ЛАК', 'КОНЕЦ', 'Аванс 20 %', 'Со склада']) {
+        expect(printed).toContain(word);
+      }
+      expect(printed.match(/363,00 руб\./gu)).toHaveLength(1);
+      expect(printed.match(/330,00 руб\./gu)).toHaveLength(1);
+      expect(printed.match(/110,00 руб\./gu)).toHaveLength(1);
+      const total = values.indexOf('Итого по указанным ценам');
+      const name = values.indexOf('Скамья');
+      expect(name).toBeGreaterThan(0);
+      expect(total).toBeGreaterThanOrEqual(0);
+      expect(total < name).toBe(layout === 'compact');
+      expect(values.indexOf('Код А-15') >= 0).toBe(layout === 'compact');
+      expect(values.includes('Цена 110,00 руб.')).toBe(layout === 'photo');
+    } finally { text.mockRestore(); }
+  });
+});

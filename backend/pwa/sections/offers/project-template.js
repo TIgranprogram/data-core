@@ -3,12 +3,18 @@ import { actions, buildForm, button, confirmDlg, errText, hint, section, stack, 
 import { templateBody } from './project-model.js';
 
 export const templateEndpoint = id => '/offers/projects/templates/' + id;
-const layouts = { classic: 'Классическая', compact: 'Компактная', photo: 'Акцент на фото' };
+const layouts = { classic: 'Деловая спецификация', compact: 'Смета', photo: 'Каталог' };
+const styles = [
+  { layout: 'classic', accent: '#245182', photoSide: 'left' },
+  { layout: 'compact', accent: '#147362', photoSide: 'right' },
+  { layout: 'photo', accent: '#A74524', photoSide: 'left' },
+];
+const styleAt = index => styles[index % styles.length];
 const sides = { left: 'Слева', right: 'Справа' };
 const terms = { payment: 'Оплата', delivery: 'Поставка', warranty: 'Гарантия', details: 'Реквизиты' };
 const options = choices => Object.entries(choices).map(([value, label]) => ({ value, label }));
 const fields = [
-  { key: 'layout', label: 'Таблица', type: 'select', required: true, options: options(layouts) },
+  { key: 'layout', label: 'Макет PDF', type: 'select', required: true, options: options(layouts) },
   { key: 'photoSide', label: 'Фотографии', type: 'segment', options: options(sides) },
   { key: 'fontSize', label: 'Размер шрифта, пт', type: 'segment', wide: true, options: ['8', '9', '10', '11', '12'] },
   ...Object.entries(terms).map(([key, label]) => ({ key, label, type: 'textarea', wide: true, rows: 2, max: 1000 })),
@@ -27,20 +33,29 @@ export function templateFields(draft, changed, singleColumn = false) {
     control.addEventListener('change', update);
     control.addEventListener('input', update);
   }
-  return [color.el, form.el];
+  return [hint('Спецификация — деловая таблица. В смете первым идёт артикул. В каталоге крупные фото, цена под описанием.'), color.el, form.el];
 }
 
 // Пока форма открыта, выбор другой фирмы и возврат не теряют локальные изменения.
-export function projectTemplate(id, name, saved, changed) {
+export function projectTemplate(id, name, saved, changed, index = 0) {
   const body = stack();
   const notice = stack();
-  const panel = section({ title: 'Шаблон · ' + name, plain: true, body });
+  const caption = document.createTextNode('Загрузка…');
+  const panel = section({ title: 'Шаблон · ' + name, plain: true, sub: caption, body });
   let draft, initial;
   function edit(source) {
     draft = templateBody(source);
+    let currentLayout = draft.layout;
+    caption.data = layouts[currentLayout];
     const controls = templateFields(draft, () => {
       try { templateBody(draft); notice.replaceChildren(); }
       catch (e) { notice.replaceChildren(hint(e.message, 'danger')); }
+      // Событие change при потере фокуса не должно заменять кнопку между mousedown и click.
+      if (currentLayout !== draft.layout) {
+        currentLayout = draft.layout;
+        caption.data = layouts[currentLayout];
+        changed();
+      }
     });
     const reset = button({ label: 'Взять шаблон фирмы', size: 'S', onClick: async () => {
       try {
@@ -59,8 +74,13 @@ export function projectTemplate(id, name, saved, changed) {
   }
   async function load() {
     body.replaceChildren(hint('Загружаю шаблон…'));
-    try { edit((await api(templateEndpoint(id))).template); initial = JSON.stringify(draft); }
+    try {
+      const { template, version } = await api(templateEndpoint(id));
+      edit(version === 0 ? { ...template, ...styleAt(index) } : template);
+      initial = JSON.stringify(draft);
+    }
     catch (e) {
+      caption.data = 'Не удалось загрузить макет';
       body.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Загрузить шаблон повторно', onClick: load }));
       panel.open = true;
     }
@@ -68,7 +88,10 @@ export function projectTemplate(id, name, saved, changed) {
   }
   if (saved) edit(saved);
   else load();
-  return { panel, snapshot: () => JSON.stringify(draft) === initial ? undefined : draft, read: () => templateBody(draft), reveal(message) {
+  return { panel,
+    get layout() { return draft?.layout; },
+    setLayout(layout) { if (draft && draft.layout !== layout) edit({ ...draft, layout }); },
+    snapshot: () => JSON.stringify(draft) === initial ? undefined : draft, read: () => templateBody(draft), reveal(message) {
     panel.open = true;
     if (draft) notice.replaceChildren(hint(name + ' · ' + message, 'danger'));
     requestAnimationFrame(() => (draft ? notice : panel).scrollIntoView({ block: 'center' }));

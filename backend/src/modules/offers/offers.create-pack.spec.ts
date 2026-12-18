@@ -40,6 +40,8 @@ describe('OffersService: createPack (воронка «Новое КП»)', () =>
     const r = await svc.createPack({ ...base, companies: [{ companyId: String(a) }, { companyId: String(b), markupPercent: 3 }, { companyId: String(c), markupPercent: 5 }] }, user);
     expect(model.create).toHaveBeenCalledTimes(3);
     expect(model.create.mock.calls.map(([fields]) => fields[0].total)).toEqual([2000, 2060, 2100]);
+    expect(model.create.mock.calls.map(([fields]) => fields[0].pdfStyle)).toEqual(['classic', 'compact', 'photo']);
+    for (const offer of r.items) expect(offer).not.toHaveProperty('pdfStyle');
     expect(r.packId).toMatch(/^[a-f0-9]{24}$/);
     expect(new Set(model.create.mock.calls.map(([fields]) => fields[0].packId))).toEqual(new Set([r.packId]));
     expect(model.create.mock.calls.every(([, opts]) => opts.session === session)).toBe(true);
@@ -51,6 +53,18 @@ describe('OffersService: createPack (воронка «Новое КП»)', () =>
     const r = await svc.createPack({ ...base, companies: [{ companyId: String(a) }] }, user);
     expect(r.packId).toBeNull();
     expect(model.create.mock.calls[0][0][0].packId).toBeUndefined();
+    expect(model.create.mock.calls[0][0][0].pdfStyle).toBe('classic');
+  });
+
+  it('выпуск из проекта сохраняет собственную печать без ручных макетов', async () => {
+    const project = { projectId: String(new Types.ObjectId()), photos: [{ id: 'img', sha: 'a', size: 12 }],
+      terms: new Map<string, string>(), save: jest.fn() };
+    await svc.createPack({ ...base, companies: [{ companyId: String(a) }, { companyId: String(b) }] }, user, project);
+    for (const [fields] of model.create.mock.calls) {
+      expect(fields[0]).not.toHaveProperty('pdfStyle');
+      expect(String(fields[0].offerProjectId)).toBe(project.projectId);
+    }
+    expect(project.save).toHaveBeenCalledTimes(1);
   });
 
   it('нет бланка у второй фирмы — 400, ничего не записано', async () => {

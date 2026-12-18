@@ -139,7 +139,9 @@ export class OfferProjectsService {
       if (!firm || (row.scope && row.scope !== f.companyId)) throw new BadRequestException('Недоступная фирма КП');
       const snapshot = row.issued && row.issueSnapshots?.find(s => s.companyId === f.companyId);
       if (!snapshot && !firm.hasBlank) issues.push('Нет бланка фирмы ' + firm.name);
-      return { ...f, name: snapshot?.name ?? firm.name, total: total(f.markupPct), template: f.template ?? (row.issued ? undefined : defaultProjectTemplate()) };
+      // Версию фиксируем при согласовании. Выпущенные и согласованные до обновления документы сохраняют прежнюю вёрстку.
+      const pdfEdition = row.issued || f.approval ? f.pdfEdition : 2;
+      return { ...f, pdfEdition, name: snapshot?.name ?? firm.name, total: total(f.markupPct), template: f.template ?? (row.issued ? undefined : defaultProjectTemplate()) };
     });
     const ready = !issues.length && lines.every(l => !l.issues.length);
     const companies = selected.map(f => ({
@@ -278,7 +280,7 @@ export class OfferProjectsService {
     if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
     if (target.approved) return view;
     const approval = { by: user.id, username: user.username, at: new Date() };
-    const companies = row.companies.map(c => c.companyId === companyId ? { ...c, template: target.template, approval } : c);
+    const companies = row.companies.map(c => c.companyId === companyId ? { ...c, template: target.template, pdfEdition: target.pdfEdition, approval } : c);
     const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version, issued: { $exists: false } },
       { $set: { companies, updatedBy: user.id }, $inc: { version: 1 } });
     if (!result.modifiedCount) throw stale();
@@ -291,7 +293,8 @@ export class OfferProjectsService {
     if (row.version !== version) throw stale();
     const view = await this.describe(user, row);
     if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
-    if (!view.companies.every(c => c.approved && c.template)) throw new ConflictException('Согласуйте цены каждой выбранной фирмы');
+    // В представлении старого проекта возможен подставной шаблон. Выпуск требует сохранённого снимка.
+    if (!row.companies.every(c => c.approval && c.template)) throw new ConflictException('Согласуйте цены каждой выбранной фирмы');
     const saveSnapshots = await prepareIssueSnapshots(this.bgs, view.companies);
     await readProjectFiles(this.db, row.lines.map(l => l.image!));
     try {

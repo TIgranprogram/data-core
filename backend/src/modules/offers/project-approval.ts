@@ -5,6 +5,7 @@ import { defaultProjectTemplate, type ProjectTemplate } from './project-template
 import type { ProjectCompany } from './project.dto';
 
 export type SavedCompany = ProjectCompany & {
+  pdfEdition?: number;
   approval?: { by: string; username: string; at: Date };
 };
 

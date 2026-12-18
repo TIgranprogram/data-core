@@ -7,6 +7,28 @@ import { newOfferPageMap, renderOfferPdf, money, rub } from './offer-pdf';
 const item = (n: number) => ({ productName: `Урна «Парк» № ${n}`, productSku: `U-${n}`, color: 'серый', quantity: 2, unit: 'шт', unitPrice: 1500.5, total: 3001 });
 
 describe('КП: PDF', () => {
+  it.each(['classic', 'compact', 'photo'] as const)('макет %s сохраняет зоны редактирования при разрыве и длинных ценах', async (pdfStyle) => {
+    const jpeg = await sharp({ create: { width: 100, height: 50, channels: 3, background: '#102030' } }).jpeg().toBuffer();
+    const geometry = new OfferGeometry(), pageMap = newOfferPageMap();
+    await renderOfferPdf({
+      pdfStyle, geometry, pageMap, number: 'КП-1', companyName: 'Фирма', date: '2026-12-18', customer: 'Школа', terms: 'Оплата',
+      items: [{ ...item(1), unitPrice: 123456789.5, total: 246913579, photoMm: 25, description: 'Большая строка '.repeat(15) },
+        { ...item(2), pageBreakBefore: true }],
+      total: 246916580, vatMode: 'with', vatRate: 22, bg1: jpeg, bg2: null, photos: new Map([[0, jpeg]]),
+      zones: { first: { textTop: 0.18, textBottom: 0.84 } },
+    });
+    expect(pageMap.rows).toEqual([1, 2]);
+    expect(pageMap.blocks.terms).toBe(2);
+    const rect = (key: string) => geometry.pages[0].find((r) => r.key === key)!;
+    expect(rect('date').y).toBeGreaterThan(150);
+    expect(rect('photo').w).toBeCloseTo(25 * 72 / 25.4, 0);
+    expect(rect('photo').x > rect('productName').x).toBe(pdfStyle === 'compact');
+    const desc = rect('description'), price = rect('unitPrice');
+    if (pdfStyle === 'photo') expect(price.y).toBeGreaterThanOrEqual(desc.y + desc.h - 1);
+    else expect(price.x).toBeGreaterThanOrEqual(desc.x + desc.w - 1);
+    expect(price.y + price.h).toBeCloseTo(rect('row').y + rect('row').h, 0);
+  });
+
   it('формат денег', () => {
     expect(money(1234567.5)).toBe('1 234 567,50');
     expect(money(null)).toBe('');

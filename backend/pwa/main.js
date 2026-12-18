@@ -176,7 +176,7 @@ function showLogin(message) {
   const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Войти');
   const heading = h('h1', null, 'Вход');
   const form = h('form', { class: 'login-card' },
-    h('img', { src: 'icon.svg', alt: '' }), heading, h('div', { class: 'muted' }, 'Логин и пароль сотрудника — те же, что в CRM.'),
+    h('img', { src: 'icon.svg', alt: '' }), heading, h('div', { class: 'muted' }, 'Введите логин и пароль сотрудника.'),
     err, h('label', { class: 'field' }, h('span', null, 'Логин'), user), h('label', { class: 'field' }, h('span', null, 'Пароль'), pass),
     h('label', { class: 'check' }, remember, ' Запомнить меня'), btn);
   form.addEventListener('submit', async (e) => {

@@ -318,7 +318,8 @@ test('C323: поиск по длинным значениям, возврат ф
   }), true, 'клавиатурный фокус визуально различим с обводкой следующего шага');
   await shot('keyboard-focus');
   await page.keyboard.press('Enter');
-  await scope.getByText('Болт учётный М10×39, DIN 933', { exact: true }).waitFor();
+  // Искомый болт есть и в исходных десяти строках. Ждём обновления самой выборки.
+  await scope.locator('tbody tr[data-i]:only-child').getByText('Болт учётный М10×39, DIN 933', { exact: true }).waitFor();
   assert.equal(await scope.locator('tbody tr[data-i]').count(), 1);
   await group('Выбранные признаки').getByRole('button', { name: /Длина, мм: 39/u }).press('Enter');
   await page.waitForFunction(() => document.querySelectorAll('tbody tr[data-i]').length === 10);

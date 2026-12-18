@@ -30,6 +30,26 @@ import { CommercialOffer, OFFER_STATUSES, type OfferDocument, type OfferStatus }
 
 type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+const pdfStyles = ['classic', 'compact', 'photo'] as const;
+type PdfStyle = typeof pdfStyles[number];
+
+// Старые КП считаем классическими только для выбора следующего макета. Пропуски
+// после удаления участника заполняем до нового круга, не меняя существующие КП.
+function nextCopyStyle(group: Doc[]): PdfStyle {
+  const counts = { classic: 0, compact: 0, photo: 0 };
+  let last = 0;
+  for (const offer of group) {
+    last = Math.max(0, pdfStyles.indexOf(offer.pdfStyle));
+    counts[pdfStyles[last]]++;
+  }
+  const min = Math.min(...Object.values(counts));
+  for (let step = 1; step <= pdfStyles.length; step++) {
+    const style = pdfStyles[(last + step) % pdfStyles.length];
+    if (counts[style] === min) return style;
+  }
+  return 'classic';
+}
+
 /** Дата ГГГГ-ММ-ДД → полночь UTC; пусто — сегодня по Москве. */
 const day = (v?: string) => new Date(`${v ? String(v).slice(0, 10) : new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10)}T00:00:00.000Z`);
 const clean = (v: unknown) => String(v ?? '').trim();
@@ -521,7 +541,7 @@ export class OffersService {
 
   /** Общая сборка PDF для сохранённого КП и предпросмотра (`draft` — без номера). */
   private async render(o: Doc, draft = false, pageMap?: OfferPageMap, geometry?: OfferGeometry): Promise<Buffer> {
-    const pages = o.packId || o.offerProjectId
+    const pages = o.packId || o.offerProjectId || o.pdfStyle
       ? [this.bgs.resolveForPack(1, o.bg1Id, o.companyId), this.bgs.resolveForPack(2, o.bg2Id, o.companyId)] as const
       : [this.bgs.resolve(1, o.bg1Id, o.companyId), this.bgs.resolve(2, o.bg2Id, o.companyId)] as const;
     const [companyName, orgVat, bg1, bg2, photos] = await Promise.all([
@@ -531,7 +551,7 @@ export class OffersService {
     if (o.offerProjectId && !bg1.jpeg) throw new ConflictException('Бланк компании недоступен');
     const vat = resolveVat(o.vatMode, o.vatRate, orgVat);
     return renderOfferPdf({
-      pageMap, geometry, layout: o.layout, number: o.number, draft, date: o.date, validUntil: o.validUntil, customer: o.customer, objectName: o.objectName, companyName: companyName ?? undefined,
+      pageMap, geometry, layout: o.layout, pdfStyle: o.pdfStyle, number: o.number, draft, date: o.date, validUntil: o.validUntil, customer: o.customer, objectName: o.objectName, companyName: companyName ?? undefined,
       items: o.legal ? o.items.map((row: Doc) => row.scopeState === 'excluded' ? { ...row, productName: `Исключено: ${row.productName}`, description: [row.description, row.exclusionReason].filter(Boolean).join(' · ') } : row) : o.items, total: o.total ?? 0, prepaymentPercent: o.prepaymentPercent, productionDays: o.productionDays, deliveryDays: o.deliveryDays,
       ...vat, delivery: o.delivery, terms: o.terms, notes: o.legal ? [o.notes, `История предложения: исходная сумма ${Number(o.total || 0).toFixed(2)}; согласованный состав ${agreedOfferTotal(o.items || []).toFixed(2)}. Исключённые позиции не входят в согласованный состав. Оригинал документа сохранён отдельно.`].filter(Boolean).join('\n') : o.notes, bg1: bg1.jpeg, bg2: bg2.jpeg, zones: { first: bg1, next: bg2 },
       photos: new Map(photos.flatMap((b, k) => (b ? [[k, b] as [number, Buffer]] : []))),
@@ -601,7 +621,14 @@ export class OffersService {
     if (cur.legal) throw new BadRequestException('Историческое КП сохраняется с исходной компанией; подготовьте отдельное новое предложение');
     checkCopyCompany(user, cur, dto.companyId);
     const companyId = await this.ourCompany(dto.companyId);
-    const doc = await this.createCopyDoc(cur, companyId, dto.markupPercent ?? 0, user, null, false);
+    // Только прямые копии доступного исходника в том же проекте. Цены и тексты не читаем.
+    const siblings = await this.model.find({
+      copyOf: cur._id, deletedAt: null, offerProjectId: null,
+      sourceOfferProjectId: cur.offerProjectId ?? cur.sourceOfferProjectId ?? null,
+    }, { companyId: 1, pdfStyle: 1 }).sort({ _id: 1 }).lean().exec();
+    const byCompany = new Map(siblings.map(row => [String(row.companyId), row]));
+    const style = byCompany.get(String(companyId))?.pdfStyle ?? nextCopyStyle([cur, ...byCompany.values()]);
+    const doc = await this.createCopyDoc(cur, companyId, dto.markupPercent ?? 0, user, null, false, style);
     return this.present(doc.toObject() as unknown as Doc, await this.companyName(companyId));
   }
 
@@ -644,7 +671,8 @@ export class OffersService {
           { $set: { packId }, $inc: { __v: 1 } }, { session }).exec();
         if (!claimed.matchedCount) throw new ConflictException('Состав пакета изменился — обновите карточку');
         for (const row of missing) {
-          const doc = await this.createCopyDoc(fresh, row.companyId, row.pct, user, packId, true, session);
+          const style = nextCopyStyle([...byCompany.values()]);
+          const doc = await this.createCopyDoc(fresh, row.companyId, row.pct, user, packId, true, style, session);
           byCompany.set(String(row.companyId), doc.toObject() as unknown as Doc);
         }
       }
@@ -684,7 +712,7 @@ export class OffersService {
     const date = day(dto.date);
     return this.connection.transaction(async (session) => {
       const out = [];
-      for (const f of firms) {
+      for (const [index, f] of firms.entries()) {
         const priced = base.items.map((i, k) => project
           ? { ...i, projectPhoto: project.photos[k], unitPrice: projectPrice(i.unitPrice!, 0, f.pct) }
           : { ...i, unitPrice: markedLinePrice(i, f.pct) });
@@ -695,7 +723,7 @@ export class OffersService {
         const [doc] = await this.model.create([{
           number, date, validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId: f.companyId, customer: clean(dto.customer),
           counterpartyId: dto.counterpartyId ? oid(dto.counterpartyId, 'контрагента') : undefined, title: clean(dto.title) || undefined,
-          ...(project ? { offerProjectId: new Types.ObjectId(project.projectId) } : {}),
+          ...(project ? { offerProjectId: new Types.ObjectId(project.projectId) } : { pdfStyle: pdfStyles[index % pdfStyles.length] }),
           status: 'draft', items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
           objectName: clean(dto.objectName) || undefined, delivery: dto.delivery, vatMode: f.defaults.vatMode, vatRate: f.defaults.vatRate,
           terms: project ? project.terms.get(String(f.companyId)) || undefined : clean(dto.terms) || f.defaults.terms || undefined,
@@ -715,7 +743,7 @@ export class OffersService {
    * одиночная копия оставляет terms исходного (как раньше).
    */
   private async createCopyDoc(
-    cur: Doc, companyId: Types.ObjectId, pct: number, user: AuthenticatedUser, packId: string | null, useDefaults: boolean, session?: ClientSession,
+    cur: Doc, companyId: Types.ObjectId, pct: number, user: AuthenticatedUser, packId: string | null, useDefaults: boolean, pdfStyle: PdfStyle, session?: ClientSession,
   ) {
     const { items, total } = calcTotals((cur.items as Doc[]).map((i) => ({
       productId: i.productId, productName: i.productName, productSku: i.productSku, description: i.description, color: i.color, size: i.size, photoUrl: i.photoUrl, projectPhoto: i.projectPhoto,
@@ -739,7 +767,7 @@ export class OffersService {
       number, date, validUntil: span > 0 ? new Date(date.getTime() + span * 86400000) : undefined, companyId, customer: cur.customer,
       counterpartyId: cur.counterpartyId, title: cur.title, status: 'draft', items, total, prepaymentPercent: cur.prepaymentPercent,
       productionDays: cur.productionDays, deliveryDays: cur.deliveryDays, objectName: cur.objectName, delivery: cur.delivery,
-      vatMode, vatRate, terms, layout: cur.layout, notes: cur.notes, copyOf: cur._id,
+      vatMode, vatRate, terms, layout: cur.layout, pdfStyle, notes: cur.notes, copyOf: cur._id,
       sourceOfferProjectId: cur.offerProjectId ?? cur.sourceOfferProjectId,
       ...(packId ? { packId } : {}),
       statusHistory: [{ status: 'draft', at: new Date(), by: user?.username }],

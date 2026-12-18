@@ -63,6 +63,8 @@ const OfferVersionSchema = SchemaFactory.createForClass(OfferVersion);
  */
 @Schema({ timestamps: true, collection: 'commercialoffers' })
 export class CommercialOffer {
+  /** Макет новых ручных КП. Отсутствие значения оставляет прежнюю печать. */
+  @Prop({ type: String, enum: ['classic', 'compact', 'photo'] }) pdfStyle?: 'classic' | 'compact' | 'photo';
   @Prop({ type: Object }) layout?: OfferLayoutDto;
   /** Внутренний журнал возобновления явной конверсии; наружу не выдаётся. */
   @Prop({ type: Object }) orderConversion?: Record<string, unknown>;
@@ -123,6 +125,7 @@ export const CommercialOfferSchema = SchemaFactory.createForClass(CommercialOffe
 CommercialOfferSchema.index({ intakeUid: 1 }, { name: 'c164_offer_intake_uid', unique: true, partialFilterExpression: { intakeUid: { $type: 'string' } } });
 CommercialOfferSchema.index({ intakeKey: 1 }, { name: 'c164_offer_intake_key', unique: true, partialFilterExpression: { intakeKey: { $type: 'string' } } });
 CommercialOfferSchema.index({ deletedAt: 1, date: -1 });
+CommercialOfferSchema.index({ copyOf: 1 }, { sparse: true });
 
 /** Загруженный фон КП. `file` — ссылка `/uploads/offers/<имя>`. */
 @Schema({ softDelete: false, timestamps: true, collection: 'offerbackgrounds' })

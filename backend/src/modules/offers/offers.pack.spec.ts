@@ -88,6 +88,7 @@ describe('OffersService: пакет КП (copyMany)', () => {
     expect(model.create).toHaveBeenCalledTimes(2);
     expect(model.create.mock.calls[0][0][0].total).toBe(700400);
     expect(model.create.mock.calls[1][0][0].total).toBe(714000);
+    expect(model.create.mock.calls.map(([fields]) => fields[0].pdfStyle)).toEqual(['compact', 'photo']);
     expect(model.create.mock.calls[0][0][0].packId).toBe(r.packId);
     expect(model.create.mock.calls[1][0][0].packId).toBe(r.packId);
     expect(model.create.mock.calls[0][0][0].terms).toBe('Текст новой фирмы.');
@@ -99,6 +100,18 @@ describe('OffersService: пакет КП (copyMany)', () => {
     const r = await svc.copyMany(String(cur._id), { companies: [{ companyId: String(other), markupPercent: 0 }] }, user);
     expect(r.packId).toBe('existingpackid0000000001');
     expect(model.updateOne).toHaveBeenCalledTimes(1);
+  });
+
+  it('при повторе не перезаписывает готовую копию, для новой фирмы берёт свободный макет', async () => {
+    cur.packId = 'existingpackid0000000001';
+    const existing = { ...cur, _id: new Types.ObjectId(), companyId: other, pdfStyle: 'photo' };
+    const query = { session: () => query, sort: () => query, lean: () => query, exec: async () => [cur, existing] };
+    model.find.mockReturnValueOnce(query);
+    const result = await svc.copyMany(String(cur._id), { companies: [{ companyId: String(other) }, { companyId: String(third) }] }, user);
+    expect(model.create).toHaveBeenCalledTimes(1);
+    expect(model.create.mock.calls[0][0][0].pdfStyle).toBe('compact');
+    expect(result.items[0].id).toBe(String(existing._id));
+    expect(model.updateOne.mock.calls[0][1].$set).toEqual({ packId: cur.packId });
   });
 
   it('та же фирма — 400', async () => {

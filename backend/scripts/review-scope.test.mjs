@@ -302,7 +302,7 @@ test('план до правки и индекс требуют один и то
     ['backend/src/modules/offers/project-export.ts', 'backend', ['architect', 'security', 'analyst']],
     ['backend/scripts/audit-cycles.js', 'coordinator', ['architect']],
     ['backend/src/modules/auth/login.ts', 'backend', ['security']],
-    ['backend/pwa/sections/requests.js', 'frontend', ['designer', 'site-manager']],
+    ['backend/pwa/sections/requests.js', 'frontend', ['designer', 'tables', 'site-manager']],
     ['backend/pwa/sections/a.test.mjs', 'frontend', ['qa']],
     ['deploy/synology/api.sh', 'platform', ['architect', 'security']],
     ['tools/dc.mjs', 'tooling', ['architect']],

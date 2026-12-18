@@ -1,3 +1,4 @@
+import { drawClientProposal } from './project-client-pdf';
 import { BadRequestException } from '@nestjs/common';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -255,7 +256,9 @@ export async function projectPdf(project: ProjectExport, client = false, zones?:
     doc.on('data', chunk => buffers.push(chunk));
     doc.once('error', reject);
     doc.once('end', () => resolve(Buffer.concat(buffers)));
-    render(doc, project, images, client, client ? zones : undefined);
+    const firm = project.companies[0];
+    if (client && firm?.pdfEdition === 2 && firm.template) drawClientProposal(doc, project, firm, firm.template, images, zones);
+    else render(doc, project, images, client, client ? zones : undefined);
     doc.end();
   });
 }

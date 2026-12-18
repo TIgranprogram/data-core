@@ -15,10 +15,32 @@ describe('C350 · выбор строк КП', () => {
   };
   const target = { _id: new Types.ObjectId(), name: line.name, description: line.description, unit: line.unit, sku: 'ПАВ-71' };
   function catalog(products: DraftProduct[]) {
-    const find = jest.fn(() => ({ toArray: async () => products }));
+    const find = jest.fn((query: { status?: { $ne: string } }) => ({
+      toArray: async () => products.filter(p => !query.status || p.status !== query.status.$ne),
+    }));
     const db = { collection: () => ({ find }) } as unknown as Parameters<typeof draftPlan>[0];
     return { db, find };
   }
+  it('не привязывает архив при импорте и вручную, сохраняет снимок выпущенной строки', async () => {
+    const source = { ...line, article: target.sku, review: '' };
+    const previous = (await projectCatalog(catalog([target]).db)).initial(source);
+    expect(previous.productId).toBe(String(target._id));
+    const registry = await projectCatalog(catalog([{ ...target, status: 'archived' }]).db);
+    const imported = registry.initial(source);
+    expect(imported.productId).toBeNull();
+    expect(registry.describe(imported).candidates).toEqual([]);
+    expect(() => registry.save({ ...imported, productId: previous.productId })).toThrow('доступность изделия');
+    expect(registry.describe(previous).issues).toContain('Проверьте изменившуюся карточку или дубль артикула');
+    expect(registry.describe(previous, true)).toMatchObject({ productId: previous.productId, article: target.sku, issues: [] });
+  });
+
+  it.each(['active', 'draft'])('архивный дубль не блокирует доступное изделие %s', async status => {
+    const registry = await projectCatalog(catalog([
+      { ...target, _id: new Types.ObjectId(), status: 'archived' }, { ...target, status },
+    ]).db);
+    expect(registry.initial({ ...line, article: target.sku }).productId).toBe(String(target._id));
+  });
+
   it('сохраняет происхождение кода и пересчитывает при ручном выборе и повторной привязке', async () => {
     const sku = 'КП-0123456789ABCDEF';
     const draftIdentity = '0123456789abcdef'.repeat(4);

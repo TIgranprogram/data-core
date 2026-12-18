@@ -4,6 +4,7 @@ import { instructionMirrors } from './instruction-mirrors.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const checks = [
+  ['Ответственные за таблицы', ['tools/table-inventory.mjs', '--check', '--summary']],
   ['Зоны ответственности', ['backend/scripts/review-scope.mjs', 'owners', '--all']],
   ['Карта модулей', ['backend/scripts/check-map.mjs']],
   ['Импорты PWA и админки', ['backend/scripts/pwa-import-check.mjs']],
@@ -12,6 +13,7 @@ const checks = [
   ['Границы доменов', ['backend/scripts/audit-domain-boundaries.js']],
   ['Тесты проверок', ['--test',
     'tools/instruction-mirrors.test.mjs',
+    'tools/table-inventory.test.mjs',
     'backend/scripts/review-scope.test.mjs',
     'backend/scripts/design-lint.l3.test.mjs',
     'backend/scripts/audit-cycles.test.mjs',

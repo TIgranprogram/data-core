@@ -30,6 +30,7 @@
 | Архитектор | `datacore-architect` | модули, данные, общие с CRM коллекции, скорость, безопасность, API | ничего (отчёт) | код |
 | Backend | `datacore-backend` | NestJS/Mongo, скрипты данных | `backend/src|test|scripts/**`, `docs/MAP.md`, `docs/data-model.md` | `pwa`, `admin`, прод |
 | Frontend | `datacore-frontend` | «Рабочее место», админка | `backend/pwa|admin/**`, `docs/DESIGN.md` §4/§8 | `backend/src`, данные |
+| Таблицы | `datacore-tables` | [разметка, строки, права и суммы](maps/tables.md) | только заключение | изменение кода и данных |
 | Дизайнер | `datacore-designer` | вид и удобство по DESIGN | ничего (отчёт) | код |
 | QA | `datacore-qa` | критерии приёмки, тесты, TEST-LOG | `**/*.spec.ts`, `backend/test/**`, `*.test.mjs`, `docs/TEST-LOG.md` | рабочий код |
 | Хранитель данных | `datacore-data-steward` | дубли и чистка данных, скрипты план → `--apply` | `backend/scripts/data-*.js` и скрипты по ТЗ, `docs/DB-AUDIT.md` | код приложения, прод |
