@@ -28,13 +28,13 @@ describe('Offers (КП)', () => {
   });
   afterAll(async () => { await ctx?.cleanup(); });
 
-  it('создаётся черновиком, номер КП-…, сумма считается; без заказчика и с чужой компанией — 400', async () => {
+  it('создаётся черновиком, номер серии таблицы, сумма считается; без заказчика и с чужой компанией — 400', async () => {
     await http().post('/api/offers').set(auth()).send({ ...body(), customer: '' }).expect(400);
     await http().post('/api/offers').set(auth()).send({ ...body(), companyId: '5f0000000000000000000000' }).expect(400);
     const r = await http().post('/api/offers').set(auth()).send(body()).expect(201);
     id = r.body.id;
     expect(r.body).toMatchObject({ status: 'draft', customer: 'ООО Школа', total: 5000, companyName: 'СпортИН-ЮГ' });
-    expect(r.body.number).toMatch(/^КП-\d{4}-\d+$/);
+    expect(r.body.number).toMatch(/^\d{2}-\d{4,}$/);
     expect(r.body.items[0]).toMatchObject({ productName: 'Урна', unitPrice: null, total: 0 });
   });
 

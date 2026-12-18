@@ -95,7 +95,7 @@ export function projectReview(original, sent) {
   return {
     matches: next => sent.version === next.version && fingerprint(next) === asked,
     compare: fresh => ({
-      facts: [{ label: 'Версия проекта', current: String(fresh.version), asked: String(sent.version) }],
+      facts: [{ label: 'Версия черновика', current: String(fresh.version), asked: String(sent.version) }],
       savedValues: fingerprint(fresh) === asked,
       mayRetry: !fresh.issued && fresh.version === sent.version && fingerprint(fresh) === fingerprint(original) && fingerprint(fresh) !== asked,
     }),
@@ -110,7 +110,7 @@ export function estimatedPrice(line) {
 export function previewBody(project, companyId, draft) {
   if (project.issued || !Number.isInteger(project.version) || project.version < 1 ||
       !companyId || project.companies.filter(f => f.companyId === companyId).length !== 1) {
-    throw new Error('Проверьте фирму и версию проекта КП.');
+    throw new Error('Проверьте фирму и версию черновика КП.');
   }
   return { version: project.version, companyId, template: templateBody(draft) };
 }

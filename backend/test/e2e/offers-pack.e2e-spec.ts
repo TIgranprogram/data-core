@@ -77,7 +77,7 @@ describe('Offers pack (C071)', () => {
   });
 
   it('copies: исходное + 2 фирмы → 3 КП с одним packId, цены +3 % и +5 %', async () => {
-    expectBrand(await getPdf(offerId), privat); // Одиночное КП сохраняет явно выбранный бланк.
+    expectBrand(await getPdf(offerId), siy); // Новый документ не может получить чужой бланк даже при явном bg1Id.
     const r = (await http().post(`/api/offers/${offerId}/copies`).set(auth()).send({
       companies: [
         { companyId: privat, markupPercent: 3 },
@@ -91,6 +91,9 @@ describe('Offers pack (C071)', () => {
     const src = (await http().get(`/api/offers/${offerId}`).set(auth()).expect(200)).body;
     expect(src.packId).toBe(r.packId);
     expect(src.packSize).toBe(3);
+    expect(src.number).toMatch(/^\d{2}-\d{4,}$/);
+    expect(r.items[0].number).toMatch(/^\d{5,}\.\d{4}$/);
+    expect(r.items[1].number).toMatch(/^ПР-\d{3,}$/);
     const list = (await http().get('/api/offers').query({ packId: r.packId }).set(auth()).expect(200)).body;
     expect(list.total).toBe(3);
     expect(list.items.every((o: { packId: string; packSize: number }) => o.packId === r.packId && o.packSize === 3)).toBe(true);
@@ -218,5 +221,18 @@ describe('Offers pack (C071)', () => {
     expect(responses.map(({ body }) => body.sent).sort()).toEqual([0, 3]);
     expect(responses.flatMap(({ body }) => body.ids).sort()).toEqual(body.items.map((offer: { id: string }) => offer.id).sort());
     await expectPackHistory(packId, 'sent');
+  });
+
+  it('постоянный шаблон меняет только будущие КП, даже при повторном выборе фирмы', async () => {
+    const path = '/api/offers/projects/templates/' + siy;
+    const saved = (await http().get(path).set(auth()).expect(200)).body;
+    expect(saved.template.layout).toBe('classic');
+    const template = { ...saved.template, layout: 'photo' };
+    await http().put(path).set(auth()).send({ version: saved.version, template }).expect(200);
+    const created = (await http().post('/api/offers').set(auth()).send({
+      companyId: siy, customer: 'Заказчик', items: [{ productName: 'Товар', quantity: 1, unitPrice: 15 }],
+    }).expect(201)).body;
+    expect(created.number).toMatch(/^ПР-\d{3,}$/);
+    expect((await http().get('/api/offers/' + offerId).set(auth()).expect(200)).body.number).toMatch(/^\d{2}-\d{4,}$/);
   });
 });

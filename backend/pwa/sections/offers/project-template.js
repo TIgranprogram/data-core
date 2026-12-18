@@ -4,12 +4,8 @@ import { templateBody } from './project-model.js';
 
 export const templateEndpoint = id => '/offers/projects/templates/' + id;
 const layouts = { classic: 'Таблица', compact: 'Письмо', photo: 'Фотолист' };
-const styles = [
-  { layout: 'classic', accent: '#245182', photoSide: 'left' },
-  { layout: 'compact', accent: '#147362', photoSide: 'right' },
-  { layout: 'photo', accent: '#A74524', photoSide: 'left' },
-];
-const styleAt = index => styles[index % styles.length];
+const examples = { classic: '26-0001', compact: 'Исх. № 00001.2026', photo: 'ПР-001 (сквозная нумерация)' };
+export const seriesExample = layout => 'Макет определяет серию номера. Пример для 2026 года — ' + examples[layout] + '.';
 const sides = { left: 'Слева', right: 'Справа' };
 const terms = { payment: 'Оплата', delivery: 'Поставка', warranty: 'Гарантия', details: 'Реквизиты' };
 const options = choices => Object.entries(choices).map(([value, label]) => ({ value, label }));
@@ -24,20 +20,24 @@ const fields = [
 export function templateFields(draft, changed, singleColumn = false) {
   const form = buildForm(singleColumn ? fields.map(f => ({ ...f, wide: true })) : fields, draft);
   const color = textInput({ label: 'Цвет заголовка письма или фотолиста', type: 'color', value: draft.accent });
+  const series = hint(seriesExample(draft.layout));
+  series.setAttribute('aria-live', 'polite');
   const update = () => {
+    const previous = draft.layout;
     draft.accent = color.value;
     for (const field of fields) draft[field.key] = form.get(field.key);
+    if (previous !== draft.layout) series.textContent = seriesExample(draft.layout);
     changed();
   };
   for (const control of [color.el, form.el]) {
     control.addEventListener('change', update);
     control.addEventListener('input', update);
   }
-  return [hint('Таблица печатается с чёрной сеткой, как в Excel. В письме позиции идут списком. В фотолисте рядом с каждым изображением указаны характеристики и стоимость.'), color.el, form.el];
+  return [series, color.el, form.el];
 }
 
 // Пока форма открыта, выбор другой фирмы и возврат не теряют локальные изменения.
-export function projectTemplate(id, name, saved, changed, index = 0) {
+export function projectTemplate(id, name, saved) {
   const body = stack();
   const notice = stack();
   const caption = document.createTextNode('Загрузка…');
@@ -45,38 +45,31 @@ export function projectTemplate(id, name, saved, changed, index = 0) {
   let draft, initial;
   function edit(source) {
     draft = templateBody(source);
-    let currentLayout = draft.layout;
-    caption.data = layouts[currentLayout];
+    caption.data = layouts[draft.layout];
     const controls = templateFields(draft, () => {
       try { templateBody(draft); notice.replaceChildren(); }
       catch (e) { notice.replaceChildren(hint(e.message, 'danger')); }
-      // Событие change при потере фокуса не должно заменять кнопку между mousedown и click.
-      if (currentLayout !== draft.layout) {
-        currentLayout = draft.layout;
-        caption.data = layouts[currentLayout];
-        changed();
-      }
+      caption.data = layouts[draft.layout];
     });
     const reset = button({ label: 'Взять шаблон фирмы', size: 'S', onClick: async () => {
       try {
         const fresh = await api(templateEndpoint(id));
-        if (reset.isConnected && await confirmDlg('Взять шаблон фирмы?', 'Оформление и условия в этом проекте для «' + name +
+        if (reset.isConnected && await confirmDlg('Взять шаблон фирмы?', 'Оформление и условия в черновике для «' + name +
           '» будут заменены. Наценка сохранится.', { okText: 'Заменить' })) {
           edit(fresh.template);
-          changed();
         }
       } catch (e) { errors.replaceChildren(hint(errText(e), 'danger')); }
     } });
     const errors = stack();
     notice.replaceChildren();
-    body.replaceChildren(hint('Изменения действуют в этом проекте. Сохраните его, чтобы проверить PDF и Excel.'),
+    body.replaceChildren(hint('Правки касаются только этого КП. Для постоянной настройки сохраните черновик и откройте «Настроить оформление».'),
       ...controls, notice, actions(reset), errors);
   }
   async function load() {
     body.replaceChildren(hint('Загружаю шаблон…'));
     try {
-      const { template, version } = await api(templateEndpoint(id));
-      edit(version === 0 ? { ...template, ...styleAt(index) } : template);
+      const { template } = await api(templateEndpoint(id));
+      edit(template);
       initial = JSON.stringify(draft);
     }
     catch (e) {
@@ -84,13 +77,10 @@ export function projectTemplate(id, name, saved, changed, index = 0) {
       body.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Загрузить шаблон повторно', onClick: load }));
       panel.open = true;
     }
-    changed();
   }
   if (saved) edit(saved);
   else load();
   return { panel,
-    get layout() { return draft?.layout; },
-    setLayout(layout) { if (draft && draft.layout !== layout) edit({ ...draft, layout }); },
     snapshot: () => JSON.stringify(draft) === initial ? undefined : draft, read: () => templateBody(draft), reveal(message) {
     panel.open = true;
     if (draft) notice.replaceChildren(hint(name + ' · ' + message, 'danger'));

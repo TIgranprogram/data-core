@@ -8,7 +8,13 @@ const base = { layout: 'classic', accent: '#545454', photoSide: 'right', payment
   warranty: '12 месяцев', details: 'ИНН 123', fontSize: 11 };
 const firms = ['Клён', 'Сосна', 'Берёза', 'Ольха'].map((name, i) => ({ id: String(i + 1), name, hasBlank: true }));
 
-async function mount(t, companies = []) {
+const templates = [
+  { ...base, layout: 'photo', accent: '#a74524' },
+  { ...base, layout: 'compact', photoSide: 'left' },
+  base, { ...base, payment: 'После доставки', accent: '#147362' },
+];
+
+async function mount(t, companies = [], available = firms) {
   const browser = await chromium.launch({ executablePath: findBrowser(), headless: true });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1024, height: 900 } });
@@ -19,10 +25,10 @@ async function mount(t, companies = []) {
     const url = new URL(route.request().url()), path = url.pathname;
     if (url.origin !== 'http://offers.test') return route.abort();
     if (route.request().method() !== 'GET') { writes.push(path); return route.abort(); }
-    if (path === '/api/offers/companies') return route.fulfill({ json: { items: firms } });
+    if (path === '/api/offers/companies') return route.fulfill({ json: { items: available } });
     if (path.startsWith('/api/offers/projects/templates/')) {
       const version = path.endsWith('/4') ? 3 : 0;
-      return route.fulfill({ json: { version, template: base } });
+      return route.fulfill({ json: { version, canSave: true, template: templates[Number(path.split('/').pop()) - 1] } });
     }
     if (path === '/app/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="ru"><meta charset="utf-8">' +
       ['tokens','base','form','panels','kit/kit'].map(file => '<link rel="stylesheet" href="ui/' + file + '.css">').join('') + '<main></main>' });
@@ -42,54 +48,126 @@ async function mount(t, companies = []) {
     arrange: page.getByRole('button', { name: 'Расставить разные макеты' }) };
 }
 
-test('Проект КП: три стиля по порядку, четвёртая фирма со своим оформлением', async t => {
+test('КП из ТЗ: макет каждой фирмы приходит с сервера даже при версии 0 и не зависит от порядка выбора', async t => {
   const { page, read, arrange } = await mount(t);
-  const tag = name => page.getByRole('button', { name, exact: true });
-  for (const firm of firms) await tag(firm.name).click();
-  for (const [index, title] of ['Таблица', 'Письмо', 'Фотолист', 'Таблица'].entries()) {
-    await page.locator('summary').filter({ hasText: firms[index].name }).filter({ hasText: title }).waitFor();
+  assert.equal(await page.getByText('Выбрать все три фирмы').count(), 0);
+  const tag = i => page.getByRole('button', { name: firms[i].name, exact: true });
+  for (const order of [[1, 2, 0, 3], [3, 0, 2, 1]]) {
+    for (const i of order) await tag(i).click();
+    for (const [i, title] of ['Фотолист', 'Письмо', 'Таблица', 'Таблица'].entries()) {
+      await page.locator('summary').filter({ hasText: firms[i].name }).filter({ hasText: title }).waitFor();
+    }
+    const selected = await read();
+    assert.equal(selected.length, 4);
+    for (const f of selected) assert.deepEqual(f.template, templates[Number(f.companyId) - 1]);
+    assert.equal(await arrange.count(), 0);
+    for (const i of order) await tag(i).click();
   }
-  const values = await read();
-  assert.deepEqual(values.map(({ template: f }) => [f.layout, f.accent, f.photoSide]), [
-    ['classic', '#245182', 'left'], ['compact', '#147362', 'right'], ['photo', '#a74524', 'left'], ['classic', '#545454', 'right'],
-  ]);
-  assert.equal(await arrange.count(), 0);
-  assert.deepEqual(values[3].template, base);
-  await page.locator('summary').filter({ hasText: 'Берёза' }).click();
-  const panel = page.locator('details').filter({ has: page.locator(':scope > summary').filter({ hasText: 'Берёза' }) }).last();
-  await panel.locator('select').first().selectOption('classic');
-  await arrange.waitFor();
-  await tag('Берёза').click();
-  await tag('Берёза').click();
-  assert.equal((await read()).at(-1).template.layout, 'classic');
 });
 
-test('Проект КП: сохранённые дубли меняются только по кнопке, условия и наценки на месте', async t => {
-  const companies = firms.slice(0, 3).map((f, index) => ({ companyId: f.id, markupPct: index + 10,
+test('КП из ТЗ: смена макета обновляет пример номера только у этой фирмы, сохраняет условия и наценки', async t => {
+  const companies = firms.slice(0, 2).map((f, index) => ({ companyId: f.id, markupPct: index + 10,
     template: { ...base, payment: 'Оплата ' + f.name } }));
   const { page, read, arrange } = await mount(t, companies);
   assert.equal(await page.evaluate(() => window.form.dirty()), false);
   assert.deepEqual(await read(), companies);
-  await arrange.focus();
-  await page.keyboard.press('Enter');
-  const firstChanged = page.locator('summary').filter({ hasText: 'Сосна' });
-  assert.ok(await firstChanged.evaluate(node => document.activeElement === node));
-  assert.match(await page.getByRole('status').filter({ hasText: 'Макеты PDF' }).innerText(), /Обновлено шаблонов — 2/);
-  const actual = await read();
-  assert.deepEqual(actual, companies.map((f, i) => ({ ...f, template: { ...f.template, layout: ['classic','compact','photo'][i] } })));
-  assert.equal(await page.evaluate(() => window.form.dirty()), true);
   assert.equal(await arrange.count(), 0);
+  await page.locator('summary').filter({ hasText: 'Клён' }).click();
+  await page.getByText(/26-0001/).first().waitFor();
+  await page.locator('textarea').first().fill('Новая оплата');
+  const layout = page.locator('select').first();
+  await layout.selectOption('compact');
+  await page.getByText(/Исх. № 00001.2026/).waitFor();
+  await layout.selectOption('photo');
+  await page.getByText(/ПР-001 .сквозная нумерация/).waitFor();
+  assert.equal(await page.evaluate(() => window.form.dirty()), true);
+  const tag = page.getByRole('button', { name: 'Клён', exact: true });
+  await tag.click();
+  await tag.click();
+  const actual = await read();
+  assert.deepEqual(actual.find(f => f.companyId === '1'), { ...companies[0],
+    template: { ...base, payment: 'Новая оплата', layout: 'photo' } });
+  assert.deepEqual(actual.find(f => f.companyId === '2'), companies[1]);
 });
 
-test('Проект КП: после ввода оплаты первый клик сразу расставляет макеты', async t => {
-  const companies = firms.slice(0, 2).map(f => ({ companyId: f.id, markupPct: 0, template: { ...base } }));
-  const { page, read, arrange } = await mount(t, companies);
-  await page.locator('summary').filter({ hasText: 'Клён' }).click();
-  await page.locator('textarea').first().fill('Новая оплата');
-  await arrange.click();
-  const actual = await read();
-  assert.deepEqual(actual.map(f => f.template.layout), ['classic', 'compact']);
-  assert.equal(actual[0].template.payment, 'Новая оплата');
-  assert.equal(actual[1].template.payment, base.payment);
-  assert.equal(await arrange.count(), 0);
+test('Постоянный шаблон: до сохранения видны серия и правила выдачи номера', async t => {
+  const { page } = await mount(t);
+  await page.route('**/api/offers/projects/abc/preview-pdf', route => route.fulfill({ status: 503 }));
+  await page.evaluate(async template => {
+    const { session } = await import('./core/api.js');
+    session.user = { id: 'manager', role: 'manager', sections: ['offers'], canMoney: true };
+    session.access = 'local-fixture';
+    const { savedTemplate } = await import('./sections/offers/project-design.js');
+    const firm = { companyId: '1', template };
+    document.querySelector('main').replaceChildren(savedTemplate({ id: 'abc', title: 'ТЗ', version: 1,
+      companies: [firm] }, firm, 'Клён', {}));
+  }, base);
+  await page.getByText('Настроить оформление').click();
+  const dialog = page.getByRole('dialog', { name: 'Оформление КП · Клён' });
+  await dialog.getByText('Сохранить как шаблон фирмы').waitFor();
+  await dialog.getByText(/Сервер присвоит номер при выпуске КП/).waitFor();
+  await dialog.getByText(/26-0001/).waitFor();
+  await dialog.locator('select').first().selectOption('compact');
+  await dialog.getByText(/Исх. № 00001.2026/).waitFor();
+  assert.ok(await dialog.getByText('Сохранить как шаблон фирмы').isDisabled());
+  await dialog.getByText('Отмена').click();
+});
+
+test('Выбрать все три фирмы добавляет только доступные и сохраняет введённые наценки, шаблоны и прошлый выбор', async t => {
+  const available = firms.map((f, index) => ({ ...f, hasBlank: index < 3 }));
+  const companies = ['4', '2'].map(companyId => ({ companyId, markupPct: 7, template: { ...base } }));
+  const { page, read } = await mount(t, companies, available);
+  const all = page.getByRole('button', { name: 'Выбрать все три фирмы' });
+  assert.deepEqual(await read(), companies);
+  await page.getByLabel('Наценка для Сосна, %').fill('12,5');
+  await all.click();
+  await page.locator('summary').filter({ hasText: 'Фотолист' }).waitFor();
+  await page.locator('summary').filter({ hasText: 'Берёза' }).filter({ hasText: 'Таблица' }).waitFor();
+  assert.ok(await all.isDisabled());
+  assert.deepEqual(await read(), [companies[0], { ...companies[1], markupPct: 12.5 },
+    { companyId: '1', markupPct: 0, template: templates[0] }, { companyId: '3', markupPct: 0, template: templates[2] }]);
+  await page.getByRole('button', { name: 'Сосна', exact: true }).click();
+  await all.click();
+  assert.equal((await read()).at(-1).markupPct, 12.5);
+});
+
+test('Ручное КП: в новом формате только бланки фирмы, в прежнем сохранён старый выбор', async t => {
+  const { page } = await mount(t);
+  const blanks = [{ id: 'a', name: 'Клён', page: 1, companyId: '1' },
+    { id: 'b', name: 'Сосна', page: 1, companyId: '2' }, { id: 'c', name: 'Общий', page: 1 },
+    { id: 'd', name: 'Оборот', page: 2, companyId: '1' }];
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET' || path === '/api/offers/companies') return route.fallback();
+    return route.fulfill({ json: { items: path === '/api/offers/backgrounds' ? blanks : [] } });
+  });
+  const display = row => page.evaluate(async row => {
+    const { offers } = await import('./sections/offers.js');
+    const { buildForm } = await import('./ui/kit/index.js');
+    const fields = await offers.form.fields(row);
+    window.manual = buildForm(fields.filter(f => ['companyId', 'bg1Id', 'bg2Id'].includes(f.key)), row || {});
+    document.querySelector('main').replaceChildren(window.manual.el);
+  }, row);
+  const first = page.getByLabel('Бланк первой страницы', { exact: true });
+  const second = page.getByLabel('Бланк второй и следующих страниц', { exact: true });
+  const options = loc => loc.evaluate(sel => Array.from(sel.options, o => o.value));
+  await display(null);
+  assert.deepEqual(await options(first), ['']);
+  await page.evaluate(() => window.manual.set('companyId', '1'));
+  assert.deepEqual(await options(first), ['', 'a']);
+  assert.deepEqual(await options(second), ['', 'none', 'd']);
+  await first.selectOption('a');
+  await second.selectOption('none');
+  assert.deepEqual(await page.evaluate(() => window.manual.read().values), { companyId: '1', bg1Id: 'a', bg2Id: 'none' });
+  await page.evaluate(() => window.manual.set('companyId', '2'));
+  assert.deepEqual(await options(first), ['', 'b']);
+  assert.equal(await first.inputValue(), '');
+  assert.equal(await second.inputValue(), 'none');
+  const old = { id: 'old', companyId: '1', bg1Id: 'b' };
+  await display(old);
+  assert.deepEqual(await options(first), ['', 'a', 'b', 'c']);
+  assert.equal(await first.inputValue(), 'b');
+  await display({ ...old, firmBlanksOnly: true });
+  assert.deepEqual(await options(first), ['', 'a']);
+  assert.equal(await first.inputValue(), '');
 });

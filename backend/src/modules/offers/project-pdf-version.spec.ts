@@ -51,6 +51,14 @@ function fixture(companies: SavedCompany[], issued = false, photo = Buffer.alloc
 }
 
 describe('Проектное КП · версия клиентского PDF', () => {
+  it('для старого черновика без снимка сохраняет исходную таблицу даже после смены настроек фирмы', async () => {
+    const { service, offers } = fixture([{ ...newFirm, template: undefined }]);
+    offers.companies = async () => ({ items: [{ id: newId, name: 'ССЮ', hasBlank: true }] });
+    const result = await service.get(actor, id);
+    expect(defaultProjectTemplate('ССЮ').layout).toBe('photo');
+    expect(result.companies[0].template).toEqual(defaultProjectTemplate());
+  });
+
   it('в смешанном проекте фиксирует новую вёрстку только для вновь подписанной фирмы', async () => {
     const { service, row, updateOne } = fixture([oldFirm, newFirm]);
     const before = await service.get(actor, id);

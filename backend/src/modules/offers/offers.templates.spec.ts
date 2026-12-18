@@ -14,14 +14,14 @@ describe('OffersService: шаблоны КП', () => {
     items: [{ productName: 'Мостик', quantity: 1, unit: 'шт', unitPrice: 680000, total: 680000 }],
   };
   let model: { find: jest.Mock; findOne: jest.Mock; create: jest.Mock; updateOne: jest.Mock };
-  let counters: { next: jest.Mock };
+  let counters: { next: jest.Mock; nextSeq: jest.Mock };
   let bgs: { resolveForPack: jest.Mock; resolve: jest.Mock; defaultTerms: jest.Mock };
   let svc: OffersService;
   let settings: unknown;
 
   beforeEach(() => {
     const coll = (name: string) => ({
-      findOne: async ({ _id }: { _id: Types.ObjectId }) => (name === 'settings' ? settings : { _id, name: 'СпортИН-ЮГ', vatRate: 22 }),
+      findOne: async ({ _id }: { _id: Types.ObjectId }) => (name === 'settings' ? settings : { _id, name: String(_id) === String(other) ? 'Приват-деал' : 'СпортИН-ЮГ', vatRate: 22 }),
       find: () => ({ toArray: async () => [{ _id: company, name: 'СпортИН-ЮГ' }, { _id: other, name: 'Приват-деал' }] }),
     });
     const connection = { db: { collection: coll } };
@@ -32,7 +32,7 @@ describe('OffersService: шаблоны КП', () => {
       create: jest.fn(async (d: Record<string, unknown>) => ({ toObject: () => ({ _id: new Types.ObjectId(), ...d }) })),
       updateOne: jest.fn(),
     };
-    counters = { next: jest.fn(async () => 'КП-2') };
+    counters = { next: jest.fn(async () => 'КП-2'), nextSeq: jest.fn(async () => 2) };
     bgs = { resolveForPack: jest.fn(async () => ({ jpeg: null })), resolve: jest.fn(async () => ({ jpeg: null, textTop: 0.26, textBottom: 0.78 })), defaultTerms: jest.fn(async () => 'Аванс 80 %.') };
     svc = new OffersService(connection as never, model as never, counters as never, bgs as never, {} as never, {} as never);
   });
@@ -45,7 +45,8 @@ describe('OffersService: шаблоны КП', () => {
     expect(model.create).not.toHaveBeenCalled();
     expect(model.updateOne).not.toHaveBeenCalled();
     expect(counters.next).not.toHaveBeenCalled();
-    expect(bgs.resolve).toHaveBeenCalledWith(1, undefined, company);
+    expect(counters.nextSeq).not.toHaveBeenCalled();
+    expect(bgs.resolveForPack).toHaveBeenCalledWith(1, undefined, company);
   });
 
   it('предпросмотр без цен в строках не падает', async () => {
@@ -84,7 +85,7 @@ describe('OffersService: шаблоны КП', () => {
   it('копия +3 % для другой фирмы: 700 400, свой бланк, связь copyOf, черновик', async () => {
     const r = await svc.copy(String(cur._id), { companyId: String(other), markupPercent: 3 }, { id: 'u', username: 'm', role: 'manager' } as never);
     const saved = model.create.mock.calls[0][0];
-    expect(saved).toMatchObject({ number: 'КП-2', status: 'draft', total: 700400, objectName: 'Мостик 5×2 м', delivery: 'included', terms: 'Аванс 80 %.', copyOf: cur._id });
+    expect(saved).toMatchObject({ number: expect.stringMatching(/^00002\.\d{4}$/), status: 'draft', total: 700400, objectName: 'Мостик 5×2 м', delivery: 'included', terms: 'Аванс 80 %.', copyOf: cur._id });
     expect(saved.items[0].unitPrice).toBe(700400);
     expect(saved.pdfStyle).toBe('compact');
     expect(r).not.toHaveProperty('pdfStyle');
@@ -95,22 +96,14 @@ describe('OffersService: шаблоны КП', () => {
     expect(r.status).toBe('draft');
   });
 
-  it.each([['classic', 'compact'], ['compact', 'photo'], ['photo', 'classic']])('копия меняет макет %s на %s без правки исходника', async (pdfStyle, next) => {
+  it.each(['classic', 'compact', 'photo'])('копия из %s наследует оформление получателя без правки исходника', async pdfStyle => {
     const source = { ...cur, pdfStyle };
     model.findOne.mockReturnValueOnce({ lean: () => ({ exec: async () => source }) });
     await svc.copy(String(cur._id), { companyId: String(other) }, undefined as never);
-    expect(model.create.mock.calls[0][0].pdfStyle).toBe(next);
+    expect(model.create.mock.calls[0][0].pdfStyle).toBe('compact');
+    expect(model.create.mock.calls[0][0].companyId).toEqual(other);
     expect(source.pdfStyle).toBe(pdfStyle);
     expect(model.updateOne).not.toHaveBeenCalled();
-  });
-
-  it.each([true, false])('последовательные отдельные копии учитывают фирму, повтор %s', async repeat => {
-    const sibling = { companyId: repeat ? other : new Types.ObjectId(), pdfStyle: 'compact' };
-    model.find.mockReturnValueOnce({ sort: () => ({ lean: () => ({ exec: async () => [sibling] }) }) });
-    await svc.copy(String(cur._id), { companyId: String(other) }, undefined as never);
-    expect(model.find).toHaveBeenCalledWith({ copyOf: cur._id, deletedAt: null, offerProjectId: null, sourceOfferProjectId: null }, { companyId: 1, pdfStyle: 1 });
-    expect(model.create.mock.calls[0][0].companyId).toEqual(other);
-    expect(model.create.mock.calls[0][0].pdfStyle).toBe(repeat ? 'compact' : 'photo');
   });
 
   it('копия +5 % — 714 000; без наценки — те же цены', async () => {

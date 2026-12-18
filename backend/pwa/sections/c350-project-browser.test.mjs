@@ -144,9 +144,9 @@ test('Каталог из КП · разные №9, пропуски, отме�
       assert.ok(await picks.nth(1).isChecked());
     }
   }
-  await btn('Перечитать проект').waitFor();
+  await btn('Обновить черновик').waitFor();
   assert.equal(await submit.count(), 0);
-  await btn('Перечитать проект').click();
+  await btn('Обновить черновик').click();
   await preview.click();
   await picks.first().uncheck();
   status = 200;
@@ -188,7 +188,7 @@ test('Каталог из КП · разные №9, пропуски, отме�
     await btn('Скачать все КП').evaluate(el => el.closest('section')?.scrollIntoView());
     await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL('download-' + theme + '.png', log)) });
   }
-  await btn('Изменить проект').click();
+  await btn('Изменить черновик').click();
   await page.getByLabel('Заказчик', { exact: true }).fill('Несохранённая правка');
   for (const label of ['Скачать PDF', 'Скачать Excel', 'Скачать все КП']) assert.equal(await btn(label).count(), 0);
   assert.deepEqual(downloads, expected);
@@ -211,14 +211,14 @@ test('Каталог из КП · разные №9, пропуски, отме�
   project.companies = [{ companyId: id, approved: true, markupPct: 0 }];
   await page.goto(href);
   await page.reload();
-  await page.getByText(/Перед выпуском КП · Проверьте позиции/).waitFor();
+  await page.getByText(/До согласования · Проверьте позиции/).waitFor();
   assert.equal(await preview.count(), 0);
   project.companies = [];
   for (const denial of [{ organizationId: id }, { organizationId: null, sections: ['offers'] }]) {
     Object.assign(user, denial);
     await page.evaluate(user => localStorage.setItem('dca_user', JSON.stringify(user)), user);
     await page.reload();
-    await page.getByText(/Перед выпуском КП · Проверьте позиции/).waitFor();
+    await page.getByText(/До согласования · Проверьте позиции/).waitFor();
     assert.equal(await preview.count(), 0);
   }
   assert.deepEqual(errors, []);

@@ -23,9 +23,13 @@ export class ProjectTemplateEdit {
   template!: ProjectTemplate;
 }
 
-export function defaultProjectTemplate(): ProjectTemplate {
+export function defaultProjectTemplate(company = ''): ProjectTemplate {
+  // Начальные настройки. Сохранённый шаблон по ID имеет приоритет над названием.
+  const key = company.toLowerCase().replace(/[^а-яёa-z0-9]/g, '').replace(/^ооо/, '');
+  const letter = key === 'приватдеал', sheet = key === 'ссю' || key === 'спортстройюг';
   return {
-    layout: 'classic', accent: '#245182', fontSize: 10, photoSide: 'left',
+    layout: letter ? 'compact' : sheet ? 'photo' : 'classic', accent: letter ? '#147362' : sheet ? '#A74524' : '#245182',
+    fontSize: 10, photoSide: letter ? 'right' : 'left',
     payment: '', delivery: '', warranty: '', details: '',
   };
 }

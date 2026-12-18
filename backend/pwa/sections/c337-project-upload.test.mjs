@@ -46,7 +46,7 @@ test('12 МиБ и байт — 8 МиБ и остаток, без раздел�
   assert.deepEqual(parts.map(p => p.length), [8 * mib, 4 * mib + 1]);
   assert.ok(Buffer.concat(parts).equals(Buffer.from(await new Blob(files).arrayBuffer())));
   assert.ok(progress.includes('Загружаю часть 2 из 2'));
-  assert.match(progress.at(-1), /Собираю проект/);
+  assert.match(progress.at(-1), /Собираю черновик КП/);
 });
 
 test('Нет подтверждения — нет сборки. Повтор начинает новую последовательность', async () => {

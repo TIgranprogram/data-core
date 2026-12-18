@@ -6,5 +6,5 @@ export const allowed = () => session.sees('offerproject');
 
 export function projectEntry() {
   if (!allowed()) return [];
-  return [button({ label: 'Проекты КП', title: 'Позиции Hermes, расчёт и выпуск КП по фирмам', onClick: () => patch({ of: 'offerproject', open: 'list', new: undefined, fill: undefined }, { kind: 'card' }) })];
+  return [button({ label: 'КП из ТЗ', title: 'Загрузить ZIP с ТЗ или открыть сохранённое КП', onClick: () => patch({ of: 'offerproject', open: 'list', new: undefined, fill: undefined }, { kind: 'card' }) })];
 }

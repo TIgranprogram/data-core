@@ -54,7 +54,8 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
     for (const l of lines) { put(l.value, x, y, w, l.size, l.bold, align, color); y += l.h; }
     return y;
   }
-  const tag = [firm.number ? '№ ' + firm.number : '', checking ? 'Для проверки' : ''].filter(Boolean).join('   ');
+  const number = firm.number && (firm.number.includes('№') ? firm.number : '№ ' + firm.number);
+  const tag = [number && letter ? 'Исх. ' + number : number, checking ? 'Для проверки' : ''].filter(Boolean).join('   ');
   const title = 'Коммерческое предложение';
   const sum = total == null ? 'Нет цен' : rub(total);
   const caption = checking ? 'Итого по указанным ценам' : 'Итого';
@@ -66,7 +67,15 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
   const infoX = startX + (t.photoSide === 'left' ? gap : 0);
   const photoX = t.photoSide === 'left' ? startX : endX - photoW;
   const width = endX - startX - gap;
-  const edges = [X, X + 24, 330, 385, 470, R];
+  // Отдельная колонка подходит только для коротких строк. Для длинного текста
+  // оставляем всю ширину и штатный постраничный перенос, не уменьшая шрифт.
+  const nameW = Math.round(width * 0.46);
+  const specW = width - nameW - 8;
+  const split = grid && width >= 19 * t.fontSize && rows.some(({ line }) => description(line)) &&
+    rows.every(({ line }) => wrap(description(line), specW, t.fontSize).length <= 6 &&
+      wrap(line.name, nameW, t.fontSize, true).length <= 4 && wrap('Арт. ' + line.article, nameW, 9).length <= 2);
+  const divider = infoX + nameW + 4;
+  const edges = [X, X + 24, ...(split ? [divider] : []), 330, 385, 470, R];
   function cells(y: number, h: number, merged = false) {
     doc.lineWidth(0.45).strokeColor('#222222').rect(X, y, W, h);
     for (const at of merged ? [470] : edges.slice(1, -1)) doc.moveTo(at, y).lineTo(at, y + h);
@@ -103,7 +112,7 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
     } else {
       const head = draw(wrap(project.title, 323, 20, true), X, y, 323, 'left', ink);
       const sender = draw(wrap(firm.name, 185, 11, true), R - 185, y, 185, 'right');
-      const ref = draw(wrap([title, tag].filter(Boolean).join(' '), 185, 9), R - 185, sender + 3, 185, 'right');
+      const ref = draw([...wrap(title, 185, 9), ...wrap(tag, 185, 11, true)], R - 185, sender + 3, 185, 'right');
       y = Math.max(ref, project.customer ? draw(wrap('Для ' + project.customer, 323, 10), X, head + 5, 323) : head) + 20;
     }
     if (letter && page === 1) {
@@ -114,7 +123,7 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
     if (page === 1 && checking) { put(label, X + (letter ? 26 : 0), y, W - 26, 9); y += 15; }
     if (grid && withColumns) {
       cells(y, 22);
-      ['№', 'Наименование и характеристики', 'Кол-во', 'Цена', 'Сумма'].forEach((s, j) =>
+      ['№', ...(split ? ['Наименование и артикул', 'Описание'] : ['Наименование и характеристики']), 'Кол-во', 'Цена', 'Сумма'].forEach((s, j) =>
         put(s, edges[j] + 2, y + 6, edges[j + 1] - edges[j] - 4, 9, false, 'center'));
       y += 22;
     }
@@ -125,11 +134,12 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
   }
   let y = sheet();
   for (const [i, { line, price, amount }] of rows.entries()) {
-    const article = line.article ? wrap((letter ? 'Код ' : 'Арт. ') + line.article, width, letter ? 10 : 9) : [];
+    const textW = split ? nameW : width;
+    const article = line.article ? wrap((letter ? 'Код ' : 'Арт. ') + line.article, textW, letter ? 10 : 9) : [];
     const size = t.fontSize + (letter ? 2 : 0);
-    const name = wrap(catalog && line.sourceNo ? line.sourceNo + '. ' + line.name : line.name, width, catalog ? size + 3 : size, catalog);
-    const spec = wrap(description(line), width, size);
-    const info = letter ? [...name, ...spec, ...article] : [...name, ...article, ...spec];
+    const name = wrap(catalog && line.sourceNo ? line.sourceNo + '. ' + line.name : line.name, textW, catalog ? size + 3 : size, !letter);
+    const spec = wrap(description(line), split ? specW : width, size);
+    const info = letter ? [...name, ...spec, ...article] : [...name, ...article, ...(split ? [] : spec)];
     const no = catalog ? [] : wrap(letter ? line.sourceNo + '.' : line.sourceNo, 20, grid ? 9 : 11);
     const qty = wrap([unit.format(line.quantity), line.unit].filter(Boolean).join(' '), grid ? 49 : width, grid ? 9 : size);
     const estimated = checking && line.estimated && price != null;
@@ -147,7 +157,8 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
     do {
       const first = offset === 0;
       const overhead = inset * 2;
-      const min = first ? Math.max(imageH + inset * 2, catalog ? 0 : Math.max(height(no), grid ? priceH : 0) + inset * 2) : 0;
+      const min = first ? Math.max(imageH + inset * 2, split ? Math.max(height(spec), height(info)) + overhead : 0,
+        catalog ? 0 : Math.max(height(no), grid ? priceH : 0) + inset * 2) : 0;
       const need = Math.max(min, overhead + height(info.slice(offset)));
       if (y > top && y + need + (!letter && i === rows.length - 1 ? 36 : 0) > bottom) y = sheet();
       if (page === 1 && y + Math.max(min, overhead + (info[offset]?.h ?? 0)) > bottom) y = sheet();
@@ -158,13 +169,15 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
       if (begin === offset) throw invalid();
       const h = Math.max(used, min);
       if (grid) cells(y, h);
-      draw(info.slice(begin, offset), infoX, y + inset, width);
+      const visible = info.slice(begin, offset);
+      draw(visible, infoX, y + (grid ? (h - height(visible)) / 2 : inset), textW);
+      if (split) draw(spec, divider + 4, y + (h - height(spec)) / 2, specW);
       if (first) {
-        if (!catalog) draw(no, letter ? X + 26 : X + 2, y + inset, 20, grid ? 'center' : 'left');
+        if (!catalog) draw(no, letter ? X + 26 : X + 2, y + (grid ? (h - height(no)) / 2 : inset), 20, grid ? 'center' : 'left');
         if (images[i]) doc.image(images[i]!, photoX, y + (h - imageH) / 2, { width: photoW, height: imageH });
         if (grid) {
           const at = y + (h - priceH) / 2;
-          draw(qty, 333, at, 49, 'center');
+          draw(qty, 333, y + (h - height(qty)) / 2, 49, 'center');
           if (price == null || amount == null) put('Цена уточняется', 388, at, 79, 9, false, 'center');
           else {
             if (estimated) put('Ориентировочно', 388, at, 79, 8, false, 'center');

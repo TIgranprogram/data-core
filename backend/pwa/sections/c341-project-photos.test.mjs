@@ -47,6 +47,10 @@ test('Фото и характеристики видны в строке КП, 
       return file.href.startsWith(app.href) && existsSync(file) ? r.fulfill({ path: fileURLToPath(file) }) : r.abort();
     }
     if (p === '/api/auth/me') return r.fulfill({ json: user });
+    if (p === '/api/offers/projects') return r.fulfill({ json: { items: [false, true].map((isIssued, i) => ({
+      id: i ? id : 'c'.repeat(24), title: i ? project.title : 'Черновой вариант', isIssued, projectKey: 'ТЗ-' + i,
+      revision: 1, lineCount: lines.length, createdAt: '2026-12-18T12:00:00Z',
+    })) } });
     if (p === endpoint) return r.fulfill({ json: project });
     if (p.startsWith(endpoint + '/images/')) {
       const index = Number(p.split('/').pop());
@@ -109,7 +113,7 @@ test('Фото и характеристики видны в строке КП, 
   assert.equal(await title.inputValue(), 'Позиция после правки');
   assert.equal(await description.inputValue(), changed);
   await panel.getByRole('button', { name: 'Сохранить', exact: true }).click();
-  await panel.getByRole('button', { name: 'Изменить проект', exact: true }).waitFor();
+  await panel.getByRole('button', { name: 'Изменить черновик', exact: true }).waitFor();
   assert.equal(writes.length, 1);
   assert.equal(writes[0].version, 1);
   assert.equal(writes[0].lines.length, 42);
@@ -136,5 +140,10 @@ test('Фото и характеристики видны в строке КП, 
   assert.doesNotMatch(await details.innerText(), /Сосна|Характеристики/);
   assert.equal(await details.locator('textarea').count(), 0);
   assert.equal(writes.length, 1);
+  await panel.getByText('Все КП из ТЗ', { exact: true }).click();
+  await panel.getByRole('button', { name: 'Создать черновик' }).waitFor();
+  await panel.getByText('Черновик', { exact: true }).waitFor();
+  await panel.getByText('КП с номерами', { exact: true }).waitFor();
+  assert.equal(await panel.getByRole('button', { name: 'Открыть', exact: true }).count(), 2);
   assert.deepEqual(errors, []);
 });

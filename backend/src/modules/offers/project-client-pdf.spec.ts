@@ -4,10 +4,26 @@ import { projectPdf, type ProjectExport } from './project-export';
 import { defaultProjectTemplate } from './project-template';
 
 describe('Печатные различия для одинакового заказа', () => {
+  it('таблица отделяет короткое описание и центрирует номер по высоте строки', async () => {
+    const text = jest.spyOn(PDFKit.prototype, 'text');
+    const rect = jest.spyOn(PDFKit.prototype, 'rect');
+    try {
+      await projectPdf({ title: 'Парк', customer: 'Заказчик', revision: 1, issues: [],
+        companies: [{ pdfEdition: 2, name: 'Фирма', markupPct: 0, template: { ...defaultProjectTemplate(), layout: 'classic' } }],
+        lines: [{ sourceNo: '37', article: 'А-15', name: 'Скамья', unit: 'шт', quantity: 3, description: 'Сталь',
+          priceUrl: '', priceSource: '', basePrice: 100, review: '', issues: [], markupPct: 0 }],
+      }, true);
+      const call = (value: string) => text.mock.calls.find(([s]) => s === value)!;
+      expect(call('Описание')).toBeDefined();
+      expect(Number(call('Сталь')[1])).toBeGreaterThan(Number(call('Арт. А-15')[1]));
+      const [, y, , h] = rect.mock.calls[1];
+      expect(Math.abs(Number(call('37')[2]) + 6 - Number(y) - Number(h) / 2)).toBeLessThan(1);
+    } finally { text.mockRestore(); rect.mockRestore(); }
+  });
   it.each(['classic', 'compact', 'photo'] as const)('%s · сохраняет факты, различается порядок, сумма печатается один раз', async layout => {
     const input: ProjectExport = {
       title: 'Парк', customer: 'Заказчик', revision: 1, issues: ['Скрыто'],
-      companies: [{ pdfEdition: 2, name: 'Фирма', markupPct: 10, template: {
+      companies: [{ pdfEdition: 2, name: 'Фирма', number: 'КП-0184/А-2', markupPct: 10, template: {
         ...defaultProjectTemplate(), layout, payment: 'Аванс 20 %', delivery: 'Со склада',
         details: 'Реквизиты '.repeat(95) + 'КОНЕЦ',
       } }],
@@ -26,6 +42,7 @@ describe('Печатные различия для одинакового зак
       expect(pdf.getPageCount()).toBeGreaterThan(1);
       const values = text.mock.calls.map(([s]) => String(s).replace(/\s+/gu, ' '));
       const printed = values.join(' ');
+      expect(printed).toContain(layout === 'compact' ? 'Исх. № КП-0184/А-2' : '№ КП-0184/А-2');
       expect(printed).not.toMatch(/Скрыто|example.org/);
       for (const word of ['Ориентировочно', 'Цена уточняется', 'ЛАК', 'КОНЕЦ', 'Аванс 20 %', 'Со склада']) {
         expect(printed).toContain(word);

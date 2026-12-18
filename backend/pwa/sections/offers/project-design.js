@@ -5,7 +5,7 @@ import { isTopBodyLayer, mountBodyLayer } from '../../ui/kit/body-layer.js';
 import { offerPaper } from './editor-paper.js';
 import { allowed } from './project-entry.js';
 import { applyTemplateBody, previewBody, templateBody } from './project-model.js';
-import { templateEndpoint, templateFields } from './project-template.js';
+import { seriesExample, templateEndpoint, templateFields } from './project-template.js';
 
 const same = (left, right) => JSON.stringify(templateBody(left)) === JSON.stringify(templateBody(right));
 const btn = (label, onClick, kind) => button({ label, onClick, kind, size: 'S' });
@@ -53,7 +53,7 @@ function openDesign(project, firm, name, ctx, opener) {
   const dialog = h('div', { class: 'modal wide bk', role: 'dialog', 'aria-modal': 'true', 'aria-label': title, tabindex: -1 },
     h('header', { class: 'bk-foot' }, h('div', null, h('h2', null, title), hint(project.title)),
       h('div', null, h('div', { class: 'bk-acts' }, apply, future, cancel),
-        hint('Применение изменит только это КП. Шаблон действует для новых КП.'))),
+        hint('Макет и серия действуют для новых КП до смены шаблона. Условия и реквизиты — только для КП из ТЗ.'))),
     h('div', { class: 'bk-main' }, paper.stage, side),
     h('footer', { class: 'bk-foot' }, h('div', { class: 'bk-ed-row' }, previous, pageNumber, next, zoom.el), status, retry));
   const root = h('div', { class: 'modal-back bk-back offer-editor' },
@@ -123,7 +123,9 @@ function openDesign(project, firm, name, ctx, opener) {
 
   function edit(source) {
     draft = templateBody(source);
-    fields.replaceChildren(h('h3', null, 'Оформление'), ...templateFields(draft, () => refresh(), true));
+    fields.replaceChildren(h('h3', null, 'Оформление'),
+      hint('Сервер присвоит номер при выпуске КП. Просмотр и повторная печать не расходуют номера.'),
+      ...templateFields(draft, () => refresh(), true));
     refresh(true);
   }
   async function loadDefaults() {
@@ -131,11 +133,10 @@ function openDesign(project, firm, name, ctx, opener) {
       common = await api(defaults);
       if (!active()) return;
       const revert = btn('Взять шаблон фирмы', async () => {
-        if (await confirmDlg('Взять шаблон «' + name + '»?', 'Заменить текущие настройки в редакторе? Проект останется без изменений до применения.', { okText: 'Взять шаблон' }) && active()) edit(common.template);
+        if (await confirmDlg('Взять шаблон «' + name + '»?', 'Заменить текущие настройки в редакторе? Черновик останется без изменений до применения.', { okText: 'Взять шаблон' }) && active()) edit(common.template);
       });
-      help.replaceChildren(hint(common.canSave
-        ? 'Настройки фирмы можно примерить без сохранения.'
-        : 'Изменить общий шаблон может представитель фирмы с правом согласования.'), revert);
+      help.replaceChildren(revert);
+      if (!common.canSave) help.prepend(hint('Изменить общий шаблон может представитель фирмы с правом согласования.'));
       enable();
     } catch (e) {
       help.replaceChildren(hint(errText(e), 'danger'), btn('Загрузить шаблон повторно', loadDefaults));
@@ -150,7 +151,7 @@ function openDesign(project, firm, name, ctx, opener) {
     errors.replaceChildren();
     try {
       if (asDefault && !await confirmDlg('Обновить шаблон «' + name + '»?',
-        'Только новые КП этой фирмы получат выбранные настройки, условия и реквизиты. Этот проект не изменится.',
+        seriesExample(snapshot.template.layout) + ' Макет и серия действуют для новых КП этой фирмы. Условия и реквизиты применятся только к новым КП из ТЗ. Текущий черновик не изменится.',
         { okText: 'Сохранить шаблон' })) return;
       if (!asDefault && approved && !await confirmDlg('Изменить КП «' + name + '»?',
         'Цены всех фирм потребуется согласовать заново. Шаблон фирмы останется прежним.', { okText: 'Применить' })) return;
@@ -159,7 +160,7 @@ function openDesign(project, firm, name, ctx, opener) {
         scope.check();
         if (asDefault) {
           common = await api(defaults, { method: 'PUT', body: { version: common.version, template: snapshot.template } });
-          if (active()) toast('Шаблон «' + name + '» сохранён для новых КП. Текущий проект без изменений.');
+          if (active()) toast('Шаблон «' + name + '» сохранён для новых КП. Текущий черновик без изменений.');
         } else {
           const body = applyTemplateBody(project, companyId, snapshot.template);
           const fresh = await api(url, { method: 'PATCH', body });

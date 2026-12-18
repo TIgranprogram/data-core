@@ -29,31 +29,30 @@ const ORDER = ['draft', 'sent', 'accepted', 'paid', 'rejected', 'cancelled'];
 const day = (v) => String(v || '').slice(0, 10);
 const num = (v) => { const n = parseNum(String(v ?? '')); return Number.isFinite(n) ? n : 0; };
 const lineSum = (l) => Math.round(num(l.quantity) * num(l.unitPrice) * 100) / 100;
-let bgP = null;
-const backgrounds = () => (bgP ||= api('/offers/backgrounds').then((r) => (Array.isArray(r) ? r : r?.items || [])).catch(() => { bgP = null; return []; }));
-
+const backgrounds = () => api('/offers/backgrounds').then(r => Array.isArray(r) ? r : r?.items || []).catch(() => null);
 /** Выбор фона страницы. Пусто — бланк нашей фирмы из «Контрагентов» (К11). Загрузка бланка фирмы — только там. */
-function bgWidget(page, initial, companies) {
+function bgWidget(page, initial, companies, blanks, firmOnly) {
   const sel = enhanceSelect(h('select', { 'aria-label': page === 1 ? 'Бланк первой страницы' : 'Бланк второй и следующих страниц' }));
   const ownerName = (id) => companies.find((c) => c.id === id)?.name;
-  const fill = async (keep) => {
-    bgP = null;
-    const all = (await backgrounds()).filter((b) => Number(b.page) === page);
+  const fill = (id, keep = sel.value) => {
+    const all = (blanks || []).filter(b => Number(b.page) === page && (!firmOnly || (id && b.companyId === id)));
     const opts = [{ value: '', label: 'Бланк нашей фирмы (по умолчанию)' }];
     if (page === 2) opts.push({ value: 'none', label: 'Без фона (белая страница)' });
+    if (!blanks && keep && keep !== 'none') opts.push({ value: keep, label: 'Прежний бланк КП' });
     for (const b of all) {
       opts.push({ value: b.id, label: [b.name, ownerName(b.companyId), b.isDefault && b.companyId ? 'бланк фирмы' : b.isDefault ? 'общий' : '', b.builtin ? 'встроенный' : ''].filter(Boolean).join(' · ') });
     }
     sel.replaceChildren(...opts.map((o) => h('option', { value: o.value }, o.label)));
     sel.value = opts.some((o) => o.value === keep) ? keep : '';
   };
-  fill(initial);
   return {
+    mount(fapi) {
+      fill(fapi.get('companyId'), initial);
+      if (firmOnly) fapi.on('companyId', () => fill(fapi.get('companyId')));
+    },
     el: h('div', { class: 'of-bg' },
-      sel,
-      h('p', { class: 'muted small' }, 'Свой бланк А4 загружается у нашей фирмы: Контрагенты → Наши компании → «Бланк КП».')),
-    get value() { return sel.value; },
-    set value(_) { /* только показ */ },
+      sel, h('p', { class: 'muted small' }, 'Свой бланк А4 загружается у нашей фирмы: Контрагенты → Наши компании → «Бланк КП».')),
+    get value() { return sel.value ? JSON.stringify(sel.value) : ''; },
   };
 }
 
@@ -133,9 +132,9 @@ const DELIVERY_OPTS = [{ value: '', label: 'Не указывать' }, { value:
 
 /** Тело КП из текущих значений формы (для предпросмотра до сохранения). */
 function bodyOfForm(fapi) {
-  const v = {};
-  for (const k of fapi.keys()) v[k] = fapi.get(k);
+  const v = Object.fromEntries(fapi.keys().map(k => [k, fapi.get(k)]));
   try { v.items = v.items ? JSON.parse(v.items) : []; } catch { v.items = []; }
+  for (const k of ['bg1Id', 'bg2Id']) if (v[k]) v[k] = JSON.parse(v[k]);
   if (!v.companyId) throw new Error('Выберите нашу компанию');
   if (!String(v.customer || '').trim()) throw new Error('Укажите заказчика');
   return strip(toBody(v));
@@ -161,10 +160,10 @@ function previewWidget() {
 
 const fields = async (row) => {
   partyPick.id = row?.counterpartyId ? String(row.counterpartyId) : '';
-  const [il, companies, loaded] = await Promise.all([
+  const firmOnly = !row?.id || row.firmBlanksOnly || !!row.packId;
+  const [il, companies, loaded, blanks] = await Promise.all([
     incomeLookups().catch(() => ({ companies: [], customers: [] })),
-    ourCompanies(),
-    loadOfferParties(),
+    ourCompanies(), loadOfferParties(), backgrounds(),
   ]);
   const source = { parties: loaded.parties, recent: loaded.recent, extra: il.customers || [], partyId: partyPick.id, options: [] };
   source.options = partyOptions(source.parties, source.recent, source.extra);
@@ -193,7 +192,7 @@ const fields = async (row) => {
         const id = fapi.get('companyId');
         if (!id) return;
         const d = await api('/offers/defaults', { query: { companyId: id } }).catch(() => null);
-        if (!d) return;
+        if (!d || id !== fapi.get('companyId')) return;
         if (d.terms && gap(fapi, 'terms')) fapi.set('terms', d.terms, { auto: true, src: 'из шаблона фирмы' });
         if (d.vatMode && gap(fapi, 'vatMode')) fapi.set('vatMode', d.vatMode, { auto: true, src: 'из настроек фирмы' });
         if (d.vatRate != null && gap(fapi, 'vatRate')) fapi.set('vatRate', String(d.vatRate), { auto: true, src: 'из настроек фирмы' });
@@ -221,8 +220,8 @@ const fields = async (row) => {
     { section: 'Просмотр', tone: 'neutral', fixed: true },
     { key: '_preview', label: 'PDF до сохранения', type: 'widget', wide: true, widget: () => pw, mount: (fapi) => { pw.ref.fapi = fapi; } },
     { section: 'Фон PDF', tone: 'who', collapsed: true },
-    { key: 'bg1Id', label: 'Бланк 1-й страницы', type: 'widget', wide: true, widget: (v) => bgWidget(1, v, companies), hint: 'Пусто — бланк выбранной нашей фирмы' },
-    { key: 'bg2Id', label: 'Бланк 2-й и следующих', type: 'widget', wide: true, widget: (v) => bgWidget(2, v, companies), hint: 'Пусто — бланк фирмы; «без фона» — белая страница' },
+    { key: 'bg1Id', label: 'Бланк 1-й страницы', type: 'widget', wide: true, widget: (v) => bgWidget(1, v, companies, blanks, firmOnly), mount: fa => fa.input('bg1Id').mount(fa), hint: 'Пусто — бланк выбранной нашей фирмы' },
+    { key: 'bg2Id', label: 'Бланк 2-й и следующих', type: 'widget', wide: true, widget: (v) => bgWidget(2, v, companies, blanks, firmOnly), mount: fa => fa.input('bg2Id').mount(fa), hint: 'Пусто — бланк фирмы; «без фона» — белая страница' },
   ];
 };
 const numOrNull = (v) => (v === null || v === undefined || v === '' ? undefined : Number(v));

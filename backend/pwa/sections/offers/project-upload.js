@@ -11,7 +11,7 @@ export async function uploadProject(files, post, progress) {
     files.forEach((f, index) => body.append(index ? 'documents' : 'file', f));
     return post('', body);
   }
-  if (!globalThis.crypto?.subtle) throw new Error('Для загрузки большого проекта откройте сайт по HTTPS.');
+  if (!globalThis.crypto?.subtle) throw new Error('Для загрузки большого пакета откройте сайт по HTTPS.');
   const uploadId = hex(crypto.getRandomValues(new Uint8Array(16)));
   const entries = [];
   for (const file of files) {
@@ -31,6 +31,6 @@ export async function uploadProject(files, post, progress) {
       throw new Error('Сервер не подтвердил часть ' + (index + 1) + '. Повторите загрузку.');
     }
   }
-  progress('Собираю проект из загруженных частей…');
+  progress('Собираю черновик КП из загруженных частей…');
   return post('/assemble', { uploadId, files: entries });
 }

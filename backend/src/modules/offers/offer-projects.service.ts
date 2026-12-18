@@ -36,19 +36,20 @@ export class OfferProjectsService {
   private get templates() { return this.db.collection<TemplateRecord>('offerprojecttemplates'); }
 
   private async company(user: Actor, companyId: string) {
-    if ((user.organizationId && user.organizationId !== companyId) ||
-        !(await this.offers.companies()).items.some(f => f.id === companyId)) throw new NotFoundException('Фирма КП не найдена');
-    return oid(companyId, 'фирмы');
+    const firm = (await this.offers.companies()).items.find(f => f.id === companyId);
+    if (!firm || (user.organizationId && user.organizationId !== companyId)) throw new NotFoundException('Фирма КП не найдена');
+    return { id: oid(companyId, 'фирмы'), name: firm.name };
   }
 
   async template(user: Actor, companyId: string) {
-    const saved = await this.templates.findOne({ _id: await this.company(user, companyId) });
-    return { version: saved?.version ?? 0, template: saved?.template ?? defaultProjectTemplate(), canSave: canApprove(user, companyId) };
+    const firm = await this.company(user, companyId);
+    const saved = await this.templates.findOne({ _id: firm.id });
+    return { version: saved?.version ?? 0, template: saved?.template ?? defaultProjectTemplate(firm.name), canSave: canApprove(user, companyId) };
   }
 
   async saveTemplate(user: Actor, companyId: string, dto: ProjectTemplateEdit) {
     requireApprover(user, companyId);
-    const _id = await this.company(user, companyId);
+    const { id: _id } = await this.company(user, companyId);
     projectTerms(dto.template);
     const changes = { template: dto.template, version: dto.version + 1, updatedAt: new Date(), updatedBy: user.id };
     const conflict = () => new ConflictException('Шаблон фирмы изменился. Откройте свежую версию');
@@ -69,7 +70,7 @@ export class OfferProjectsService {
     const items = await this.projects.aggregate([
       { $match: { scope: scopeOf(user), ...(projectKey ? { projectKey } : {}) } },
       { $sort: { createdAt: -1, _id: -1 } },
-      { $project: { _id: 0, id: { $toString: '$_id' }, title: 1, projectKey: 1, revision: 1, version: 1, createdAt: 1, lineCount: { $size: '$lines' } } },
+      { $project: { _id: 0, id: { $toString: '$_id' }, title: 1, projectKey: 1, revision: 1, version: 1, createdAt: 1, isIssued: { $ne: [{ $ifNull: ['$issued', null] }, null] }, lineCount: { $size: '$lines' } } },
     ]).toArray();
     return { items, total: items.length, page: 1, limit: items.length };
   }
@@ -140,6 +141,7 @@ export class OfferProjectsService {
       const snapshot = row.issued && row.issueSnapshots?.find(s => s.companyId === f.companyId);
       if (!snapshot && !firm.hasBlank) issues.push('Нет бланка фирмы ' + firm.name);
       // Версию фиксируем при согласовании. Выпущенные и согласованные до обновления документы сохраняют прежнюю вёрстку.
+      // Черновики до появления шаблонов сохраняют исходный classic, как и PATCH без template.
       const pdfEdition = row.issued || f.approval ? f.pdfEdition : 2;
       return { ...f, pdfEdition, name: snapshot?.name ?? firm.name, total: total(f.markupPct), template: f.template ?? (row.issued ? undefined : defaultProjectTemplate()) };
     });
@@ -206,7 +208,9 @@ export class OfferProjectsService {
     const before = new Map(row.companies.map(c => [c.companyId, c]));
     const ids = dto.companies.filter(c => !c.template && !before.has(c.companyId)).map(c => oid(c.companyId, 'фирмы'));
     const defaults = ids.length ? await this.templates.find({ _id: { $in: ids } }).toArray() : [];
-    const companies = dto.companies.map(c => projectSnapshot(c, before.get(c.companyId), defaults.find(t => String(t._id) === c.companyId)?.template));
+    const firms = ids.length ? (await this.offers.companies()).items : [];
+    const companies = dto.companies.map(c => projectSnapshot(c, before.get(c.companyId), defaults.find(t => String(t._id) === c.companyId)?.template
+      ?? defaultProjectTemplate(firms.find(f => f.id === c.companyId)?.name)));
     const changes = { customer: dto.customer.trim(), companies, lines, updatedBy: user.id, version: row.version + 1 };
     const view = await this.describe(user, { ...row, ...changes }, catalog);
     const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version: row.version, issued: { $exists: false } }, { $set: changes });
@@ -307,6 +311,7 @@ export class OfferProjectsService {
         })),
       }, user, {
         projectId: id, photos: row.lines.map(l => l.image!),
+        layouts: new Map(row.companies.map(f => [f.companyId, f.template!.layout])),
         terms: new Map(row.companies.map(f => [f.companyId, projectTerms(f.template!)])),
         save: async (session, issued) => {
           const catalog = await projectCatalog(this.db, session);

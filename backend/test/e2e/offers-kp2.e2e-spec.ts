@@ -74,7 +74,7 @@ describe('Offers KP-2 (шаблоны, предпросмотр, копия)', (
     await http().post('/api/offers/preview').send(body()).expect(401);
     const first = (await http().post('/api/offers').set(auth()).send(body()).expect(201)).body;
     offerId = first.id;
-    expect(first.number).toMatch(/^КП-\d{4}-001$/); // preview номер не потратил
+    expect(first.number).toMatch(/^\d{2}-0001$/); // preview номер не потратил
     expect(first).toMatchObject({ objectName: 'Мостик 5×2 м', vatMode: 'with', vatRate: 22, delivery: 'included', total: 680000 });
   });
 
@@ -93,8 +93,10 @@ describe('Offers KP-2 (шаблоны, предпросмотр, копия)', (
     expect(c3).toMatchObject({ status: 'draft', total: 700400, copyOf: offerId, companyName: 'Приват-деал', customer: 'ООО ИнжПроектСтрой', objectName: 'Мостик 5×2 м' });
     expect(c3.id).not.toBe(offerId);
     expect(c3.bg1Id ?? null).toBeNull();
+    expect(c3.number).toMatch(/^00001\.\d{4}$/);
     expect(c3.items[0].unitPrice).toBe(700400);
     const c5 = (await http().post(`/api/offers/${offerId}/copy`).set(auth()).send({ companyId: privat, markupPercent: 5 }).expect(201)).body;
+    expect(c5.number).toMatch(/^00002\.\d{4}$/);
     expect(c5.total).toBe(714000);
     const c0 = (await http().post(`/api/offers/${offerId}/copy`).set(auth()).send({ companyId: privat }).expect(201)).body;
     expect(c0.total).toBe(680000);

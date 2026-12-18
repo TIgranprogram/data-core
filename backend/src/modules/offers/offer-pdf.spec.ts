@@ -1,5 +1,6 @@
 import { gunzipSync } from 'node:zlib';
 import sharp from 'sharp';
+import PDFKit from 'pdfkit';
 import { OFFER_BLOCKS } from './dto';
 import { OfferGeometry } from './offer-geometry';
 import { newOfferPageMap, renderOfferPdf, money, rub } from './offer-pdf';
@@ -7,6 +8,24 @@ import { newOfferPageMap, renderOfferPdf, money, rub } from './offer-pdf';
 const item = (n: number) => ({ productName: `Урна «Парк» № ${n}`, productSku: `U-${n}`, color: 'серый', quantity: 2, unit: 'шт', unitPrice: 1500.5, total: 3001 });
 
 describe('КП: PDF', () => {
+  it.each(['classic', 'compact', 'photo'] as const)('макет %s сохраняет составной номер и выравнивает строку', async pdfStyle => {
+    const geometry = new OfferGeometry();
+    const text = jest.spyOn(PDFKit.prototype, 'text');
+    try {
+      await renderOfferPdf({ pdfStyle, geometry, number: 'КП-0184/А-2', date: '2026-12-18', customer: 'Школа',
+        items: [{ ...item(1), rowMm: 35, description: 'Сталь' }], total: 3001, vatMode: 'without', vatRate: 0,
+        bg1: null, bg2: null, photos: new Map() });
+      const printed = text.mock.calls.map(([s]) => String(s));
+      expect(printed).toContain(pdfStyle === 'compact' ? 'Исх. № КП-0184/А-2' : '№ КП-0184/А-2');
+      const rect = (key: string) => geometry.pages[0].find(r => r.key === key)!;
+      if (pdfStyle === 'classic') {
+        expect(rect('description').x).toBeCloseTo(rect('productName').x + rect('productName').w, 0);
+        const row = rect('row');
+        const no = text.mock.calls.find(([s]) => s === '1')!;
+        expect(Math.abs(Number(no[2]) + 5 - row.y - row.h / 2)).toBeLessThan(2);
+      }
+    } finally { text.mockRestore(); }
+  });
   it.each(['classic', 'compact', 'photo'] as const)('макет %s сохраняет зоны редактирования при разрыве и длинных ценах', async (pdfStyle) => {
     const jpeg = await sharp({ create: { width: 100, height: 50, channels: 3, background: '#102030' } }).jpeg().toBuffer();
     const geometry = new OfferGeometry(), pageMap = newOfferPageMap();

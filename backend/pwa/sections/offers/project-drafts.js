@@ -15,7 +15,7 @@ export function productDrafts(project, ctx) {
   const box = stack(actions(open));
 
   function reload(message) {
-    return stack(hint(message, 'danger'), actions(button({ label: 'Перечитать проект', onClick: ctx.reload })));
+    return stack(hint(message, 'danger'), actions(button({ label: 'Обновить черновик', onClick: ctx.reload })));
   }
 
   async function preview() {
@@ -26,7 +26,7 @@ export function productDrafts(project, ctx) {
       scope.check();
       if (!open.isConnected) return;
       if (project.version !== plan.version) {
-        box.replaceChildren(reload('Проект изменился. Перечитайте его перед выбором позиций.'));
+        box.replaceChildren(reload('Черновик изменился. Обновите его перед выбором позиций.'));
         return;
       }
       if (!/^[a-f0-9]{64}$/i.test(plan.planHash)) throw new Error('Проверка каталога не завершена. Повторите проверку.');
@@ -42,7 +42,7 @@ export function productDrafts(project, ctx) {
     const remark = item => project.lines[indices.get(item.sourceKey)].review?.trim();
     function details(key) {
       const index = indices.get(key), line = project.lines[index];
-      return stack(line.image ? projectImage(project, index) : null, readonlyGroup({ title: 'Позиция проекта', rows: [
+      return stack(line.image ? projectImage(project, index) : null, readonlyGroup({ title: 'Позиция КП', rows: [
         ['Замечание', line.review?.trim() ? hint(line.review, 'warn') : null],
         ['Количество', line.quantity + ' ' + line.unit], ['Характеристики', line.description || 'Не указаны'],
       ] }));
@@ -83,7 +83,7 @@ export function productDrafts(project, ctx) {
       const sourceKeys = chosen().map(i => i.sourceKey);
       const done = busyBtn(apply, null);
       try {
-        if (!await confirmDlg('Обработать позиции проекта «' + project.title + '»?', summary.textContent +
+        if (!await confirmDlg('Обработать позиции КП «' + project.title + '»?', summary.textContent +
           '\nВыбранные позиции будут связаны с каталогом продукции.', { okText: 'Подтвердить', signal: scope.signal })) return;
         if (!apply.isConnected) return;
         errors.replaceChildren();

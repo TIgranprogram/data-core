@@ -17,7 +17,7 @@ describe('OffersService: createPack (воронка «Новое КП»)', () =>
 
   beforeEach(() => {
     blanks = [a, b, c];
-    const orgs = [a, b, c].map((_id, i) => ({ _id, name: `Фирма ${i + 1}`, isOurCompany: true, vatRate: 22, deletedAt: null }));
+    const orgs = [a, b, c].map((_id, i) => ({ _id, name: ['СИЮ', 'ООО «Приват-деал»', 'СпортСтройЮГ'][i], isOurCompany: true, vatRate: 22, deletedAt: null }));
     const coll = (name: string) => {
       if (name === 'offerbackgrounds') return { countDocuments: async (q: { companyId: Types.ObjectId }) => (blanks.some((x) => String(x) === String(q.companyId)) ? 1 : 0) };
       if (name === 'settings') return { findOne: async () => null };
@@ -30,7 +30,7 @@ describe('OffersService: createPack (воронка «Новое КП»)', () =>
         return [{ _id, toObject: () => ({ _id, ...d }) }];
       }),
     };
-    const counters = { next: jest.fn(async () => `КП-${++n}`) };
+    const counters = { nextSeq: jest.fn(async () => ++n) };
     const bgs = { defaultTerms: jest.fn(async () => 'Текст фирмы.') };
     const transaction = (run: (s: object) => Promise<unknown>) => run(session);
     svc = new OffersService({ db: { collection: coll }, transaction } as never, model as never, counters as never, bgs as never, {} as never, {} as never);
@@ -49,6 +49,14 @@ describe('OffersService: createPack (воронка «Новое КП»)', () =>
     expect(model.create.mock.calls[0][0][0].terms).toBe('Текст фирмы.');
   });
 
+  it('номер и макет определяет фирма, а не место в пакете', async () => {
+    await svc.createPack({ ...base, companies: [c, a, b].map(id => ({ companyId: String(id) })) }, user);
+    expect(model.create.mock.calls.map(([fields]) => fields[0].pdfStyle)).toEqual(['photo', 'classic', 'compact']);
+    expect(model.create.mock.calls.map(([fields]) => fields[0].number)).toEqual([
+      'ПР-001', expect.stringMatching(/^\d{2}-0002$/), expect.stringMatching(/^00003\.\d{4}$/),
+    ]);
+  });
+
   it('одна фирма: одно КП без packId', async () => {
     const r = await svc.createPack({ ...base, companies: [{ companyId: String(a) }] }, user);
     expect(r.packId).toBeNull();
@@ -58,13 +66,15 @@ describe('OffersService: createPack (воронка «Новое КП»)', () =>
 
   it('выпуск из проекта сохраняет собственную печать без ручных макетов', async () => {
     const project = { projectId: String(new Types.ObjectId()), photos: [{ id: 'img', sha: 'a', size: 12 }],
-      terms: new Map<string, string>(), save: jest.fn() };
+      layouts: new Map([[String(a), 'photo' as const], [String(b), 'classic' as const]]), terms: new Map<string, string>(), save: jest.fn() };
     await svc.createPack({ ...base, companies: [{ companyId: String(a) }, { companyId: String(b) }] }, user, project);
     for (const [fields] of model.create.mock.calls) {
       expect(fields[0]).not.toHaveProperty('pdfStyle');
       expect(String(fields[0].offerProjectId)).toBe(project.projectId);
     }
     expect(project.save).toHaveBeenCalledTimes(1);
+    expect(model.create.mock.calls[0][0][0].number).toBe('ПР-001');
+    expect(model.create.mock.calls[1][0][0].number).toMatch(/^\d{2}-0002$/);
   });
 
   it('нет бланка у второй фирмы — 400, ничего не записано', async () => {

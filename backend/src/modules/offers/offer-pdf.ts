@@ -173,10 +173,20 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
   const priceSize = list ? 10 : 9;
   const priceHeights = i.items.map((it) => i.pdfStyle
     ? 2 * pad + 2 + Math.max(...prices(it).map((s, j) => hOf(s, widths[nameIdx + 1 + j] - 6, priceSize))) : 0);
+  const nameW = Math.round(widths[nameIdx] * 0.46);
+  const descW = widths[nameIdx] - nameW;
+  const split = classic && widths[nameIdx] >= 194 && i.items.some(it => it.description?.trim()) &&
+    i.items.every(it => hOf(it.productName, nameW - 6, nameSize, true) < 48 &&
+      hOf(it.description || '', descW - 6, 9) < 69);
+  const titleW = split ? nameW : widths[nameIdx];
+  const divider = xs[nameIdx] + titleW;
+  const titles = i.items.map(it => nameText(split ? { ...it, description: '' } : it));
+  const subGap = list ? 5 : classic ? 3 : 1;
+  const contentHeights = titles.map(n => hOf(n.title, titleW - 6, nameSize, list || classic) +
+    (n.sub ? hOf(n.sub, titleW - 6, subSize) + subGap : 0));
+  const descHeights = i.items.map(it => split && it.description ? hOf(it.description, descW - 6, 9) : 0);
   const heights = i.items.map((it, k) => {
-    const n = nameText(it);
-    const w = widths[nameIdx] - 6;
-    const th = hOf(n.title, w, nameSize, list) + (n.sub ? hOf(n.sub, w, subSize) + (list ? 5 : 1) : 0) + 2 * pad;
+    const th = Math.max(contentHeights[k], descHeights[k]) + 2 * pad;
     return Math.max(list ? th + priceHeights[k] : Math.max(th, priceHeights[k]), imageSizes[k] + 2 * pad, it.rowMm ? pt(it.rowMm) : 20);
   });
 
@@ -194,11 +204,14 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     text(i.companyName, ML, y, { size: compact ? 12 : 10, bold: true });
     y = d.y + 5;
   }
-  text(i.draft ? i.number : `№ ${i.number}`, ML, y, { size: 13, width: CW / 2 });
+  const number = i.draft || (i.pdfStyle && i.number.includes('№')) ? i.number : '№ ' + i.number;
+  text(compact && !i.draft ? 'Исх. ' + number : number, catalog ? ML + CW / 2 : ML, y,
+    { size: compact ? 11 : 13, width: CW / 2, align: catalog ? 'right' : 'left', bold: catalog });
   const numberBottom = d.y;
   const date = `Дата: ${ruDate(i.date)}`;
-  text(date, ML + CW / 2, y, { size: 11, width: CW / 2, align: 'right' });
-  hitText('date', date, ML + CW / 2, y, CW / 2, true);
+  const dateX = catalog ? ML : ML + CW / 2;
+  text(date, dateX, y, { size: 11, width: CW / 2, align: catalog ? 'left' : 'right' });
+  hitText('date', date, dateX, y, CW / 2, !catalog);
   y = i.pdfStyle ? Math.max(numberBottom + 3, y + 20) : y + 20;
   const customer = (compact ? 'Кому: ' : 'Заказчик: ') + i.customer;
   const customerX = compact ? ML + CW * 0.4 : ML;
@@ -246,6 +259,7 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
     if (list) return;
     d.lineWidth(classic ? 0.35 : 0.5).strokeColor(classic ? '#000000' : '#555').rect(tableLeft + dx, yy, tableWidth, h).stroke();
     xs.slice(1).forEach((x) => d.moveTo(x + dx, yy).lineTo(x + dx, yy + h).stroke());
+    if (split) d.moveTo(divider + dx, yy).lineTo(divider + dx, yy + h).stroke();
   };
   function drawTable() {
     const startPage = page;
@@ -256,16 +270,19 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
       if (map && map.blocks.table == null) map.blocks.table = page + 1;
       let yy = p === 0 ? y : zoneOf(page, zones).top;
       geo?.add(page, 'table', tableLeft + dx, yy, tableWidth, HEAD_H + idxs.reduce((sum, k) => sum + heights[k], 0));
-      if (!list) HEAD.forEach((c, k) => text(c, xs[k] + 3, yy + 6, { size: 8.5, bold: classic, width: widths[k] - 6, align: 'center' }));
+      if (!list) HEAD.forEach((c, k) => text(c, xs[k] + 3, yy + 6, { size: 8.5, bold: classic, width: (k === nameIdx ? titleW : widths[k]) - 6, align: 'center' }));
+      if (split) text('Описание', divider + 3, yy + 6, { size: 8.5, bold: true, width: descW - 6, align: 'center' });
       lineAt(yy, HEAD_H);
       yy += HEAD_H;
       for (const k of idxs) {
         if (map) map.rows[k] = page + 1;
         if (yy + heights[k] > zoneOf(page, zones).bottom + 0.01) throw new BadRequestException('Строка ' + (k + 1) + ' не помещается на бланке. Уменьшите высоту, фотографию или описание.');
-        const it = i.items[k], h = heights[k], n = nameText(it);
+        const it = i.items[k], h = heights[k], n = titles[k];
         geo?.add(page, 'row', tableLeft + dx, yy, tableWidth, h, k);
         let c = 0;
-        text(String(k + 1) + (compact ? '.' : ''), xs[c] + 3, yy + pad + 1, { size: list ? 10 : 9, width: widths[c] - 6, align: 'center' });
+        const rowNo = String(k + 1) + (compact ? '.' : '');
+        const noY = classic ? (h - hOf(rowNo, widths[c] - 6, 9)) / 2 : pad + 1;
+        text(rowNo, xs[c] + 3, yy + noY, { size: list ? 10 : 9, width: widths[c] - 6, align: 'center' });
         if (hasPhoto) {
           c += 1;
           const ph = i.photos.get(k);
@@ -281,20 +298,28 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
         }
         c += 1;
         const strip = list ? priceHeights[k] : 0;
-        text(n.title, xs[c] + 3, yy + pad, { size: nameSize, bold: list, width: widths[c] - 6 });
-        const subTop = d.y + (list ? 5 : 1);
-        geo?.add(page, 'productName', dx + xs[c], yy, widths[c], n.sub ? subTop - yy : h - strip, k);
+        text(n.title, xs[c] + 3, yy + (classic ? (h - contentHeights[k]) / 2 : pad), { size: nameSize, bold: list || classic, width: titleW - 6 });
+        const subTop = d.y + subGap;
+        geo?.add(page, 'productName', dx + xs[c], yy, titleW, split ? h : n.sub ? subTop - yy : h - strip, k);
         if (n.sub) {
-          text(n.sub, xs[c] + 3, subTop, { size: subSize, width: widths[c] - 6 });
-          if (geo && it.description) {
+          text(n.sub, xs[c] + 3, subTop, { size: subSize, width: titleW - 6 });
+          if (!split && geo && it.description) {
             const bottom = d.y;
             const meta = n.sub.slice(0, n.sub.length - it.description.length).trimEnd();
             const top = subTop + (meta ? hOf(meta, widths[c] - 6, subSize) : 0);
             geo.add(page, 'description', dx + xs[c], top, widths[c], bottom - top, k);
           }
         }
+        if (split) {
+          if (it.description) text(it.description, divider + 3, yy + (h - descHeights[k]) / 2, { size: 9, width: descW - 6 });
+          geo?.add(page, 'description', dx + divider, yy, descW, h, k);
+        }
         const top = list ? yy + h - strip : yy;
-        prices(it).forEach((s, j) => text(s, xs[c + 1 + j] + 3, top + 5, { size: priceSize, width: widths[c + 1 + j] - 6, align: j >= 2 || (list && j === 0) ? 'right' : list ? 'left' : 'center' }));
+        prices(it).forEach((s, j) => {
+          const w = widths[c + 1 + j] - 6;
+          text(s, xs[c + 1 + j] + 3, top + (classic ? (h - hOf(s, w, priceSize)) / 2 : 5),
+            { size: priceSize, width: w, align: j >= 2 || (list && j === 0) ? 'right' : list ? 'left' : 'center' });
+        });
         ['quantity', 'unit', 'unitPrice', 'total'].forEach((key, j) => geo?.add(page, key, dx + xs[c + 1 + j], top, widths[c + 1 + j], strip || h, k));
         lineAt(yy, h);
         yy += h;

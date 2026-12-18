@@ -15,7 +15,7 @@ describe('OffersService: пакет КП (copyMany)', () => {
     items: [{ productName: 'Мостик', quantity: 1, unit: 'шт', unitPrice: 680000, total: 680000 }],
   };
   let model: { findOne: jest.Mock; find: jest.Mock; create: jest.Mock; updateOne: jest.Mock; aggregate: jest.Mock };
-  let counters: { next: jest.Mock };
+  let counters: { next: jest.Mock; nextSeq: jest.Mock };
   let bgs: { resolve: jest.Mock; defaultTerms: jest.Mock };
   let svc: OffersService;
   const session = {};
@@ -55,7 +55,7 @@ describe('OffersService: пакет КП (copyMany)', () => {
       updateOne: jest.fn(() => ({ exec: async () => ({ matchedCount: 1 }) })),
       aggregate: jest.fn(() => ({ exec: async () => [{ _id: 'pack1', n: 3 }] })),
     };
-    counters = { next: jest.fn(async () => 'КП-2') };
+    counters = { next: jest.fn(async () => 'КП-2'), nextSeq: jest.fn(async () => 2) };
     bgs = { resolve: jest.fn(), defaultTerms: jest.fn(async () => 'Текст новой фирмы.') };
     const transaction = (run: (s: object) => Promise<unknown>) => run(session);
     svc = new OffersService({ db: { collection: coll }, transaction } as never, model as never, counters as never, bgs as never, {} as never, {} as never);
@@ -102,14 +102,14 @@ describe('OffersService: пакет КП (copyMany)', () => {
     expect(model.updateOne).toHaveBeenCalledTimes(1);
   });
 
-  it('при повторе не перезаписывает готовую копию, для новой фирмы берёт свободный макет', async () => {
+  it('при повторе не перезаписывает готовую копию, для новой фирмы берёт её собственный макет', async () => {
     cur.packId = 'existingpackid0000000001';
     const existing = { ...cur, _id: new Types.ObjectId(), companyId: other, pdfStyle: 'photo' };
     const query = { session: () => query, sort: () => query, lean: () => query, exec: async () => [cur, existing] };
     model.find.mockReturnValueOnce(query);
     const result = await svc.copyMany(String(cur._id), { companies: [{ companyId: String(other) }, { companyId: String(third) }] }, user);
     expect(model.create).toHaveBeenCalledTimes(1);
-    expect(model.create.mock.calls[0][0][0].pdfStyle).toBe('compact');
+    expect(model.create.mock.calls[0][0][0].pdfStyle).toBe('photo');
     expect(result.items[0].id).toBe(String(existing._id));
     expect(model.updateOne.mock.calls[0][1].$set).toEqual({ packId: cur.packId });
   });

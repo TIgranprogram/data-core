@@ -5,6 +5,7 @@ import { projectFileBatch, type ProjectFile } from './project-files';
 
 export interface ProjectIssue {
   projectId: string;
+  layouts: Map<string, import('./project-template').ProjectTemplate['layout']>;
   photos: ProjectFile[];
   terms: Map<string, string>;
   save(session: ClientSession, record: IssuedPack): Promise<void>;

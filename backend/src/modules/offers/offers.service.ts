@@ -26,29 +26,13 @@ import { OfferGeometry } from './offer-geometry';
 import { renderOfferPdf, newOfferPageMap, type OfferPageMap } from './offer-pdf';
 import { calcTotals, checkEditable, checkMove, markedLinePrice, offerLineKind, resolveVat } from './offer-rules';
 import { customerNameRegex, offerCustomerKey, pickLastOffer, presentLastOffer, type LastOfferRow } from './offer-last';
+import { defaultProjectTemplate, type ProjectTemplate } from './project-template';
 import { CommercialOffer, OFFER_STATUSES, type OfferDocument, type OfferStatus } from './offer.schema';
 
 type Doc = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 
-const pdfStyles = ['classic', 'compact', 'photo'] as const;
-type PdfStyle = typeof pdfStyles[number];
 
-// Старые КП считаем классическими только для выбора следующего макета. Пропуски
-// после удаления участника заполняем до нового круга, не меняя существующие КП.
-function nextCopyStyle(group: Doc[]): PdfStyle {
-  const counts = { classic: 0, compact: 0, photo: 0 };
-  let last = 0;
-  for (const offer of group) {
-    last = Math.max(0, pdfStyles.indexOf(offer.pdfStyle));
-    counts[pdfStyles[last]]++;
-  }
-  const min = Math.min(...Object.values(counts));
-  for (let step = 1; step <= pdfStyles.length; step++) {
-    const style = pdfStyles[(last + step) % pdfStyles.length];
-    if (counts[style] === min) return style;
-  }
-  return 'classic';
-}
+type PdfStyle = ProjectTemplate['layout'];
 
 /** Дата ГГГГ-ММ-ДД → полночь UTC; пусто — сегодня по Москве. */
 const day = (v?: string) => new Date(`${v ? String(v).slice(0, 10) : new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10)}T00:00:00.000Z`);
@@ -87,7 +71,7 @@ export class OffersService {
       agreedTotal: agreedOfferTotal(o.items || []), total: o.total ?? 0, prepaymentPercent: o.prepaymentPercent ?? null, productionDays: o.productionDays ?? null, deliveryDays: o.deliveryDays ?? null,
       terms: o.terms ?? null, notes: o.notes ?? null, bg1Id: o.bg1Id ?? null, bg2Id: o.bg2Id ?? null, orderId: o.orderId ? String(o.orderId) : null,
       legalSummary: o.legal ? legalSummary(o.legal, (o.items || []).filter((r: Doc) => r.scopeState !== 'excluded' && !r.productId).length) : null,
-      ...(detail ? { layout: o.layout, legal: o.legal, legalVersion: o.legalVersion ?? 0, readiness: legalPresentation({ ...o, unassignedCount: (o.items || []).filter((r: Doc) => r.scopeState !== 'excluded' && !r.productId).length }).readiness, versions: o.versions || [], legalHistory: o.legalHistory || [] } : {}),
+      ...(detail ? { firmBlanksOnly: !!(o.packId || o.offerProjectId || o.pdfStyle), layout: o.layout, legal: o.legal, legalVersion: o.legalVersion ?? 0, readiness: legalPresentation({ ...o, unassignedCount: (o.items || []).filter((r: Doc) => r.scopeState !== 'excluded' && !r.productId).length }).readiness, versions: o.versions || [], legalHistory: o.legalHistory || [] } : {}),
       versionCount: Number(o.versionCount ?? ((o.versions as Doc[]) ?? []).length),
       statusHistory: (o.statusHistory as Doc[]) ?? [], createdAt: o.createdAt ?? null, updatedAt: o.updatedAt ?? null,
     };
@@ -198,6 +182,22 @@ export class OffersService {
 
   private assertNoConversion(cur: Doc) {
     if (cur.orderConversion?.status === 'pending') throw new ConflictException('Конверсия КП не завершена — сначала восстановите её по прежнему ключу');
+  }
+
+  private async firmStyle(id: Types.ObjectId, session?: ClientSession): Promise<PdfStyle> {
+    const saved = await this.db().collection<{ _id: Types.ObjectId; template: ProjectTemplate }>('offerprojecttemplates')
+      .findOne({ _id: id }, { projection: { 'template.layout': 1 }, session });
+    return saved?.template?.layout ?? defaultProjectTemplate(await this.companyName(id) ?? '').layout;
+  }
+
+  // Одна серия на формат, общий для всех путей выдачи. Год по Москве, без сброса для фотолиста.
+  private async newNumber(style: PdfStyle, session?: ClientSession) {
+    const year = new Date(Date.now() + 3 * 3600000).getUTCFullYear();
+    const prefix = style === 'photo' ? style : style + '-' + year;
+    const seq = await this.counters.nextSeq('CommercialOffer', prefix, session);
+    if (style === 'photo') return 'ПР-' + String(seq).padStart(3, '0');
+    if (style === 'compact') return String(seq).padStart(5, '0') + '.' + year;
+    return String(year).slice(-2) + '-' + String(seq).padStart(4, '0');
   }
 
   private async companyName(id: unknown): Promise<string | null> {
@@ -348,12 +348,13 @@ export class OffersService {
       const existing = await this.model.findOne({ $or: [{ intakeUid: dto.intakeUid }, { intakeKey }] }).setOptions({ includeSoftDeleted: true }).lean().exec();
       if (existing) { assertIntakeReplay(existing as unknown as Doc, intakeHash!); return this.get(String(existing._id), user); }
     }
-    const number = await this.counters.next('CommercialOffer', 'КП');
+    const pdfStyle = legal ? undefined : await this.firmStyle(companyId);
+    const number = pdfStyle ? await this.newNumber(pdfStyle) : await this.counters.next('CommercialOffer', 'КП');
     const now = new Date();
     let doc;
     try { doc = await this.model.create({
       ...(legal ? { legal, legalVersion: 0, intakeUid: dto.intakeUid, intakeKey, intakeHash } : {}), sourceNumber: dto.sourceNumber, agreedTotal: agreedOfferTotal(items),
-      number, date: day(dto.date), validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId, customer: dto.customer.trim(),
+      number, pdfStyle, date: day(dto.date), validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId, customer: dto.customer.trim(),
       counterpartyId: dto.counterpartyId ? oid(dto.counterpartyId, 'контрагента') : undefined, title: clean(dto.title) || undefined,
       status: 'draft', items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
       objectName: clean(dto.objectName) || undefined, vatMode: dto.vatMode, vatRate: dto.vatRate, delivery: dto.delivery,
@@ -374,7 +375,7 @@ export class OffersService {
       throw new ConflictException('КП изменилось — откройте актуальную версию');
     }
     this.assertNoConversion(cur);
-    if ((editor || cur.offerProjectId || cur.sourceOfferProjectId) && dto.companyId !== undefined && String(cur.companyId) !== dto.companyId) {
+    if ((editor || cur.pdfStyle || cur.offerProjectId || cur.sourceOfferProjectId) && dto.companyId !== undefined && String(cur.companyId) !== dto.companyId) {
       throw new BadRequestException('Для другой фирмы создайте копию КП');
     }
     if (dto.initialLegal !== undefined || dto.intakeUid !== undefined) throw new BadRequestException('Юридический комплект меняется отдельным действием с версией');
@@ -577,7 +578,7 @@ export class OffersService {
     const companyId = await this.ourCompany(dto.companyId);
     const { items, total } = await this.mapItems(dto.items);
     const o = {
-      number: 'КП-черновик', date: day(dto.date), validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId, customer: dto.customer.trim(),
+      pdfStyle: await this.firmStyle(companyId), number: 'КП-черновик', date: day(dto.date), validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId, customer: dto.customer.trim(),
       items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
       objectName: clean(dto.objectName) || undefined, vatMode: dto.vatMode, vatRate: dto.vatRate, delivery: dto.delivery,
       layout: dto.layout, terms: clean(dto.terms) || undefined, notes: clean(dto.notes) || undefined, bg1Id: dto.bg1Id, bg2Id: dto.bg2Id,
@@ -621,13 +622,7 @@ export class OffersService {
     if (cur.legal) throw new BadRequestException('Историческое КП сохраняется с исходной компанией; подготовьте отдельное новое предложение');
     checkCopyCompany(user, cur, dto.companyId);
     const companyId = await this.ourCompany(dto.companyId);
-    // Только прямые копии доступного исходника в том же проекте. Цены и тексты не читаем.
-    const siblings = await this.model.find({
-      copyOf: cur._id, deletedAt: null, offerProjectId: null,
-      sourceOfferProjectId: cur.offerProjectId ?? cur.sourceOfferProjectId ?? null,
-    }, { companyId: 1, pdfStyle: 1 }).sort({ _id: 1 }).lean().exec();
-    const byCompany = new Map(siblings.map(row => [String(row.companyId), row]));
-    const style = byCompany.get(String(companyId))?.pdfStyle ?? nextCopyStyle([cur, ...byCompany.values()]);
+    const style = await this.firmStyle(companyId);
     const doc = await this.createCopyDoc(cur, companyId, dto.markupPercent ?? 0, user, null, false, style);
     return this.present(doc.toObject() as unknown as Doc, await this.companyName(companyId));
   }
@@ -671,7 +666,7 @@ export class OffersService {
           { $set: { packId }, $inc: { __v: 1 } }, { session }).exec();
         if (!claimed.matchedCount) throw new ConflictException('Состав пакета изменился — обновите карточку');
         for (const row of missing) {
-          const style = nextCopyStyle([...byCompany.values()]);
+          const style = await this.firmStyle(row.companyId, session);
           const doc = await this.createCopyDoc(fresh, row.companyId, row.pct, user, packId, true, style, session);
           byCompany.set(String(row.companyId), doc.toObject() as unknown as Doc);
         }
@@ -712,18 +707,20 @@ export class OffersService {
     const date = day(dto.date);
     return this.connection.transaction(async (session) => {
       const out = [];
-      for (const [index, f] of firms.entries()) {
+      for (const f of firms) {
         const priced = base.items.map((i, k) => project
           ? { ...i, projectPhoto: project.photos[k], unitPrice: projectPrice(i.unitPrice!, 0, f.pct) }
           : { ...i, unitPrice: markedLinePrice(i, f.pct) });
         const { items } = calcTotals(priced);
         if (project) for (const i of items) i.total = projectTotal(i.unitPrice!, i.quantity);
         const total = items.reduce((sum, i) => sum + cents(i.total), 0) / 100;
-        const number = await this.counters.next('CommercialOffer', 'КП', undefined, session);
+        const style = project ? project.layouts.get(String(f.companyId)) : await this.firmStyle(f.companyId, session);
+        if (!style) throw new ConflictException('Не задан макет фирмы');
+        const number = await this.newNumber(style, session);
         const [doc] = await this.model.create([{
           number, date, validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId: f.companyId, customer: clean(dto.customer),
           counterpartyId: dto.counterpartyId ? oid(dto.counterpartyId, 'контрагента') : undefined, title: clean(dto.title) || undefined,
-          ...(project ? { offerProjectId: new Types.ObjectId(project.projectId) } : { pdfStyle: pdfStyles[index % pdfStyles.length] }),
+          ...(project ? { offerProjectId: new Types.ObjectId(project.projectId) } : { pdfStyle: style }),
           status: 'draft', items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
           objectName: clean(dto.objectName) || undefined, delivery: dto.delivery, vatMode: f.defaults.vatMode, vatRate: f.defaults.vatRate,
           terms: project ? project.terms.get(String(f.companyId)) || undefined : clean(dto.terms) || f.defaults.terms || undefined,
@@ -751,7 +748,7 @@ export class OffersService {
       quantity: i.quantity, unit: i.unit || 'шт', unitPrice: markedLinePrice(i, pct),
     })));
     await removeDraftCodes(this.db(), items, session);
-    const number = await this.counters.next('CommercialOffer', 'КП', undefined, session);
+    const number = await this.newNumber(pdfStyle, session);
     const date = day();
     const span = cur.validUntil ? Math.round((new Date(cur.validUntil).getTime() - new Date(cur.date).getTime()) / 86400000) : 0;
     let terms = cur.terms;

@@ -21,9 +21,9 @@ const show = id => patch({ of: 'offerproject', open: id, new: undefined, fill: u
 const editable = p => !p.list && !p.issued && allowed();
 
 async function get(id) {
-  if (!allowed()) throw new Error('Для проектов КП нужны права менеджера и доступ к суммам.');
+  if (!allowed()) throw new Error('Для КП из ТЗ нужны права менеджера и доступ к суммам.');
   if (id === 'list') return { id, list: true, items: (await api(root)).items };
-  if (!/^[\da-f]{24}$/i.test(id)) throw new Error('Неверный адрес проекта КП.');
+  if (!/^[\da-f]{24}$/i.test(id)) throw new Error('Неверный адрес КП.');
   return api(root + '/' + id);
 }
 
@@ -31,11 +31,11 @@ function upload(open) {
   let zip;
   const docs = [];
   const files = stack(), errors = stack();
-  const submit = button({ label: 'Загрузить проект', kind: 'primary', disabled: true, onClick: async () => {
+  const submit = button({ label: 'Создать черновик', kind: 'primary', disabled: true, onClick: async () => {
     const scope = captureRequestSession('POST');
     const send = (suffix, body) => {
       scope.check();
-      if (!submit.isConnected) throw new Error('Панель проекта закрыта.');
+      if (!submit.isConnected) throw new Error('Панель загрузки закрыта.');
       return api(root + suffix, { method: 'POST', body, timeout: 180000 });
     };
     errors.replaceChildren();
@@ -44,7 +44,7 @@ function upload(open) {
       const project = await uploadProject([zip, ...docs], send, message => { progress.textContent = message; });
       scope.check();
       if (submit.isConnected) {
-        if (project.repeated) toast('Этот пакет уже загружен. Открыта сохранённая ревизия.');
+        if (project.repeated) toast('Этот пакет уже загружен. Открыта сохранённая версия.');
         show(project.id);
       }
     } catch (e) {
@@ -58,7 +58,7 @@ function upload(open) {
       : docs.length > 10 ? 'Оставьте до 10 документов в комплекте.'
       : chosen.reduce((sum, f) => sum + f.size, 0) > 64 * 1024 * 1024 ? 'Общий размер комплекта превышает 64 МБ.' : '';
     submit.disabled = !zip || !!error;
-    submit.textContent = 'Загрузить проект';
+    submit.textContent = 'Создать черновик';
     errors.replaceChildren(...(error ? [hint(error, 'danger')] : []));
     files.replaceChildren(...chosen.map(file => row({
       title: file.name, wrap: true, action: button({ label: 'Убрать', size: 'S', onClick: () => {
@@ -69,26 +69,27 @@ function upload(open) {
     })));
   }
   const inputs = stack(actions(
-    fileButton({ label: 'Пакет Hermes · ZIP', accept: '.zip', onFile: f => { zip = f; render(); } }),
-    fileButton({ label: 'Добавить оригиналы', accept: '.pdf,.docx,.xlsx', multiple: true, onFiles: fs => { docs.push(...fs); render(); } }),
-  ), hint('До 10 документов PDF, DOCX и XLSX вместе с файлами внутри ZIP. Размер комплекта до 64 МБ.'), files);
+    fileButton({ label: 'Выбрать ZIP с ТЗ', accept: '.zip', onFile: f => { zip = f; render(); } }),
+    fileButton({ label: 'Добавить документы', accept: '.pdf,.docx,.xlsx', multiple: true, onFiles: fs => { docs.push(...fs); render(); } }),
+  ), hint('Нужен ZIP из Hermes. Можно добавить оригиналы PDF, DOCX или XLSX. Всего до 10 документов и 64 МБ с учётом содержимого архива.'), files);
   const progress = h('span', { role: 'status' });
-  return section({ title: 'Новый проект или ревизия', open, body: stack(inputs, errors, actions(submit, progress)) });
+  return section({ title: 'Загрузить ТЗ', open, body: stack(inputs, errors, actions(submit, progress)) });
 }
 
 function projectList(p) {
-  if (!p.items.length) return stack(upload(true), hint('Загруженные проекты появятся здесь.'));
+  if (!p.items.length) return stack(upload(true), hint('После загрузки проверьте позиции и цены, выберите фирмы и согласуйте КП.'));
   const rows = stack();
-  const search = searchBox({ label: 'Поиск проектов КП', placeholder: 'Название или ключ проекта', onSearch: paint });
+  const search = searchBox({ label: 'Поиск по ТЗ', placeholder: 'Название или код ТЗ', onSearch: paint });
   function paint(query) {
     const matches = p.items.filter(x => [x.title, x.projectKey].some(v => v?.toLowerCase().includes(query.toLowerCase())));
     rows.replaceChildren(...(matches.length ? matches.map(x => row({
-      title: x.title, wrap: true, meta: clamp([x.projectKey, date(x.createdAt), 'Ревизия ' + x.revision, 'Позиций ' + x.lineCount].join(' · ')),
+      title: x.title, wrap: true, side: x.isIssued == null ? null : badge(x.isIssued ? 'КП с номерами' : 'Черновик', x.isIssued ? 'ok' : 'dim'),
+      meta: clamp([x.projectKey, date(x.createdAt), 'Версия ТЗ ' + x.revision, 'Позиций ' + x.lineCount].join(' · ')),
       action: button({ label: 'Открыть', size: 'S', onClick: () => show(x.id) }),
-    })) : [hint('Проектов не найдено. Измените запрос или очистите поиск.')]));
+    })) : [hint('Совпадений нет. Измените запрос или очистите поиск.')]));
   }
   paint('');
-  return stack(upload(false), section({ title: 'Проекты КП', count: p.items.length, fixed: true, body: stack(search.el, rows) }));
+  return stack(upload(true), section({ title: 'Сохранённые КП', count: p.items.length, fixed: true, body: stack(search.el, rows) }));
 }
 
 function download(label, url, fallback, query, ctx) {
@@ -129,7 +130,7 @@ function approval(p, firm, name, ctx) {
   const errors = stack();
   const submit = button({ label: 'Согласовать цены', size: 'S', onClick: async () => {
     if (!await confirmDlg('Согласовать цены для «' + name + '»?', 'Сумма КП ' + money(firm.total) +
-      '. Версия проекта ' + p.version + '. После изменения проекта потребуется новое согласование.', { okText: 'Согласовать' })) return;
+      '. Версия черновика ' + p.version + '. После изменения черновика потребуется новое согласование.', { okText: 'Согласовать' })) return;
     if (!submit.isConnected) return;
     try {
       await ctx.run(async () => {
@@ -137,14 +138,14 @@ function approval(p, firm, name, ctx) {
         if (submit.isConnected) await ctx.setRow(fresh);
       });
     } catch (e) {
-      errors.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Проверить состояние проекта', onClick: ctx.reload }));
+      errors.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Обновить черновик', onClick: ctx.reload }));
     }
   } });
   return stack(actions(submit), errors);
 }
 
 function previews(p, ctx) {
-  if (!p.companies.length) return hint('Чтобы проверить вид КП для заказчика, выберите фирму и сохраните проект.');
+  if (!p.companies.length) return hint('Нажмите «Изменить черновик», выберите фирмы и сохраните. Затем проверьте PDF каждой фирмы.');
   const complete = p.lines.length && p.lines.every(line => line.basePrice > 0);
   return stack(section({ title: 'Как увидит заказчик', count: p.companies.length, fixed: true, body: stack(
     complete ? hint('Файлы для заказчика без внутренних пометок. Скачивание не меняет согласования и не присваивает номер КП.')
@@ -172,7 +173,7 @@ function previews(p, ctx) {
 }
 
 function issuedPack(p) {
-  return section({ title: 'КП для заказчика', fixed: true, count: p.issued.items.length, body: [
+  return section({ title: 'Готовые КП с номерами', fixed: true, count: p.issued.items.length, body: [
     canDownloadIssuedZip(p) ? allFiles(p) : null,
     ...p.issued.items.map(item => row({
       title: item.number, wrap: true, meta: firmName(p, item.companyId),
@@ -189,9 +190,9 @@ function issuedPack(p) {
 
 function issue(p, ctx) {
   const explanation = stack();
-  const submit = button({ label: 'Создать КП', kind: 'primary', onClick: async () => {
-    if (!await confirmDlg('Создать КП по проекту?', 'Будет создано черновиков по числу фирм — ' + p.companies.length +
-      '. Проект станет доступен только для чтения. Отправки заказчику не будет.', { okText: 'Создать' })) return;
+  const submit = button({ label: 'Создать КП с номерами', kind: 'primary', onClick: async () => {
+    if (!await confirmDlg('Присвоить номера КП?', 'Количество КП — ' + p.companies.length +
+      '. Черновик станет доступен только для чтения. Сервер присвоит каждому КП номер. Ничего не отправится заказчику.', { okText: 'Создать' })) return;
     if (!submit.isConnected) return;
     try {
       await ctx.run(async () => {
@@ -199,10 +200,10 @@ function issue(p, ctx) {
         if (submit.isConnected) await ctx.setRow(saved);
       });
     } catch (e) {
-      explanation.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Проверить состояние проекта', onClick: ctx.reload }));
+      explanation.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Обновить черновик', onClick: ctx.reload }));
     }
   } });
-  return stack(actions(submit, button({ label: 'Изменить проект', onClick: () => ctx.edit() })), explanation);
+  return stack(actions(submit, button({ label: 'Изменить черновик', onClick: () => ctx.edit() })), explanation);
 }
 
 function detail(p, line) {
@@ -231,7 +232,7 @@ function positions(p, ctx, editor) {
   const forms = new Map(), anchors = new Map();
   const missing = p.lines.filter(l => l.issues.length).length;
   const initial = p.focusFilter || 'all';
-  const tabs = missing ? segmented({ label: 'Позиции проекта', fit: true, value: initial, onChange: paint,
+  const tabs = missing ? segmented({ label: 'Позиции КП', fit: true, value: initial, onChange: paint,
     items: [{ key: 'all', label: 'Все · ' + p.lines.length }, { key: 'issues', label: 'Уточнить · ' + missing }] }) : null;
 
   function paint(filter) {
@@ -283,7 +284,7 @@ function positions(p, ctx, editor) {
         return current.el;
       } }];
     });
-    box.replaceChildren(positionsTable({ label: 'Позиции проекта до наценки фирмы',
+    box.replaceChildren(positionsTable({ label: 'Позиции КП до наценки фирмы',
       columns: [{ label: '№' }, { label: 'Фото', pic: true }, { label: 'Позиция' }, { label: 'Кол-во' },
         { label: 'Сумма и проверка', num: true, money: true }],
       groups: [{ rows }],
@@ -306,25 +307,25 @@ function positions(p, ctx, editor) {
 function view(p, ctx) {
   if (p.list) return projectList(p);
   return stack(
-    p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Для создания КП согласуйте цены каждой фирмы.', 'warn')
-      : hint('Перед выпуском КП · ' + (p.issues.join(' · ') || 'Проверьте отмеченные позиции.'), 'warn'),
+    p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Согласуйте цены каждой фирмы. После этого можно присвоить номера КП.', 'warn')
+      : hint('До согласования · ' + (p.issues.join(' · ') || 'Проверьте отмеченные позиции.'), 'warn'),
     editable(p) ? productDrafts(p, ctx) : null,
     totals(p, p.lines, p.companies), p.issued ? null : previews(p, ctx), exportsFor(p),
-    section({ title: 'Документы проекта', count: p.documents.length + 1, body: [
-      row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'Проект.zip') }),
+    section({ title: 'Исходное ТЗ и документы', count: p.documents.length + 1, body: [
+      row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'ТЗ.zip') }),
       ...p.documents.map(doc => row({ title: doc.name, wrap: true, action: download('Скачать', path(p) + '/documents/' + doc.index, doc.name) })),
     ] }),
     positions(p, ctx).el);
 }
 
 export const offerProject = {
-  id: 'offerproject', title: 'Проекты КП', canEdit: allowed, get,
+  id: 'offerproject', title: 'КП из ТЗ', canEdit: allowed, get,
   card: { ...screenCard({
-    title: p => p.list ? 'Проекты КП' : p.title,
-    sub: p => p.list ? 'Комплекты проекта и позиции Hermes' : [link({ label: 'Все проекты', onClick: () => show('list') }), ' · ' + (p.customer || 'Заказчик не указан')],
-    side: p => p.list ? [] : ['Ревизия ' + p.revision, badge(p.issued ? 'КП созданы' : canIssue(p) ? 'Готово' : p.ready ? 'На согласование' : 'Для проверки', p.issued || canIssue(p) ? 'ok' : 'warn')],
+    title: p => p.list ? 'КП из ТЗ' : p.title,
+    sub: p => p.list ? 'Загрузите ТЗ или откройте сохранённое КП' : [link({ label: 'Все КП из ТЗ', onClick: () => show('list') }), ' · ' + (p.customer || 'Заказчик не указан')],
+    side: p => p.list ? [] : ['Версия ТЗ ' + p.revision, badge(p.issued ? 'КП с номерами' : canIssue(p) ? 'Черновик согласован' : p.ready ? 'Черновик на согласовании' : 'Черновик', p.issued || canIssue(p) ? 'ok' : 'warn')],
     noHistory: true, facts: () => [], body: view,
-  }), editable: p => editable(p) && !canIssue(p), editLabel: 'Изменить проект', editTitle: p => p.title, editSub: () => 'Изменение проекта' },
+  }), editable: p => editable(p) && !canIssue(p), editLabel: 'Изменить черновик', editTitle: p => p.title, editSub: () => 'Изменение черновика КП' },
   form: {
     editable, build: (project, ctx) => projectForm(project, ctx, positions), toBody: values => values,
     update: (id, body) => api(root + '/' + id, { method: 'PATCH', body }),
