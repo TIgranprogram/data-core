@@ -149,6 +149,48 @@ describe('C347 · пробное оформление проекта КП', () =
 });
 
 describe('C339 · комплект проектов КП', () => {
+  it('C350 · при выпуске карточка получает ссылку на изделие без внутреннего кода', async () => {
+    const { db, bgs, view, saved } = await fixture(true, 1);
+    const item = saved[0];
+    Object.assign(item, { internalDraftSku: true, confirmedSku: 'КП-' + 'A'.repeat(16), article: '', confirmedName: item.name });
+    const project = { ...view, _id: new Types.ObjectId(view.id), scope: '', issued: undefined, lines: saved,
+      companies: view.companies.map(f => ({ ...f, approval: {} })) };
+    const connection = { db: { collection: (name: string) => {
+      if (name === 'offerprojects') return { findOne: async () => project };
+      if (name === 'products') return { find: () => ({ toArray: async () => [
+        { _id: item.productId, sku: item.confirmedSku, name: item.name, draftIdentity: 'a'.repeat(64) },
+      ] }) };
+      return db.collection(name);
+    } } };
+    const createPack = jest.fn();
+    const offers = { companies: async () => ({ items: view.companies.map(f => ({ id: f.companyId, name: f.name, hasBlank: true })) }), createPack };
+    const service = new OfferProjectsService(connection as unknown as ServiceArgs[0], offers as unknown as ServiceArgs[1], bgs);
+    await service.issue({ id: id(), username: 'admin', role: 'admin' }, view.id, view.version);
+    expect(createPack.mock.calls[0][0].items[0]).toMatchObject({ productId: item.productId, productSku: undefined });
+  });
+
+  it.each([false, true])('C350 · скрывает код черновика во всех парах архива, выпуск %s', async issued => {
+    const { db, bgs, view, saved, cards } = await fixture(issued, 2);
+    const internal = 'КП-0123456789ABCDEF';
+    Object.assign(saved[0], { internalDraftSku: true, confirmedSku: internal });
+    view.lines[0].article = internal;
+    for (const card of cards) Reflect.deleteProperty(card.items[0], 'productSku');
+    const text = jest.spyOn(PDFKit.prototype, 'text');
+    try {
+      const entries = zipEntries(await createProjectZip(db, bgs, view, saved), 6, 32 * 1024 * 1024);
+      const printed = text.mock.calls.map(([value]) => value).join('');
+      expect(printed).not.toContain('01234567');
+      expect(printed.match(/СК-100/g)).toHaveLength(3);
+      for (const [name, entry] of entries) if (name.endsWith('.xlsx')) {
+        const book = new ExcelJS.Workbook();
+        await book.xlsx.load(Uint8Array.from(await entry.read()).buffer);
+        const rows = JSON.stringify(book.worksheets[0].getSheetValues());
+        expect(rows).not.toContain(internal);
+        expect(rows).toContain('СК-100');
+      }
+    } finally { text.mockRestore(); }
+  });
+
   it.each([false, true])('отдаёт три изолированные пары PDF и Excel, выпуск %s', async issued => {
     const { db, bgs, view, saved, blanks, read } = await fixture(issued);
     const printed: string[][] = [];

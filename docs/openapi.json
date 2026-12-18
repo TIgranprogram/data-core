@@ -16548,6 +16548,60 @@
         ]
       }
     },
+    "/api/offers/projects/{id}/product-drafts": {
+      "get": {
+        "operationId": "OfferProjectsController_productDrafts",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "КП"
+        ]
+      },
+      "post": {
+        "operationId": "OfferProjectsController_applyDrafts",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectDraftSelection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "КП"
+        ]
+      }
+    },
     "/api/offers/projects/{id}/approve/{companyId}": {
       "post": {
         "operationId": "OfferProjectsController_approve",
@@ -17744,6 +17798,37 @@
         },
         "tags": [
           "КП"
+        ]
+      }
+    },
+    "/api/showcase/{id}/draft-photo": {
+      "get": {
+        "operationId": "ProjectDraftPhotoController_photo",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "thumb",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Продукция"
         ]
       }
     },
@@ -33597,6 +33682,28 @@
         "required": [
           "version",
           "template"
+        ]
+      },
+      "ProjectDraftSelection": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "planHash": {
+            "type": "string"
+          },
+          "sourceKeys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "planHash",
+          "sourceKeys"
         ]
       },
       "ProjectCompany": {

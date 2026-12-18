@@ -3,7 +3,7 @@ import { OfferBackgroundsService } from './offer-backgrounds.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { createHash } from 'crypto';
-import { Types, type Connection } from 'mongoose';
+import { Types, type ClientSession, type Connection } from 'mongoose';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { oid } from '../../common/list-query';
 import { OffersService } from './offers.service';
@@ -11,9 +11,10 @@ import { parseOfferProject } from './project-import';
 import { projectPrice, projectTotal } from './project-export-data';
 import { createExport, createProjectZip, type ExportType } from './project-download';
 import { prepareProjectFiles, readProjectFile, readProjectFiles, type ProjectFile } from './project-files';
-import { editLine, projectCatalog, type SavedLine } from './project-match';
+import { clientSku, editLine, projectCatalog, type SavedLine } from './project-match';
 import { prepareIssueSnapshots, type IssuedPack, type IssueSnapshot } from './project-issue';
-import type { ProjectEdit, ProjectTemplatePreview } from './project.dto';
+import type { ProjectDraftSelection, ProjectEdit, ProjectTemplatePreview } from './project.dto';
+import { bindDrafts, draftPlan, requireDraftAccess } from './project-drafts';
 import { defaultProjectTemplate, type ProjectTemplateEdit } from './project-template';
 import { canApprove, projectSnapshot, projectTerms, requireApprover, type SavedCompany } from './project-approval';
 
@@ -73,8 +74,8 @@ export class OfferProjectsService {
     return { items, total: items.length, page: 1, limit: items.length };
   }
 
-  private async find(user: Actor, id: string) {
-    const row = await this.projects.findOne({ _id: oid(id, 'проекта'), scope: scopeOf(user) });
+  private async find(user: Actor, id: string, session?: ClientSession) {
+    const row = await this.projects.findOne({ _id: oid(id, 'проекта'), scope: scopeOf(user) }, { session });
     if (!row) throw new NotFoundException('Проект КП не найден');
     return row;
   }
@@ -154,6 +155,43 @@ export class OfferProjectsService {
 
   async get(user: Actor, id: string) {
     return this.describe(user, await this.find(user, id));
+  }
+
+  private async editableDraft(user: Actor, id: string, session?: ClientSession) {
+    requireDraftAccess(user);
+    const row = await this.find(user, id, session);
+    if (row.issued || row.companies.some(c => c.approval)) {
+      throw new ConflictException('Проект согласован или выпущен. Привязка черновиков недоступна');
+    }
+    return row;
+  }
+
+  async productDrafts(user: Actor, id: string) {
+    const row = await this.editableDraft(user, id);
+    const { plan, planHash } = await draftPlan(this.db, row._id, row.version, row.lines);
+    const items = plan.map(({ sourceKey, sourceNo, name, action, reason, sku }) =>
+      ({ sourceKey, sourceNo, name, action, reason, ...(sku ? { sku } : {}) }));
+    return { version: row.version, planHash, items };
+  }
+
+  async applyDrafts(user: Actor, id: string, dto: ProjectDraftSelection) {
+    try {
+      return await this.connection.transaction(async session => {
+        const row = await this.editableDraft(user, id, session);
+        if (row.version !== dto.version) throw stale();
+        // Один барьер для всех проектов: конкурирующий запуск перечитает и похожие карточки.
+        await this.db.collection('counters').updateOne({ entity: 'offer-projects', prefix: 'product-drafts', year: 0 },
+          { $inc: { seq: 1 } }, { upsert: true, session });
+        const { lines, catalog } = await bindDrafts(this.db, session, row._id, row.lines, dto);
+        const changes = { lines, version: row.version + 1, updatedBy: user.id };
+        const filter = { _id: row._id, scope: row.scope, version: row.version, issued: { $exists: false }, 'companies.approval': { $exists: false } };
+        if (!(await this.projects.updateOne(filter, { $set: changes }, { session })).modifiedCount) throw stale();
+        return this.describe(user, { ...row, ...changes }, catalog);
+      });
+    } catch (error) {
+      if ((error as { code?: number }).code === 11000) throw new ConflictException('Каталог изменился. Проверьте позиции заново');
+      throw error;
+    }
   }
 
   async save(user: Actor, id: string, dto: ProjectEdit) {
@@ -261,7 +299,7 @@ export class OfferProjectsService {
         customer: row.customer, title: row.title,
         companies: row.companies.map(f => ({ companyId: f.companyId, markupPercent: f.markupPct })),
         items: row.lines.map(l => ({
-          productId: l.productId!, productName: l.name, productSku: l.confirmedSku, description: l.description,
+          productId: l.productId!, productName: l.name, productSku: clientSku(l) || undefined, description: l.description,
           unit: l.unit, quantity: l.quantity, unitPrice: projectPrice(l.basePrice!, l.markupPct, 0),
         })),
       }, user, {

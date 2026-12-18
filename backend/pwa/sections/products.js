@@ -11,6 +11,7 @@ import { openTechSheet } from './tech-sheet.js';
 import { openBulk } from './bulk-edit.js';
 import { qrBulkAction, qrPrintAction } from './qr.js';
 import * as data from './products/data.js';
+import { draftPhoto } from './products/draft-photo.js';
 import { productForm, productBulkFields } from './products/form-fields.js';
 import { prodFunnel, catLanding, deepGroup, productPathBar } from './products/landing.js';
 import { STATUS, dims, editProductComposition, openPassportTemplate } from './products/card-blocks.js';
@@ -36,6 +37,7 @@ const refreshKpButtons = () => document.querySelectorAll('.kp-open').forEach((b)
 
 // Резерв не становится собственным фото без явного выбора.
 export function productPhotoFallback(r) {
+  if (r.draftPhoto && !r.photo) return draftPhoto(r);
   if (r.photoSource !== 'passport' || !r.photo || r.photos?.length) return null;
   return stack(carousel([r.photo]).el, h('span', { class: 'muted small' }, 'Общий вид из паспорта'),
     session.canEdit ? kitButton({ label: 'Сделать обложкой изделия', size: 'S', onClick: async () => {
@@ -136,7 +138,10 @@ export const products = {
     hints: {},
     rowAction: () => ({ label: 'В КП', title: 'Добавить в коммерческое предложение', run: (row) => { kpAdd(row); toast(`«${row.name}» в КП — всего ${kpCount()}`); refreshKpButtons(); return false; } }),
     columns: [
-      { key: 'pic', label: '', cls: 'pic-cell', export: false, render: (r) => { const p = pic(r.photo); p?.classList.add('pic-lg'); return p; } },
+      { key: 'pic', label: '', cls: 'pic-cell', export: false, render: (r) => {
+        if (r.draftPhoto && !r.photo) return draftPhoto(r, true);
+        const p = pic(r.photo); p?.classList.add('pic-lg'); return p;
+      } },
       { key: 'sku', label: 'Артикул', sort: 'sku', cls: 'nowrap', render: (r) => kitSku(r.sku) },
       { key: 'name', label: 'Название', sort: 'name', cls: 'name-2', render: (r) => stack(h('span', { title: r.name }, r.name),
         r.identificationIssues?.length ? hint(r.identificationIssues.map((item) => item.label).join(' · ')) : null) },

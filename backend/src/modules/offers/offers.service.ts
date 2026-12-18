@@ -1,3 +1,4 @@
+import { removeDraftCodes } from './project-match';
 import { checkCopyCompany, checkOfferAccess, visibleOffers } from './project-card-access';
 import type { ProjectIssue } from './project-issue';
 import { projectPrice, projectTotal } from './project-export-data';
@@ -241,7 +242,7 @@ export class OffersService {
     return c._id as Types.ObjectId;
   }
 
-  private mapItems(items: CreateOfferDto['items']) {
+  private async mapItems(items: CreateOfferDto['items']) {
     validateSourceItems(items);
     const calculated = calcTotals(items.map((i) => ({
       productId: i.productId ? oid(i.productId, 'изделия') : undefined, productName: i.productName.trim(), productSku: clean(i.productSku) || undefined, description: clean(i.description) || undefined,
@@ -251,6 +252,7 @@ export class OffersService {
     })));
     for (const row of calculated.items) if (row.sourceLine?.lineAmount !== undefined) row.total = row.sourceLine.lineAmount;
     calculated.total = calculated.items.reduce((sum, row) => sum + cents(row.total), 0) / 100;
+    await removeDraftCodes(this.db(), calculated.items);
     return calculated;
   }
 
@@ -307,7 +309,7 @@ export class OffersService {
 
   async create(dto: CreateOfferDto, user: AuthenticatedUser) {
     const companyId = await this.ourCompany(dto.companyId);
-    const { items, total } = this.mapItems(dto.items);
+    const { items, total } = await this.mapItems(dto.items);
     const legal = dto.initialLegal ? prepareLegal(dto.initialLegal, undefined, user?.id) : undefined;
     if (dto.items.some((i) => i.sourceLine) && !legal) throw new BadRequestException('Исходные строки сохраняются вместе с юридическим комплектом');
     if (dto.intakeUid && !legal) throw new BadRequestException('Для загрузки источника нужен юридический комплект');
@@ -375,7 +377,7 @@ export class OffersService {
     for (const k of ['title', 'terms', 'notes', 'objectName'] as const) if (dto[k] !== undefined) set[k] = clean(dto[k]) || null;
     for (const k of ['prepaymentPercent', 'productionDays', 'deliveryDays', 'bg1Id', 'bg2Id', 'vatMode', 'vatRate', 'delivery'] as const) if (dto[k] !== undefined) set[k] = dto[k] ?? null;
     if (dto.items !== undefined) {
-      const m = this.mapItems(dto.items);
+      const m = await this.mapItems(dto.items);
       const old = [...cur.items] as Doc[];
       for (const row of m.items) {
         const pos = old.findIndex(i => i.projectPhoto && String(i.productId) === String(row.productId) && i.productSku === row.productSku && i.productName === row.productName);
@@ -553,7 +555,7 @@ export class OffersService {
   /** Предпросмотр до сохранения: тот же PDF, без записи в базу и без номера («КП-черновик»). */
   async preview(dto: CreateOfferDto) {
     const companyId = await this.ourCompany(dto.companyId);
-    const { items, total } = this.mapItems(dto.items);
+    const { items, total } = await this.mapItems(dto.items);
     const o = {
       number: 'КП-черновик', date: day(dto.date), validUntil: dto.validUntil ? day(dto.validUntil) : undefined, companyId, customer: dto.customer.trim(),
       items, total, prepaymentPercent: dto.prepaymentPercent, productionDays: dto.productionDays, deliveryDays: dto.deliveryDays,
@@ -664,7 +666,7 @@ export class OffersService {
     if (rows.length > 10) throw new BadRequestException('Не больше 10 фирм за раз');
     if (!clean(dto.customer)) throw new BadRequestException('Укажите заказчика');
     if (!dto.items?.length) throw new BadRequestException('Добавьте хотя бы одну строку в КП');
-    const base = this.mapItems(dto.items);
+    const base = await this.mapItems(dto.items);
     const seen = new Set<string>();
     const firms: Array<{ companyId: Types.ObjectId; pct: number; name: string; defaults: Awaited<ReturnType<OffersService['defaults']>> }> = [];
     for (const row of rows) {
@@ -720,6 +722,7 @@ export class OffersService {
       lineKind: i.lineKind, pageBreakBefore: i.pageBreakBefore, photoMm: i.photoMm, rowMm: i.rowMm,
       quantity: i.quantity, unit: i.unit || 'шт', unitPrice: markedLinePrice(i, pct),
     })));
+    await removeDraftCodes(this.db(), items, session);
     const number = await this.counters.next('CommercialOffer', 'КП', undefined, session);
     const date = day();
     const span = cur.validUntil ? Math.round((new Date(cur.validUntil).getTime() - new Date(cur.date).getTime()) / 86400000) : 0;

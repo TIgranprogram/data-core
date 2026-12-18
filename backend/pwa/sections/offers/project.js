@@ -9,6 +9,7 @@ import { screenCard } from '../../ui/kit/screens/card.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
 import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, lineBody, projectReview } from './project-model.js';
 import { savedTemplate } from './project-design.js';
+import { productDrafts } from './project-drafts.js';
 import { lineEditor, projectThumbnails } from './project-line.js';
 import { firmName, projectForm, totals } from './project-form.js';
 
@@ -290,6 +291,7 @@ function view(p, ctx) {
   return stack(
     p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Для создания КП согласуйте цены каждой фирмы.', 'warn')
       : hint(p.issues.join(' · ') || 'Проверьте отмеченные позиции перед созданием КП.', 'warn'),
+    editable(p) ? productDrafts(p, ctx) : null,
     totals(p, p.lines, p.companies), p.issued ? null : previews(p, ctx), exportsFor(p),
     section({ title: 'Документы проекта', count: p.documents.length + 1, body: [
       row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'Проект.zip') }),

@@ -5,7 +5,7 @@ import type { OfferBackgroundsService } from './offer-backgrounds.service';
 import type { OfferProjectsService } from './offer-projects.service';
 import { projectClientExcel, projectExcel, projectPdf, type ProjectExport } from './project-export';
 import { readProjectFiles } from './project-files';
-import type { SavedLine } from './project-match';
+import { clientSku, type SavedLine } from './project-match';
 import { projectTerms } from './project-approval';
 import { projectZip } from './project-zip';
 import type { IssueSnapshot } from './project-issue';
@@ -56,7 +56,7 @@ async function verifyIssued(db: Db, project: View, saved: SavedLine[], firms: Co
           const i = card.items[k];
           if (l.basePrice == null || !l.image || !l.productId || !l.confirmedSku || l.review) return true;
           const price = projectPrice(l.basePrice, l.markupPct, firm.markupPct);
-          return !i || i.scopeState === 'excluded' || i.productName !== l.name || i.productSku !== l.confirmedSku || String(i.productId) !== l.productId ||
+          return !i || i.scopeState === 'excluded' || i.productName !== l.name || (i.productSku ?? '') !== clientSku(l) || String(i.productId) !== l.productId ||
             i.quantity !== l.quantity || i.unit !== l.unit || i.description !== l.description || i.color || i.size || i.photoUrl ||
             i.projectPhoto?.sha !== l.image.sha || i.unitPrice !== price || i.total !== projectTotal(price, l.quantity);
         })) throw changed();
@@ -84,7 +84,7 @@ async function prepare(db: Db, project: View, saved: SavedLine[], internal: bool
     const file = saved[k].image;
     input.lines.push({
       sourceNo: l.sourceNo, sourceKey: internal ? l.sourceKey : undefined, name: l.name, description: l.description,
-      unit: l.unit, quantity: l.quantity, article: internal ? l.article : saved[k].confirmedSku,
+      unit: l.unit, quantity: l.quantity, article: internal ? l.article : clientSku(saved[k]),
       basePrice: l.basePrice, markupPct: l.markupPct, priceSource: internal ? l.priceSource : '',
       priceUrl: internal ? l.priceUrl : '', review: internal ? l.review : '', issues: internal ? l.issues : [],
       estimated: !project.issued && estimatedPrice(l),

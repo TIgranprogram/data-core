@@ -1,3 +1,4 @@
+import { internalCode, showcaseDraft } from './showcase-draft';
 import sharp from 'sharp';
 import { safeUploadPath } from '../../common/uploads/safe-path';
 import { renderTechSheetPdf } from './tech-sheet-pdf';
@@ -113,6 +114,7 @@ export class ShowcaseService {
       const photo = pics[0] ?? ppCoverPhoto ?? null;
       const photoSource: 'own' | 'passport' | undefined = pics.length > 0 ? undefined : ppCoverPhoto ? 'passport' : undefined;
       return { id: String(d._id), sku: String(d.sku ?? ''), name: String(d.name ?? d.sku ?? ''), series: (d.series as string) ?? null, fullName: (d.fullName as string) ?? null, orderName: (d.orderName as string) ?? null, description: (d.description as string) ?? null, notes: (d.notes as string) ?? null,
+        ...(d.draftOrigin && !d.deletedAt && d.status !== 'archived' ? { draftPhoto: true } : {}),
         price: Number(d.listPrice) > 0 ? Number(d.listPrice) : null, status: String(d.status ?? 'new'), groupId: c ? String(c._id) : null, group: c?.parentId ? String(c.name) : null, // категория без родителя — сам раздел (группа не выбрана)
         hasPassportDefaults: !!d.passportDefaults && Object.keys(d.passportDefaults as object).length > 0,
         type: c ? (c.parentId ? typ : String(c.name)) : null, colors: (d.colors as string[]) ?? [], sizes: (d.sizes as string[]) ?? [], photos: pics, photo, ...(photoSource ? { photoSource } : {}), deletedAt: (d.deletedAt as Date) ?? null,
@@ -433,9 +435,7 @@ export class ShowcaseService {
     if (dup) throw new ConflictException(`Изделие с артикулом ${dup.sku} уже есть: «${dup.name ?? ''}»${dup.deletedAt ? ' (в корзине — восстановите его)' : ''}`);
     if (opts.requireType && !clean(dto.type)) throw new BadRequestException('Укажите раздел изделия');
     const set = await this.fields({ ...dto, name: dto.name ?? sku }, undefined, session);
-    const now = new Date();
-    const { insertedId } = await insertShowcaseProduct(this.db, { sku, kind: 'good', unit: 'шт', status: 'draft', listPrice: 0, basePrice: 0, costPrice: 0, defaultMarkupPercent: 30, stockQty: 0,
-      photoIds: [], mainPhotoId: null, productModuleIds: [], composition: [], isActive: true, deletedAt: null, hasPassport: false, hasDrawing: false, ...set, ...(set.photoIds ? { mainPhotoId: (set.photoIds as Types.ObjectId[])[0] ?? null } : {}), source: 'showcase', createdAt: now, updatedAt: now }, session);
+    const { insertedId } = await insertShowcaseProduct(this.db, showcaseDraft(sku, set), session);
     // C028: изделие, созданное по ходу воронки, сразу с признаками — их элементы в умолчания паспорта (как при правке)
     if (Array.isArray(set.facetValueIds) && (set.facetValueIds as unknown[]).length) {
       const fromFacets = await facetElementsPatch(this.db, insertedId, set.facetValueIds as Types.ObjectId[], session);
@@ -755,10 +755,12 @@ export class ShowcaseService {
     if (!items.length) throw new BadRequestException('Выберите изделия для КП');
     const docs = (await this.db.collection('products').find({ _id: { $in: items.map((x) => oid(x.id, 'изделия')) } }).toArray()) as Doc[];
     const pres = new Map((await this.present(docs)).map((p) => [p.id, p]));
+    const identities = new Map(docs.map(d => [String(d._id), d.draftIdentity]));
     const lines = items.map((x) => {
       const p = pres.get(x.id); if (!p) throw new NotFoundException('Изделие не найдено — обновите витрину');
       const qty = Number(x.qty) > 0 ? Number(x.qty) : 1, price = Number(x.price) >= 0 && x.price !== undefined ? Number(x.price) : p.price ?? 0;
-      return { id: p.id, sku: p.sku, name: p.name, series: p.series, group: p.group, qty, price, sum: Math.round(qty * price * 100) / 100, photo: p.photo };
+      const sku = internalCode(identities.get(p.id), p.sku) ? '' : p.sku;
+      return { id: p.id, sku, name: p.name, series: p.series, group: p.group, qty, price, sum: Math.round(qty * price * 100) / 100, photo: p.photo };
     });
     const co = dto.companyId ? await this.db.collection('organizations').findOne({ _id: oid(dto.companyId, 'компании'), isOurCompany: true })
       : await this.db.collection('organizations').findOne({ isOurCompany: true, deletedAt: null });

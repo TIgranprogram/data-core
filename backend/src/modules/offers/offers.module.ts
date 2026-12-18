@@ -1,3 +1,4 @@
+import { ProjectDraftPhotoController } from './project-draft-photo.controller';
 import { ProjectParts } from './project-parts';
 import { OfferProjectsController } from './offer-projects.controller';
 import { OfferProjectsService } from './offer-projects.service';
@@ -17,7 +18,7 @@ import { OffersService } from './offers.service';
 /** /api/offers — коммерческие предложения (`commercialoffers`) и их фоны PDF (`offerbackgrounds`). */
 @Module({
   imports: [MongooseModule.forFeature([{ name: CommercialOffer.name, schema: CommercialOfferSchema }, { name: OfferBackground.name, schema: OfferBackgroundSchema }]), CounterModule, SalesOrdersModule, IncomesModule, AuditModule, ShowcaseModule],
-  controllers: [OfferProjectsController, OffersController],
+  controllers: [OfferProjectsController, OffersController, ProjectDraftPhotoController],
   providers: [ProjectParts, OfferProjectsService, OffersService, OfferBackgroundsService, OfferIntakeService],
 })
 export class OffersModule {}

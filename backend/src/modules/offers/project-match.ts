@@ -1,12 +1,30 @@
 import { BadRequestException } from '@nestjs/common';
-import type { Connection, ClientSession } from 'mongoose';
+import { Types, type Connection, type ClientSession } from 'mongoose';
+import { internalCode } from '../showcase/showcase-draft';
 import { skuKey } from '../../common/text/search-norm';
 import type { ProjectLine } from './project.dto';
 import type { ProjectFile } from './project-files';
 
 type Card = { id: string; sku: string; name: string };
 type Source = Omit<ProjectLine, 'productId'> & { sourceNo: string; article: string; image: ProjectFile | null };
-export type SavedLine = Source & { productId: string | null; confirmedSku: string; confirmedName: string };
+export type SavedLine = Source & { productId: string | null; confirmedSku: string; confirmedName: string; internalDraftSku?: boolean };
+
+// Обычный редактор может снова передать артикул при подборе из каталога.
+// Только для подходящих кодов сверяем происхождение одним запросом на документ.
+export async function removeDraftCodes(db: NonNullable<Connection['db']>,
+  rows: { productId?: unknown; productSku?: string }[], session?: ClientSession) {
+  const candidates = rows.filter(r => r.productId && r.productSku && /^кп-.{16}$/u.test(skuKey(r.productSku)));
+  if (!candidates.length) return;
+  const ids = candidates.map(r => new Types.ObjectId(String(r.productId)));
+  const found = await db.collection('products').find({ _id: { $in: ids } }, { projection: { draftIdentity: 1 }, session }).toArray();
+  const identities = new Map(found.map(p => [String(p._id), p.draftIdentity]));
+  for (const row of candidates) if (internalCode(identities.get(String(row.productId)), row.productSku!)) delete row.productSku;
+}
+
+// Снимок признака в строке сохраняется при выпуске, даже если позже у изделия поменяют артикул.
+export function clientSku(line: SavedLine) {
+  return line.internalDraftSku ? '' : line.confirmedSku;
+}
 const title = (s: string) => s.trim().toLowerCase().replace(/\s+/gu, ' ');
 
 export function editLine(before: SavedLine, patch: ProjectLine): SavedLine {
@@ -29,7 +47,8 @@ export function editLine(before: SavedLine, patch: ProjectLine): SavedLine {
 
 // Берём только идентификаторы, названия и коды витрины. Равный номер в ведомости не означает одинаковое изделие.
 export async function projectCatalog(db: NonNullable<Connection['db']>, session?: ClientSession) {
-  const rows = await db.collection('products').find({ deletedAt: null }, { projection: { name: 1, sku: 1 }, session }).toArray();
+  const rows = await db.collection('products').find({ deletedAt: null }, { projection: { name: 1, sku: 1, draftIdentity: 1 }, session }).toArray();
+  const internal = new Set<string>();
   const byId = new Map<string, Card>(), bySku = new Map<string, Card[]>(), byName = new Map<string, Card[]>();
   function add(map: Map<string, Card[]>, key: string, c: Card) {
     const group = map.get(key) ?? [];
@@ -39,6 +58,7 @@ export async function projectCatalog(db: NonNullable<Connection['db']>, session?
   for (const p of rows) {
     const card = { id: String(p._id), name: String(p.name || '').trim(), sku: String(p.sku || '').trim() };
     if (!card.sku || !card.name) continue;
+    if (internalCode(p.draftIdentity, card.sku)) internal.add(card.id);
     byId.set(card.id, card);
     add(bySku, skuKey(card.sku), card);
     add(byName, title(card.name), card);
@@ -49,7 +69,10 @@ export async function projectCatalog(db: NonNullable<Connection['db']>, session?
         (l.article && skuKey(l.article) !== skuKey(card.sku)))) {
       throw new BadRequestException('Строка ' + l.sourceNo + ' — проверьте артикул, дубли и доступность изделия');
     }
-    return { ...l, productId, confirmedSku: card?.sku || '', confirmedName: card?.name || '' };
+    const saved: SavedLine = { ...l, productId, confirmedSku: card?.sku || '', confirmedName: card?.name || '' };
+    if (card && internal.has(card.id)) saved.internalDraftSku = true;
+    else delete saved.internalDraftSku;
+    return saved;
   }
   return {
     initial(l: Source) {
@@ -66,6 +89,7 @@ export async function projectCatalog(db: NonNullable<Connection['db']>, session?
     },
     describe(l: SavedLine, frozen = false) {
       const { confirmedSku, confirmedName, image, ...fields } = l;
+      delete fields.internalDraftSku;
       const issues: string[] = [];
       const current = byId.get(l.productId || '');
       if (!l.productId) issues.push('Выберите изделие из реестра');

@@ -38,11 +38,11 @@ export function prepareProjectFiles(src: ImportedProject, archive: Buffer) {
 }
 
 export type ProjectFile = { id: string; size: number; sha: string };
-export async function readProjectFiles(db: Db, files: ProjectFile[]) {
+export async function readProjectFiles(db: Db, files: ProjectFile[], session?: ClientSession) {
   const keys = files.map(file => Array.from({ length: Math.ceil(file.size / chunk) }, (_, n) => file.id + '-' + n));
   const result = new Map<string, Buffer>();
   if (!files.length) return result;
-  const parts = await db.collection<Part>('offerprojectfiles').find({ _id: { $in: keys.flat() } }, { promoteBuffers: true }).toArray();
+  const parts = await db.collection<Part>('offerprojectfiles').find({ _id: { $in: keys.flat() } }, { promoteBuffers: true, session }).toArray();
   const byId = new Map(parts.map(p => [p._id, p.data]));
   for (const [i, file] of files.entries()) {
     if (result.has(file.id)) continue;

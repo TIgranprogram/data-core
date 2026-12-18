@@ -13,7 +13,7 @@ import { CurrentUser, getAuthenticatedUser, type AuthenticatedUser } from '../..
 import { Roles } from '../../common/decorators/roles.decorator';
 import { canOpenProjects } from './project-card-access';
 import { OfferProjectsService } from './offer-projects.service';
-import { ProjectEdit, ProjectTemplatePreview, ProjectVersion } from './project.dto';
+import { ProjectDraftSelection, ProjectEdit, ProjectTemplatePreview, ProjectVersion } from './project.dto';
 import { ProjectTemplateEdit } from './project-template';
 import type { ExportType } from './project-download';
 
@@ -114,6 +114,19 @@ export class OfferProjectsController {
   @Get(':id')
   get(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
     return this.projects.get(user, id);
+  }
+
+  @Get(':id/product-drafts')
+  @Header('Cache-Control', 'private, no-store')
+  productDrafts(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string) {
+    return this.projects.productDrafts(user, id);
+  }
+
+  @Post(':id/product-drafts')
+  @HttpCode(200)
+  @AuditAction({ action: 'offer.project.product-drafts', entityType: 'OfferProject', idParam: 'id' })
+  applyDrafts(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Body() dto: ProjectDraftSelection) {
+    return this.projects.applyDrafts(user, id, dto);
   }
 
   @Patch(':id')

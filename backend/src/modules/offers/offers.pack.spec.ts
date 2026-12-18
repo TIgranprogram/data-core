@@ -6,6 +6,7 @@ import { OffersService } from './offers.service';
 describe('OffersService: пакет КП (copyMany)', () => {
   const company = new Types.ObjectId();
   const other = new Types.ObjectId();
+  const draft = new Types.ObjectId();
   const third = new Types.ObjectId();
   const cur = {
     _id: new Types.ObjectId(), number: 'КП-1', date: new Date('2026-11-06T00:00:00Z'), validUntil: new Date('2026-11-16T00:00:00Z'),
@@ -30,6 +31,7 @@ describe('OffersService: пакет КП (copyMany)', () => {
       { _id: third, name: 'ССЮ', isOurCompany: true, vatRate: 22, deletedAt: null },
     ];
     const coll = (name: string) => {
+      if (name === 'products') return { find: () => ({ toArray: async () => [{ _id: draft, draftIdentity: 'a'.repeat(64) }] }) };
       if (name === 'offerbackgrounds') {
         return {
           find: () => ({ toArray: async () => blanks.map((id) => ({ companyId: id, page: 1 })) }),
@@ -60,6 +62,19 @@ describe('OffersService: пакет КП (copyMany)', () => {
   });
 
   const user = { id: 'u', username: 'm', role: 'manager' } as never;
+
+  it('C350 · копия и повторный подбор в редакторе не переносят служебный код', async () => {
+    const item = { ...cur.items[0], productSku: 'КП-' + 'A'.repeat(16), productId: String(draft) };
+    const mapped = await svc['mapItems']([item, { ...item, productId: String(other) }]);
+    expect(mapped.items[0].productSku).toBeUndefined();
+    expect(mapped.items[1].productSku).toBe(item.productSku);
+    const previous = cur.items;
+    try {
+      cur.items = [item];
+      await svc.copyMany(String(cur._id), { companies: [{ companyId: String(other) }] }, user);
+      expect(model.create.mock.calls[0][0][0].items[0].productSku).toBeUndefined();
+    } finally { cur.items = previous; }
+  });
 
   it('две фирмы +3 % и +5 %: общий packId, суммы 700400 и 714000, исходное получает packId', async () => {
     const r = await svc.copyMany(String(cur._id), {

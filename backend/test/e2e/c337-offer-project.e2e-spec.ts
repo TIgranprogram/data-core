@@ -38,16 +38,17 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     lines: [{ ...first, productId: products[0] }, { ...second, productId: products[1] }],
   });
 
-  async function archive(projectKey: string, revision = 1, title = 'Проект C337') {
+  async function archive(projectKey: string, revision = 1, title = 'Проект C337',
+    custom?: (typeof first)[], secondPhoto = png) {
     const archive = archiver('zip');
     const data = buffer(archive);
-    const lines = [
+    const lines = custom?.map((row, i) => ({ ...row, article: '', sourceNo: '9', image: 'images/00' + (i + 1) + '.png' })) ?? [
       { ...first, article: sku[0], sourceNo: '9', image: 'images/001.png' },
       { ...second, article: projectKey === 'foreign' ? sku[0] : '', sourceNo: '9', image: 'images/002.png', basePrice: null, review: 'Сверить' },
     ];
     archive.append(JSON.stringify({ schema: 'tiit.offer.v1', projectKey, title, revision, lines }), { name: 'manifest.json' });
     archive.append(png, { name: 'images/001.png' });
-    archive.append(png, { name: 'images/002.png' });
+    archive.append(secondPhoto, { name: 'images/002.png' });
     await archive.finalize();
     return data;
   }
@@ -248,6 +249,8 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     await issue(url, incomplete.version).expect(409);
     await issue(url, ready.version).expect(409);
     const partial = (await approve(url, 0, ready.version).expect(201)).body;
+    await get(url + '/product-drafts').expect(409);
+    await post(url + '/product-drafts').send({ version: partial.version, planHash: '0'.repeat(64), sourceKeys: [first.sourceKey] }).expect(409);
     await issue(url, partial.version).expect(409);
     const agreed = (await approve(url, 1, partial.version).expect(201)).body;
     expect(agreed.companies).toMatchObject([{ approved: true, total: 520 }, { approved: true, total: 546 }]);
@@ -256,6 +259,7 @@ describe('C337 · проект КП из комплекта Hermes', () => {
     expect(done.version).toBe(agreed.version + 1);
     expect(done.issued.packId).toBeTruthy();
     expect(done.issued.items).toHaveLength(2);
+    await get(url + '/product-drafts').expect(409);
     expect(responses[1].body.issued).toEqual(done.issued);
     expect((await issue(url, agreed.version).expect(201)).body.issued).toEqual(done.issued);
     await approve(url, 1, done.version).expect(409);
@@ -434,5 +438,120 @@ describe('C337 · проект КП из комплекта Hermes', () => {
       .toMatchObject({ total: 521.04, terms: 'Оплата: По счёту\nПоставка: Самовывоз' });
     expect(records.find(r => String(r.companyId) === companies[1].companyId)?.terms).toBeFalsy();
     await binary(url + '/zip', 'application/zip', { version: result.version });
+  });
+
+  async function draftProject(key: string, a: string, b: string, variant = '') {
+    const rows = [
+      { ...first, name: a, description: a + ' 115 см' + variant },
+      { ...second, name: b, description: b + ' 84 см', review: 'АНАЛОГ · закрыто' },
+    ];
+    const photo = await sharp(png).negate().png().toBuffer();
+    const project = (await upload(await archive('c350-' + key, 1, 'Проект C350', rows, photo)).expect(201)).body;
+    const url = base + '/' + project.id;
+    const route = url + '/product-drafts';
+    const plan = async () => (await get(route).expect(200)).body;
+    const submit = ({ version, planHash }: { version: number; planHash: string }, sourceKeys: string[], token = admin) =>
+      post(route, token).send({ version, planHash, sourceKeys });
+    return { project, url, route, plan, submit, rows };
+  }
+
+  it('C350 · два №9, права, фото выбранной строки, повтор и гонка внутри проекта', async () => {
+    const catalog = db().collection('products');
+    const before = await catalog.countDocuments();
+    const { project, url, route, plan, submit, rows } = await draftProject('photos', 'Трамплин', 'Беседка');
+    const p = await plan();
+    expect(p).toMatchObject({ version: project.version, planHash: expect.stringMatching(/^[a-f0-9]{64}$/),
+      items: rows.map(r => ({ sourceKey: r.sourceKey, sourceNo: '9', action: 'create', reason: expect.any(String) })) });
+    expect(await plan()).toEqual(p);
+    for (const token of [noMoney, scoped]) {
+      await get(route, token).expect(403);
+      await submit(p, [second.sourceKey], token).expect(403);
+    }
+    await submit(p, [second.sourceKey, second.sourceKey]).expect(400);
+    await submit(p, [first.sourceKey, 'нет']).expect(409);
+    await submit({ ...p, planHash: '0'.repeat(64) }, [second.sourceKey]).expect(409);
+    expect(await catalog.countDocuments()).toBe(before);
+    const apply = () => submit(p, [second.sourceKey]);
+    const results = await Promise.all([apply(), apply()]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    await apply().expect(409);
+    const saved = (await get(url).expect(200)).body;
+    expect(saved.version).toBe(project.version + 1);
+    expect(saved.lines[0]).toEqual(project.lines[0]);
+    expect(saved.lines[1]).toMatchObject(rows[1]);
+    const id = saved.lines[1].productId;
+    expect(id).toMatch(/^[a-f0-9]{24}$/);
+    const doc = await catalog.findOne({ _id: new Types.ObjectId(id) });
+    expect(doc).toMatchObject({ status: 'draft', sku: expect.stringMatching(/^КП-[A-F0-9]{16}$/),
+      name: rows[1].name, description: rows[1].description, unit: rows[1].unit, basePrice: 0, listPrice: 0,
+      draftOrigin: { projectId: new Types.ObjectId(project.id), sourceKey: second.sourceKey } });
+    expect(JSON.stringify(doc)).not.toMatch(/закрыто|Закупка-C337|example\.org|priceSource|markupPct|review/i);
+    const photo = '/api/showcase/' + id + '/draft-photo';
+    const jpg = await binary(photo, 'image/jpeg');
+    expect(jpg.equals(await binary(url + '/images/1', 'image/jpeg'))).toBe(true);
+    expect(jpg.equals(await binary(url + '/images/0', 'image/jpeg'))).toBe(false);
+    expect((await sharp(await binary(photo, 'image/jpeg', { thumb: 1 })).raw().toBuffer()).length).toBeGreaterThan(0);
+    await http().get(photo).expect(401);
+    await get(photo, scoped).expect(403);
+    await get(photo, noMoney).expect(403);
+    await get('/api/showcase/' + products[0] + '/draft-photo').expect(404);
+    await get(photo).query({ thumb: 2 }).expect(400);
+    const next = await plan();
+    expect(next.items[1].action).toBe('bound');
+    await submit(next, [second.sourceKey]).expect(409);
+    expect(await catalog.countDocuments()).toBe(before + 1);
+  });
+
+  it('C350 · откатывает первую вставку при отказе базы на второй', async () => {
+    const { project, url, plan, submit } = await draftProject('rollback', 'Скалодром', 'Фонтан');
+    const catalog = db().collection('products');
+    const p = await plan();
+    expect(p.items).toMatchObject([{ action: 'create' }, { action: 'create' }]);
+    // Искусственный предел в одну позицию только для этого учебного проекта.
+    const filter = { 'draftOrigin.projectId': new Types.ObjectId(project.id) };
+    const index = await catalog.createIndex({ 'draftOrigin.projectId': 1 },
+      { name: 'c350_rollback', unique: true, partialFilterExpression: filter });
+    try {
+      await submit(p, [first.sourceKey, second.sourceKey]).expect(409);
+      expect(await catalog.countDocuments(filter)).toBe(0);
+      expect((await get(url).expect(200)).body.lines).toEqual(project.lines);
+      expect(await plan()).toEqual(p);
+    } finally {
+      await catalog.dropIndex(index);
+    }
+    await submit(p, [first.sourceKey, second.sourceKey]).expect(200);
+    expect(await catalog.countDocuments(filter)).toBe(2);
+  });
+
+  it('C350 · при гонке разных проектов повторно предлагает связь с единственным черновиком', async () => {
+    const projects = await Promise.all(['one', 'two'].map(key => draftProject(key, 'Песочница', 'Зонт')));
+    const plans = await Promise.all(projects.map(p => p.plan()));
+    const results = await Promise.all(projects.map((p, i) => p.submit(plans[i], [first.sourceKey])));
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const other = projects[results.findIndex(r => r.status === 409)];
+    const p = await other.plan();
+    expect(p.items[0].action).toBe('link');
+    const linked = (await other.submit(p, [first.sourceKey]).expect(200)).body;
+    expect(linked.lines[0].productId).toBe(results.find(r => r.status === 200)!.body.lines[0].productId);
+    expect(await db().collection('products').countDocuments({ name: 'Песочница' })).toBe(1);
+  });
+
+  it('C350 · останавливает разные исполнения и скрытые совпадения без частичной записи', async () => {
+    const a = await draftProject('small', 'Качели', 'Вазон');
+    const b = await draftProject('large', 'Качели', 'Горка', ' со спинкой');
+    const pa = await a.plan(), pb = await b.plan();
+    const results = await Promise.all([a.submit(pa, [first.sourceKey]), b.submit(pb, [first.sourceKey])]);
+    expect(results.map(r => r.status).sort()).toEqual([200, 409]);
+    const other = results[0].status === 409 ? a : b;
+    const p = await other.plan();
+    expect(p.items[0].action).toBe('review');
+    await other.submit(p, [first.sourceKey, second.sourceKey]).expect(409);
+    const row = other.rows[1];
+    await db().collection('products').insertOne({ name: row.name, description: row.description, sku: 'C350-hidden',
+      unit: row.unit, deletedAt: new Date() });
+    await other.submit(p, [second.sourceKey]).expect(409);
+    expect((await other.plan()).items[1].action).toBe('review');
+    expect(await db().collection('products').countDocuments({ name: row.name })).toBe(1);
+    expect((await get(other.url).expect(200)).body.version).toBe(other.project.version);
   });
 });

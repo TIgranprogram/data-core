@@ -1,10 +1,17 @@
 import { Type } from 'class-transformer';
 import { ApiProperty } from '@nestjs/swagger';
 import { ProjectTemplate } from './project-template';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsMongoId, IsNumber, IsObject, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsInt, IsMongoId, IsNumber, IsObject, IsString, Matches, Max, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 export class ProjectVersion {
   @ApiProperty() @IsInt() @Min(1) version!: number;
+}
+
+export class ProjectDraftSelection extends ProjectVersion {
+  @ApiProperty() @IsString() @Matches(/^[0-9a-f]{64}$/) planHash!: string;
+  @ApiProperty({ type: [String] }) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ArrayUnique()
+  @IsString({ each: true }) @MaxLength(128, { each: true }) @Matches(/\S/, { each: true })
+  sourceKeys!: string[];
 }
 
 export class ProjectTemplatePreview extends ProjectVersion {
