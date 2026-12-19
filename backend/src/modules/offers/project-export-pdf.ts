@@ -199,7 +199,7 @@ function render(doc: PDFKit.PDFDocument, project: ProjectExport, images: (Buffer
         let used = 15;
         const begin = offset;
         while (offset < info.length && y + used + info[offset].height <= bottom) used += info[offset++].height;
-        if (begin === offset) throw new BadRequestException('Слишком длинная шапка проекта для печати');
+        if (begin === offset) throw new BadRequestException('Слишком длинная шапка КП для печати');
         const h = Math.max(minimum, used);
         rect(left, y, body, h, i % 2 ? (client ? '#F7F7F7' : mist) : white);
         if (!client && (!line.article || !line.description || line.issues.length || !line.image || price == null)) rect(left, y, 2.5, h, '#D69727');
@@ -256,7 +256,7 @@ export async function projectPdf(project: ProjectExport, client = false, zones?:
   const images = await thumbnails(project);
   const doc = guardDoc(new PDFDocument({ autoFirstPage: false, margin: 0 }), 'Проверка КП');
   const seller = project.companies[0];
-  const letter = client && seller?.pdfEdition === 2 && seller.template?.layout === 'compact';
+  const letter = client && (seller?.pdfEdition === 2 || seller?.pdfEdition === 3) && seller.template?.layout === 'compact';
   doc.registerFont('regular', font(false, letter));
   doc.registerFont('bold', font(true, letter));
   return new Promise<Buffer>((resolve, reject) => {
@@ -265,7 +265,7 @@ export async function projectPdf(project: ProjectExport, client = false, zones?:
     doc.once('error', reject);
     doc.once('end', () => resolve(Buffer.concat(buffers)));
     const firm = project.companies[0];
-    if (client && firm?.pdfEdition === 2 && firm.template) drawClientProposal(doc, project, firm, firm.template, images, zones);
+    if (client && (firm?.pdfEdition === 2 || firm?.pdfEdition === 3) && firm.template) drawClientProposal(doc, project, firm, firm.template, images, zones);
     else render(doc, project, images, client, client ? zones : undefined);
     doc.end();
   });

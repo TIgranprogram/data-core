@@ -120,7 +120,7 @@ function addDocument(out: ImportedProject['documents'], original: string, buffer
   validate(name.length <= 200 && name === name.trim() && !/^[. ]|[<>:"/\\|?*\p{Cc}\p{Cf}]/u.test(name) &&
     !/^(?:con|prn|aux|nul|com\d|lpt\d)\./i.test(name) && /\.(pdf|docx|xlsx)$/i.test(name),
     'Нужен документ с корректным именем и расширением PDF, DOCX или XLSX');
-  validate(!out.some(item => item.name.toLowerCase() === name.toLowerCase()), 'Повторяется имя документа проекта');
+  validate(!out.some(item => item.name.toLowerCase() === name.toLowerCase()), 'Повторяется имя документа КП');
   const message = 'Содержимое документа не соответствует расширению файла';
   if (/\.pdf$/i.test(name)) {
     validate(buffer.subarray(0, 5).toString('latin1') === '%PDF-' && buffer.subarray(-1024).includes('%%EOF'), message);
@@ -145,10 +145,10 @@ export async function parseOfferProject(archive: Buffer, documents: { originalna
     const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await manifest.read()));
     fields(data, ['schema', 'projectKey', 'revision', 'title', 'lines'], 'manifest.json');
     validate(data.schema === 'tiit.offer.v1', 'Поддерживается формат tiit.offer.v1');
-    const projectKey = text(data.projectKey, 'ключ проекта', 128, true);
-    const revision = decimal(data.revision, 'ревизия проекта', 1, Number.MAX_SAFE_INTEGER, 0);
-    const title = text(data.title, 'название проекта', 300, true);
-    validate(Array.isArray(data.lines) && data.lines.length && data.lines.length <= MAX_LINES, 'В проекте должно быть от 1 до 200 строк');
+    const projectKey = text(data.projectKey, 'ключ КП', 128, true);
+    const revision = decimal(data.revision, 'ревизия КП', 1, Number.MAX_SAFE_INTEGER, 0);
+    const title = text(data.title, 'название КП', 300, true);
+    validate(Array.isArray(data.lines) && data.lines.length && data.lines.length <= MAX_LINES, 'В КП должно быть от 1 до 200 строк');
     const keys = new Set<string>();
     const rows = data.lines.map((row, i) => readLine(row, i, keys));
     const images = new Set(rows.map(row => row.image).filter(Boolean));
@@ -175,6 +175,6 @@ export async function parseOfferProject(archive: Buffer, documents: { originalna
     return { projectKey, revision, title, lines: rows.map(row => row.line), documents: originals };
   } catch (error) {
     if (error instanceof BadRequestException) throw error;
-    throw new BadRequestException('Проверьте ZIP, manifest.json и кодировку имён файлов проекта');
+    throw new BadRequestException('Проверьте ZIP, manifest.json и кодировку имён файлов КП');
   }
 }

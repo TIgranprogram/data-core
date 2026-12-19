@@ -72,7 +72,7 @@ describe('C350 · выбор строк КП', () => {
     } finally { deleteRoleSections(user.role); }
   });
 
-  it('замена карточки, версии или проекта требует нового просмотра даже при том же артикуле', async () => {
+  it('замена карточки, версии или КП требует нового просмотра даже при том же артикуле', async () => {
     const { db } = catalog([target]);
     const preview = await draftPlan(db, id, 2, [line]);
     expect(preview.plan[0].action).toBe('link');
@@ -102,6 +102,6 @@ describe('C350 · выбор строк КП', () => {
     const { planHash } = await draftPlan(db, id, 1, [line]);
     await expect(bindDrafts(db, {} as ClientSession, id, [line], {
       version: 1, planHash, sourceKeys: [line.sourceKey],
-    })).rejects.toThrow('Файл проекта повреждён');
+    })).rejects.toThrow('Файл КП повреждён');
   });
 });

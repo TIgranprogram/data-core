@@ -20,10 +20,11 @@ describe('Печатные различия для одинакового зак
       expect(Math.abs(Number(call('37')[2]) + 6 - Number(y) - Number(h) / 2)).toBeLessThan(1);
     } finally { text.mockRestore(); rect.mockRestore(); }
   });
-  it.each(['classic', 'compact', 'photo'] as const)('%s · сохраняет факты, различается порядок, сумма печатается один раз', async layout => {
+  it.each([['classic', 3], ['compact', 3], ['photo', 3], ['compact', 2]] as const)(
+    '%s · редакция %s · сохраняет факты, порядок и сумму', async (layout, pdfEdition) => {
     const input: ProjectExport = {
       title: 'Парк', customer: 'Заказчик', revision: 1, issues: ['Скрыто'],
-      companies: [{ pdfEdition: 2, name: 'Фирма', number: 'КП-0184/А-2', markupPct: 10, template: {
+      companies: [{ pdfEdition, name: 'Фирма', number: 'КП-0184/А-2', markupPct: 10, template: {
         ...defaultProjectTemplate(), layout, payment: 'Аванс 20 %', delivery: 'Со склада',
         details: 'Реквизиты '.repeat(95) + 'КОНЕЦ',
       } }],
@@ -54,6 +55,8 @@ describe('Печатные различия для одинакового зак
       const name = values.findIndex(v => v.endsWith('Скамья'));
       expect(name).toBeGreaterThan(0);
       expect(values.includes('Кол-во')).toBe(layout === 'classic');
+      expect(printed.includes('по проекту')).toBe(pdfEdition === 2);
+      expect(printed.includes('для объекта')).toBe(layout === 'compact' && pdfEdition === 3);
       expect(printed.includes('Предлагаем поставить')).toBe(layout === 'compact');
       expect(values.includes('1. Скамья')).toBe(layout === 'photo');
       expect(printed).not.toContain('СМЕТА ПО ПОЗИЦИЯМ');

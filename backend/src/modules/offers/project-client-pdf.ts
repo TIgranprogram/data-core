@@ -108,7 +108,8 @@ export function drawClientProposal(doc: PDFKit.PDFDocument, project: ProjectExpo
       const addr = draw(wrap(project.customer || '', 201, 12), R - 227, y, 201);
       y = Math.max(addr, draw(wrap(tag, 232, 11), X + 26, sender + 4, 232)) + 24;
       put(title, X, y, W, 15, true, 'center');
-      y = draw(wrap('Предлагаем поставить следующие изделия по проекту «' + project.title.replaceAll('«', '„').replaceAll('»', '“') + '».', W - 52, 12), X + 26, y + 34, W - 52) + 6;
+      const subject = firm.pdfEdition === 2 ? 'по проекту' : 'для объекта';
+      y = draw(wrap('Предлагаем поставить следующие изделия ' + subject + ' «' + project.title.replaceAll('«', '„').replaceAll('»', '“') + '».', W - 52, 12), X + 26, y + 34, W - 52) + 6;
     } else {
       const head = draw(wrap(project.title, 323, 20, true), X, y, 323, 'left', ink);
       const sender = draw(wrap(firm.name, 185, 11, true), R - 185, y, 185, 'right');

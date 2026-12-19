@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException } from '@nestjs/common';
 import { Types, type Connection } from 'mongoose';
-import { allPrices, estimatedPrice, projectPrice, projectTotal, thumbnails } from './project-export-data';
+import { allPrices, estimatedPrice, projectTotal, thumbnails } from './project-export-data';
 import type { OfferBackgroundsService } from './offer-backgrounds.service';
 import type { OfferProjectsService } from './offer-projects.service';
 import { projectClientExcel, projectExcel, projectPdf, type ProjectExport } from './project-export';
@@ -8,7 +8,7 @@ import { readProjectFiles } from './project-files';
 import { clientSku, type SavedLine } from './project-match';
 import { projectTerms } from './project-approval';
 import { projectZip } from './project-zip';
-import type { IssueSnapshot } from './project-issue';
+import { issuedLine, type IssueSnapshot } from './project-issue';
 
 export const exportTypes = ['excel', 'pdf', 'preview-excel', 'preview-pdf', 'client-excel', 'client-pdf'] as const;
 export type ExportType = typeof exportTypes[number];
@@ -16,7 +16,7 @@ type Db = NonNullable<Connection['db']>;
 type View = Awaited<ReturnType<OfferProjectsService['get']>> & { issueSnapshots?: IssueSnapshot[] };
 type Company = View['companies'][number];
 
-const changed = () => new ConflictException('КП изменилось или удалено. Сверьте его с проектом перед выгрузкой');
+const changed = () => new ConflictException('КП изменилось или удалено. Сверьте данные с исходным КП перед выгрузкой');
 
 // Из сверенного проекта наружу уходит только пара своей фирмы. Для ZIP проверяем весь выпуск одним чтением.
 async function verifyIssued(db: Db, project: View, saved: SavedLine[], firms: Company[], legacyExcel = false) {
@@ -40,7 +40,7 @@ async function verifyIssued(db: Db, project: View, saved: SavedLine[], firms: Co
     const snapshot = project.issueSnapshots?.find(s => s.companyId === firm.companyId);
     const legacy = legacyExcel && !firm.template && !project.issueSnapshots;
     if (!legacy && (!project.ready || !firm.approved || !firm.template || !project.lines.length)) {
-      throw new ConflictException('Для клиентских файлов требуется согласованный выпуск проекта');
+      throw new ConflictException('Для клиентских файлов требуется согласованный выпуск КП');
     }
     // При первой копии одиночного КП copyMany присваивает исходной карточке группу.
     const regrouped = pack.items.length === 1 && pack.packId === null && /^[a-f0-9]{24}$/.test(card?.packId ?? '');
@@ -55,10 +55,10 @@ async function verifyIssued(db: Db, project: View, saved: SavedLine[], firms: Co
         saved.some((l, k) => {
           const i = card.items[k];
           if (l.basePrice == null || !l.image || !l.productId || !l.confirmedSku || l.review) return true;
-          const price = projectPrice(l.basePrice, l.markupPct, firm.markupPct);
-          return !i || i.scopeState === 'excluded' || i.productName !== l.name || (i.productSku ?? '') !== clientSku(l) || String(i.productId) !== l.productId ||
-            i.quantity !== l.quantity || i.unit !== l.unit || i.description !== l.description || i.color || i.size || i.photoUrl ||
-            i.projectPhoto?.sha !== l.image.sha || i.unitPrice !== price || i.total !== projectTotal(price, l.quantity);
+          const expected = issuedLine(l, firm.markupPct);
+          return !i || i.scopeState === 'excluded' || i.productName !== expected.productName || (i.productSku ?? '') !== (expected.productSku ?? '') || String(i.productId) !== expected.productId ||
+            i.quantity !== expected.quantity || i.unit !== expected.unit || i.description !== expected.description || i.color || i.size || i.photoUrl ||
+            i.projectPhoto?.sha !== l.image.sha || i.unitPrice !== expected.unitPrice || i.total !== projectTotal(expected.unitPrice, expected.quantity);
         })) throw changed();
     return { ...firm, name: snapshot?.name ?? firm.name, number: legacy ? undefined : offer.number };
   });
@@ -115,7 +115,7 @@ export async function createExport(db: Db, bgs: OfferBackgroundsService,
     return kind === 'excel' ? projectExcel(input) : projectPdf(input);
   }
   const selected = project.companies.filter(c => c.companyId === companyId);
-  if (selected.length !== 1) throw new BadRequestException('Выберите фирму проекта');
+  if (selected.length !== 1) throw new BadRequestException('Выберите фирму для КП');
   const draft = kind === 'preview-excel' || kind === 'preview-pdf';
   const companies = draft ? selected : await verifyIssued(db, project, saved, selected, kind === 'client-excel');
   const pdf = kind.endsWith('pdf');
@@ -127,7 +127,7 @@ export async function createExport(db: Db, bgs: OfferBackgroundsService,
 export async function createProjectZip(db: Db, bgs: OfferBackgroundsService, project: View, saved: SavedLine[]) {
   const selected = project.companies;
   if (!selected.length || new Set(selected.map(f => f.companyId)).size !== selected.length) {
-    throw new BadRequestException('Выберите фирмы проекта без повторов');
+    throw new BadRequestException('Выберите фирмы для КП без повторов');
   }
   const firms = project.issued ? await verifyIssued(db, project, saved, selected) : selected;
   const common = await prepare(db, project, saved, false, selected);

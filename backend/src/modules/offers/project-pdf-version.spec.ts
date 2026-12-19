@@ -62,13 +62,13 @@ describe('Проектное КП · версия клиентского PDF', (
   it('в смешанном проекте фиксирует новую вёрстку только для вновь подписанной фирмы', async () => {
     const { service, row, updateOne } = fixture([oldFirm, newFirm]);
     const before = await service.get(actor, id);
-    expect(before.companies.map(f => f.pdfEdition)).toEqual([undefined, 2]);
+    expect(before.companies.map(f => f.pdfEdition)).toEqual([undefined, 3]);
     await service.approve(actor, id, oldId, 3);
     expect(updateOne).not.toHaveBeenCalled();
     const after = await service.approve(actor, id, newId, 3);
     expect(after.version).toBe(4);
     expect(row.companies[0]).toStrictEqual(oldFirm);
-    expect(row.companies[1]).toMatchObject({ ...newFirm, pdfEdition: 2, approval: { by: actor.id } });
+    expect(row.companies[1]).toMatchObject({ ...newFirm, pdfEdition: 3, approval: { by: actor.id } });
     await expect(service.download(actor, id, 'preview-pdf', 3, oldId)).rejects.toThrow(ConflictException);
     await expect(service.approve({ ...actor, keyScope: { access: 'full' } }, id, oldId, 4)).rejects.toThrow(ForbiddenException);
     await expect(service.get({ ...actor, organizationId: newId }, id)).rejects.toThrow(NotFoundException);
@@ -86,11 +86,11 @@ describe('Проектное КП · версия клиентского PDF', (
     const { service, row } = fixture([oldFirm]);
     const forged = { ...oldFirm, pdfEdition: 1 };
     const edited = await service.save(actor, id, { version: 3, customer: 'Получатель', lines: [line], companies: [forged] });
-    expect(edited.companies[0]).toMatchObject({ approved: false, pdfEdition: 2 });
+    expect(edited.companies[0]).toMatchObject({ approved: false, pdfEdition: 3 });
     expect(row.companies[0]).not.toHaveProperty('approval');
     expect(row.companies[0]).not.toHaveProperty('pdfEdition');
     await service.approve(actor, id, oldId, 4);
-    expect(row.companies[0]).toMatchObject({ pdfEdition: 2, approval: { by: actor.id } });
+    expect(row.companies[0]).toMatchObject({ pdfEdition: 3, approval: { by: actor.id } });
   });
 
   it('показывает новую редакцию при правке шаблона, оставляя сохранённый образец в старой', async () => {

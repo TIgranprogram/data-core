@@ -1,4 +1,5 @@
 import { api, apiBlob, session } from '../../core/api.js';
+import { patch } from '../../core/router.js';
 import { h } from '../../core/dom.js';
 import { parseNum } from '../../core/format.js';
 import { button, confirmDlg, draggable, segmented } from '../../ui/kit/index.js';
@@ -21,9 +22,15 @@ function editable(record) {
   return draft;
 }
 
-export const canOpenOfferEditor = (row) => session.canMoney && session.canEditOrders && (row.status !== 'paid' || (isAdmin() && !row.orderId));
-export const offerEditorButton = (row, ctx) => canOpenOfferEditor(row)
-  ? button({ label: 'Открыть в редакторе', kind: 'primary', onClick: () => openOfferEditor(row.id, ctx.reload) }) : null;
+export const canOpenOfferEditor = (row) => !row.issuedFrom && session.canMoney && session.canEditOrders && (row.status !== 'paid' || (isAdmin() && !row.orderId));
+const openSource = id => patch({ of: 'offerproject', open: id, new: undefined, fill: undefined }, { kind: 'card' });
+
+export function offerEditorButton(row, ctx) {
+  if (row.issuedFrom) return session.sees('offerproject')
+    ? button({ label: 'Открыть исходное КП', kind: 'primary', onClick: () => openSource(row.issuedFrom) }) : null;
+  return canOpenOfferEditor(row)
+    ? button({ label: 'Открыть в редакторе', kind: 'primary', onClick: () => openOfferEditor(row.id, ctx.reload) }) : null;
+}
 
 export async function openOfferEditor(id, onSaved) {
   if (document.querySelector('.offer-editor')) return;
@@ -33,6 +40,7 @@ export async function openOfferEditor(id, onSaved) {
     [saved, backgrounds, customers] = await Promise.all([api(path), api('/offers/backgrounds'), loadOfferParties()]);
   } catch (e) { toastError(e); return; }
   if (document.querySelector('.offer-editor')) return;
+  if (saved.issuedFrom) return openSource(saved.issuedFrom);
   const parties = partyOptions(customers.parties, customers.recent);
   let initial = editable(saved), draft = structuredClone(initial), view = 'document';
   const newRows = new WeakSet();

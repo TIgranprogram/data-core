@@ -171,3 +171,23 @@ test('Ручное КП: в новом формате только бланки 
   assert.deepEqual(await options(first), ['', 'a']);
   assert.equal(await first.inputValue(), '');
 });
+
+test('КП с номером открывает согласованный источник, отдельная копия остаётся редактируемой', async t => {
+  const { page } = await mount(t);
+  await page.evaluate(async () => {
+    const { session } = await import('./core/api.js');
+    session.user = { role: 'manager', canMoney: true };
+    const { offerEditorButton } = await import('./sections/offers/editor.js');
+    location.hash = 'offers?open=card';
+    const row = { status: 'draft', id: 'card', issuedFrom: '123456789012345678901234' };
+    document.querySelector('main').replaceChildren(offerEditorButton(row, {}));
+    window.copy = () => document.querySelector('main').replaceChildren(offerEditorButton({ status: 'draft', id: 'copy' }, {}));
+  });
+  const button = name => page.getByRole('button', { name, exact: true });
+  assert.equal(await button('Открыть в редакторе').count(), 0);
+  await button('Открыть исходное КП').click();
+  assert.match(page.url(), /of=offerproject/);
+  assert.match(page.url(), /open=123456789012345678901234/);
+  await page.evaluate(() => window.copy());
+  await button('Открыть в редакторе').waitFor();
+});

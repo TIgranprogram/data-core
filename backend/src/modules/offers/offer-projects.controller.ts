@@ -21,13 +21,13 @@ class ProjectAccess implements CanActivate {
   canActivate(ctx: ExecutionContext) {
     const user = getAuthenticatedUser(ctx);
     if (!canOpenProjects(user)) {
-      throw new ForbiddenException('Редактор проектов требует прав на КП и денежные документы');
+      throw new ForbiddenException('Для редактирования нужны права на КП и денежные документы');
     }
     const req = ctx.switchToHttp().getRequest<{ headers: Record<string, string> }>();
     if (req.headers['content-type']?.startsWith('multipart/form-data')) {
       const size = Number(req.headers['content-length']);
       if (!Number.isSafeInteger(size) || size <= 0 || size > 65 * 1024 * 1024) {
-        throw new PayloadTooLargeException('Укажите размер запроса. Комплект проекта ограничен 64 МБ');
+        throw new PayloadTooLargeException('Укажите размер запроса. Размер архива КП ограничен 64 МБ');
       }
     }
     return true;
@@ -72,7 +72,7 @@ export class OfferProjectsController {
   }))
   upload(@CurrentUser() user: AuthenticatedUser, @UploadedFiles() uploads: { file?: Upload[]; documents?: Upload[] },
     @Query('createOnly') flag?: string) {
-    if (!uploads?.file?.[0]?.buffer?.length) throw new BadRequestException('Выберите ZIP проекта');
+    if (!uploads?.file?.[0]?.buffer?.length) throw new BadRequestException('Выберите ZIP КП');
     if (flag !== undefined && flag !== '1') throw new BadRequestException('Неизвестный режим создания');
     return this.projects.upload(user, uploads.file[0].buffer, uploads.documents ?? [], flag === '1');
   }

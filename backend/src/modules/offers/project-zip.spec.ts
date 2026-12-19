@@ -130,20 +130,20 @@ describe('C347 · пробное оформление проекта КП', () =
     const { row, read, actor, service, dto, preview } = await setup();
     await expect(service.previewTemplate({ ...actor, organizationId: id() }, row.id, dto)).rejects.toThrow('не найден');
     await expect(service.previewTemplate(actor, row.id, { ...dto, companyId: id() })).rejects.toThrow('Выберите фирму');
-    await expect(service.previewTemplate(actor, row.id, { ...dto, version: 1 })).rejects.toThrow('изменился');
+    await expect(service.previewTemplate(actor, row.id, { ...dto, version: 1 })).rejects.toThrow('КП изменилось');
     const long = 'а'.repeat(1000);
     await expect(service.previewTemplate(actor, row.id, { ...dto, template: {
       ...dto.template, payment: long, delivery: long, warranty: long,
     } })).rejects.toThrow('3000');
     row.issued = { packId: id(), items: [] };
-    await expect(preview()).rejects.toThrow('изменился');
+    await expect(preview()).rejects.toThrow('КП изменилось');
     expect(read).not.toHaveBeenCalled();
   });
 
   it('отбрасывает готовый PDF, если во время печати изменилась версия проекта', async () => {
     const { row, dto, findOne, preview } = await setup();
     findOne.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
-    await expect(preview()).rejects.toThrow('изменился');
+    await expect(preview()).rejects.toThrow('КП изменилось');
     expect(findOne.mock.calls[1][0]).toEqual({ _id: row._id, scope: row.scope, version: dto.version, issued: { $exists: false } });
   });
 });

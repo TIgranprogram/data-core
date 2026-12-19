@@ -21,7 +21,7 @@ export class ProjectDraftPhotoController {
   @Header('Cache-Control', 'private, no-store')
   @ApiQuery({ name: 'thumb', required: false })
   async photo(@CurrentUser() user: AuthenticatedUser, @Param('id') id: string, @Query('thumb') thumb?: string) {
-    if (user.organizationId) throw new ForbiddenException('Фото общего проекта недоступно при ограничении по фирме');
+    if (user.organizationId) throw new ForbiddenException('Фото общего КП недоступно при ограничении по фирме');
     if (thumb !== undefined && thumb !== '1') throw new BadRequestException('Укажите thumb=1 для миниатюры');
     const db = this.connection.db!;
     const product = await db.collection('products').findOne({

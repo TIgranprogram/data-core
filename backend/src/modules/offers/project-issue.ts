@@ -1,6 +1,8 @@
 import { ConflictException } from '@nestjs/common';
 import { Types, type ClientSession, type Connection } from 'mongoose';
 import type { OfferBackgroundsService, ResolvedBg } from './offer-backgrounds.service';
+import { projectPrice } from './project-export-data';
+import { clientSku, type SavedLine } from './project-match';
 import { projectFileBatch, type ProjectFile } from './project-files';
 
 export interface ProjectIssue {
@@ -22,12 +24,12 @@ export type IssueSnapshot = {
 export async function prepareIssueSnapshots(bgs: OfferBackgroundsService, firms: { companyId: string; name: string }[]) {
   const batch = projectFileBatch();
   const pages: Pick<IssueSnapshot, 'companyId' | 'name' | 'first' | 'next'>[] = [];
-  const page = ({ jpeg, textTop, textBottom }: ResolvedBg) => ({ jpeg: jpeg ? batch.add(jpeg) : null, textTop, textBottom });
+  const page = (companyId: string, { jpeg, textTop, textBottom }: ResolvedBg) => ({ jpeg: jpeg ? batch.add(jpeg, companyId) : null, textTop, textBottom });
   for (const { companyId, name } of firms) {
     const company = new Types.ObjectId(companyId);
     const [first, next] = await Promise.all([bgs.resolveForPack(1, null, company), bgs.resolveForPack(2, null, company)]);
     if (!first.jpeg?.length) throw new ConflictException('Проверьте доступность бланка выбранной фирмы');
-    pages.push({ companyId, name, first: page(first), next: page(next) });
+    pages.push({ companyId, name, first: page(companyId, first), next: page(companyId, next) });
   }
   return async (db: NonNullable<Connection['db']>, session: ClientSession, projectId: Types.ObjectId,
     pack: IssuedPack): Promise<IssueSnapshot[]> => {
@@ -45,5 +47,15 @@ export async function prepareIssueSnapshots(bgs: OfferBackgroundsService, firms:
     });
     await batch.write(db, session);
     return snapshots;
+  };
+}
+
+// В карточку с номером переносим только клиентские поля. Исходная цена и заметки остаются в ТЗ.
+export function issuedLine(line: SavedLine, companyPct = 0) {
+  if (!line.productId || line.basePrice == null) throw new ConflictException('Проверьте изделие и цену в КП');
+  return {
+    productId: line.productId, productName: line.name, productSku: clientSku(line) || undefined,
+    description: line.description, unit: line.unit, quantity: line.quantity,
+    unitPrice: projectPrice(line.basePrice, line.markupPct, companyPct),
   };
 }

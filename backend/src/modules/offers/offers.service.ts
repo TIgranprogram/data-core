@@ -1,5 +1,5 @@
 import { removeDraftCodes } from './project-match';
-import { checkCopyCompany, checkOfferAccess, visibleOffers } from './project-card-access';
+import { checkCopyCompany, checkOfferAccess, issuedSource, visibleOffers } from './project-card-access';
 import type { ProjectIssue } from './project-issue';
 import { projectPrice, projectTotal } from './project-export-data';
 import { randomBytes } from 'crypto';
@@ -92,7 +92,10 @@ export class OffersService {
   }
 
   async toOrder(id: string, user?: AuthenticatedUser) {
-    const o = await this.find(id, user);
+    return this.orderDraft(await this.find(id, user));
+  }
+
+  private async orderDraft(o: Doc) {
     this.assertOrderFromOffer(o);
     const companyName = await this.companyName(o.companyId);
     const productionNo = o.legal ? '' : (await this.salesOrders.nextProductionNo({})).value;
@@ -112,8 +115,7 @@ export class OffersService {
   async createOrder(id: string, dto: OfferCreateOrderDto, user: AuthenticatedUser) {
     const o = await this.find(id, user);
     if (o.legal) return this.createSourceOrder(o, dto, user);
-    this.assertOrderFromOffer(o);
-    const draft = await this.toOrder(id);
+    const draft = await this.orderDraft(o);
     const orderNo = clean(dto.orderNo) || draft.header.orderNo;
     const productionNo = clean(dto.productionNo) || draft.header.productionNo;
     const uid = `offer-order-${String(o._id)}`;
@@ -324,7 +326,9 @@ export class OffersService {
     const o = await this.find(id, user);
     const packId = o.packId ? String(o.packId) : '';
     const packSize = packId ? (await this.packRows(packId, user)).length : null;
-    return this.present(o, await this.companyName(o.companyId), packSize, true);
+    const source = await issuedSource(this.db(), user, o);
+    const card = this.present(o, await this.companyName(o.companyId), packSize, true);
+    return source ? { ...card, issuedFrom: source } : card;
   }
 
   async create(dto: CreateOfferDto, user: AuthenticatedUser) {
@@ -417,7 +421,7 @@ export class OffersService {
   async previewEdited(id: string, dto: UpdateOfferDto, user: AuthenticatedUser, checkProject?: (projectId: string) => Promise<void>) {
     const cur = await this.find(id, user);
     if (cur.offerProjectId) {
-      if (!checkProject) throw new ConflictException('Проверьте доступ к проекту КП');
+      if (!checkProject) throw new ConflictException('Проверьте доступ к КП');
       await checkProject(String(cur.offerProjectId));
     }
     const set = await this.editedFields(cur, dto, true);
@@ -428,6 +432,9 @@ export class OffersService {
 
   async update(id: string, dto: UpdateOfferDto, user?: AuthenticatedUser) {
     const cur = await this.find(id, user);
+    if (await issuedSource(this.db(), user, cur)) {
+      throw new ConflictException('КП уже согласовано. Откройте исходное КП из ТЗ или создайте отдельную копию');
+    }
     const bypass = checkEditable(cur.status, { admin: isAdminActor(user), hasOrder: !!cur.orderId });
     const reason = bypass ? overrideReason(dto.reason) : '';
     const set = await this.editedFields(cur, dto);

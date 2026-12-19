@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import sharp from 'sharp';
 import type { ProjectTemplate } from './project-template';
 
@@ -49,13 +50,19 @@ export function projectTotal(unitPrice: number, quantity: number): number {
   return Number((scaled(unitPrice, 100) * scaled(quantity, 1000) + 500n) / 1000n) / 100;
 }
 
-export function projectCalculation(project: ProjectExport, company: ExportCompany) {
+type PriceLine = Pick<ExportLine, 'basePrice' | 'markupPct' | 'quantity' | 'sourceNo'>;
+
+// Один расчёт для редактора, согласования, PDF и Excel.
+export function calculateLines<T extends PriceLine>(lines: T[], companyPct: number) {
   let total = 0n, priced = 0;
-  const rows = project.lines.map(line => {
+  const rows = lines.map(line => {
     if (line.basePrice == null) return { line, price: null, amount: null };
-    const price = projectPrice(line.basePrice, line.markupPct ?? 0, company.markupPct);
+    const price = projectPrice(line.basePrice, line.markupPct ?? 0, companyPct);
     const amount = projectTotal(price, line.quantity);
     total += scaled(amount, 100);
+    if (amount <= 0 || total > 999999999999999n) {
+      throw new BadRequestException('Проверьте точность цены и суммы в строке ' + line.sourceNo);
+    }
     priced++;
     return { line, price, amount };
   });
@@ -101,4 +108,8 @@ export async function thumbnails(project: ProjectExport) {
 // Во внешние образцы уходит только признак, без замечаний и источника цены.
 export function estimatedPrice(line: Pick<ExportLine, 'basePrice' | 'review'>) {
   return (line.basePrice ?? 0) > 0 && /^АНАЛОГ\s*·/iu.test((line.review || '').trimStart());
+}
+
+export function projectCalculation(project: ProjectExport, company: ExportCompany) {
+  return calculateLines(project.lines, company.markupPct);
 }

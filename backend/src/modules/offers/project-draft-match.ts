@@ -63,7 +63,7 @@ export function planDrafts(lines: SavedLine[], products: DraftProduct[]): DraftI
       return { ...base, action: 'link', productId: String(p._id), sku: p.sku, reason: 'Совпадают название, характеристики и единица' };
     }
     if (l.article) return stop('Уточните артикул из исходного документа');
-    if (rows.some((r, j) => j !== i && (similar(rows[i], r) || similar(r, rows[i])))) return stop('В проекте есть похожая строка');
+    if (rows.some((r, j) => j !== i && (similar(rows[i], r) || similar(r, rows[i])))) return stop('В КП есть похожая строка');
     return { ...base, action: 'create', identity, reason: 'Нет совпадений в каталоге' };
   });
 }

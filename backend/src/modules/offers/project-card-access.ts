@@ -46,3 +46,16 @@ export async function checkOfferAccess(db: Db, user: AuthenticatedUser | undefin
     _id: { $in: [...ids.values()] }, scope: scopeOf(user), issued: { $exists: true },
   }, { session }) !== ids.size) throw new NotFoundException('КП не найдено');
 }
+
+// Старые выпуски без фирменных шаблонов остаются в обычном редакторе.
+// Самостоятельная копия наследует доступ, но редактируется отдельно.
+export async function issuedSource(db: Db, user: AuthenticatedUser | undefined, row: Row) {
+  if (!row.offerProjectId) return null;
+  if (!canOpenProjects(user)) throw new NotFoundException('КП не найдено');
+  const source = await db.collection('offerprojects').findOne({
+    _id: row.offerProjectId, scope: scopeOf(user), issued: { $exists: true },
+  }, { projection: { 'companies.template.layout': 1, 'issueSnapshots.companyId': 1 } });
+  if (!source) throw new NotFoundException('КП не найдено');
+  return source.issueSnapshots || source.companies?.some((c: { template?: unknown }) => c.template)
+    ? String(row.offerProjectId) : null;
+}

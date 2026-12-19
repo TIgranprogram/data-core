@@ -134,7 +134,7 @@ export class OffersController {
     const r = await this.offers.previewEdited(id, dto, user, async projectId => {
       const project = await this.projects.get(user, projectId);
       if (project.companies.some(c => c.template)) {
-        throw new ConflictException('Для согласованного КП используйте PDF из проекта. Правки требуют нового согласования');
+        throw new ConflictException('Скачайте PDF из согласованного КП. Правки требуют нового согласования');
       }
     });
     return this.editorPdfResponse(r, geometryPage, res);

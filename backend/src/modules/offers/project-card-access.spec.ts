@@ -1,12 +1,25 @@
 import { NotFoundException } from '@nestjs/common';
 import { Types } from 'mongoose';
-import { checkCopyCompany, checkOfferAccess, visibleOffers } from './project-card-access';
+import { checkCopyCompany, checkOfferAccess, issuedSource, visibleOffers } from './project-card-access';
 
 describe('C339 · доступ к карточкам и копиям проекта КП', () => {
   const firm = { id: '1', username: 'manager', role: 'manager', organizationId: 'А' };
   const id = new Types.ObjectId();
   const issued = { offerProjectId: id };
   const copy = { sourceOfferProjectId: id };
+
+  it('переход к исходному КП ограничен своей фирмой, копия и старый выпуск независимы', async () => {
+    const findOne = jest.fn().mockResolvedValueOnce({ issueSnapshots: [{ companyId: 'А' }] })
+      .mockResolvedValueOnce({ companies: [{}] }).mockResolvedValueOnce(null);
+    const db = { collection: () => ({ findOne }) } as never;
+    expect(await issuedSource(db, firm, issued)).toBe(String(id));
+    expect(findOne.mock.calls[0][0]).toEqual({ _id: id, scope: 'А', issued: { $exists: true } });
+    expect(await issuedSource(db, firm, copy)).toBeNull();
+    expect(await issuedSource(db, firm, issued)).toBeNull();
+    await expect(issuedSource(db, firm, issued)).rejects.toThrow(NotFoundException);
+    await expect(issuedSource(db, { ...firm, role: 'user' }, issued)).rejects.toThrow(NotFoundException);
+    expect(findOne).toHaveBeenCalledTimes(3);
+  });
 
   it('проверяет пакет и копии одним запросом в текущей транзакции', async () => {
     const countDocuments = jest.fn().mockResolvedValue(1);

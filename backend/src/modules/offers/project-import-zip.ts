@@ -11,7 +11,7 @@ export interface ZipEntry {
 }
 
 function check(ok: unknown): asserts ok {
-  if (!ok) throw new BadRequestException('Повреждён или не поддерживается ZIP проекта');
+  if (!ok) throw new BadRequestException('Повреждён или не поддерживается ZIP КП');
 }
 
 // Только обычные однодисковые ZIP (store/deflate). Читаем в памяти, пути на диске не создаём.
@@ -48,10 +48,10 @@ export function zipEntries(zip: Buffer, maxEntries: number, maxBytes: number): M
     check(mode === 0 || mode === (folder ? 4 : 8));
     check(!folder || !size);
     check(!/[\\:\p{Cc}]/u.test(name) && !(folder ? name.slice(0, -1) : name).split('/').some(s => !s || s === '.' || s === '..'));
-    if (names.has(key)) throw new BadRequestException('Повторяется имя файла в ZIP проекта');
+    if (names.has(key)) throw new BadRequestException('Повторяется имя файла в ZIP КП');
     names.add(key);
     total += size;
-    if (total > maxBytes) throw new BadRequestException('Превышен размер файлов после распаковки проекта');
+    if (total > maxBytes) throw new BadRequestException('Превышен размер файлов после распаковки архива КП');
 
     check(start + 30 <= directory && zip.readUInt32LE(start) === 0x04034b50);
     check(flags === zip.readUInt16LE(start + 6) && method === zip.readUInt16LE(start + 8));

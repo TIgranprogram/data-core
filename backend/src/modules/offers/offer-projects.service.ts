@@ -8,11 +8,11 @@ import type { AuthenticatedUser } from '../../common/decorators/current-user.dec
 import { oid } from '../../common/list-query';
 import { OffersService } from './offers.service';
 import { parseOfferProject } from './project-import';
-import { projectPrice, projectTotal } from './project-export-data';
+import { calculateLines } from './project-export-data';
 import { createExport, createProjectZip, type ExportType } from './project-download';
 import { prepareProjectFiles, readProjectFile, readProjectFiles, type ProjectFile } from './project-files';
-import { clientSku, editLine, projectCatalog, type SavedLine } from './project-match';
-import { prepareIssueSnapshots, type IssuedPack, type IssueSnapshot } from './project-issue';
+import { editLine, projectCatalog, type SavedLine } from './project-match';
+import { issuedLine, prepareIssueSnapshots, type IssuedPack, type IssueSnapshot } from './project-issue';
 import type { ProjectDraftSelection, ProjectEdit, ProjectTemplatePreview } from './project.dto';
 import { bindDrafts, draftPlan, requireDraftAccess } from './project-drafts';
 import { defaultProjectTemplate, type ProjectTemplateEdit } from './project-template';
@@ -26,7 +26,7 @@ type Project = {
   companies: SavedCompany[]; version: number; issued?: IssuedPack; issueSnapshots?: IssueSnapshot[];
 };
 type TemplateRecord = ProjectTemplateEdit & { _id: Types.ObjectId; updatedBy: string; updatedAt: Date };
-const stale = () => new ConflictException('Проект изменился. Откройте свежую версию перед продолжением');
+const stale = () => new ConflictException('КП изменилось. Откройте свежую версию перед продолжением');
 
 @Injectable()
 export class OfferProjectsService {
@@ -65,7 +65,7 @@ export class OfferProjectsService {
 
   async list(user: Actor, projectKey?: string) {
     if (projectKey !== undefined && (typeof projectKey !== 'string' || !projectKey.trim() || projectKey.length > 128)) {
-      throw new BadRequestException('Укажите ключ проекта');
+      throw new BadRequestException('Укажите ключ КП');
     }
     const items = await this.projects.aggregate([
       { $match: { scope: scopeOf(user), ...(projectKey ? { projectKey } : {}) } },
@@ -76,8 +76,8 @@ export class OfferProjectsService {
   }
 
   private async find(user: Actor, id: string, session?: ClientSession) {
-    const row = await this.projects.findOne({ _id: oid(id, 'проекта'), scope: scopeOf(user) }, { session });
-    if (!row) throw new NotFoundException('Проект КП не найден');
+    const row = await this.projects.findOne({ _id: oid(id, 'КП'), scope: scopeOf(user) }, { session });
+    if (!row) throw new NotFoundException('КП не найдено');
     return row;
   }
 
@@ -122,18 +122,7 @@ export class OfferProjectsService {
     const issues: string[] = [];
     if (!row.customer.trim()) issues.push('Укажите заказчика');
     if (!row.companies.length) issues.push('Выберите фирму');
-    const total = (markupPct: number) => {
-      let sum = 0;
-      for (const line of lines) if (line.basePrice !== null) {
-        const price = projectPrice(line.basePrice, line.markupPct, markupPct);
-        const part = Math.round(projectTotal(price, line.quantity) * 100);
-        sum += part;
-        if (part <= 0 || !Number.isSafeInteger(sum) || sum > 999999999999999) {
-          throw new BadRequestException('Проверьте точность цены и суммы в строке ' + line.sourceNo);
-        }
-      }
-      return sum ? sum / 100 : null;
-    };
+    const total = (markupPct: number) => calculateLines(lines, markupPct).total;
     if (!row.companies.length) total(0);
     const selected = row.companies.map(f => {
       const firm = firms.find(c => c.id === f.companyId);
@@ -142,7 +131,7 @@ export class OfferProjectsService {
       if (!snapshot && !firm.hasBlank) issues.push('Нет бланка фирмы ' + firm.name);
       // Версию фиксируем при согласовании. Выпущенные и согласованные до обновления документы сохраняют прежнюю вёрстку.
       // Черновики до появления шаблонов сохраняют исходный classic, как и PATCH без template.
-      const pdfEdition = row.issued || f.approval ? f.pdfEdition : 2;
+      const pdfEdition = row.issued || f.approval ? f.pdfEdition : 3;
       return { ...f, pdfEdition, name: snapshot?.name ?? firm.name, total: total(f.markupPct), template: f.template ?? (row.issued ? undefined : defaultProjectTemplate()) };
     });
     const ready = !issues.length && lines.every(l => !l.issues.length);
@@ -165,7 +154,7 @@ export class OfferProjectsService {
     requireDraftAccess(user);
     const row = await this.find(user, id, session);
     if (row.issued || row.companies.some(c => c.approval)) {
-      throw new ConflictException('Проект согласован или выпущен. Привязка черновиков недоступна');
+      throw new ConflictException('КП согласовано или выпущено. Привязка черновиков недоступна');
     }
     return row;
   }
@@ -201,7 +190,7 @@ export class OfferProjectsService {
   async save(user: Actor, id: string, dto: ProjectEdit) {
     const row = await this.find(user, id);
     if (row.issued || row.version !== dto.version) throw stale();
-    if (row.lines.length !== dto.lines.length) throw new BadRequestException('Сохраните все строки проекта');
+    if (row.lines.length !== dto.lines.length) throw new BadRequestException('Сохраните все строки КП');
     if (new Set(dto.companies.map(c => c.companyId)).size !== dto.companies.length) throw new BadRequestException('Фирма выбрана дважды');
     const catalog = await projectCatalog(this.db);
     const lines = row.lines.map((l, i) => catalog.save(editLine(l, dto.lines[i])));
@@ -222,7 +211,7 @@ export class OfferProjectsService {
     const row = await this.find(user, id);
     const doc = row.documents[index];
     const file = kind === 'original' ? row.archive : kind === 'images' ? row.lines[index]?.image : doc;
-    if (!file) throw new NotFoundException('Нет такого файла проекта');
+    if (!file) throw new NotFoundException('Нет такого файла КП');
     const name = kind === 'original' ? 'project.zip' : kind === 'images' ? 'image.jpg' : doc.name;
     return { bytes: await readProjectFile(this.db, file), name };
   }
@@ -243,7 +232,7 @@ export class OfferProjectsService {
     const row = await this.find(user, id);
     if (row.issued || row.version !== dto.version) throw stale();
     const selected = row.companies.filter(c => c.companyId === dto.companyId);
-    if (selected.length !== 1) throw new BadRequestException('Выберите фирму проекта');
+    if (selected.length !== 1) throw new BadRequestException('Выберите фирму для КП');
     // Как при сохранении проверяем условия, но заменяем шаблон только в копии для печати.
     const draft = projectSnapshot({ ...selected[0], template: dto.template });
     const companies = row.companies.map(c => c.companyId === dto.companyId ? draft : c);
@@ -260,7 +249,7 @@ export class OfferProjectsService {
     const row = await this.find(user, projectId);
     const company = row.companies.find(c => c.companyId === companyId);
     if (!company || !row.issued?.items.some(i => i.companyId === companyId && i.id === cardId.toLowerCase())) {
-      throw new ConflictException('Состав выпуска изменился. Сверьте карточку с проектом');
+      throw new ConflictException('Состав выпуска изменился. Сверьте карточку с исходным КП');
     }
     // До C339 снимка шаблона не было. Для таких карточек остаётся прежняя печать.
     if (!company.template && !row.issueSnapshots) return null;
@@ -280,7 +269,7 @@ export class OfferProjectsService {
     if (row.issued || row.version !== version) throw stale();
     const view = await this.describe(user, row);
     const target = view.companies.find(c => c.companyId === companyId);
-    if (!target) throw new BadRequestException('Выберите фирму проекта');
+    if (!target) throw new BadRequestException('Выберите фирму для КП');
     if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
     if (target.approved) return view;
     const approval = { by: user.id, username: user.username, at: new Date() };
@@ -305,10 +294,7 @@ export class OfferProjectsService {
       await this.offers.createPack({
         customer: row.customer, title: row.title,
         companies: row.companies.map(f => ({ companyId: f.companyId, markupPercent: f.markupPct })),
-        items: row.lines.map(l => ({
-          productId: l.productId!, productName: l.name, productSku: clientSku(l) || undefined, description: l.description,
-          unit: l.unit, quantity: l.quantity, unitPrice: projectPrice(l.basePrice!, l.markupPct, 0),
-        })),
+        items: row.lines.map(l => issuedLine(l)),
       }, user, {
         projectId: id, photos: row.lines.map(l => l.image!),
         layouts: new Map(row.companies.map(f => [f.companyId, f.template!.layout])),
