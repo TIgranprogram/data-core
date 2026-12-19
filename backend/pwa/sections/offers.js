@@ -16,7 +16,7 @@ import { offerHistory, offerPositions, linkOfferContract } from './offer-source.
 import { isAdmin, withReason } from './admin-override.js';
 import { packBlock, openOfferPack, packListMark, funnelButton } from './offer-pack.js';
 import { LAST_KEYS, applyLastToForm, bindCustomer, lastOfferBanner, loadOfferParties, partyOptions, partyPick, rubWas } from './offer-memory.js';
-/** КП: исходный документ, согласованный состав и ручное сопоставление строк с каталогом. */
+/** КП: свободные позиции и данные из каталога. */
 export const STATUS = {
   draft: { label: 'Черновик', tone: 'dim' },
   sent: { label: 'Отправлено', tone: 'info' },
@@ -89,7 +89,7 @@ function itemsWidget(initial, ctx) {
       const differ = typeof past === 'number' && !Number.isNaN(past) && (!(cur > 0) || Math.round(cur * 100) !== Math.round(past * 100));
       const take = differ ? button({ label: `в прошлом КП было ${rubWas(past)} — взять?`, size: 'S', kind: 'ghost', onClick: () => { l.unitPrice = String(past); l.fromLast = true; paint(); } }) : null;
       const from = l.fromLast && !differ ? h('span', { class: 'muted small', 'data-mark': 'last' }, 'из прошлого КП') : null;
-      const desc = l.description ? h('div', { class: 'muted small', title: 'из изделия' }, String(l.description).slice(0, 200), ' · из изделия') : null;
+      const desc = l.description ? h('div', { class: 'muted small' }, String(l.description).slice(0, 200)) : null;
       return h('div', { class: 'of-line' },
         h('div', { class: 'of-l1' },
           h('b', { class: 'of-n' }, String(i + 1)), name,
@@ -328,7 +328,7 @@ export const offers = {
     searchPlaceholder: 'Поиск: номер, заказчик…',
     wrapChips: true,
     emptyText: 'КП пока нет.',
-    emptyHint: 'Добавьте изделия из «Продукции» кнопкой «В КП» или нажмите «+ КП».',
+    emptyHint: 'Нажмите «+ КП» и введите позиции вручную или добавьте их из «Продукции».',
     filters: [
       { key: 'needsReview', label: 'Заполнение', type: 'chips', allLabel: 'Все', options: () => [{ value: '1', label: 'Требует заполнения' }] },
       { key: 'status', label: 'Статус', type: 'chips', options: () => ORDER.map((k) => ({ value: k, label: STATUS[k].label })),

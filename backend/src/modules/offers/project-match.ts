@@ -77,9 +77,7 @@ export async function projectCatalog(db: NonNullable<Connection['db']>, session?
   }
   return {
     initial(l: Source) {
-      const hits = bySku.get(skuKey(l.article));
-      const match = hits?.length === 1 && title(hits[0].name) === title(l.name) ? hits[0] : null;
-      return select(l, match?.id ?? null);
+      return select(l, null);
     },
     save(l: SavedLine) {
       const next = select(l, l.productId);
@@ -93,8 +91,7 @@ export async function projectCatalog(db: NonNullable<Connection['db']>, session?
       delete fields.internalDraftSku;
       const issues: string[] = [];
       const current = byId.get(l.productId || '');
-      if (!l.productId) issues.push('Выберите изделие из реестра');
-      else if (!frozen && (!current || current.sku !== confirmedSku || current.name !== confirmedName ||
+      if (l.productId && !frozen && (!current || current.sku !== confirmedSku || current.name !== confirmedName ||
           bySku.get(skuKey(confirmedSku))?.length !== 1)) issues.push('Проверьте изменившуюся карточку или дубль артикула');
       if (!image) issues.push('Нет фото');
       if (!l.description) issues.push('Нет характеристик');

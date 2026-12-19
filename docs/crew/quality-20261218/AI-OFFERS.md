@@ -105,7 +105,7 @@
 
 ## Где проверить договорённости в коде
 
-- [Экран проекта](../../../backend/pwa/sections/offers/project.js), [сверка каталога](../../../backend/pwa/sections/offers/project-drafts.js), [загрузка частями](../../../backend/pwa/sections/offers/project-upload.js).
+- [КП из ТЗ](../../../backend/pwa/sections/offers/project.js), [загрузка частями](../../../backend/pwa/sections/offers/project-upload.js).
 - [Маршруты](../../../backend/src/modules/offers/offer-projects.controller.ts), [сохранение и версии](../../../backend/src/modules/offers/offer-projects.service.ts), [поля запросов](../../../backend/src/modules/offers/project.dto.ts).
 - [Импорт](../../../backend/src/modules/offers/project-import.ts), [сопоставление](../../../backend/src/modules/offers/project-match.ts), [план операций](../../../backend/src/modules/offers/project-draft-match.ts), [применение плана](../../../backend/src/modules/offers/project-drafts.ts).
 - [Согласование](../../../backend/src/modules/offers/project-approval.ts), [выпуск](../../../backend/src/modules/offers/project-issue.ts), [выдача](../../../backend/src/modules/offers/project-download.ts), [ZIP](../../../backend/src/modules/offers/project-zip.ts), [сквозная проверка](../../../backend/test/e2e/c337-offer-project.e2e-spec.ts).

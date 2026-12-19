@@ -52,9 +52,9 @@ export async function prepareIssueSnapshots(bgs: OfferBackgroundsService, firms:
 
 // В карточку с номером переносим только клиентские поля. Исходная цена и заметки остаются в ТЗ.
 export function issuedLine(line: SavedLine, companyPct = 0) {
-  if (!line.productId || line.basePrice == null) throw new ConflictException('Проверьте изделие и цену в КП');
+  if (!!line.productId !== !!line.confirmedSku || line.basePrice == null) throw new ConflictException('Проверьте изделие и цену в КП');
   return {
-    productId: line.productId, productName: line.name, productSku: clientSku(line) || undefined,
+    productId: line.productId || undefined, productName: line.name, productSku: clientSku(line) || undefined,
     description: line.description, unit: line.unit, quantity: line.quantity,
     unitPrice: projectPrice(line.basePrice, line.markupPct, companyPct),
   };

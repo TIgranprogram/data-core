@@ -23,7 +23,11 @@ describe('C350 · выбор строк КП', () => {
   }
   it('не привязывает архив при импорте и вручную, сохраняет снимок выпущенной строки', async () => {
     const source = { ...line, article: target.sku, review: '' };
-    const previous = (await projectCatalog(catalog([target]).db)).initial(source);
+    const active = await projectCatalog(catalog([target]).db);
+    const free = active.initial(source);
+    expect(free.productId).toBeNull();
+    expect(active.describe(free)).toMatchObject({ issues: [], candidates: [{ sku: target.sku }] });
+    const previous = active.save({ ...free, productId: String(target._id) });
     expect(previous.productId).toBe(String(target._id));
     const registry = await projectCatalog(catalog([{ ...target, status: 'archived' }]).db);
     const imported = registry.initial(source);
@@ -38,7 +42,7 @@ describe('C350 · выбор строк КП', () => {
     const registry = await projectCatalog(catalog([
       { ...target, _id: new Types.ObjectId(), status: 'archived' }, { ...target, status },
     ]).db);
-    expect(registry.initial({ ...line, article: target.sku }).productId).toBe(String(target._id));
+    expect(registry.save({ ...line, productId: String(target._id), article: target.sku }).productId).toBe(String(target._id));
   });
 
   it('сохраняет происхождение кода и пересчитывает при ручном выборе и повторной привязке', async () => {
@@ -86,22 +90,21 @@ describe('C350 · выбор строк КП', () => {
     expect(changed.find).toHaveBeenCalledWith({}, expect.objectContaining({ session }));
   });
 
-  it('не занимает похожий код даже в корзине, не подменяет создание привязкой', async () => {
+  it('не создаёт код и не подменяет свободную строку привязкой', async () => {
     const { db } = catalog([]);
     const { plan, planHash } = await draftPlan(db, id, 1, [line]);
-    expect(plan[0].action).toBe('create');
-    const old = catalog([{ _id: new Types.ObjectId(), sku: plan[0].sku!.toLowerCase(), deletedAt: new Date() }]);
-    expect((await draftPlan(old.db, id, 1, [line])).plan[0].action).toBe('review');
+    expect(plan[0].action).toBe('review');
+    expect(plan[0].sku).toBeUndefined();
     await expect(bindDrafts(catalog([target]).db, {} as ClientSession, id, [line], {
       version: 1, planHash, sourceKeys: [line.sourceKey],
     })).rejects.toThrow(ConflictException);
   });
 
-  it('останавливается до записи при потере снимка в хранилище', async () => {
+  it('старый маршрут возвращает конфликт до записи при попытке создания', async () => {
     const { db } = catalog([]);
     const { planHash } = await draftPlan(db, id, 1, [line]);
     await expect(bindDrafts(db, {} as ClientSession, id, [line], {
       version: 1, planHash, sourceKeys: [line.sourceKey],
-    })).rejects.toThrow('Файл КП повреждён');
+    })).rejects.toThrow(ConflictException);
   });
 });

@@ -9,7 +9,7 @@ import { createExport, createProjectZip } from './project-download';
 import { zipEntries } from './project-import-zip';
 import { defaultProjectTemplate } from './project-template';
 import { projectTerms } from './project-approval';
-import { prepareIssueSnapshots } from './project-issue';
+import { issuedLine, prepareIssueSnapshots } from './project-issue';
 import { OfferProjectsService } from './offer-projects.service';
 
 type ServiceArgs = ConstructorParameters<typeof OfferProjectsService>;
@@ -149,6 +149,21 @@ describe('C347 · пробное оформление проекта КП', () =
 });
 
 describe('C339 · комплект проектов КП', () => {
+  it('C361 · выпускает свободную строку для трёх фирм и отклоняет подмену изделия', async () => {
+    const { db, bgs, view, saved, cards } = await fixture(true, 1);
+    Object.assign(saved[0], { productId: null, confirmedSku: '', confirmedName: '' });
+    Object.assign(view.lines[0], { productId: null });
+    expect(issuedLine(saved[0])).toMatchObject({ productId: undefined, productSku: undefined });
+    for (const card of cards) {
+      Reflect.deleteProperty(card.items[0], 'productId');
+      Reflect.deleteProperty(card.items[0], 'productSku');
+    }
+    const files = zipEntries(await createProjectZip(db, bgs, view, saved), 6, 32 * 1024 * 1024);
+    expect(files.size).toBe(6);
+    cards[1].items[0].productId = id();
+    await expect(createProjectZip(db, bgs, view, saved)).rejects.toThrow('КП изменилось');
+  });
+
   it('C350 · при выпуске карточка получает ссылку на изделие без внутреннего кода', async () => {
     const { db, bgs, view, saved } = await fixture(true, 1);
     const item = saved[0];

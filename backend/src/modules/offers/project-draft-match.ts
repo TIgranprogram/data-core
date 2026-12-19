@@ -7,8 +7,8 @@ export type DraftProduct = {
   status?: string; deletedAt?: unknown; draftIdentity?: string;
 };
 export type DraftItem = {
-  sourceKey: string; sourceNo: string; name: string; action: 'review' | 'create' | 'link' | 'bound';
-  reason: string; sku?: string; productId?: string; identity?: string;
+  sourceKey: string; sourceNo: string; name: string; action: 'review' | 'link' | 'bound';
+  reason: string; sku?: string; productId?: string;
 };
 
 // Для привязки сохраняем различия в обозначениях, десятичных знаках и комплектации.
@@ -64,6 +64,6 @@ export function planDrafts(lines: SavedLine[], products: DraftProduct[]): DraftI
     }
     if (l.article) return stop('Уточните артикул из исходного документа');
     if (rows.some((r, j) => j !== i && (similar(rows[i], r) || similar(r, rows[i])))) return stop('В КП есть похожая строка');
-    return { ...base, action: 'create', identity, reason: 'Нет совпадений в каталоге' };
+    return stop('Свободная позиция КП. Создать изделие можно при оформлении договора');
   });
 }

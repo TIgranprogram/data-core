@@ -10,7 +10,6 @@ import { busyBtn } from '../../ui/kit/busy.js';
 import { positionsTable } from '../../ui/kit/screens/blocks.js';
 import { amountOf, canDownloadIssuedZip, canIssue, estimatedPrice, lineBody, projectReview } from './project-model.js';
 import { savedTemplate } from './project-design.js';
-import { productDrafts } from './project-drafts.js';
 import { lineEditor, projectThumbnails } from './project-line.js';
 import { firmName, projectForm, totals } from './project-form.js';
 
@@ -247,11 +246,11 @@ function positions(p, ctx, editor) {
         const value = parsed && amountOf(parsed);
         const estimate = !p.issued && estimatedPrice(parsed || line);
         for (const cell of name.closest('tr')?.cells || []) cell.classList.toggle('g-note-warn', estimate);
-        const note = line.productId ? line.article : line.article ? 'Проверить · ' + line.article : 'Без кода';
+        const note = line.article && (line.productId ? line.article : 'Код из пакета · ' + line.article);
         const description = line.description?.trim();
         const title = clamp(h('strong', null, line.name || 'Без названия'), { lines: 2 });
         name.replaceChildren(description ? h('div', null, title, h('div', { class: 'u-pre small' }, description)) : title,
-          hint(clamp(note, { lines: 2 }), line.productId ? undefined : 'warn'));
+          ...(note ? [hint(clamp(note, { lines: 2 }))] : []));
         quantity.replaceChildren(String(line.quantity ?? '').replace('.', ','), clamp(line.unit));
         const calc = forms.get(i)?.calc;
         if (calc) {
@@ -309,7 +308,6 @@ function view(p, ctx) {
   return stack(
     p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Согласуйте цены каждой фирмы. После этого можно присвоить номера КП.', 'warn')
       : hint('До согласования · ' + (p.issues.join(' · ') || 'Проверьте отмеченные позиции.'), 'warn'),
-    editable(p) ? productDrafts(p, ctx) : null,
     totals(p, p.lines, p.companies), p.issued ? null : previews(p, ctx), exportsFor(p),
     section({ title: 'Исходное ТЗ и документы', count: p.documents.length + 1, body: [
       row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'ТЗ.zip') }),

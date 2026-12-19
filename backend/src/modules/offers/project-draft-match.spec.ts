@@ -10,15 +10,15 @@ const card = { _id: 'p', sku: '001', name: line.name, unit: 'шт', description:
 const plan = (...products: DraftProduct[]) => planDrafts([line], products)[0];
 
 describe('Сверка проекта с продукцией', () => {
-  it('сохраняет выбор между привязкой и новым черновиком, независимо от цены', () => {
-    expect(plan()).toMatchObject({ action: 'create', identity: expect.stringMatching(/^[a-f0-9]{64}$/) });
-    expect(planDrafts([{ ...line, quantity: 4, basePrice: 90 }], [])[0].identity).toBe(plan().identity);
+  it('не предлагает создавать черновик, независимо от цены', () => {
+    expect(plan().action).toBe('review');
+    expect(planDrafts([{ ...line, quantity: 4, basePrice: 90 }], [])[0].action).toBe('review');
     expect(plan(card)).toMatchObject({ action: 'link', productId: 'p' });
     expect(planDrafts([{ ...line, productId: 'p' }], [card])[0].action).toBe('bound');
   });
   it.each([{ deletedAt: new Date() }, { status: 'archived' }, { unit: 'пара' }, { sku: '' },
     { description: 'Сталь, 200×301 мм' }, { name: 'Баскетбольная стойка с кольцом' },
-    { draftIdentity: plan().identity, name: 'Другое', description: '' },
+    { draftIdentity: 'a'.repeat(64), name: 'Другое', description: '' },
   ])('останавливается при неоднозначности %j', difference => {
     expect(plan({ ...card, ...difference }).action).toBe('review');
   });
@@ -38,7 +38,7 @@ describe('Сверка проекта с продукцией', () => {
   it('различает два номера 9 и исключает похожие строки в одном проекте', () => {
     const other = { ...line, sourceKey: 'item-2' };
     expect(planDrafts([line, other], []).map(x => x.action)).toEqual(['review', 'review']);
-    expect(planDrafts([line, { ...other, name: 'Канат', description: 'Шпагат' }], []).map(x => x.action)).toEqual(['create', 'create']);
+    expect(planDrafts([line, { ...other, name: 'Канат', description: 'Шпагат' }], []).map(x => x.action)).toEqual(['review', 'review']);
   });
   it.each([{ image: null }, { review: 'Кандидат в реестре' }, { description: '' }, { description: 'Подсветка LED 4000 К' }])(
     'откладывает строки с пропусками %j', patch => expect(planDrafts([{ ...line, ...patch }], [])[0].action).toBe('review'));

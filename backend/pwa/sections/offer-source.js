@@ -59,13 +59,13 @@ export function offerPositions(record, ctx) {
   const totals = offerTotals(record.items);
   const rows = (record.items || []).map((x, index) => {
     const excluded = x.scopeState === 'excluded';
-    const status = excluded ? 'Исключена из согласованного состава' : x.productId ? 'Сопоставлено с изделием' : 'Не сопоставлено';
+    const status = excluded ? 'Исключена из согласованного состава' : x.productId ? 'Сопоставлено с изделием' : 'Свободная позиция';
     return {
       cells: [String(index + 1), h('span', null, x.productName, h('div', { class: 'muted small' }, [x.size, status].filter(Boolean).join(' · '))), { v: `${qty(x.quantity)} ${x.unit || ''}`, cls: 'num nowrap' },
         ...(hasMoney ? [{ v: x.unitPrice == null ? '—' : money(x.unitPrice), cls: 'num right nowrap' }, { v: x.unitPrice == null ? '—' : money(x.total ?? Number(x.quantity) * Number(x.unitPrice)), cls: 'num right nowrap' }] : [])],
       expand: () => stack(
         readonlyGroup({ rows: [['Описание', x.sourceLine?.description || x.description], ['Размеры по источнику', x.sourceLine?.dimensions || x.size], ['Состояние', status], ['Основание исключения', x.exclusionReason], ['Решение подтверждено', x.exclusionConfirmedAt ? date(x.exclusionConfirmedAt) : ''], ['Дата исключения', x.exclusionEventDate ? date(x.exclusionEventDate) : excluded ? 'Неизвестна' : '']] }),
-        writable() ? stack(
+        writable() && !record.issuedFrom ? stack(
           !excluded ? button({ label: x.productId ? 'Заменить изделие' : 'Сопоставить с изделием', size: 'S', onClick: (e) => matchItem(record, index, ctx, e.currentTarget) }) : null,
           record.legal ? button({ label: excluded ? 'Вернуть в согласованный состав' : 'Исключить из согласованного состава', size: 'S', onClick: () => scopeItem(record, index, ctx) }) : null,
         ) : null,

@@ -54,9 +54,9 @@ async function verifyIssued(db: Db, project: View, saved: SavedLine[], firms: Co
         card.customer !== project.customer || card.title !== project.title || card.items?.length !== saved.length ||
         saved.some((l, k) => {
           const i = card.items[k];
-          if (l.basePrice == null || !l.image || !l.productId || !l.confirmedSku || l.review) return true;
+          if (!l.image || l.review) return true;
           const expected = issuedLine(l, firm.markupPct);
-          return !i || i.scopeState === 'excluded' || i.productName !== expected.productName || (i.productSku ?? '') !== (expected.productSku ?? '') || String(i.productId) !== expected.productId ||
+          return !i || i.scopeState === 'excluded' || i.productName !== expected.productName || (i.productSku ?? '') !== (expected.productSku ?? '') || (i.productId == null ? undefined : String(i.productId)) !== expected.productId ||
             i.quantity !== expected.quantity || i.unit !== expected.unit || i.description !== expected.description || i.color || i.size || i.photoUrl ||
             i.projectPhoto?.sha !== l.image.sha || i.unitPrice !== expected.unitPrice || i.total !== projectTotal(expected.unitPrice, expected.quantity);
         })) throw changed();
