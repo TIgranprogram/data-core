@@ -1,5 +1,6 @@
 import { h } from '../core/dom.js';
 import { infoCard } from '../ui/kit/screens/blocks.js';
+import { posPic } from '../ui/kit/pos-pic.js';
 import { table } from '../ui/kit/table.js';
 import { session } from '../core/api.js';
 import { date, money, qty } from '../core/format.js';
@@ -7,14 +8,21 @@ import { isService, needsChoice, waitingDesign } from './salesorders-next.js';
 
 export const totalOf = (r) => (r.total ? money(r.total) : h('span', { class: 'muted' }, 'без цены'));
 
+function offerPicture(value) {
+  const url = '/' + String(value || '').replace(/^\//, '');
+  const valid = /^\/uploads\/[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(url) && !url.includes('..');
+  return posPic(valid ? { url } : null, 'sm');
+}
+
 export const offerRegistry = (STATUS) => ({
   label: 'По заказчикам', group: (r) => r.customer?.trim() || 'Без заказчика',
   tabs: (r) => [
     { label: 'Позиции', render: () => table({
       label: 'Состав КП', empty: { title: 'В КП пока нет позиций' },
-      columns: [{ label: 'Позиция' }, { label: 'Количество', num: true },
+      columns: [{ label: 'Фото', pic: true }, { label: 'Позиция' }, { label: 'Количество', num: true },
         { label: 'Цена', num: true, money: true }, { label: 'Сумма', num: true, money: true }],
       rows: (r.items || []).map((x) => ({ cells: [
+        offerPicture(x.photoUrl),
         [x.productName, x.size, x.scopeState === 'excluded' ? 'Исключена из состава' : ''].filter(Boolean).join(' · '),
         [qty(x.quantity), x.unit].filter(Boolean).join(' '),
         session.canMoney && x.unitPrice != null ? money(x.unitPrice) : '—',
