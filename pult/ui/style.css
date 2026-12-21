@@ -411,3 +411,14 @@ dialog label[hidden] { display: none; }
 .plan-tools input,.plan-tools select { color:var(--text); background:var(--panel); border:1px solid var(--line); padding:8px; border-radius:6px; font:inherit; }
 .plan-count { float:right; color:var(--muted); font-size:13px; font-weight:400; }
 .project-plan [hidden] { display:none; }
+.plan-map { margin:8px 0 16px; overflow:auto; }
+.plan-grid { width:100%; border-collapse:collapse; font-size:14px; }
+.plan-grid th,.plan-grid td { padding:3px 6px; text-align:center; border-bottom:1px solid var(--line); color:var(--muted); }
+.plan-grid :is(th,td):first-child { text-align:left; width:45%; }
+.plan-grid tbody tr:first-child { background:var(--panel); }
+.plan-grid button.ghost { font:inherit; font-weight:600; color:var(--accent); border:none; padding:4px 8px; text-align:left; }
+.plan-grid tbody tr:not(:first-child) td:first-child { padding-left:25px; }
+.plan-grid button[aria-expanded] { color:var(--text); }
+.plan-grid button[aria-expanded]::before { content:'› '; }
+.plan-grid button[aria-expanded=true]::before { content:'⌄ '; }
+.plan-grid button:hover { text-decoration:underline; }

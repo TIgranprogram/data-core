@@ -45,6 +45,11 @@ test('владелец открывает направление в плане, 
   assert.equal(mentions.C330, 'v2.248');
   assert.equal(mentions.C331, 'v2.250');
   const search = page.getByLabel('Поиск по плану');
+  await page.getByText(/Локальный PLAN.md · прочитан/).waitFor();
+  await page.locator('.plan-grid').getByRole('button', { name: 'Работа приложения', exact: true }).click();
+  await page.getByRole('button', { name: 'Ежедневные сценарии сотрудников · осталось всего · 1' }).click();
+  assert.deepEqual(await page.locator('[data-task-id]:visible').evaluateAll(all => all.map(x => x.dataset.taskId)), ['ЗА-5']);
+  await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
   await page.getByText(/Сверить с журналом выпусков/).waitFor();
   await page.locator('.plan-preview').getByRole('button', { name: 'C069', exact: true }).click();
   assert.deepEqual(await page.locator('[data-task-id]:visible').evaluateAll(all => all.map(x => x.dataset.taskId)), ['C069']);
