@@ -5,7 +5,7 @@ import type { SupplyImportRegisterDto } from './dto-supply-imports';
 import { businessKey, classifiedInvoice, compareImport, historicalVatCheck, inputIssue, invoiceSnapshot,
   sourceFacts, wholeInvoice } from './supply-imports-match';
 import { addQueue, importPage, newImportViews } from './supply-imports-views';
-import { verifiedReceipt } from './supply-imports-read';
+import { readImports, verifiedReceipt } from './supply-imports-read';
 import { intakeLineUid, prepareInvoiceIntake } from './supply-invoice-intake-values';
 import { SupplyImportSchema } from './supply-imports.schema';
 import { SupplyImportsService } from './supply-imports.service';
@@ -38,6 +38,37 @@ const record = (input = source, linked = false) => ({
 const companies = new Map([[companyId, 'А']]), suppliers = new Map([[supplierId, 'Завод']]);
 
 describe('C284 — отдельный реестр источников', () => {
+  it('readImports раскрывает поля сверки MAX только администратору без ограничений и ключа', async () => {
+    const admin = { id: 'a', username: 'admin', role: 'admin' };
+    const entry = record();
+    function query(values: unknown[]) {
+      return {
+        session() { return this; }, lean() { return this; }, select() { return this; },
+        setOptions() { return this; }, exec: async () => values,
+      };
+    }
+    const models = {
+      db: { db: { collection: (name: string) => ({
+        findOne: async () => null,
+        find: (filter: { isOurCompany?: boolean }) => ({
+          toArray: async () => name !== 'organizations' ? [] : filter.isOurCompany === true
+            ? [{ _id: companyId, name: 'А' }] : [{ _id: supplierId, name: 'Завод' }],
+        }),
+      }) } },
+      invoices: { find: () => query([]) },
+      queue: { find: (filter: object) => query('input.sha256' in filter ? [] : [entry]) },
+    } as unknown as Parameters<typeof readImports>[0];
+    const log = async (user: Parameters<typeof readImports>[1]) =>
+      importPage(await readImports(models, user, null), { view: 'log' }).items;
+    expect(await log(admin)).toMatchObject([{ sha256: source.sha256, sourceId: source.sourceId, supplierId }]);
+    for (const items of [await log({ ...admin, keyScope: { access: 'full' } }),
+      await log({ ...admin, role: 'manager' }), await log({ ...admin, organizationId: companyId })]) {
+      expect(items).toHaveLength(1);
+      for (const field of ['sha256', 'sourceId', 'supplierId']) expect(items[0]).not.toHaveProperty(field);
+    }
+    expect((await readImports(models, admin, scope)).log).toHaveLength(0);
+  });
+
   function historical(input = source, fields: Record<string, unknown> = {}, positions = linkedRows, linked = false) {
     const invoice = { ...header, ...fields };
     const current = invoiceSnapshot(invoice, positions, cards, [], 'А', 'Завод');
@@ -46,6 +77,22 @@ describe('C284 — отдельный реестр источников', () => 
       new Map([[id, current]]), companies, suppliers, true, new Map());
     return views;
   }
+
+  it('отдаёт идентификаторы MAX только в журнале сверки, не в выборе и не в других списках', () => {
+    const views = newImportViews();
+    addQueue(views, [record(source, false)], [], new Map(), companies, suppliers, true, new Map(),
+      false, new Set(), new Set(), true);
+    expect(importPage(views, { view: 'log' }).items[0]).toMatchObject({
+      sha256: source.sha256, sourceId: source.sourceId, supplierId,
+    });
+    expect(views.review).toHaveLength(1);
+    for (const row of [views.review[0], importPage(views, { view: 'log', selection: '1' }).items[0],
+      historical().log[0]]) {
+      expect(row).not.toHaveProperty('sha256');
+      expect(row).not.toHaveProperty('sourceId');
+      expect(row).not.toHaveProperty('supplierId');
+    }
+  });
 
   it('показывает НДС первички отдельно только после явного подтверждения, без распределения', () => {
     const input = { ...source, lines: [...source.lines!].reverse() };

@@ -9,7 +9,7 @@
 
 **C284 · Доска.** `GET /api/supply/requests?status=ordered&orderedBoard=1` исключает из колонки, выборки и итогов подтверждённые доступные номерные счета MAX без отметки «В работе». Права и проверка совпадений общие с реестром. Параметр не применяется в таблице и других этапах.
 
-**C284 · Реестр импорта.** GET /api/supply/imports, POST /api/supply/imports/{register,selection,preview,confirm} и /api/supply/imports/:id/{link,retry,classify,archive-original,confirm-history}. Очередь supplyimports, планы supplyimportactionplans, журнал supplyimportactionresults. Для принятого счёта с пропусками НДС предусмотрено [подтверждение оригинала](crew/C284-document-routing/HISTORICAL-REVIEW.md) посредством link с historicalVat=true. Штатный приём входящего счёта поддерживает необязательный materialPlan. [Маршруты и проверки](crew/C284-document-routing/IMPORT-API.md).
+**C284 · Реестр импорта.** GET /api/supply/imports, POST /api/supply/imports/{register,selection,preview,confirm} и /api/supply/imports/:id/{link,retry,classify,archive-original,confirm-history}. Очередь supplyimports, планы supplyimportactionplans, журнал supplyimportactionresults. Только в журнале MAX для администратора без ограничений доступны поля сверки sourceId, sha256 и supplierId при наличии. Для принятого счёта с пропусками НДС предусмотрено [подтверждение оригинала](crew/C284-document-routing/HISTORICAL-REVIEW.md) посредством link с historicalVat=true. Штатный приём входящего счёта поддерживает необязательный materialPlan. [Маршруты и проверки](crew/C284-document-routing/IMPORT-API.md).
 
  MAP — карта кода (модуль → маршруты → коллекции)
 

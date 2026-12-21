@@ -16,6 +16,7 @@ type Origin = {
   originalVat?: { mode: string; rate: number; amount: number };
 };
 export type Entry = Origin & {
+  sourceId?: string; sha256?: string; supplierId?: string;
   id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean; historicalLinkable?: boolean;
   invoiceId?: string; existing?: ImportInvoice; existingInvoiceId?: string; companyId?: string; companyName?: string;
   supplierName?: string; number?: string; date?: string; receipt?: string; payment?: string;
@@ -56,7 +57,7 @@ function indexBy<T>(items: T[], key: (row: T) => string | undefined) {
 export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: FinancialRecord[],
   available: Map<string, ImportInvoice>, companies: Map<string, string>, suppliers: Map<string, string>,
   allowUnmatched: boolean, photoHashes: Map<string, string>, canConfirm = false,
-  unavailableHashes = new Set<string>(), unavailableKeys = new Set<string>()) {
+  unavailableHashes = new Set<string>(), unavailableKeys = new Set<string>(), auditMax = false) {
   const byKey = indexBy(invoices, invoiceKey);
   const byIntakeKey = indexBy(invoices, inv => inv.intakeBusinessKey);
   const byId = new Map(invoices.map(inv => [String(inv._id), inv]));
@@ -145,7 +146,13 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       amount: d.amount, currency: d.currency, vatAmount: d.vatAmount, vatMode: d.vatMode, vatRate: d.vatRate,
       lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1), kind: q.kinds?.[i] })),
     };
-    views.log.push(item);
+    // У review и duplicates общая строка с журналом. Идентификаторы добавляем только к копии.
+    views.log.push(auditMax && d.source === 'MAX' ? {
+      ...item,
+      ...(/^[a-f0-9]{64}$/.test(d.sourceId) && { sourceId: d.sourceId }),
+      ...(d.sha256 && /^[a-f0-9]{64}$/.test(d.sha256) && { sha256: d.sha256 }),
+      ...(d.supplierId && /^[a-f\d]{24}$/i.test(d.supplierId) && { supplierId: d.supplierId }),
+    } : item);
     if (confirmed && current && !archiveError && !stored && !current.maxHistory && d.source === 'MAX') {
       const sources = views.maxSources.get(current.id) || [];
       sources.push({ id: item.id, version });
