@@ -282,8 +282,18 @@ export class OffersService {
   async list(q: Record<string, unknown>, user?: AuthenticatedUser) {
     const p = parseList({ ...q, search: q.q ?? q.search }, { sortable: ['date', 'number', 'total', 'customer', 'createdAt', 'deletedAt'], defaultSort: '-date', defaultLimit: 50 });
     const access = await visibleOffers(this.db(), user);
-    const base: Doc = { deletedAt: p.deleted ? { $ne: null } : null, $and: [access] };
-    if (p.search) base.$or = [{ number: p.search }, { customer: p.search }, { title: p.search }];
+    const visible = { deletedAt: p.deleted ? { $ne: null } : null, $and: [access] };
+    const base: Doc = { ...visible };
+    if (p.search) base.$or = ['number', 'customer', 'title', 'objectName', 'items.productName'].map(key => ({ [key]: p.search }));
+    const customer = customerNameRegex(q.customer);
+    if (customer) base.customer = customer;
+    if (clean(q.companyId)) base.companyId = oid(clean(q.companyId), 'нашей фирмы');
+    const period = clean(q.period);
+    if (period) {
+      if (!['7', '30', '90', '365'].includes(period)) throw new BadRequestException('Неизвестный период КП');
+      const tomorrow = day().getTime() + 86400000;
+      base.date = { $gte: new Date(tomorrow - Number(period) * 86400000), $lt: new Date(tomorrow) };
+    }
     const filter: Doc = { ...base };
     const st = clean(q.status);
     if (st) {
@@ -294,10 +304,11 @@ export class OffersService {
     const packId = clean(q.packId);
     if (packId) filter.packId = packId;
     const opt = { includeSoftDeleted: true };
-    const [rows, total, grouped] = await Promise.all([
+    const [rows, total, grouped, namesList] = await Promise.all([
       this.model.find(filter,{legalHistory:0,legalReceipts:0,orderConversion:0,versions:0,linkReceipts:0}).setOptions(opt).sort({ ...p.sort, _id: -1 }).skip(p.skip).limit(p.limit).lean().exec() as unknown as Promise<Doc[]>,
       this.model.countDocuments(filter).setOptions(opt).exec(),
       this.model.aggregate([{ $match: base }, { $group: { _id: '$status', n: { $sum: 1 } } }]).exec() as Promise<Array<{ _id: string; n: number }>>,
+      q.includeCustomers === '1' ? this.model.aggregate<{ _id: string }>([{ $match: visible }, { $group: { _id: '$customer' } }]).exec() : undefined,
     ]);
     const counts: Record<string, number> = { all: 0, ...Object.fromEntries(OFFER_STATUSES.map((s) => [s, 0])) };
     for (const g of grouped) { counts[g._id] = g.n; counts.all += g.n; }
@@ -307,7 +318,10 @@ export class OffersService {
     for(const row of rows){const count=countById.get(String(row._id));if(count!==undefined&&Number.isFinite(count))row.versionCount=count;}
     const names = await this.companyNames(rows.map((r) => r.companyId));
     const packSizes = await this.packSizes(rows.map((r) => r.packId as string | undefined), access);
+    const customers = namesList && [...new Map(namesList.map(({ _id }) => [offerCustomerKey(_id), clean(_id)])).values()]
+      .filter(Boolean).sort((a, b) => a.localeCompare(b, 'ru'));
     return {
+      ...(customers ? { customers } : {}),
       items: rows.map((r) => this.present(r, names.get(String(r.companyId)) ?? null, packSizes.get(String(r.packId ?? '')) ?? null)),
       total, page: p.page, limit: p.limit, counts,
     };
@@ -439,13 +453,12 @@ export class OffersService {
     const reason = bypass ? overrideReason(dto.reason) : '';
     const set = await this.editedFields(cur, dto);
     if (!Object.keys(set).length) throw new BadRequestException('Нечего менять');
-    const versioned = !!cur.legal || bypass || ['sent', 'accepted'].includes(String(cur.status));
     const upd: Doc = { $set: set };
     if (set.items) set.agreedTotal = agreedOfferTotal(set.items);
-    if (versioned) upd.$push = { versions: { at: new Date(), by: user?.username, reason: dto.reason || 'Ручная правка КП', snapshot: this.snapshot(cur) } };
+    upd.$push = { versions: { at: new Date(), by: user?.username, reason: dto.reason || 'Ручная правка КП', snapshot: this.snapshot(cur) } };
     if (cur.legal) upd.$inc = { legalVersion: 1 };
-    const changed = await this.model.updateOne({ _id: cur._id, deletedAt: null, ...(dto.expectedUpdatedAt !== undefined ? { updatedAt: cur.updatedAt ?? null } : {}), ...(cur.legal ? { legalVersion: dto.version } : {}) }, upd).exec();
-    if ((cur.legal || dto.expectedUpdatedAt !== undefined) && !changed.matchedCount) throw new ConflictException('КП изменилось — откройте актуальную версию');
+    const changed = await this.model.updateOne({ _id: cur._id, deletedAt: null, updatedAt: cur.updatedAt ?? null, ...(cur.legal ? { legalVersion: dto.version } : {}) }, upd).exec();
+    if (!changed.matchedCount) throw new ConflictException('КП изменилось — откройте актуальную версию');
     if (bypass) await adminOverride(this.audit, { rule: 'offer.paid_edit', entityType: 'CommercialOffer', entityId: cur._id, before: { status: cur.status, total: cur.total ?? 0, items: cur.items }, after: { fields: Object.keys(set) }, reason, actor: user });
     return this.get(id, user);
   }

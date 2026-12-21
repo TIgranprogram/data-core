@@ -14,7 +14,7 @@ describe('КП-2: PATCH сбрасывает поля (QA)', () => {
   let updateOne: jest.Mock;
   let svc: OffersService;
   beforeEach(() => {
-    updateOne = jest.fn(() => ({ exec: async () => ({}) }));
+    updateOne = jest.fn(() => ({ exec: async () => ({ matchedCount: 1 }) }));
     const model = { findOne: () => ({ lean: () => ({ exec: async () => cur }) }), updateOne };
     svc = new OffersService({ db: { collection: coll } } as never, model as never, {} as never, {} as never, {} as never, {} as never);
   });
