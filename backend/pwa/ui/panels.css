@@ -15,7 +15,7 @@
 .db-cnt { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; }
 .db-cnt.work { color: var(--info); } .db-cnt.paused { color: var(--warn); } .db-cnt.done { color: var(--ok); } .db-cnt.free { color: var(--text); font-weight: 600; }
 .db-lines { margin: 4px 0 0 20px; padding-left: 6px; border-left: 3px solid var(--oc); display: flex; flex-direction: column; gap: 6px; }
-.db-oname:focus-visible, .db-chev:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.db-oname:focus-visible, .db-chev:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
 .db-pmain { min-width: 0; flex: 1; }
 .db-line .t-title, .db-prow .t-title { font-weight: 550; font-size: var(--fs-sm); line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .db-line .t-sub, .db-prow .t-sub { font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

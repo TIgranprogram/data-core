@@ -33,7 +33,7 @@ h3 { font-size: var(--fs-h3); font-weight: 650; color: var(--text); margin: 0; l
    Меняется здесь — меняется в обоих меню; цвет — от места (тёмное меню: --side-head, панель: --gold-deep) */
 .side-group::before, .dict-group::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
 .side-link { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 8px; color: var(--side-text); font-weight: 500; position: relative; }
-.side-link:hover { background: var(--side-2); color: #fff; text-decoration: none; }
+.side-link:hover { background: var(--side-2); color: var(--side-text-hi); text-decoration: none; }
 .side-link.active { background: var(--side-2); color: var(--side-text-hi); }
 .side-link.active::before { content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px; width: 3px; border-radius: 0 3px 3px 0; background: var(--gold); }
 .side-link .ico { width: 18px; height: 18px; flex: none; opacity: .9; }
@@ -94,10 +94,11 @@ h3 { font-size: var(--fs-h3); font-weight: 650; color: var(--text); margin: 0; l
 
 /* ---------- Кнопки и поля ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: var(--control-height); padding: 0 var(--s3); border-radius: var(--radius-sm);
-  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s; }
+  border: 1px solid var(--muted); background: var(--surface); color: var(--text); font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s; }
 .btn:hover { background: var(--surface-2); text-decoration: none; }
 .btn:disabled { opacity: .55; cursor: default; }
-.btn:focus-visible, .chip:focus-visible, .side-link:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.btn:focus-visible, .chip:focus-visible, .side-link:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
+.sidebar :focus-visible { outline-color: var(--side-head); }
 :root[data-theme='soft'] :is(.btn, .chip, .tcard, .q-row, .k-seg-btn, .db-order, .db-oname, .db-chev, .drawer-spine, .form-sec):focus-visible,
 :root[data-theme='soft'] table.list tr[tabindex]:focus-visible { outline-color: var(--gold-deep); }
 :root[data-theme='soft'] .col-body .tcard:focus-visible { outline-offset: -2px; }
@@ -159,7 +160,7 @@ a.kpi:hover { text-decoration: none; border-color: var(--border-strong); }
 .col-body .db-order .db-ocnt { padding-left: 30px; justify-content: space-between; }
 .col-body .db-order.open .db-lines { display: flex; flex-direction: column; gap: var(--s2); padding-top: 6px; border-top: 1px solid var(--border); margin-top: 2px; }
 .db-lines.b-glines { margin-left: 0; padding-left: 0; border-left: 0; } /* позиции внутри карточки счёта — без второй линии */
-.tcard:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.tcard:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
 .tcard:hover:where(:not(.request-basket-shell), :has(> :is(.k-headbar, .t-meta):hover)) { border-color: var(--border-strong); box-shadow: var(--shadow); }
 .tcard.dragging { opacity: .5; }
 .tcard .t-title { font-weight: 550; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

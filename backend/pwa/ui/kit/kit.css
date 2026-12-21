@@ -38,7 +38,7 @@
 .k-seg-btn { --tone: var(--primary); flex: 1; min-width: 0; height: 100%; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; padding: 0 8px; font: inherit; font-size: var(--fs-sm); color: var(--muted); cursor: pointer; white-space: nowrap; transition: background .12s, color .12s; }
 .k-seg-btn + .k-seg-btn { border-left: 1px solid var(--border); }
 .k-seg-btn:hover { color: var(--text); background: var(--surface-2); }
-.k-seg-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.k-seg-btn:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: -2px; }
 .k-seg-btn[data-tone='danger'] { --tone: var(--danger); }
 .k-seg-btn[data-tone='dim'] { --tone: var(--muted); }
 .k-seg-btn.on, .k-seg-btn.on:hover { background: var(--tone); color: var(--surface); font-weight: 600; }
@@ -75,7 +75,7 @@ td.num .k-sku { color: var(--ok); font-size: var(--fs-h3); }
 @media (max-width: 600px) { .k-sku { white-space: normal; overflow-wrap: anywhere; } }
 /* колонка, которую на телефоне прячем (table({columns:[{phoneHide:true}]})) — md-hide прячет и на ноутбуке */
 @media (max-width: 600px) { .k-phone-hide { display: none; } }
-table.list tr[tabindex]:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+table.list tr[tabindex]:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: -2px; }
 /* row: строка списка / корзины */
 .k-row { display: flex; align-items: center; gap: var(--s3); padding: 8px var(--s4); border-bottom: 1px solid var(--border); }
 .k-row[role=button]:hover, .k-row.k-click:hover { background: var(--row-hover); cursor: pointer; }
@@ -230,7 +230,7 @@ input[data-order-in-work][type='checkbox'] {
 .db-order.k-gfold { cursor: pointer; user-select: none; transition: transform 120ms ease, box-shadow 120ms ease, border-color 120ms ease; }
 .db-order.k-gfold:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
 .db-order.k-gfold:active { transform: translateY(0); }
-.db-order.k-gfold:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.db-order.k-gfold:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: 2px; }
 .db-order.k-gfold .db-oh { gap: 6px; align-items: flex-start; }
 .db-order.k-gfold .db-oh-main { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; flex: 1; }
 .db-order.k-gfold .db-oname { cursor: pointer; text-align: left; font: inherit; color: inherit; } /* эталон L / design-side; группы-счёт — чип */
@@ -1381,7 +1381,7 @@ table.cal.k-tree-disclosing tbody .grp.out .sticky { border-inline-start: 2px so
 table.cal.k-tree tbody tr > td.click:hover { background: var(--gold-soft); }
 table.cal.k-tree tbody tr.is-sel > td { background: var(--gold-soft); }
 table.cal.k-tree tbody tr.is-sel > td.sticky { box-shadow: inset 3px 0 0 var(--gold), 1px 0 0 var(--border); }
-table.cal.k-tree td.click:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+table.cal.k-tree td.click:focus-visible { outline: 2px solid var(--gold-deep); outline-offset: -2px; }
 table.cal.k-tree .k-tree-chev, table.cal.k-tree .k-tree-gap { width: 22px; min-width: 22px; display: inline-flex; vertical-align: middle; }
 @media (pointer: fine) { table.cal.k-tree .btn.k-tree-chev { height: 22px; min-height: 22px; padding: 0; font-size: var(--fs); } }
 .k-tree-arrow { display: inline-block; transition: transform .15s; }

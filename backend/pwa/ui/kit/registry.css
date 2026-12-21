@@ -14,12 +14,26 @@ table.list .registry-control { width: 1%; padding: 0; }
 .registry-toggle[aria-expanded=true]::before, .registry-group button[aria-expanded=true]::before { transform: rotate(45deg); }
 .registry-toggle:hover, .registry-group button:hover { background: var(--row-hover); }
 table.list > tbody > tr.registry-active { background: var(--row-selected); box-shadow: inset 3px 0 var(--gold); }
-table.list > tbody:has(> .registry-active) > tr[data-i]:not(.registry-active,:hover,:focus-within) { opacity: .73; }
+table.list > tbody:has(> .registry-active) > tr[data-i]:not(.registry-active,:hover,:focus-within) { background: var(--surface-2); }
 table.list tr.registry-preview > td { white-space: normal; background: var(--surface); padding: var(--s2) var(--s3); cursor: default; border-bottom-color: var(--gold); }
-.registry-body { max-height: 45vh; overflow: auto; overflow-wrap: anywhere; contain: inline-size; }
+.registry-body { height: min(45vh, 13rem); overflow: auto; overflow-wrap: anywhere; contain: size; scrollbar-gutter: stable; }
 .registry-actions, .registry-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
 .registry-actions { padding-top: var(--s2); margin-top: var(--s2); border-top: 1px solid var(--border); }
 .registry-tabs { margin-right: auto; }
-.registry-tabs .chip { height: var(--control-compact); }
-.registry-tabs .chip[aria-pressed=true] { border-color: var(--gold); background: var(--row-selected); color: var(--text); font-weight: 600; }
+.registry-tabs .chip, .registry-actions .btn:not(.btn-primary) {
+  border: 1px solid var(--muted); background: var(--surface-2); color: var(--heading);
+  font-weight: 600; border-radius: var(--radius-sm); margin: 0; height: var(--control-compact);
+}
+.registry-tabs .chip:hover, .registry-actions .btn:not(.btn-primary):hover { background: var(--row-hover); }
+.registry-tabs .chip[aria-pressed=true] { border-color: var(--primary); background: var(--primary); color: var(--on-primary); box-shadow: none; }
+.registry-actions :focus-visible, .registry-group button:focus-visible, .registry-toggle:focus-visible { outline: 2px solid var(--heading); outline-offset: -2px; }
+.registry-actions .btn-primary:focus-visible, .registry-tabs .chip[aria-pressed=true]:focus-visible { outline-color: var(--on-primary); }
+html table.list td.pic-cell.part-thumb:has(.pic), html[data-scale] table.list td.pic-cell.part-thumb:has(.pic) { width: 48px; height: 44px; padding: var(--s1); }
+html table.list td.part-thumb .pic { width: 32px; height: 32px; }
+.part-summary { display: grid; grid-template-columns: min(22%, 128px) minmax(0, 1fr); gap: var(--s3); }
+.part-photo .pic { width: 100%; height: auto; aspect-ratio: 1; }
+.part-facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(max(min(100%, 12rem), 29%), 1fr)); gap: var(--s2) var(--s3); }
+.part-facts dt { color: var(--muted); }
+.part-facts dd { margin: 0; font-weight: 600; color: var(--heading); }
+.part-wide { grid-column: 1 / -1; display: grid; grid-template-columns: min(32%, 8rem) minmax(0, 1fr); gap: var(--s2); }
 @media (max-width: 720px) { .registry-mode.seg { display: none; } }
