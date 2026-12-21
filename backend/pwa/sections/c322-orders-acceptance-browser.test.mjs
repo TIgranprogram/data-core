@@ -536,6 +536,10 @@ test('C322 · дополнительная приёмка заказов и со
     assert.equal(await page.locator('.ua-top').count(), 1);
     const grid = page.locator('table.list').filter({ has: page.getByRole('columnheader', { name: '№ заказа', exact: true }) });
     await grid.getByText('УЧ-2', { exact: true }).click();
+    const preview = grid.locator('tr.registry-preview');
+    await preview.waitFor();
+    assert.equal(await page.getByRole('dialog').count(), 0);
+    await preview.getByRole('button', { name: 'Открыть заказ', exact: true }).click();
     const card = page.getByRole('dialog').last();
     await card.getByRole('table', { name: 'Позиции заказа' }).waitFor();
     const menu = card.getByRole('button', { name: 'Ещё действия', exact: true });
