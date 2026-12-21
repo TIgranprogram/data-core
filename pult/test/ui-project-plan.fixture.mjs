@@ -11,11 +11,13 @@ test('владелец открывает направление в плане, 
   const file = 'starozhil/PLAN.md';
   const sample = [
     '## Работа приложения', '### Ежедневные сценарии сотрудников',
-    '- [~] **ЗА-5** · После частичной приёмки сохранить исходное количество заказа · Снабжение · M · P2 · В работе · [Источник](../docs/TASKS.md) · [Архив](../docs/old.md)',
+    '- [~] **ЗА-5** · После частичной приёмки сохранить исходное количество заказа (см. C069) · Снабжение · M · P2 · В работе · [Источник](../docs/TASKS.md) · [Архив](../docs/old.md)',
     '## Данные и восстановление', '### Резервные копии, восстановление и откат',
     '- [ ] **C068-13** · Восстановить независимую копию и проверить повторное открытие заказа · Координатор · L · P1 · Готово к работе',
+    '- [ ] **C069** · Проверка шага · M · P1 · Готово к работе',
   ].join('\n');
   write(file, sample);
+  write('docs/HISTORY.md', '- 2026-12-14 · v2.248 (тег release-v2.248-4f03f79e) · C325–C330. Выпуск\n- 2026-12-14 · v2.250 (тег release-v2.250-e0a6f113) · [C331](crew/C331/doc.md).\n- 19.12.2026 · v2.317 · C062–C065, C068-13, выпуск');
   write('docs/TASKS.md', '# Учебное задание\n<script>window.fixtureInjected = true</script>');
   const port = await pult.listen(0);
   const origin = `http://127.0.0.1:${port}`;
@@ -38,6 +40,23 @@ test('владелец открывает направление в плане, 
   page.setDefaultTimeout(7000);
   await page.goto(origin);
   await page.getByRole('button', { name: /План проекта/ }).click();
+  const { mentions } = await (await fetch(origin + '/api/project-plan', { headers: { 'X-Pult-Token': pult.token } })).json();
+  assert.equal(mentions.C325, 'v2.248');
+  assert.equal(mentions.C330, 'v2.248');
+  assert.equal(mentions.C331, 'v2.250');
+  const search = page.getByLabel('Поиск по плану');
+  await page.getByText(/Сверить с журналом выпусков/).waitFor();
+  await page.locator('.plan-preview').getByRole('button', { name: 'C069', exact: true }).click();
+  assert.deepEqual(await page.locator('[data-task-id]:visible').evaluateAll(all => all.map(x => x.dataset.taskId)), ['C069']);
+  await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
+  await page.locator('.plan-totals button[data-state="в работе"]').click();
+  await page.getByText('Показано 1 из 3').waitFor();
+  await search.fill('несуществующее');
+  await page.getByText('Совпадений нет').waitFor();
+  await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
+  await page.getByLabel('Приоритет', {exact:true}).selectOption('P1');
+  await page.locator('[data-task-id="C068-13"]').waitFor();
+  await page.getByRole('button', { name: 'Сбросить фильтры' }).click();
   const group = page.locator('summary', { hasText: 'Работа приложения' });
   await group.focus();
   await page.keyboard.press('Enter');

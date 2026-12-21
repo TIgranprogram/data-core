@@ -400,3 +400,14 @@ dialog label[hidden] { display: none; }
 .intake-preparation-state.ready { color: var(--ok); }
 .intake-preparation-state.blocked { color: var(--warn); }
 .intake-preparation-steps .intake-next-action { color: var(--text); margin-top: 4px; overflow-wrap: anywhere; }
+
+.plan-preview, .plan-tools, .plan-totals { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
+.plan-preview { background:var(--panel); border-left:4px solid var(--accent); padding:12px; }
+.plan-preview:empty { display:none; }
+.plan-preview span { flex:1 1 270px; overflow-wrap:anywhere; }
+.plan-preview small { flex-basis:100%; color:var(--warn); }
+.plan-totals button[aria-pressed=true] { background:var(--accent); color:var(--accent-text); }
+.plan-tools input { flex:1 1 240px; min-width:0; }
+.plan-tools input,.plan-tools select { color:var(--text); background:var(--panel); border:1px solid var(--line); padding:8px; border-radius:6px; font:inherit; }
+.plan-count { float:right; color:var(--muted); font-size:13px; font-weight:400; }
+.project-plan [hidden] { display:none; }

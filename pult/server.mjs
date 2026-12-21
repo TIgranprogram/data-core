@@ -93,6 +93,29 @@ function planDocumentPath(href) {
   return file.split('/').every(part => part && !part.startsWith('.') && !/[\\:?#%\u0000-\u001f]/u.test(part)) ? file : null;
 }
 
+// Упоминание в журнале не меняет статус задачи в основном плане.
+function releaseMentions(root) {
+  const versions = new Map();
+  try {
+    const history = fs.readFileSync(path.join(root, 'docs', 'HISTORY.md'), 'utf8');
+    for (const line of history.split(/\r?\n/)) {
+      const match = line.match(/^- (?:\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}) · (v\d+(?:\.\d+)+)(?: \(тег [^)]+\))? · (.+)$/u);
+      if (!match) continue;
+      for (const part of match[2].replace(/\[(C[\d-]+)\]\([^)]+\)/gu, '$1').split(/,\s*/u)) {
+        const ids = part.match(/^C(\d+)(?:[–—-]C(\d+)|(-\d+))?(?=[ .]|$)/u);
+        if (!ids) break;
+        if (!ids[2]) versions.set(ids[0], match[1]);
+        else if (+ids[2] - +ids[1] <= 100 && Number.isSafeInteger(+ids[2])) {
+          for (let n = +ids[1]; n <= +ids[2]; n++) versions.set('C' + String(n).padStart(ids[1].length, '0'), match[1]);
+        }
+      }
+    }
+  } catch {
+    return null;
+  }
+  return versions;
+}
+
 function projectPlanLinks(detail) {
   return [...detail.matchAll(/\[([^\]]+)\]\(([^)]+)\)/gu)].flatMap(([, label, href]) =>
     planDocumentPath(href) ? [{ label, href }] : []);
@@ -579,7 +602,8 @@ export function createPult({ catalog = defaultCatalog, machine = detectMachine()
     }
     if (req.method === 'GET' && url.pathname === '/api/catalog') return json(res, 200, publicCatalog());
     if (req.method === 'GET' && url.pathname === '/api/project-plan') {
-      return json(res, 200, { items: plan.readPlan(root).map(row => ({ ...row, links: projectPlanLinks(row.detail) })) });
+      const versions = releaseMentions(root);
+      return json(res, 200, { mentions: versions ? Object.fromEntries(versions) : null, items: plan.readPlan(root).map(row => ({ ...row, links: projectPlanLinks(row.detail) })) });
     }
     if (req.method === 'GET' && url.pathname === '/api/project-plan/document') {
       if (req.headers['x-pult-token'] !== token) return json(res, 401, { error: 'Нет ключа сессии' });

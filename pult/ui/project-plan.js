@@ -3,7 +3,73 @@ function readable(field) {
 }
 
 export function createProjectPlanView({ api, el }) {
-  let panel, status, content;
+  let panel, status, content, toolbar, search, preview, result, totals;
+  let exactId = '', rows = [], state = '', mentions = {}, priority = '';
+
+  function draw() {
+    const query = search.value.trim().toLowerCase();
+    const filtered = Boolean(query || state || priority);
+    const match = row => (!state || row.state === state)
+      && (!priority || row.detail.split(' · ').includes(priority))
+      && (!exactId || row.id === exactId)
+      && (!query || [row.id, row.category, row.direction, readable(row.detail)].join(' ').toLowerCase().includes(query));
+    let count = 0;
+    for (const section of content.children) {
+      if (!section.matches('details')) continue;
+      if (filtered && !section.hasAttribute('data-before')) section.dataset.before = String(section.open);
+      if (!filtered && section.hasAttribute('data-before')) {
+        section.open = section.dataset.before === 'true';
+        delete section.dataset.before;
+      }
+      let visible = 0;
+      for (const list of section.querySelectorAll('ul')) {
+        let any = false;
+        for (const item of list.children) {
+          item.hidden = !match(item.planRow);
+          if (!item.hidden) { any = true; visible++; }
+        }
+        list.hidden = list.previousElementSibling.hidden = !any;
+      }
+      section.hidden = !visible;
+      if (filtered) section.open = !!visible;
+      count += visible;
+    }
+    for (const button of totals.children) button.setAttribute('aria-pressed', String(button.dataset.state === state));
+    result.textContent = count ? 'Показано ' + count + ' из ' + rows.length : 'Совпадений нет';
+  }
+
+  function overview() {
+    const counts = new Map();
+    for (const row of rows) counts.set(row.state, (counts.get(row.state) || 0) + 1);
+    if (state && !counts.has(state)) counts.set(state, 0);
+    const active = totals.contains(document.activeElement) ? document.activeElement.dataset.state : null;
+    totals.replaceChildren();
+    for (const [key, count] of [['', rows.length], ...counts]) {
+      const label = key ? key[0].toUpperCase() + key.slice(1) : 'Все';
+      const button = el('button', 'ghost', label + ' · ' + count);
+      button.dataset.state = key;
+      button.onclick = () => { state = key; draw(); };
+      totals.append(button);
+      if (key === active) button.focus({ preventScroll: true });
+    }
+    preview.replaceChildren();
+    const ready = mentions ? rows.filter(r => r.state === 'готово к работе' && !mentions[r.id]) : [];
+    const next = ['P1', 'P2', 'P3'].map(p => ready.find(r => r.detail.split(' · ').includes(p))).find(Boolean) || ready[0];
+    if (next) {
+      const link = el('button', 'ghost', next.id);
+      link.onclick = () => {
+        state = priority = toolbar.value = '';
+        exactId = search.value = next.id;
+        draw();
+        content.querySelector('li:not([hidden])')?.scrollIntoView({ block: 'nearest' });
+      };
+      preview.append(el('strong', '', 'Первая по приоритету в плане'), link, el('span', '', readable(next.detail.split(' · ')[0])));
+    }
+    const conflicts = rows.filter(r => r.state !== 'принято' && mentions?.[r.id]);
+    if (conflicts.length || !mentions) preview.append(el('small', '', !mentions ? 'Журнал выпусков недоступен' :
+      'Сверить с журналом выпусков · ' + conflicts.map(r => r.id + ' (' + mentions[r.id] + ')').join(', ')));
+    draw();
+  }
 
   function planLink(view, { task, href }) {
     return [...view.querySelectorAll('button[data-plan-link]')]
@@ -45,6 +111,8 @@ export function createProjectPlanView({ api, el }) {
     const [title, ...fields] = row.detail.split(' · ');
     const item = el('li');
     item.dataset.taskId = row.id;
+    item.planRow = row;
+    if (mentions?.[row.id]) item.append(el('small', '', 'В журнале выпусков · ' + mentions[row.id]));
     const heading = el('p', 'plan-task-title');
     heading.append(el('strong', '', row.id), document.createTextNode(' · ' + readable(title)));
     const meta = fields.filter(field => readable(field).toLowerCase() !== row.state
@@ -69,9 +137,11 @@ export function createProjectPlanView({ api, el }) {
     if (!view?.isConnected || view.getAttribute('aria-busy') === 'true') return;
     view.setAttribute('aria-busy', 'true');
     try {
-      const { items } = await api('/api/project-plan');
+      const { items, mentions: releases } = await api('/api/project-plan');
       if (view !== panel || !view.isConnected) return;
-      const opened = new Set([...view.querySelectorAll('details[open]')].map(d => d.dataset.category));
+      rows = items;
+      mentions = releases === undefined ? {} : releases;
+      const opened = new Set([...view.querySelectorAll('details[data-before=true], details[open]:not([data-before])')].map(d => d.dataset.category));
       const focused = document.activeElement;
       const focusedLink = focused?.closest('[data-plan-link]');
       const focusedSummary = focused?.closest('.plan-category summary')?.parentElement.dataset.category;
@@ -97,6 +167,16 @@ export function createProjectPlanView({ api, el }) {
         list.append(task(row));
       }
       content.replaceChildren(...(sections.length ? sections : [el('p', 'none', 'В плане пока нет задач.')]));
+      for (const section of sections) {
+        for (const list of section.querySelectorAll('ul')) {
+          const done = [...list.children].filter(entry => entry.planRow.state === 'принято').length;
+          list.previousElementSibling.append(el('span', 'plan-count', done + ' из ' + list.childElementCount + ' принято'));
+        }
+        const entries = [...section.querySelectorAll('li')];
+        const accepted = entries.filter(entry => entry.planRow.state === 'принято').length;
+        section.querySelector('summary').append(el('span', 'plan-count', 'Принято ' + accepted + ' из ' + entries.length));
+      }
+      overview();
       status.textContent = '';
       if (focusedLink && !focusedLink.isConnected) {
         planLink(view, { task: focusedLink.closest('[data-task-id]').dataset.taskId, href: focusedLink.dataset.planLink })?.focus({ preventScroll: true });
@@ -118,7 +198,25 @@ export function createProjectPlanView({ api, el }) {
     status = el('p', 'plan-status', 'Загружаю план…');
     status.setAttribute('role', 'status');
     content = el('div', 'plan-categories');
-    panel.append(status, content);
+    exactId = state = priority = '';
+    preview = el('div', 'plan-preview');
+    totals = el('div', 'plan-totals');
+    const tools = el('div', 'plan-tools');
+    search = el('input');
+    search.type = 'search';
+    search.placeholder = 'Номер, задача или направление';
+    search.setAttribute('aria-label', 'Поиск по плану');
+    search.oninput = () => { exactId = ''; draw(); };
+    toolbar = el('select');
+    toolbar.setAttribute('aria-label', 'Приоритет');
+    for (const p of ['', 'P1', 'P2', 'P3']) toolbar.add(new Option(p || 'Все приоритеты', p));
+    toolbar.onchange = () => { priority = toolbar.value; draw(); };
+    result = el('span');
+    result.setAttribute('role', 'status');
+    const reset = el('button', 'ghost', 'Сбросить фильтры');
+    reset.onclick = () => { exactId = search.value = state = priority = toolbar.value = ''; draw(); };
+    tools.append(search, toolbar, reset, result);
+    panel.append(status, preview, totals, tools, content);
     box.replaceChildren(panel);
     return refresh();
   }
