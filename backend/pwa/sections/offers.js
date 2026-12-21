@@ -1,13 +1,15 @@
 import { offerRegistry, totalOf } from './registry-sales.js';
+import { ourCompanies, pdf, preview, extraActions, registryActions } from './offers/registry-actions.js';
+import { editOfferItem } from './offers/position-dialog.js';
 import { canOpenOfferEditor, offerEditorButton } from './offers/editor.js';
-import { api, apiFile, apiBlob, session } from '../core/api.js';
+import { api, apiBlob, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, isoDay, money, parseNum } from '../core/format.js';
 import { go } from '../core/router.js';
 import { offerSelection } from './offers/selection.js';
 import { projectEntry } from './offers/project-entry.js';
 import { badge } from '../ui/kit/badges.js';
-import { button, iconButton, enhanceSelect, section, stack, readonlyGroup, openPdfPreview, modal, buildForm } from '../ui/kit/index.js';
+import { button, iconButton, enhanceSelect, section, stack, readonlyGroup, openPdfPreview } from '../ui/kit/index.js';
 import { confirmDlg } from '../ui/kit/dialog.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { incomeLookups } from './orders.js';
@@ -15,7 +17,7 @@ import { screenCard } from '../ui/kit/screens/card.js';
 import { editLegal, legalBlocks } from './sales-legal.js';
 import { offerHistory, offerPositions, linkOfferContract } from './offer-source.js';
 import { isAdmin, withReason } from './admin-override.js';
-import { packBlock, openOfferPack, packListMark, funnelButton } from './offer-pack.js';
+import { packBlock, packListMark, funnelButton } from './offer-pack.js';
 import { LAST_KEYS, applyLastToForm, bindCustomer, lastOfferBanner, loadOfferParties, partyOptions, partyPick, rubWas } from './offer-memory.js';
 /** КП: свободные позиции и данные из каталога. */
 export const STATUS = {
@@ -28,8 +30,6 @@ export const STATUS = {
 };
 const ORDER = ['draft', 'sent', 'accepted', 'paid', 'rejected', 'cancelled'];
 const day = (v) => String(v || '').slice(0, 10);
-const num = (v) => { const n = parseNum(String(v ?? '')); return Number.isFinite(n) ? n : 0; };
-const lineSum = (l) => Math.round(num(l.quantity) * num(l.unitPrice) * 100) / 100;
 const backgrounds = () => api('/offers/backgrounds').then(r => Array.isArray(r) ? r : r?.items || []).catch(() => null);
 /** Выбор фона страницы. Пусто — бланк нашей фирмы из «Контрагентов» (К11). Загрузка бланка фирмы — только там. */
 function bgWidget(page, initial, companies, blanks, firmOnly) {
@@ -57,13 +57,29 @@ function bgWidget(page, initial, companies, blanks, firmOnly) {
   };
 }
 
+const num = (v) => { const n = parseNum(String(v ?? '')); return Number.isFinite(n) ? n : 0; };
+const lineSum = (l) => Math.round(num(l.quantity) * num(l.unitPrice) * 100) / 100;
+
 /** Таблица строк КП: название*, кол-во*, ед., цена, цвет, размер. Значение — JSON списка. */
 function itemsWidget(initial, ctx) {
   const rows = (Array.isArray(initial) ? initial : []).map((l) => ({ ...l }));
+  const empty = { productName: '', quantity: '1', unit: 'шт', unitPrice: '', color: '', size: '' };
+  const starter = { ...empty };
+  if (!rows.length) rows.push(starter);
   const box = h('div', { class: 'of-lines' });
   const total = h('div', { class: 'of-total num' });
   const sum = () => { total.textContent = `Итого: ${money(rows.reduce((s, l) => s + lineSum(l), 0))}`; };
   let dlSeed = 0;
+  const editLine = async (line) => {
+    const data = Object.fromEntries(Object.entries(line || {}).filter(([key]) => !key.startsWith('_')));
+    const result = await editOfferItem(data, { isNew: !line });
+    if (!result) return;
+    if (line) rows[rows.indexOf(line)] = result;
+    else if (rows[0] === starter && Object.keys(empty).every(key => starter[key] === empty[key])) rows[0] = result;
+    else rows.push(result);
+    paint();
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+  };
   const paint = () => {
     sum();
     box.replaceChildren(...rows.map((l, i) => {
@@ -97,11 +113,10 @@ function itemsWidget(initial, ctx) {
           q, unitInp, h('div', null, price, from, take), sumEl,
           iconButton({ icon: '×', label: 'Убрать строку', title: 'Убрать строку', size: 'S', onClick: () => { rows.splice(i, 1); paint(); } }),
           unitDl),
-        desc,
+        desc, button({ label: 'Редактировать позицию', size: 'S', onClick: () => editLine(l).catch(toastError) }),
         h('div', { class: 'of-l3' }, inp('color', 'Цвет', { max: 80 }), inp('size', 'Размер', { max: 80 })));
-    }), h('div', { class: 'of-add' }, button({ label: '+ Строка', size: 'S', onClick: () => { rows.push({ productName: '', quantity: '1', unit: 'шт', unitPrice: '' }); paint(); rows.at(-1)._name.focus(); } }), total));
+    }), h('div', { class: 'of-add' }, button({ label: 'Добавить позицию', size: 'S', onClick: () => editLine().catch(toastError) }), total));
   };
-  if (!rows.length) rows.push({ productName: '', quantity: '1', unit: 'шт', unitPrice: '' });
   if (ctx) ctx.repaint = paint;
   paint();
   return {
@@ -126,8 +141,6 @@ function itemsWidget(initial, ctx) {
 }
 
 let formItems = null; // виджет строк открытой формы — для подсветки при сохранении
-/** Наши фирмы для КП — с «только для КП» (Приват-деал и т. п.); в Деньгах их нет. */
-const ourCompanies = () => api('/offers/companies').then((r) => (Array.isArray(r) ? r : r?.items || [])).catch(() => []);
 const VAT_OPTS = [{ value: '', label: 'Как у нашей фирмы' }, { value: 'with', label: 'С НДС' }, { value: 'without', label: 'Без НДС' }];
 const DELIVERY_OPTS = [{ value: '', label: 'Не указывать' }, { value: 'included', label: 'Включена в стоимость' }, { value: 'excluded', label: 'Не входит в стоимость' }];
 
@@ -242,7 +255,6 @@ const toBody = (v) => {
 };
 const strip = (b) => Object.fromEntries(Object.entries(b).filter(([, x]) => x !== undefined && x !== ''));
 
-const pdf = async (r) => { const name = await apiFile(`/offers/${r.id}/pdf`, { fallback: `КП-${r.number || 'без-номера'}.pdf` }); toast(`Скачан: ${name}`); };
 const setStatus = async (r, ctx, status) => {
   const res = await withReason((reason) => api(`/offers/${r.id}/status`, { method: 'POST', body: { status, ...(reason ? { reason } : {}) } }), 'Сменить статус КП');
   if (res === null) return; // отказ от причины
@@ -257,33 +269,15 @@ const makeOrder = async (r, ctx) => {
     if (res.orderId) go('salesorders', { open: res.orderId });
   } catch (e) { toastError(e, 'создать заказ из КП'); }
 };
-const preview = (r) => openPdfPreview({ title: `КП ${r.number || ''}`.trim(), load: () => apiBlob(`/offers/${r.id}/pdf`, { fallback: `КП-${r.number || 'без-номера'}.pdf` }) });
-/** «Копия для другой фирмы»: выбор фирмы + наценка, % → открыть новую копию-черновик. */
-async function copyDialog(r) {
-  const companies = await ourCompanies();
-  const f = buildForm([
-    { key: 'companyId', label: 'Наша фирма', type: 'select', required: true, choose: true, wide: true, options: companies.map((c) => ({ value: c.id, label: c.name })) },
-    { key: 'markupPercent', label: 'Наценка, %', type: 'number', hint: 'От −50 до 100. Цены строк округлятся до рубля' },
-    { note: 'Копия — черновик с бланком выбранной фирмы; заказчик, объект и строки те же.' },
-  ], { markupPercent: '0' });
-  const id = await modal({ title: 'Копия для другой фирмы', okText: 'Сделать копию', body: f.el, onOk: async () => {
-    const res = f.read();
-    if (res.errors) throw new Error('Заполните отмеченные поля');
-    const n = res.values.markupPercent ?? 0;
-    if (n < -50 || n > 100) throw new Error('Наценка — от −50 до 100 %');
-    const c = await api(`/offers/${r.id}/copy`, { method: 'POST', body: { companyId: res.values.companyId, markupPercent: n } });
-    return c?.id || c?._id || true;
-  } });
-  if (id && id !== true) { toast('Копия создана'); go('offers', { open: id }); }
-}
 const actions = (r) => {
+  if (!session.canMoney) return [];
   const to = (status, label, extra = {}) => ({ label, run: (row, ctx) => setStatus(row, ctx, status), ...extra });
   const out = [{ label: 'Предпросмотр', run: (row) => preview(row) }, { label: '⇩ Скачать PDF', run: (row) => pdf(row), primary: r.status === 'paid' || r.status === 'rejected' || r.status === 'cancelled' }];
+  if (!session.canEditOrders) return [...out, ...extraActions(r)];
   if (canOpenOfferEditor(r)) out.unshift({ label: 'Изменить реквизиты и состав', run: (_row, ctx) => ctx.edit() });
   if (r.orderId) out.unshift({ label: r.legal ? 'Открыть договор' : 'Открыть заказ', primary: true, run: () => go('salesorders', { open: r.orderId }) });
   else if (['accepted', 'paid'].includes(r.status)) out.push({ label: 'Сделать заказ', primary: r.status === 'accepted', run: (row, ctx) => makeOrder(row, ctx) });
-  out.push({ label: 'Копия для другой фирмы', more: true, run: () => copyDialog(r) });
-  out.push({ label: 'КП от других фирм', more: true, run: (row) => openOfferPack(row.id) });
+  out.push(...extraActions(r));
   if (r.status === 'draft') out.push(to('sent', 'Отметить: отправлено клиенту', { primary: true }));
   if (r.status === 'sent') out.push(to('accepted', 'Отметить: принято клиентом', { primary: true }));
   if (r.status === 'accepted') out.push(to('paid', 'Отметить: оплачено', { primary: true }));
@@ -317,27 +311,32 @@ export const offers = {
   newTitle: 'Новое КП',
   noun: 'КП',
   entityType: 'CommercialOffer',
+  canEdit: () => session.canMoney && session.canEditOrders,
   get: (id) => api(`/offers/${id}`),
   list: {
-    registry: offerRegistry(STATUS),
+    registry: offerRegistry(STATUS, registryActions),
+    inlineFilters: true, screenTitle: 'Коммерческие предложения',
     path: '/offers',
     viewKey: 'offers',
     downloadSelection: ctx => session.canMoney ? offerSelection(ctx) : null,
     sortDefault: '-date',
     export: false,
     createLabel: 'КП', headActions: () => [...projectEntry(), funnelButton()],
-    searchPlaceholder: 'Поиск: номер, заказчик…',
+    searchPlaceholder: 'КП, заказчик, объект, позиция…',
     wrapChips: true,
     emptyText: 'КП пока нет.',
     emptyHint: 'Нажмите «+ КП» и введите позиции вручную или добавьте их из «Продукции».',
     filters: [
       { key: 'needsReview', label: 'Заполнение', type: 'chips', allLabel: 'Все', options: () => [{ value: '1', label: 'Требует заполнения' }] },
-      { key: 'status', label: 'Статус', type: 'chips', options: () => ORDER.map((k) => ({ value: k, label: STATUS[k].label })),
-        count: (resp, v) => (v === '' ? Object.values(resp.counts || {}).reduce((s, n) => s + (Number(n) || 0), 0) : resp.counts?.[v] || 0) },
+      { key: 'customer', label: 'Все заказчики', options: async () => ((await api('/offers?includeCustomers=1&limit=1')).customers || []).map(value => ({ value, label: value })) },
+      { key: 'companyId', label: 'Все наши фирмы', options: async () => (await ourCompanies()).map(c => ({ value: c.id, label: c.name })) },
+      { key: 'status', label: 'Все статусы', options: () => ORDER.map(k => ({ value: k, label: STATUS[k].label })) },
+      { key: 'period', label: 'Весь период', options: () => [7, 30, 90, 365].map(n => ({ value: String(n), label: 'За ' + n + ' дней' })) },
     ],
     columns: [
       { key: 'number', label: '№ КП', sort: 'number', cls: 'nowrap', render: (r) => { const mark = packListMark(r); return h('span', null, h('b', null, r.number || '—'), mark ? h('span', null, ' ', mark) : null); } },
       { key: 'date', label: 'Дата', sort: 'date', cls: 'nowrap', render: (r) => date(r.date) },
+      { key: 'objectName', label: 'Объект', cls: 'clip', render: r => cell(r.objectName || r.title) },
       { key: 'companyName', label: 'Наша фирма', cls: 'clip nowrap md-hide', render: (r) => cell(r.companyName) },
       { key: 'customer', label: 'Заказчик', cls: 'clip', render: (r) => cell(r.customer) },
       { key: 'total', money: true, label: 'Сумма', sort: 'total', cls: 'num right nowrap', render: totalOf },
@@ -345,7 +344,7 @@ export const offers = {
     ],
     card: {
       title: (r) => [r.number || 'КП', r.customer].filter(Boolean).join(' · '),
-      sub: (r) => [r.companyName, date(r.date), r.total ? money(r.total) : 'без цены', r.packSize > 1 ? `пакет из ${r.packSize}` : ''].filter(Boolean).join(' · '),
+      sub: (r) => [r.companyName, date(r.date), totalOf(r), r.packSize > 1 ? `пакет из ${r.packSize}` : ''].filter(Boolean).join(' · '),
       side: (r) => [badge(STATUS, r.status)],
     },
   },
@@ -360,7 +359,7 @@ export const offers = {
       legalBlocks('offers', r, ctx),
       section({ title: 'Сведения КП', body: readonlyGroup({ rows: [
       ['Наша фирма', r.companyName], ['Заказчик', r.customer], ['Дата', date(r.date)], ['Действительно до', r.validUntil ? date(r.validUntil) : ''],
-      ...(session.canMoney ? [['Исходная сумма', r.total ? money(r.total) : 'цены не указаны']] : []),
+      ...(session.canMoney ? [['Исходная сумма', totalOf(r)]] : []),
       ['Объект', r.objectName], ['НДС', r.vatMode === 'without' ? 'Без НДС' : r.vatMode === 'with' ? `С НДС${r.vatRate ? ` ${r.vatRate} %` : ''}` : ''],
       ['Доставка до объекта', r.delivery === 'included' ? 'Включена в стоимость' : r.delivery === 'excluded' ? 'Не входит в стоимость' : ''],
       ['Предоплата', r.prepaymentPercent ? `${r.prepaymentPercent} %` : ''], ['Срок изготовления', r.productionDays ? `${r.productionDays} дн.` : ''], ['Срок доставки', r.deliveryDays ? `${r.deliveryDays} дн.` : ''],

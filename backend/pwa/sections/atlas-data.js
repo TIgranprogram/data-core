@@ -54,7 +54,7 @@ export const NODES = [
     code: ['backend/src/modules/partners', 'backend/src/modules/organization', 'backend/pwa/sections/partners.js'] },
   { id: 'offers', tpl: 'list', tplStatus: 'legacy', band: 'sale', col: 1, sec: 'offers', t: 'КП', l: ['подбор изделий, цена', 'с наценкой, PDF'],
     seq: true, inside: [
-      { id: 'offers-registry', t: 'Таблица', l: 'группировка по заказчикам, просмотр по строке или стрелке и нижние вкладки' },
+      { id: 'offers-registry', t: 'Таблица', l: 'заказчик → объект → КП, фильтры по фирме, заказчику, статусу и периоду, состав с итогом под строкой, редактирование и история версий' },
       { id: 'zakazchik-i-firma', t: 'Заказчик и фирма', l: 'из контрагентов', in: ['partners'] },
       { id: 'zip-kp', t: 'Скачать ZIP', l: 'Отмеченные КП или все по фильтру со всех страниц, отдельный PDF на каждый номер' },
       { id: 'pozicii-kp', t: 'Позиции КП', l: 'миниатюра фото с увеличением, свободное описание или выбор готового изделия. Новое изделие оформляют по договору', in: ['products'], out: ['customercontract', 'salesorders'] },

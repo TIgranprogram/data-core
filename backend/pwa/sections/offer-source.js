@@ -54,7 +54,7 @@ function scopeItem(record, index, ctx) {
 }
 
 /** Исходные строки КП отображаются до сведений; исключённая строка остаётся видна без производственного действия. */
-export function offerPositions(record, ctx) {
+export function offerPositions(record, ctx, { readOnly = false } = {}) {
   const hasMoney = session.canMoney;
   const totals = offerTotals(record.items);
   const rows = (record.items || []).map((x, index) => {
@@ -65,7 +65,7 @@ export function offerPositions(record, ctx) {
         ...(hasMoney ? [{ v: x.unitPrice == null ? '—' : money(x.unitPrice), cls: 'num right nowrap' }, { v: x.unitPrice == null ? '—' : money(x.total ?? Number(x.quantity) * Number(x.unitPrice)), cls: 'num right nowrap' }] : [])],
       expand: () => stack(
         readonlyGroup({ rows: [['Описание', x.sourceLine?.description || x.description], ['Размеры по источнику', x.sourceLine?.dimensions || x.size], ['Состояние', status], ['Основание исключения', x.exclusionReason], ['Решение подтверждено', x.exclusionConfirmedAt ? date(x.exclusionConfirmedAt) : ''], ['Дата исключения', x.exclusionEventDate ? date(x.exclusionEventDate) : excluded ? 'Неизвестна' : '']] }),
-        writable() && !record.issuedFrom ? stack(
+        !readOnly && writable() && !record.issuedFrom ? stack(
           !excluded ? button({ label: x.productId ? 'Заменить изделие' : 'Сопоставить с изделием', size: 'S', onClick: (e) => matchItem(record, index, ctx, e.currentTarget) }) : null,
           record.legal ? button({ label: excluded ? 'Вернуть в согласованный состав' : 'Исключить из согласованного состава', size: 'S', onClick: () => scopeItem(record, index, ctx) }) : null,
         ) : null,
@@ -78,12 +78,36 @@ export function offerPositions(record, ctx) {
   );
 }
 
+function historyEntry(change, number) {
+  const snapshot = change.snapshot;
+  const content = h('div');
+  const entry = section({
+    plain: true, title: 'Версия ' + number + ' · ' + (change.at ? dateTime(change.at) : 'Дата неизвестна'),
+    sub: [change.by, change.reason || snapshot?.reason || 'Сохранена предыдущая редакция'].filter(Boolean).join(' · '),
+    side: snapshot?.total != null ? money(snapshot.total) : null, body: content,
+  });
+  entry.addEventListener('toggle', () => {
+    content.replaceChildren();
+    if (!entry.open || !session.canMoney) return;
+    if (!snapshot) {
+      content.append(h('p', { class: 'muted' }, 'Состав этой версии не сохранён.'));
+      return;
+    }
+    content.append(readonlyGroup({ rows: [
+      ['Дата КП', snapshot.date ? date(snapshot.date) : '—'], ['Заказчик', snapshot.customer],
+      ['Объект', snapshot.objectName], ['Название', snapshot.title], ['Условия', snapshot.terms], ['Примечание', snapshot.notes],
+    ] }), Array.isArray(snapshot.items) ? offerPositions(snapshot, null, { readOnly: true })
+      : h('p', { class: 'muted' }, 'Состав этой версии не сохранён.'));
+  });
+  return entry;
+}
+
 export function offerHistory(record) {
   if (!session.canMoney) return null;
   const versions = record.versions || [];
-  return section({ title: 'История предложения', count: versions.length, body: stack(
-    h('p', { class: 'hint' }, 'Дата исходного КП сохраняется отдельно от времени ввода и последующих решений.'),
-    ...versions.slice(-20).reverse().map((x) => readonlyGroup({ rows: [['Изменение', dateTime(x.at)], ['Автор', x.by || '—'], ['Основание', x.reason || x.snapshot?.reason || 'Сохранена предыдущая редакция']] })),
+  return section({ title: 'История предложения', open: true, count: versions.length, body: stack(
+    h('p', { class: 'hint' }, 'Предыдущие версии в порядке от новых к старым. Указано время изменения КП.'),
+    ...versions.slice().reverse().map((change, i) => historyEntry(change, versions.length - i)),
     !versions.length ? h('p', { class: 'muted' }, 'Изменений после сохранения пока нет.') : null,
   ) });
 }

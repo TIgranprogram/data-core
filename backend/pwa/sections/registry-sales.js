@@ -6,7 +6,13 @@ import { session } from '../core/api.js';
 import { date, money, qty } from '../core/format.js';
 import { isService, needsChoice, waitingDesign } from './salesorders-next.js';
 
-export const totalOf = (r) => (r.total ? money(r.total) : h('span', { class: 'muted' }, 'без цены'));
+// API возвращает total = 0 и для позиций без цены. Учитываем явно заданный ноль.
+const priced = x => x.unitPrice != null || x.sourceLine?.lineAmount != null || (x.total != null && x.total !== 0);
+export function totalOf(r) {
+  if (!session.canMoney) return null;
+  const unknown = r.total == null || (r.total === 0 && r.items?.length && !r.items.some(priced));
+  return unknown ? 'без цены' : money(r.total);
+}
 
 function offerPicture(value) {
   const url = '/' + String(value || '').replace(/^\//, '');
@@ -14,10 +20,14 @@ function offerPicture(value) {
   return posPic(valid ? { url } : null, 'sm');
 }
 
-export const offerRegistry = (STATUS) => ({
+export const offerRegistry = (STATUS, actions) => ({
+  actions, subgroup: r => r.objectName?.trim(), countLabel: ' КП',
   label: 'По заказчикам', group: (r) => r.customer?.trim() || 'Без заказчика',
   tabs: (r) => [
     { label: 'Позиции', render: () => table({
+      foot: session.canMoney && r.total != null ? [h('tr', null,
+        h('th', { colspan: 4, scope: 'row', class: 'right' }, 'Итого'),
+        h('td', { class: 'num right' }, h('b', null, totalOf(r))))] : [],
       label: 'Состав КП', empty: { title: 'В КП пока нет позиций' },
       columns: [{ label: 'Фото', pic: true }, { label: 'Позиция' }, { label: 'Количество', num: true },
         { label: 'Цена', num: true, money: true }, { label: 'Сумма', num: true, money: true }],
@@ -26,11 +36,11 @@ export const offerRegistry = (STATUS) => ({
         [x.productName, x.size, x.scopeState === 'excluded' ? 'Исключена из состава' : ''].filter(Boolean).join(' · '),
         [qty(x.quantity), x.unit].filter(Boolean).join(' '),
         session.canMoney && x.unitPrice != null ? money(x.unitPrice) : '—',
-        session.canMoney && (x.total != null || x.unitPrice != null) ? money(x.total ?? Number(x.quantity) * Number(x.unitPrice)) : '—',
+        session.canMoney && priced(x) ? money(x.total ?? x.sourceLine?.lineAmount ?? Number(x.quantity) * Number(x.unitPrice)) : '—',
       ] })),
     }) },
     { label: 'Основное', render: () => infoCard({ facts: [
-      ['КП', r.title || r.number], ['Дата', date(r.date)], ['Заказчик', r.customer], ['Наша фирма', r.companyName],
+      ['КП', r.title || r.number], ['Объект', r.objectName], ['Дата', date(r.date)], ['Заказчик', r.customer], ['Наша фирма', r.companyName],
       ['Статус', STATUS[r.status]?.label], ['Сумма', session.canMoney ? totalOf(r) : null],
     ] }) },
   ],

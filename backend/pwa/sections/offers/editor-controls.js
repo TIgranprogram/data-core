@@ -1,6 +1,5 @@
 import { h } from '../../core/dom.js';
 import { attachCombo, buildForm, button, guide, section, select, stack, textInput } from '../../ui/kit/index.js';
-import { offerProductSearch } from './funnel/items-step.js';
 import { money } from '../../core/format.js';
 
 export const blocks = { table: 'Таблица и итог', info: 'Доставка и НДС', terms: 'Условия', notes: 'Примечание' };
@@ -8,7 +7,7 @@ export const group = (title, ...body) => h('section', { class: 'bk-panel' },
   h('header', { class: 'bk-panel-h' }, h('h3', { class: 'bk-toc-h' }, title)), ...body);
 const field = (label, input) => h('label', { class: 'field' }, h('span', null, label), input);
 
-export function editorControls({ draft, saved, view, backgrounds, parties, changed, selectView, paintNav, removeRow, newRows, removeText }) {
+export function editorControls({ draft, saved, view, backgrounds, parties, changed, selectView, paintNav, editPosition, removeRow, removeText }) {
   const rowIndex = typeof view === 'number' ? view : -1;
   const text = draft.layout.texts?.find((entry) => 'text:' + entry.id === view);
   const target = text || (rowIndex < 0 ? draft : draft.items[rowIndex]);
@@ -72,12 +71,6 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
   }
   if (rowIndex >= 0) {
     const source = !!(target.sourceLine || target.sourceRowKey);
-    const picker = newRows.has(target) ? offerProductSearch((p) => {
-      Object.assign(target, { productId: p.id, productName: p.name, productSku: p.sku || null,
-        unit: p.unit || 'шт', unitPrice: p.price ?? null, photoUrl: p.photo?.thumb || p.photo?.url || null,
-        description: p.description || '', color: p.color || p.colors?.[0] || null, size: p.size || p.sizes?.[0] || null });
-      changed(); selectView(rowIndex);
-    }) : null;
     const page = guide.toggle({ label: 'Начать с новой страницы', checked: !!target.pageBreakBefore, onChange: (checked) => {
       target.pageBreakBefore = checked; changed();
     } });
@@ -86,12 +79,12 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
       [draft.items[rowIndex], draft.items[next]] = [draft.items[next], draft.items[rowIndex]];
       changed(); selectView(next);
     }
-    return group('Строка ' + (rowIndex + 1),
+    return group('Позиция ' + (rowIndex + 1),
+      !source && button({ label: 'Редактировать позицию', kind: 'primary', size: 'S', onClick: () => editPosition(target) }),
       h('div', { class: 'bk-ed-row' },
         button({ label: 'Строку выше', disabled: rowIndex === 0, size: 'S', onClick: () => moveRow(-1) }),
         button({ label: 'Строку ниже', disabled: rowIndex === draft.items.length - 1, size: 'S', onClick: () => moveRow(1) })),
       input('productName', 'Наименование', { length: 300, locked: source, after: paintNav }),
-      picker,
       choice('lineKind', 'Вид строки', [['product', 'Изделие'], ['delivery', 'Доставка']]),
       input('description', 'Описание', { area: true, length: 1000 }),
       input('quantity', 'Количество', { type: 'number', min: 0.001, step: 'any', locked: source }),
@@ -151,4 +144,8 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
   return group(blocks[view], arrows, content, position(view));
 }
 
-export const rowTotal = (row) => money(row.sourceLine?.lineAmount ?? Math.round((row.unitPrice || 0) * row.quantity * 100) / 100);
+export function rowTotal(row) {
+  if (row.sourceLine?.lineAmount != null) return money(row.sourceLine.lineAmount);
+  if (row.unitPrice == null || row.unitPrice === '') return 'Нет цены';
+  return money(Math.round(row.unitPrice * row.quantity * 100) / 100);
+}

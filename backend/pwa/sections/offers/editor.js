@@ -29,7 +29,7 @@ export function offerEditorButton(row, ctx) {
   if (row.issuedFrom) return session.sees('offerproject')
     ? button({ label: 'Открыть исходное КП', kind: 'primary', onClick: () => openSource(row.issuedFrom) }) : null;
   return canOpenOfferEditor(row)
-    ? button({ label: 'Открыть в редакторе', kind: 'primary', onClick: () => openOfferEditor(row.id, ctx.reload) }) : null;
+    ? button({ label: 'Редактировать', kind: 'primary', onClick: () => openOfferEditor(row.id, ctx.reload) }) : null;
 }
 
 export async function openOfferEditor(id, onSaved) {
@@ -41,9 +41,9 @@ export async function openOfferEditor(id, onSaved) {
   } catch (e) { toastError(e); return; }
   if (document.querySelector('.offer-editor')) return;
   if (saved.issuedFrom) return openSource(saved.issuedFrom);
+  if (!canOpenOfferEditor(saved)) return;
   const parties = partyOptions(customers.parties, customers.recent);
   let initial = editable(saved), draft = structuredClone(initial), view = 'document';
-  const newRows = new WeakSet();
   let seq = 0, shown = -1, timer, url = '', name = '', busy = false, savedOnce = false;
   let pageMap, geometry, page = 1, zoomMode = 'width';
   const surfaces = new Map();
@@ -57,6 +57,7 @@ export async function openOfferEditor(id, onSaved) {
     busy: () => busy || shown !== seq,
   });
   const paper = offerPaper((e) => { status.textContent = 'Не удалось показать лист: ' + e.message; }, mountSurface);
+  paper.stage.title = 'Двойной щелчок по дате, тексту или ячейке для правки. Выберите фото или таблицу и потяните за маркер.';
   const nav = h('nav', { class: 'bk-toc', 'aria-label': 'Содержание КП' });
   const side = h('aside', { class: 'bk-side', 'aria-label': 'Свойства документа' });
   const btn = (label, onClick, primary = false) => button({ label, size: 'S', kind: primary ? 'primary' : 'secondary', onClick });
@@ -70,15 +71,22 @@ export async function openOfferEditor(id, onSaved) {
   const printButton = btn('Печать', print);
   const downloadButton = btn('Скачать PDF', download);
   const closeButton = btn('Закрыть', close);
-  const addPosition = btn('Добавить позицию', insertPosition);
+  const addPosition = btn('Добавить позицию', () => editPosition(), true);
+  const positionCount = h('span', { class: 'num' });
+  const quick = (label, key) => btn(label, () => {
+    if (surface.editing || busy) return;
+    selectView(key);
+    nav.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    side.querySelector('input, textarea, select, button')?.focus();
+  });
   const addText = btn('Добавить текст', insertText);
   const root = h('div', { class: 'modal-back bk-back offer-editor' },
     h('link', { rel: 'stylesheet', href: new URL('../../ui/kit/offer-editor.css', import.meta.url).href }),
     h('div', { class: 'modal wide bk', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Редактор КП' },
       h('header', { class: 'bk-head' }, h('h2', null, saved.number), h('b', { class: 'bk-sku' }, saved.companyName),
-        h('div', { class: 'bk-acts' }, saveButton, printButton, downloadButton, closeButton)),
-      h('div', { class: 'offer-toolbar' }, addPosition, addText,
-        h('span', { class: 'muted' }, 'Двойной щелчок по дате, тексту или ячейке. Выберите фото или таблицу и потяните за маркер.')),
+        h('div', { class: 'bk-acts' }, printButton, downloadButton, saveButton, closeButton)),
+      h('div', { class: 'offer-toolbar' }, quick('Поля КП', 'document'), quick('Условия', 'terms'),
+        addText, positionCount, addPosition),
       h('div', { class: 'bk-main' }, nav, paper.stage, side, frame),
       h('footer', { class: 'bk-foot' }, h('div', { class: 'bk-ed-row' }, previous, pageLabel, next, zoom.el), status)));
 
@@ -137,22 +145,29 @@ export async function openOfferEditor(id, onSaved) {
       } });
     return entry;
   }
-  function insertPosition() {
-    if (shown !== seq || !geometry) return addRow();
-    surface.insert({
-      type: 'text', label: 'Название новой позиции', placeholder: 'Название изделия', max: 300,
-      validate: (value) => !!value.trim(), write: (value) => addRow(value.trim()),
-      alternative: { label: 'Из каталога', run: () => addRow() },
-    }, 'table');
-  }
-  function addRow(productName = '') {
-    if (draft.items.length >= 300) return;
-    const row = { productName, quantity: 1, unit: 'шт', lineKind: 'product' };
-    newRows.add(row);
-    const at = typeof view === 'number' ? view + 1 : draft.items.length;
-    draft.items.splice(at, 0, row);
-    changed(); selectView(at);
-    if (!productName) side.querySelector('.bk-side input[placeholder*="артикул"], input[aria-label="Наименование"]')?.focus();
+  let positionOpen = false;
+  async function editPosition(existing) {
+    if (positionOpen || busy || surface.editing || existing?.sourceLine || existing?.sourceRowKey) return;
+    if (!existing && draft.items.length >= 300) return;
+    positionOpen = true;
+    root.inert = true;
+    try {
+      const { editOfferItem } = await import('./position-dialog.js');
+      if (!root.isConnected) return;
+      const row = existing || { productName: '', quantity: 1, unit: 'шт', lineKind: 'product' };
+      const result = await editOfferItem(row, { isNew: !existing });
+      if (!result || !root.isConnected) return;
+      const at = existing ? draft.items.indexOf(existing)
+        : typeof view === 'number' ? view + 1 : draft.items.length;
+      if (at < 0) return;
+      draft.items.splice(at, existing ? 1 : 0, result);
+      changed(); selectView(at);
+      nav.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
+    } catch (e) { toastError(e); }
+    finally {
+      root.inert = false; positionOpen = false;
+      if (root.isConnected) nav.querySelector('[aria-current=true]')?.focus({ preventScroll: true });
+    }
   }
   async function removeRow(row) {
     if (row.sourceLine || row.sourceRowKey) return;
@@ -163,6 +178,7 @@ export async function openOfferEditor(id, onSaved) {
     changed(); selectView(draft.items.length ? Math.min(index, draft.items.length - 1) : 'table');
   }
   function paintNav() {
+    positionCount.textContent = 'Позиций: ' + draft.items.length;
     nav.replaceChildren(group('Содержание', navButton('document', 'Дата, заказчик и бланк'), ...draft.layout.blocks.map((k) => navButton(k, blocks[k] || textByKey(k)?.text || 'Текст'))),
       group('Позиции',
         ...draft.items.map((r, n) => navButton(n, (n + 1) + '. ' + (r.productName || 'Новая позиция'), rowTotal(r)))));
@@ -171,7 +187,7 @@ export async function openOfferEditor(id, onSaved) {
     if (surface.editing) return;
     view = key; paintNav(); if (follow && selectedPage()) showPage(selectedPage());
     side.replaceChildren(editorControls({ draft, saved, view, parties, backgrounds: backgrounds.items || [],
-      changed, paintNav, selectView, removeRow, newRows, removeText }));
+      changed, paintNav, selectView, editPosition, removeRow, removeText }));
   }
 
   const textByKey = (key) => draft.layout.texts?.find((entry) => 'text:' + entry.id === key);
@@ -356,7 +372,7 @@ export async function openOfferEditor(id, onSaved) {
     if (previousFocus?.isConnected) previousFocus.focus();
   }
   function keydown(e) {
-    if (document.querySelector('.modal-back:last-of-type') !== root) return;
+    if (positionOpen || document.querySelector('.modal-back:last-of-type') !== root) return;
     if (e.key === 'Escape' && !surface.editing && !root.querySelector('[aria-expanded="true"]')) {
       e.preventDefault(); e.stopImmediatePropagation(); void close();
     }

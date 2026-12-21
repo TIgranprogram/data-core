@@ -32,8 +32,8 @@ async function mount(t, companies = [], available = firms) {
     }
     if (path === '/app/') return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="ru"><meta charset="utf-8">' +
       ['tokens','base','form','panels','kit/kit'].map(file => '<link rel="stylesheet" href="ui/' + file + '.css">').join('') + '<main></main>' });
-    if (!/^\/app\/[a-zA-Z0-9_./-]+\.(js|css)$/.test(path)) return route.abort();
-    return route.fulfill({ contentType: path.endsWith('.js') ? 'application/javascript' : 'text/css',
+    if (!/^\/app\/[a-zA-Z0-9_./-]+\.(m?js|css)$/.test(path)) return route.abort();
+    return route.fulfill({ contentType: path.endsWith('js') ? 'application/javascript' : 'text/css',
       body: await readFile(new URL('../../' + path.slice(5), import.meta.url)) });
   });
   await page.goto('http://offers.test/app/');
@@ -184,10 +184,58 @@ test('КП с номером открывает согласованный ис�
     window.copy = () => document.querySelector('main').replaceChildren(offerEditorButton({ status: 'draft', id: 'copy' }, {}));
   });
   const button = name => page.getByRole('button', { name, exact: true });
-  assert.equal(await button('Открыть в редакторе').count(), 0);
+  assert.equal(await button('Редактировать').count(), 0);
   await button('Открыть исходное КП').click();
   assert.match(page.url(), /of=offerproject/);
   assert.match(page.url(), /open=123456789012345678901234/);
   await page.evaluate(() => window.copy());
-  await button('Открыть в редакторе').waitFor();
+  await button('Редактировать').waitFor();
+});
+
+test('Редактор КП показывает лист и свойства выбранной позиции, защищает строки источника', async t => {
+  const { page } = await mount(t);
+  await page.locator('main').evaluate(el => { el.textContent = 'КП-1 · Стол · 1 шт. / Стул · 2 шт. · 0,00 ₽'; });
+  const pdf = await page.pdf({ format: 'A4' });
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET') return route.fallback();
+    if (path === '/api/offers/demo/pdf') return route.fulfill({ contentType: 'application/pdf', body: pdf });
+    if (path === '/api/offers/demo') return route.fulfill({ json: {
+      number: 'КП-1', companyName: 'Клён', status: 'draft', date: '2026-01-01',
+      items: [{ productName: 'Стол', quantity: 1 }, { productName: 'Стул', sourceRowKey: 'row-1', quantity: 2, unitPrice: 0 }],
+    } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.evaluate(async () => {
+    const { session } = await import('./core/api.js');
+    session.user = { role: 'manager', canMoney: true };
+    const { openOfferEditor } = await import('./sections/offers/editor.js');
+    await Promise.all([openOfferEditor('demo'), openOfferEditor('demo')]);
+  });
+  const root = page.locator('.offer-editor');
+  assert.equal(await root.count(), 1);
+  assert.equal(await root.locator('.bk-stat').innerText(), 'Сохранённая версия');
+  await root.locator('canvas').waitFor();
+  const action = name => root.getByRole('button', { name, exact: true });
+  for (const theme of ['light', 'soft', 'dark']) {
+    await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+    await root.locator('.offer-toolbar').getByText('Условия').click();
+    await root.locator('.bk-side textarea').first().waitFor();
+    await action('Поля КП').click();
+    await root.locator('.bk-side input[type=date]').first().waitFor();
+    await root.locator('nav button').filter({ hasText: 'Стол' }).click();
+    assert.equal(await root.locator('nav button').filter({ hasText: 'Стол' }).locator('small').innerText(), 'Нет цены');
+    assert.match(await root.locator('nav button').filter({ hasText: 'Стул' }).locator('small').innerText(), /^0,00/);
+    await action('Редактировать позицию').click();
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+    await action('Добавить позицию').click();
+    await page.getByRole('button', { name: 'Отмена', exact: true }).click();
+    assert.equal(await root.locator('.offer-toolbar .num').textContent(), 'Позиций: 2');
+    await root.locator('nav button').filter({ hasText: 'Стул' }).click();
+    assert.equal(await action('Редактировать позицию').count(), 0);
+    assert.equal(await root.locator('.offer-toolbar').evaluate(el => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(await action('Сохранить').isDisabled(), true);
+  }
+  await action('Закрыть').click();
+  await root.waitFor({ state: 'detached' });
 });
