@@ -1,10 +1,14 @@
+import { infoCard } from '../ui/kit/screens/blocks.js';
+import { workTypes } from './work-route.js';
+import { table } from '../ui/kit/table.js';
+import { qty } from '../core/format.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { patch } from '../core/router.js';
 import { sku as kitSku, stack } from '../ui/kit/index.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { partWorkBlock } from './part-work.js';
-import { buildCompForm, compositionPeek } from './comp-editor.js';
+import { buildCompForm, compositionPeek, fillComposition } from './comp-editor.js';
 import { catalogPhotoBlock, catalogPhotoColumn, catalogWhereUsed } from './catalog-entry-blocks.js';
 
 /*
@@ -68,6 +72,33 @@ export const parts = {
   get: (id) => api(`/materials/${id}`),
 
   list: {
+    registry: {
+      label: 'По категориям', group: (r) => catName(r) || 'Без категории',
+      tabs: (r) => [
+        { label: 'Основное', render: () => infoCard({ facts: [
+          ['Обозначение', r.article], ['Деталь', r.name], ['Единица', r.unit], ['Марка', r.materialGrade],
+          ['Сортамент', r.assortment], ['Вес, кг', r.weightKg],
+        ] }) },
+        { label: 'Сырьё', render: () => {
+          const host = h('div');
+          fillComposition(host, { base: '/materials', id: r.id, emptyHint: 'Заготовка пока не указана.' });
+          return host;
+        } },
+        { label: 'Работы', render: () => {
+          if (!r.workTypes?.length) return h('p', null, 'Работы пока не указаны.');
+          const host = h('div', null, 'Загружаю работы…');
+          workTypes().then((types) => host.replaceChildren(table({
+            columns: [{ label: 'Вид работы' }, { label: 'Часов на единицу', num: true }, { label: 'Дней в плане', num: true }],
+            rows: r.workTypes.map((w) => ({ cells: [
+              types.find((t) => t.value === String(w.workTypeId))?.label || 'Название недоступно',
+              w.hours != null ? qty(w.hours) : '—', w.days != null ? qty(w.days) : 'По виду работы',
+            ] })),
+          })));
+          return host;
+        } },
+        { label: 'Где используется', render: () => catalogWhereUsed('/materials', r.id) },
+      ],
+    },
     path: '/materials',
     sortDefault: 'name',
     viewKey: 'parts',

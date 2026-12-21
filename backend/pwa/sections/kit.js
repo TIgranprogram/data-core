@@ -386,7 +386,7 @@ export const kit = {
       block('Окна и меню (modal, confirmDlg, openPopMenu, mountBodyLayer, isTopBodyLayer)', 'Короткий ввод, меню внутри диалога и подтверждение.', overlayDemo(lifetime.signal)), // Общая навигация moveMenuFocus в обоих меню.
       block('Загрузка (busyBlock, busyBtn)', 'Состояние загрузки блока и занятая кнопка.', feedbackDemo(disposers, lifetime.signal)),
       block('Подпись поля (field)', null, fieldsDemo()),
-      block('Данные списка (mountList)', 'Поиск по трём учебным складским позициям.', list.el),
+      block('Данные списка (mountList)', 'registryView · Поиск, группировка и просмотр по стрелке на трёх учебных позициях.', list.el),
       block('Форма в панели (sideForm, buildForm)', 'Учебное примечание сохраняется без обращения к серверу.', sideFormDemo(disposers)),
       block('Карточка объекта (screenCard)', 'Сведения, предупреждение и следующее действие.', screenDemo(disposers)),
       block('Фотографии формы (photoField, photoDrop)', 'Выбор, удаление и главное фото для учебной позиции.', photoFieldDemo(PIC, disposers)),

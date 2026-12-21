@@ -1,3 +1,4 @@
+import { orderRegistry } from './registry-sales.js';
 import { heading } from './order-options.js';
 export { prodNo, activeOrders, orderLabel, orderOptions, joinRef, splitRef } from './order-options.js';
 import { hasProductionNumber } from './order-attachments-zip.js';
@@ -322,6 +323,7 @@ writeHooks.push((path) => { if (/^\/(salesorders|production-orders)(\/|$)/.test(
 const readyBadge = () => { const b = kbadge('Можно отгружать', 'ok'); b.title = 'Все проверки пройдены, изготовленное готово — можно отметить «Готово к отгрузке»'; return b; }; // SPEC: tag → badge
 const stageCell = (r) => h('span', null, badge(STAGE, r.stage), r.readiness?.ready && ['new', 'production'].includes(r.stage) ? readyBadge() : null, r.stagesDiffer ? h('span', { class: 'muted small', title: 'У договоров заказа разные этапы — показан самый отстающий' }, ' · разные') : null);
 const names = (a) => (a || []).join(', ');
+
 const COL_HINT = { new: 'позиции и проектирование', production: 'изготовление', ready: 'ждёт отгрузки', partly: 'досдать остаток', shipped: 'закрыть заказ' };
 
 /** Открытие с доски и из таблицы сохраняет выбранный вид, фильтры и возврат назад. */
@@ -468,6 +470,7 @@ export const salesorders = {
   },
 
   list: {
+    registry: orderRegistry(names),
     viewKey: 'salesorders', path: '/production-orders',
     map: (r) => ({ ...r, id: r.key }),
     export: 'admin',

@@ -1,3 +1,4 @@
+import { infoCard } from '../ui/kit/screens/blocks.js';
 /**
  * C142: раздел «Модули» (сборки). Список — эталон как продукция: поиск, категория, таблица.
  * GET /modules отдаёт массив: поиск и страницы режет list.normalize. Создание: название, обозначение, категория type=module.
@@ -10,7 +11,7 @@ import { patch } from '../core/router.js';
 import { section, sku as kitSku, stack, table } from '../ui/kit/index.js';
 import { toast } from '../ui/kit/toast.js';
 import { screenCard } from '../ui/kit/screens/card.js';
-import { buildCompForm, compositionPeek } from './comp-editor.js';
+import { buildCompForm, compositionPeek, fillComposition } from './comp-editor.js';
 import { moduleCategoryOptions, moduleCategoryPicker } from './module-category-picker.js';
 import { catalogPhotoBlock, catalogPhotoColumn, catalogWhereUsed } from './catalog-entry-blocks.js';
 
@@ -114,6 +115,21 @@ export const modules = {
   get: (id) => api(`/modules/${id}`),
 
   list: {
+    registry: {
+      label: 'По категориям', group: (r) => catOf(r).name || 'Без категории',
+      tabs: (r) => [
+        { label: 'Основное', render: () => infoCard({ facts: [
+          ['Обозначение', r.article], ['Модуль', r.name], ['Категория', catOf(r).name], ['Вес, кг', r.weight],
+        ] }) },
+        { label: 'Состав', render: () => {
+          const host = h('div');
+          fillComposition(host, { base: '/modules', id: r.id, emptyHint: 'Состав пока не указан.' });
+          return host;
+        } },
+        { label: 'Работы', render: () => moduleWorkBlock(r.workTypes) || h('p', null, 'Работы пока не указаны.') },
+        { label: 'Где используется', render: () => catalogWhereUsed('/modules', r.id) },
+      ],
+    },
     path: '/modules',
     normalize,
     sortDefault: 'name',

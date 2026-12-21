@@ -5,6 +5,9 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C362 | Общие реестры рабочего сайта | [ТЗ](C362-registry/TZ.md) · [План](../../starozhil/PLAN.md#task-C362) |
+| C361 | Данные КП | [Отчёт](C361-offer-data/REPORT.md) · [План](../../starozhil/PLAN.md#task-C361) |
+| C353–C360 | Качество проекта, таблицы и приёмка | [ТЗ](quality-20261218/TZ.md) · [Отчёт](quality-20261218/REPORT.md) · [План](../../starozhil/PLAN.md#task-C353) |
 | C348 | Распределение позиций и передача в проектирование | [ТЗ](C348-production/TZ.md) · [План](../../starozhil/PLAN.md#task-C348) |
 | C347 | Оформление КП и предварительный просмотр | [ТЗ](C347-offer-template/TZ.md) · [План](../../starozhil/PLAN.md#task-C347) |
 | C346 | Фильтры и таблица остатков | [ТЗ](C346-stock-filters/TZ.md) · [План](../../starozhil/PLAN.md#task-C346) |

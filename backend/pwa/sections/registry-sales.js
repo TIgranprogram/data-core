@@ -1,0 +1,61 @@
+import { h } from '../core/dom.js';
+import { infoCard } from '../ui/kit/screens/blocks.js';
+import { table } from '../ui/kit/table.js';
+import { session } from '../core/api.js';
+import { date, money, qty } from '../core/format.js';
+import { isService, needsChoice, waitingDesign } from './salesorders-next.js';
+
+export const totalOf = (r) => (r.total ? money(r.total) : h('span', { class: 'muted' }, 'без цены'));
+
+export const offerRegistry = (STATUS) => ({
+  label: 'По заказчикам', group: (r) => r.customer?.trim() || 'Без заказчика',
+  tabs: (r) => [
+    { label: 'Позиции', render: () => table({
+      label: 'Состав КП', empty: { title: 'В КП пока нет позиций' },
+      columns: [{ label: 'Позиция' }, { label: 'Количество', num: true },
+        { label: 'Цена', num: true, money: true }, { label: 'Сумма', num: true, money: true }],
+      rows: (r.items || []).map((x) => ({ cells: [
+        [x.productName, x.size, x.scopeState === 'excluded' ? 'Исключена из состава' : ''].filter(Boolean).join(' · '),
+        [qty(x.quantity), x.unit].filter(Boolean).join(' '),
+        session.canMoney && x.unitPrice != null ? money(x.unitPrice) : '—',
+        session.canMoney && (x.total != null || x.unitPrice != null) ? money(x.total ?? Number(x.quantity) * Number(x.unitPrice)) : '—',
+      ] })),
+    }) },
+    { label: 'Основное', render: () => infoCard({ facts: [
+      ['КП', r.title || r.number], ['Дата', date(r.date)], ['Заказчик', r.customer], ['Наша фирма', r.companyName],
+      ['Статус', STATUS[r.status]?.label], ['Сумма', session.canMoney ? totalOf(r) : null],
+    ] }) },
+  ],
+});
+
+// Этап договора не отражает готовность отдельных позиций.
+function registryLineState(l, o) {
+  if (l.cancelledAt) return 'Отменена';
+  if (o.stage === 'cancelled') return 'Договор отменён';
+  if (Number(l.shipped) > 0) return Number(l.shipped) >= Number(l.qty)
+    ? 'Отгружено' : 'Отгружено ' + qty(l.shipped) + ' из ' + qty(l.qty);
+  if (isService(l)) return 'Услуга';
+  const state = ({ queue: 'В очереди на проектирование', work: 'Проектирование', paused: 'Проектирование приостановлено',
+    done: 'Спроектировано', cancelled: 'Проектирование отменено' })[l.designState];
+  if (state) return state;
+  if (waitingDesign(l)) return 'Требуется проектирование';
+  if (needsChoice(l)) return 'Требуется подбор изделия';
+  return l.designState === 'pending' ? 'Ожидает проектирования' : '—';
+}
+
+export const orderRegistry = (names) => ({
+  label: 'По заказчикам', group: (r) => names(r.customers) || 'Без заказчика',
+  tabs: (r) => [
+    { label: 'Позиции', render: () => table({
+      label: 'Состав заказа', empty: { title: 'В заказе пока нет позиций' },
+      columns: [{ label: 'Договор' }, { label: 'Позиция' }, { label: 'Количество', num: true }, { label: 'Состояние позиции' }],
+      rows: (r.orders || []).flatMap((o) => (o.lines || []).map((l) => ({ cells: [
+        o.orderNo || '—', l.title, [qty(l.qty), l.unit].filter(Boolean).join(' '), registryLineState(l, o),
+      ] }))),
+    }) },
+    { label: 'Основное', render: () => infoCard({ facts: [
+      ['№ заказа', r.productionNo || '—'], ['Заказчик', names(r.customers)], ['Договоры', names(r.orderNos)],
+      ['Наша фирма', names(r.companyNames)], ['Сумма', session.canMoney && r.amount != null ? money(r.amount) : null],
+    ] }) },
+  ],
+});

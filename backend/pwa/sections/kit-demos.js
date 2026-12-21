@@ -149,7 +149,11 @@ export function catalogueFacetsDemo() {
 
 export function listDemo() {
   let params = {};
-  const view = mountList({ id: 'kit', title: 'Учебная номенклатура', list: { export: false, path: '/demo-list', sortDefault: 'name',
+  const view = mountList({ id: 'kit', title: 'Учебная номенклатура', get: async id => materials.find(r => r.id === id), list: {
+    registry: { label: 'По единицам', group: r => r.unit, tabs: r => [
+      { label: 'Основное', render: () => h('b', null, r.name) },
+      { label: 'Остаток', render: () => h('span', null, r.quantity + ' ' + r.unit) },
+    ] }, export: false, path: '/demo-list', sortDefault: 'name',
     card: { title: row => row.name, sub: row => row.quantity + ' ' + row.unit },
     columns: [{ label: 'Позиция', key: 'name' }, { label: 'Ед.', key: 'unit' }, { label: 'Количество', key: 'quantity', cls: 'num' }] } }, {}, {
     loadRows: async (_path, { query }) => {

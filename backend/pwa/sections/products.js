@@ -76,6 +76,19 @@ export const products = {
   get: data.getProduct,
 
   list: {
+    registry: {
+      label: 'По группам', group: (r) => [r.type, r.group].filter(Boolean).join(' › ') || 'Без типа',
+      tabs: (r) => [
+        { label: 'Основное', render: () => infoCard({ facts: [
+          ['Артикул', r.sku], ['Изделие', r.name], ['Серия', r.series], ['Единица', r.unit],
+          ['Цена', session.canMoney ? (r.price ? money(r.price) : 'Не указана') : null],
+        ] }) },
+        { label: 'Характеристики', render: () => infoCard({ facts: [
+          ['Габариты', dims(r.dimensions) || '—'], ['Вес', r.weightKg ? qty(r.weightKg) + ' кг' : null],
+          ['Цвета', (r.colors || []).join(', ')], ['RAL', r.ralCode], ['Назначение', r.purpose], ['Монтаж', r.installation],
+        ] }) },
+      ],
+    },
     path: '/showcase',
     export: 'admin',
     sortDefault: 'withPhoto',

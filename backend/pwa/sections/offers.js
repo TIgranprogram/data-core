@@ -1,3 +1,4 @@
+import { offerRegistry, totalOf } from './registry-sales.js';
 import { canOpenOfferEditor, offerEditorButton } from './offers/editor.js';
 import { api, apiFile, apiBlob, session } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -309,7 +310,6 @@ const actions = (r) => {
 const canPlain = (from, to) => from !== 'paid' && (['rejected', 'cancelled'].includes(to) || { draft: 'sent', sent: 'accepted', accepted: 'paid' }[from] === to);
 
 const cell = (v) => v || h('span', { class: 'muted' }, '—');
-const totalOf = (r) => (r.total ? money(r.total) : h('span', { class: 'muted' }, 'без цены'));
 
 export const offers = {
   id: 'offers',
@@ -319,6 +319,7 @@ export const offers = {
   entityType: 'CommercialOffer',
   get: (id) => api(`/offers/${id}`),
   list: {
+    registry: offerRegistry(STATUS),
     path: '/offers',
     viewKey: 'offers',
     downloadSelection: ctx => session.canMoney ? offerSelection(ctx) : null,
