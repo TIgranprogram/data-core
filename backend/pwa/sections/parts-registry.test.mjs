@@ -37,11 +37,13 @@ test('Деталь — масса, размеры, сведения PDM и ус�
   assert.deepEqual(masses, ['0,45', '0,45', '—']);
   await page.locator('.registry-toggle').click();
   const panel = page.locator('.registry-body');
-  assert.match(await panel.innerText(), /Диаметр 32 мм/);
+  assert.match(await panel.innerText(), /Диаметр\s+32 мм/);
+  assert.deepEqual(await panel.locator('.part-dimensions dt').allTextContents(), ['Диаметр']);
+  assert.deepEqual(await panel.locator('.part-dimensions dd').allTextContents(), ['32 мм']);
   assert.ok(await panel.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'));
   const tabs = page.locator('.registry-tabs');
   const top = (await tabs.boundingBox()).y;
-  for (const [label, expected] of [['Где используется', /вхождений нет/], ['Документы', /part\.ipt/], ['Работы', /Работы пока не указаны/], ['Основное', /Диаметр 32 мм/]]) {
+  for (const [label, expected] of [['Где используется', /вхождений нет/], ['Документы', /part\.ipt/], ['Работы', /Работы пока не указаны/], ['Основное', /Диаметр\s+32 мм/]]) {
     await tabs.getByText(label, { exact: true }).click();
     if (label === 'Где используется') await panel.getByText(expected).waitFor({ timeout: 3000 });
     assert.equal(await panel.locator('details, summary').count(), 0);

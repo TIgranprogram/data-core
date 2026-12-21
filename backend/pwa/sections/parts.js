@@ -37,11 +37,15 @@ const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
 // Как в stock/weight.ts, у старых записей без отметки kg вес хранится в граммах.
 const mass = (r) => r.weightKg > 0 ? number.format(r.weightUnit === 'kg' ? r.weightKg : r.weightKg / 1000) : '—';
 const material = (r) => [r.assortment, r.materialGrade, r.standardRef].filter(Boolean).join(' · ');
-const size = (r) => (r.dimensions || []).filter(d => dimensionNames[d.type] && d.value > 0)
-  .map(d => dimensionNames[d.type] + ' ' + number.format(d.value) + ' мм').join(' · ');
+function size(r) {
+  const values = (r.dimensions || []).filter(d => Object.hasOwn(dimensionNames, d.type) && d.value > 0);
+  if (!values.length) return null;
+  return h('dl', { class: 'part-dimensions' }, values.map(d => h('div', null,
+    h('dt', null, dimensionNames[d.type]), h('dd', null, number.format(d.value) + ' мм'))));
+}
 const facts = (pairs) => h('dl', { class: 'part-facts' }, pairs
   .filter(([, value]) => value != null && value !== '')
-  .map(([label, value, wide]) => h('div', wide ? { class: 'part-wide' } : null, h('dt', null, label), h('dd', null, String(value)))));
+  .map(([label, value, wide]) => h('div', wide ? { class: 'part-wide' } : null, h('dt', null, label), h('dd', null, value instanceof Node ? value : String(value)))));
 
 function summary(r) {
   return h('div', { class: 'part-summary' }, h('div', { class: 'part-photo' }, catalogPhotoColumn.render(r)), facts([
@@ -165,9 +169,10 @@ export const parts = {
         ['Обозначение', r.article],
         ['Категория', catName(r)],
         ['Единица', r.unit],
+        ['Масса, кг', mass(r)], ['Размеры', size(r)],
         ['Марка', r.materialGrade],
         ['Сортамент', r.assortment],
-        ['Масса, кг', mass(r)], ['Размеры', size(r)], ['Стандарт', r.standardRef],
+        ['Стандарт', r.standardRef],
         ['Описание', r.description], ['Примечание', r.notes], ['Цвета', r.colors?.join(', ')],
       ],
       body: (r) => stack(
