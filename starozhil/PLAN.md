@@ -11,7 +11,7 @@ S — маленькая правка, S/M — небольшое изменен
 ### Ежедневные сценарии сотрудников
 
 <a id="task-C362"></a>
-- [~] **C362** · Общие реестры сайта. КП, заказы, продукция, модули, детали. Проверить права, выбор и вкладки до выпуска. · L · P1 · [ТЗ](../docs/crew/C362-registry/TZ.md) · участок: offers, salesorders, products, modules, parts
+- [x] **C362** · Реестры КП, заказов, продукции, модулей и деталей. Office v2.322. [Приёмка](../docs/crew/C362-registry/UI-REVIEW.md) · [Выпуск](../docs/crew/C362-registry/REPORT.md). · L · P1 · [ТЗ](../docs/crew/C362-registry/TZ.md) · участок: offers, salesorders, products, modules, parts
 
 <a id="task-C361"></a>
 - [x] **C361** · Данные КП и защита выпущенного состава. Office v2.319, проверка 7/7. · L · P1 · [Отчёт](../docs/crew/C361-offer-data/REPORT.md) · [Выпуск](../docs/HISTORY.md) · участок: offers
