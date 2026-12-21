@@ -113,7 +113,7 @@ test('Каждый экспорт и подкаталог kit классифиц
     assert.deepEqual(exportNames(file, await readFile(new URL(file, root), 'utf8')), expected, file);
   }
   const css = files.filter(file => file.endsWith('.css'));
-  assert.deepEqual(css, ['atlas-map.css', 'design-board.css', 'desk.css', 'kit.css', 'offer-editor.css', 'registry.css', 'stage-bar.css', 'timeline.css']);
+  assert.deepEqual(css, ['atlas-map.css', 'design-board.css', 'desk.css', 'kit.css', 'offer-editor.css', 'offer-position.css', 'registry.css', 'stage-bar.css', 'timeline.css']);
   t.diagnostic(`${code.length} JS, ${css.length} CSS, ${files.filter(file => file.endsWith('.test.mjs')).length} локальных тестов, ${names(inventory['index.js'].split('|')[3]).length} имён index.js`);
   t.diagnostic(`${counts.reduce((sum, count) => sum + count, 0)} экспортов по путям = ${counts.join(' + ')} (компонент, часть, управление, переэкспорт/фасад)`);
 });

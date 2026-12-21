@@ -112,7 +112,7 @@ test('C352 · два выбранных, все страницы, сброс и 
   await btn(/Скачать ZIP.*15/).waitFor();
   await shot('all');
   await download(rows);
-  await btn(/^Черновик/).click();
+  await page.getByLabel('Все статусы', { exact: true }).selectOption('draft');
   await btn(/Выбрать все.*12/).waitFor();
   assert.equal(await box(0).isChecked(), false);
   await all.click();
@@ -170,7 +170,7 @@ test('C352 · потеря строки при выборе всех, подгр
   assert.ok(await box(0).isChecked());
   assert.ok(state.lists.some(p => p.pageNo === 2));
   await download([rows[0], catalogue[25]]);
-  await page.getByPlaceholder('Поиск: номер, заказчик…').fill('027');
+  await page.getByPlaceholder('КП, заказчик, объект, позиция…').fill('027');
   await btn(/Выбрать все · 1$/).waitFor();
   assert.ok(await zip.isDisabled());
   await all.click();
