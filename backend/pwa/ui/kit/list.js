@@ -353,7 +353,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     rewatch();
   }
   const openOrPick = onOpen;
-  const rowClick = (row, e) => { if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } onOpen(row); };
+  const rowClick = (row, e) => { if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } if (registry) registry.toggleRow(e.currentTarget); else onOpen(row); };
   function renderGallery() { paintGallery({ galleryBox, rows, L, P, bindLong, bulkOn, pickBox, openOrPick }); }
 
   const pstate = periodState(section.id, () => renderPeriods(L.periods(P)));

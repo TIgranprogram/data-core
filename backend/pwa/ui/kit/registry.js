@@ -36,7 +36,7 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
     const tabs = h('div', { class: 'registry-tabs', role: 'group', 'aria-label': 'Разделы записи' });
     const actions = h('div', { class: 'registry-actions' }, tabs,
       h('button', { type: 'button', class: 'btn', onclick: () => close(true) }, 'Свернуть'),
-      h('button', { type: 'button', class: 'btn btn-primary', onclick: () => { close(true); onOpen(row); } }, 'Открыть карточку'));
+      h('button', { type: 'button', class: 'btn btn-primary', onclick: () => { close(true); onOpen(row); } }, spec.openLabel || 'Открыть карточку'));
     const preview = h('tr', { class: 'registry-preview', onkeydown: e => {
       if (e.key === 'Escape' && !e.defaultPrevented) { e.stopPropagation(); close(true); }
     } }, h('td', { colspan }, body, actions));
@@ -117,5 +117,11 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
     const count = picked.size - visible(tbody, rows).filter(row => picked.has(row.id)).length;
     if (count > 0) bar.append(h('b', { class: 'registry-hidden', role: 'status' }, 'В том числе вне видимых строк: ' + count));
   }
-  return { mode, paint, reset, visible, hint };
+  function toggleRow(tr) {
+    const toggle = tr.querySelector(':scope > .registry-control > .registry-toggle');
+    if (!toggle) return;
+    toggle.focus({ preventScroll: true });
+    toggle.click();
+  }
+  return { mode, paint, reset, visible, hint, toggleRow };
 }

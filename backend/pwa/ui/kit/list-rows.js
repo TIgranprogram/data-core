@@ -52,7 +52,7 @@ export function paintGallery({ galleryBox, rows, L, P, bindLong, bulkOn, pickBox
 export function paintRows({ rows, L, canAct, bulkOn, tbody, cards, pickBox, rowClick, openOrPick, bindLong, actionButton }) {
   const trs = [];
   let group = null;
-  const keyboard = usesProductionRowKeys(L);
+  const keyboard = !!L.registry || usesProductionRowKeys(L);
   const span = L.columns.length + (L.rowAction ? 1 : 0) + (bulkOn ? 1 : 0);
   rows.forEach((row, i) => {
     if (L.groupBy) {
