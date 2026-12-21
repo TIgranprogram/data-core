@@ -54,7 +54,7 @@ export const NODES = [
     code: ['backend/src/modules/partners', 'backend/src/modules/organization', 'backend/pwa/sections/partners.js'] },
   { id: 'offers', tpl: 'list', tplStatus: 'legacy', band: 'sale', col: 1, sec: 'offers', t: 'КП', l: ['подбор изделий, цена', 'с наценкой, PDF'],
     seq: true, inside: [
-      { id: 'offers-registry', t: 'Таблица', l: 'группировка по заказчикам, просмотр по стрелке и нижние вкладки' },
+      { id: 'offers-registry', t: 'Таблица', l: 'группировка по заказчикам, просмотр по строке или стрелке и нижние вкладки' },
       { id: 'zakazchik-i-firma', t: 'Заказчик и фирма', l: 'из контрагентов', in: ['partners'] },
       { id: 'zip-kp', t: 'Скачать ZIP', l: 'Отмеченные КП или все по фильтру со всех страниц, отдельный PDF на каждый номер' },
       { id: 'pozicii-kp', t: 'Позиции КП', l: 'свободное описание или выбор готового изделия. Новое изделие оформляют по договору', in: ['products'], out: ['customercontract', 'salesorders'] },
@@ -83,7 +83,7 @@ export const NODES = [
     tech: 'salesorders, incomes', code: ['backend/src/modules/salesorders', 'backend/pwa/sections/sales-legal.js', 'backend/pwa/sections/salesorders-unassigned.js', 'backend/pwa/sections/salesorders.js', 'backend/pwa/sections/salesorders-stage.js', 'backend/pwa/sections/salesorders-next.js', 'backend/pwa/sections/order-design.js', 'backend/pwa/sections/order-work.js', 'backend/pwa/sections/work-launch.js', 'backend/pwa/sections/salesorders-lines.js', 'backend/pwa/sections/salesorders-import.js', 'backend/pwa/sections/order-attachments-zip.js'] },
   { id: 'salesorders', tpl: 'board', tplStatus: 'ok', band: 'sale', col: 3, sec: 'salesorders', t: 'Заказы', l: ['позиции, срок, этапы:', 'в работу → отгрузка'],
     seq: true, inside: [
-      { id: 'salesorders-registry', t: 'Таблица', l: 'группировка по заказчикам, просмотр по стрелке и нижние вкладки' },
+      { id: 'salesorders-registry', t: 'Таблица', l: 'группировка по заказчикам, просмотр по строке или стрелке и нижние вкладки' },
       { id: 'zakaz-i-dogovory', t: 'Договоры в заказе', l: 'менеджер включает один или несколько договоров в заказ под одним номером производства. На доске видны до четырёх фото позиций. «В таблице» открывает выбранный статус, «ещё списком» открывает точный этап колонки', in: ['customercontract', 'partners', 'offers'], out: ['desk'] },
       { id: 'komplekt-dogovora', t: 'Комплект договора', l: 'оригинал, исходящий счёт и план оплаты связаны с договором; неизвестное пустым и пометка «Требует заполнения»', out: ['fill'] },
       { id: 'pozicii', t: 'Позиции', l: 'изделие, новое изделие или услуга; таблица первой. «+ Позиция» рядом с таблицей договора, в том числе заполненного; в карточке позиции «Выбрать изделие» или «⋯ → Сменить изделие»: найдите по фото, названию или артикулу, подтвердите привязку. «⋯ → Отменить сопоставление» возвращает позицию в очередь; фото позиции имеет приоритет, иначе показывается фото изделия, включая общий вид из паспорта; в раскрытии строки — «Вложения»: папки, файл скачать, перетащить или загрузить; «Документы» — паспорт точной позиции заказа: шаблон изделия, образец без номера и отдельный выпуск; существующий паспорт открывается по своему id, старый образец только просматривается/печатается', in: ['products', 'matching'], out: ['matching'] },
@@ -135,7 +135,7 @@ export const NODES = [
   { id: 'modules', tpl: 'card', tplStatus: 'ok', band: 'prod', col: 2, sec: 'modules', t: 'Модуль (сборка)', l: ['сборка из деталей и покупных позиций', 'может входить в изделие или другой модуль'],
     productMap: true,
     inside: [
-      { id: 'modules-registry', t: 'Таблица', l: 'группировка по категориям, просмотр по стрелке и нижние вкладки' },
+      { id: 'modules-registry', t: 'Таблица', l: 'группировка по категориям, просмотр по строке или стрелке и нижние вкладки' },
       { id: 'mod-kartochka', t: 'Карточка', l: 'обозначение, категория, фото и «Где используется»: прямые вхождения в изделия и другие модули с количеством', out: ['products'] },
       { id: 'mod-sostav', t: 'Состав сборки', l: 'Детали, покупные позиции, сырьё и вложенные модули с количеством. Состав используется в изделии и в расчёте закупки.', in: ['parts'], out: ['products', 'needs'] },
       { id: 'mod-raboty', t: 'Работы', l: 'в карточке модуля откройте «Виды работ». Видны название, часы на одну сборку и дни в плане', out: ['work'] },
@@ -146,7 +146,7 @@ export const NODES = [
   { id: 'parts', tpl: 'card', tplStatus: 'ok', band: 'prod', col: 3, sec: 'parts', t: 'Деталь', l: ['изготавливаем из сырья', 'входит в модуль или прямо в изделие'],
     productMap: true,
     inside: [
-      { id: 'parts-registry', t: 'Таблица', l: 'группировка по категориям, просмотр по стрелке и нижние вкладки' },
+      { id: 'parts-registry', t: 'Таблица', l: 'группировка по категориям, просмотр по строке или стрелке и нижние вкладки' },
       { id: 'part-kartochka', t: 'Карточка', l: 'обозначение, категория, фото, заготовка и «Где используется»: модули и прямые вхождения в изделия с количеством', out: ['modules', 'products'] },
       { id: 'part-sostav', t: 'Из чего', l: 'только сырьё (сортамент + материал + размер заготовки)', in: ['suppliercatalog'] },
       { id: 'part-raboty', t: 'Работы', l: 'виды работ детали (C122)', out: ['work'] },

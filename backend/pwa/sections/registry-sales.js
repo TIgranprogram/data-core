@@ -44,6 +44,7 @@ function registryLineState(l, o) {
 }
 
 export const orderRegistry = (names) => ({
+  openLabel: 'Открыть заказ',
   label: 'По заказчикам', group: (r) => names(r.customers) || 'Без заказчика',
   tabs: (r) => [
     { label: 'Позиции', render: () => table({
