@@ -19,6 +19,7 @@ import { paintTiles } from './list-tiles.js';
 import { paintChips } from './list-chips.js';
 import { periodState, paintPeriods } from './list-periods.js';
 import { rowActions, longPress, paintGallery, paintRows, emptyBlock } from './list-rows.js';
+import { registryView } from './registry.js';
 import { selectionActions } from './selection-actions.js';
 // Контракт section.list (все опции) описан в ./list-view.js
 export function mountList(section, params, { onOpen, onCreate, quick, onChanged, loadRows = api, patch = patchRoute }) {
@@ -35,7 +36,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   }
   const { savedView, saveView, st, filterState, openTable, openBoard } = viewStore(L, () => P, patch);
   let rows = [];
-  // ---------- Шапка ----------
+  const registry = L.registry && registryView(section, onOpen, () => { if (bulkOn) paintBulk(); });
   const countEl = h('span', { class: 'count' });
   const btnTable = h('button', { type: 'button', onclick: () => openTable() }, icon('table'), L.gantt ? 'Список' : 'Таблица');
   const btnBoard = h('button', { type: 'button', onclick: openBoard }, icon('board'), 'Доска');
@@ -61,7 +62,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   moreBtn.onclick = () => openPopMenu({ anchor: moreBtn, side: 'down', groups: moreGroups() });
   moreBtn.hidden = !canExport && !(L.moreActions && canEditSection(section));
   const exportBtn = moreBtn;
-  // ---------- Поиск и фильтры (создаются один раз) ----------
   // общий поиск (ПО.3): пусто = весь список — q убирается из адреса и запроса, страница — на первую
   const defaultSearch = L.searchPlaceholder || 'Поиск…';
   const sb = searchBox({ value: P.q || '', placeholder: defaultSearch, onSearch: (q) => patch({ q: q || undefined, page: undefined }) });
@@ -74,7 +74,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const head = h('div', { class: 'page-head' },
     h('h1', null, section.title, ' ', countEl),
     h('span', { class: 'spacer' }),
-    viewSwitch,
+    registry?.mode, viewSwitch,
     ...(L.headActions && (L.canHeadActions ? L.canHeadActions() : canEditSection(section)) ? L.headActions(() => load()) : []),
     exportBtn,
     canCreate ? h('button', { class: 'btn btn-primary', type: 'button', onclick: onCreate, title: 'Клавиша N' }, '+ ' + (L.createLabel || 'Создать')) : null);
@@ -117,12 +117,11 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   let rawRows = [];
   Promise.all(chipFilters.map((f) => Promise.resolve(f.options()))).then((o) => { chipOpts = o; renderChips(); });
   function renderChips() { paintChips({ chipsBox, chipFilters, chipOpts, sideChips, P, isBoard: st().board, lastResp, openTable }); }
-  // ---------- Таблица и карточки ----------
   const theadRow = h('tr');
   function renderHead() {
     const { sort } = st();
-    if (bulkOn) headCb = h('input', { type: 'checkbox', class: 'pick-all', disabled: selection.busy, 'aria-label': 'Отметить все на странице', onchange: (e) => { for (const r of rows) { if (!canPick(r)) continue; if (e.target.checked) picked.add(r.id); else picked.delete(r.id); } syncPicks(); paintBulk(); } }); // ПРД.1: «все» включает режим выбора — иначе отмеченного не видно
-    theadRow.replaceChildren(...[bulkOn ? h('th', { class: 'pick' }, headCb) : null, ...L.columns.map((c) => {
+    if (bulkOn) headCb = h('input', { type: 'checkbox', class: 'pick-all', disabled: selection.busy, 'aria-label': registry ? 'Отметить все видимые строки' : 'Отметить все на странице', onchange: (e) => { for (const r of visibleRows()) { if (!canPick(r)) continue; if (e.target.checked) picked.add(r.id); else picked.delete(r.id); } syncPicks(); paintBulk(); } }); // ПРД.1: «все» включает режим выбора — иначе отмеченного не видно
+    theadRow.replaceChildren(...[bulkOn ? h('th', { class: 'pick' }, headCb) : null, registry ? h('th', { class: 'registry-control', 'aria-label': 'Просмотр' }) : null, ...L.columns.map((c) => {
       const field = c.sort;
       const isSorted = field && sort.replace(/^-/, '') === field;
       const desc = sort.startsWith('-');
@@ -134,6 +133,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     }), L.rowAction && canEditSection(section) ? h('th', { class: 'act' }) : null].filter(Boolean));
   }
   const tbody = h('tbody');
+  const visibleRows = () => registry ? registry.visible(tbody, rows) : rows;
   const cards = h('ul', { class: 'cards' });
   const galleryBox = h('div', { class: 'gal-box', hidden: true });
   const tableWrap = h('div', { class: 'table-wrap' }, h('table', { class: 'list' }, h('thead', null, theadRow), tbody));
@@ -160,7 +160,8 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       picked.size && L.bulk.open ? h('button', { type: 'button', class: 'btn btn-sm', disabled: !!L.bulk.disabled?.(pickedRows()), onclick: () => L.bulk.open([...picked], { done: () => { exitBulkMode(); load({ keep: true }); }, rows: pickedRows() }) }, (typeof L.bulk.label === 'function' ? L.bulk.label(pickedRows()) : L.bulk.label) || 'Изменить выбранные') : null,
       ...(picked.size ? (L.bulk.extra || []).filter((a) => !a.when || a.when(pickedRows())).map((a) => h('button', { type: 'button', class: 'btn btn-sm', onclick: () => a.run([...picked], pickedRows()) }, a.label)) : []),
       h('button', { type: 'button', class: 'btn btn-ghost btn-sm', onclick: () => exitBulkMode() }, 'Снять выбор'));
-    const all = headCb; if (all) { const ids = rows.filter(canPick).map((r) => r.id); all.disabled = selection.busy || !ids.length; all.checked = ids.length > 0 && ids.every((id) => picked.has(id)); all.indeterminate = !all.checked && ids.some((id) => picked.has(id)); }
+    registry?.hint(bulkBar, tbody, rows, picked);
+    const all = headCb; if (all) { const ids = visibleRows().filter(canPick).map((r) => r.id); all.disabled = selection.busy || !ids.length; all.checked = ids.length > 0 && ids.every((id) => picked.has(id)); all.indeterminate = !all.checked && ids.some((id) => picked.has(id)); }
   };
   const pickBox = (row) => !canPick(row) ? h('span', { class: 'pick-cb pick-none' }) : h('input', { type: 'checkbox', class: 'pick-cb', checked: picked.has(row.id), disabled: selection.busy, dataset: { id: row.id }, 'aria-label': 'Отметить запись',
     onclick: (e) => e.stopPropagation(), onchange: (e) => { if (e.target.checked) picked.add(row.id); else picked.delete(row.id); syncPicks(); paintBulk(); } });
@@ -177,7 +178,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const exitBulkMode = () => { picked.clear(); syncPicks(); paintBulk(); };
   if (bulkOn) panel.classList.add('bulk-mode');
   const bindLong = bulkOn ? longPress(enterBulkMode) : null;
-  // Плитки (категории склада)
   const tilesBox = L.tiles ? h('div', { class: side ? 'ls-list' : 'tiles' }) : null;
   const tileTagBox = tilesBox && side ? h('div', { class: 'ls-tile-tag', hidden: true }) : null;
   const tilesGroup = tilesBox && side ? h('div', { class: 'ls-group' }, h('div', { class: 'ls-h' }, L.tiles.title || 'Категории'), tileTagBox, tilesBox) : null;
@@ -210,6 +210,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     btnGantt?.classList.toggle('active', isGantt);
     btnTable.classList.toggle('active', !isBoard && !isGallery && !isGantt);
     tableBox.hidden = isBoard || isGallery || isGantt; foot.hidden = isBoard || isGantt; galleryBox.hidden = !isGallery;
+    if (registry) registry.mode.hidden = tableBox.hidden || !!L.periods?.(P);
     countEl.hidden = countInChips() && !isBoard && !isGantt;
     if (quickBox) quickBox.hidden = isBoard || isGantt;
     panel.classList.toggle('compact', isBoard || isGantt);
@@ -230,7 +231,8 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     if (sel) sel.scrollIntoView({ block: 'nearest' });
   }
   function stateRow(make) {
-    tbody.replaceChildren(h('tr', { class: 'state-row' }, h('td', { colspan: L.columns.length + (L.rowAction ? 1 : 0) + (bulkOn ? 1 : 0) }, make())));
+    registry?.reset();
+    tbody.replaceChildren(h('tr', { class: 'state-row' }, h('td', { colspan: L.columns.length + (registry ? 1 : 0) + (L.rowAction ? 1 : 0) + (bulkOn ? 1 : 0) }, make())));
     cards.replaceChildren(h('li', { class: 'state-row' }, make()));
     // галерея («Продукция», «Паспорта»): таблица скрыта — то же состояние («ничего не найдено», загрузка, ошибка) здесь
     galleryBox.replaceChildren(make());
@@ -337,6 +339,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       renderPeriods(per);
     } else {
       paintRows({ rows, L, canAct: !!L.rowAction && canEditSection(section), bulkOn, tbody, cards, pickBox, rowClick, openOrPick, bindLong, actionButton });
+      registry?.paint(tbody, rows, resp.total, P.open);
       markSelected();
     }
     if (per) { foot.replaceChildren(...[h('span', null, resp.total ? `${qty(resp.total)} ${plural(resp.total, 'запись', 'записи', 'записей')} по месяцам` : ''), L.footer ? L.footer(resp) : null].filter(Boolean)); return; }
@@ -349,7 +352,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       sentinel].filter(Boolean));
     rewatch();
   }
-  /* ---------- Галерея: карточки с фото по группам (ПС: паспорта по категориям) ---------- */
   const openOrPick = onOpen;
   const rowClick = (row, e) => { if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } onOpen(row); };
   function renderGallery() { paintGallery({ galleryBox, rows, L, P, bindLong, bulkOn, pickBox, openOrPick }); }
@@ -361,8 +363,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
 
   const actionButton = rowActions(L, (o) => load(o), onChanged);
 
-  // ---------- Клавиатура: ↑/↓ — соседняя запись, N — новая ----------
-  const onKey = listKeys({ side: () => filters?.side, closeSheet: () => filters?.close(), rows: () => rows, P: () => P, st, onOpen, canCreate, onCreate });
+  const onKey = listKeys({ side: () => filters?.side, closeSheet: () => filters?.close(), rows: visibleRows, P: () => P, st, onOpen, canCreate, onCreate });
   document.addEventListener('keydown', onKey);
 
   syncControls();

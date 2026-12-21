@@ -1,3 +1,4 @@
+@import url("./kit/registry.css");
 /* ОР-1: часть бывшего base.css — список, бейджи, карточка. Порядок подключения в index.html важен (каскад). */
 /* ---------- Список ---------- */
 .toolbar { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; padding: var(--s2) var(--s3); border-bottom: 1px solid var(--border); }

@@ -1,0 +1,25 @@
+/* Реестр с просмотром записи под строкой */
+table.list tr.group-row.registry-group > td { padding: 0; }
+.registry-group button, .registry-toggle {
+  border: 0; background: transparent; color: var(--heading); font: inherit; cursor: pointer;
+  min-height: var(--control-compact); padding: 0 var(--s2);
+}
+.registry-group button { display: flex; width: 100%; gap: var(--s3); align-items: center; padding: var(--s1) var(--s2); font-size: var(--fs-table); text-align: left; white-space: normal; }
+table.list .registry-control { width: 1%; padding: 0; }
+.registry-toggle { display: flex; align-items: center; font-size: var(--fs-table); }
+.registry-toggle::before, .registry-group button::before {
+  content: ''; display: inline-block; flex: none; width: 0.45em; height: 0.45em;
+  border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+.registry-toggle[aria-expanded=true]::before, .registry-group button[aria-expanded=true]::before { transform: rotate(45deg); }
+.registry-toggle:hover, .registry-group button:hover { background: var(--row-hover); }
+table.list > tbody > tr.registry-active { background: var(--row-selected); box-shadow: inset 3px 0 var(--gold); }
+table.list > tbody:has(> .registry-active) > tr[data-i]:not(.registry-active,:hover,:focus-within) { opacity: .73; }
+table.list tr.registry-preview > td { white-space: normal; background: var(--surface); padding: var(--s2) var(--s3); cursor: default; border-bottom-color: var(--gold); }
+.registry-body { max-height: 45vh; overflow: auto; overflow-wrap: anywhere; contain: inline-size; }
+.registry-actions, .registry-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
+.registry-actions { padding-top: var(--s2); margin-top: var(--s2); border-top: 1px solid var(--border); }
+.registry-tabs { margin-right: auto; }
+.registry-tabs .chip { height: var(--control-compact); }
+.registry-tabs .chip[aria-pressed=true] { border-color: var(--gold); background: var(--row-selected); color: var(--text); font-weight: 600; }
+@media (max-width: 720px) { .registry-mode.seg { display: none; } }
