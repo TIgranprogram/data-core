@@ -5,7 +5,8 @@
 .offer-editor .offer-sheet { position: relative; width: var(--offer-paper-width); margin: 0 auto; line-height: 0; box-shadow: var(--shadow); }
 .offer-editor .offer-paper { width: 100%; height: auto; display: block; max-width: none; }
 .offer-editor .offer-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s2); padding: var(--s2) var(--s4); border-bottom: 1px solid var(--border); background: var(--surface-2); }
-.offer-editor .offer-toolbar span { margin-inline-start: var(--s1); font-size: var(--fs-sm); }
+.offer-editor .bk-head { padding-block: var(--s2); }
+.offer-editor .offer-toolbar .num { margin-inline-start: auto; color: var(--muted); font-size: var(--fs-sm); }
 .offer-editor .offer-sheet-tools { position: absolute; inset: 0; pointer-events: none; line-height: 1.35; }
 .offer-editor :is(.offer-hit, .offer-ghost, .offer-handle-box, .offer-inline) { left: var(--sheet-x); top: var(--sheet-y); width: var(--sheet-w); }
 .offer-editor :is(.offer-hit, .offer-ghost, .offer-handle-box) { height: var(--sheet-h); }
@@ -30,7 +31,9 @@
 .offer-editor .bk-side .bk-panel .k-form { display: flex; flex-direction: column; }
 .offer-editor .bk-side .field input, .offer-editor .bk-side .field select { min-width: 0; }
 .offer-editor .bk-toc-i { display: grid; grid-template-columns: minmax(0, 1fr); text-align: left; }
-.offer-editor .bk-toc-i { height: auto; }
+.offer-editor .bk-toc-i { height: auto; padding: var(--s2); }
+.offer-editor .bk-toc-i[aria-current='true'] { box-shadow: inset var(--s1) 0 var(--primary); }
+.offer-editor .bk-side .bk-panel-h { position: sticky; top: 0; z-index: 1; background: var(--surface-2); }
 .offer-editor .bk-toc-i .bk-toc-t { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 .offer-editor .bk-toc-i small { font-variant-numeric: tabular-nums; }
 .offer-editor .bk-sku { white-space: normal; }

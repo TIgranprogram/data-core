@@ -36,7 +36,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   }
   const { savedView, saveView, st, filterState, openTable, openBoard } = viewStore(L, () => P, patch);
   let rows = [];
-  const registry = L.registry && registryView(section, onOpen, () => { if (bulkOn) paintBulk(); });
+  const registry = L.registry && registryView(section, onOpen, () => { if (bulkOn) paintBulk(); }, () => { if (!destroyed) return load({ keep: true }); });
   const countEl = h('span', { class: 'count' });
   const btnTable = h('button', { type: 'button', onclick: () => openTable() }, icon('table'), L.gantt ? 'Список' : 'Таблица');
   const btnBoard = h('button', { type: 'button', onclick: openBoard }, icon('board'), 'Доска');
@@ -67,18 +67,17 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const sb = searchBox({ value: P.q || '', placeholder: defaultSearch, onSearch: (q) => patch({ q: q || undefined, page: undefined }) });
   const chipFilters = (L.filters || []).filter((f) => f.type === 'chips');
   const otherFilters = (L.filters || []).filter((f) => f.type !== 'chips' && f.type !== 'hidden');
-  const side = !!(L.sidebar || otherFilters.length || L.toolbarExtra);
+  const side = !!(L.sidebar || (!L.inlineFilters && otherFilters.length) || L.toolbarExtra);
   const sideChips = L.sidebar && !L.chipsTop;
   // C266 §3.0: число один раз — в чипе «Все N», не ещё в h1. На доске и Ганте чипы скрыты — число остаётся в h1.
   const countInChips = () => chipFilters.some((f) => f.count && f.countWhen?.(P) !== false);
   const head = h('div', { class: 'page-head' },
-    h('h1', null, section.title, ' ', countEl),
+    h('h1', null, L.screenTitle || section.title, ' ', countEl),
     h('span', { class: 'spacer' }),
-    registry?.mode, viewSwitch,
+    registry?.collapseAll, registry?.mode, viewSwitch,
     ...(L.headActions && (L.canHeadActions ? L.canHeadActions() : canEditSection(section)) ? L.headActions(() => load()) : []),
     exportBtn,
     canCreate ? h('button', { class: 'btn btn-primary', type: 'button', onclick: onCreate, title: 'Клавиша N' }, '+ ' + (L.createLabel || 'Создать')) : null);
-  const toolbar = h('div', { class: 'toolbar' }, side ? null : h('div', { class: 'search' }, sb.el));
   const controls = {};
   const sideParts = []; // выпадающие списки/даты левой панели
   for (const f of otherFilters) {
@@ -90,7 +89,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     }
     const sel = h('select', { class: 'opt', 'aria-label': f.label, onchange: (e) => patch({ [f.key]: e.target.value, page: undefined }) }, h('option', { value: '' }, f.allLabel || f.label));
     controls[f.key] = sel;
-    sideParts.push(h('div', { class: 'ls-group' }, h('div', { class: 'ls-h' }, f.label), sel));
+    sideParts.push(!side ? sel : h('div', { class: 'ls-group' }, h('div', { class: 'ls-h' }, f.label), sel));
     Promise.resolve(f.options()).then((opts) => {
       for (const o of opts) sel.append(h('option', { value: String(o.value) }, o.label));
       sel.value = P[f.key] || '';
@@ -100,7 +99,8 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const extra = L.toolbarExtra ? L.toolbarExtra() : null;
   if (extra) { sideParts.push(extra.el); extra.update(P, st()); }
   const resetBtn = h('button', { class: 'btn btn-sm ls-reset', type: 'button', onclick: () => resetFilters() }, side ? 'Сбросить всё' : 'Сбросить');
-  if (!side) toolbar.append(resetBtn);
+  const toolbar = side ? null : h('div', { class: L.inlineFilters ? 'toolbar registry-filters' : 'toolbar' },
+    ...sideParts, h('div', { class: 'search' }, sb.el), resetBtn);
   let ganttCount = 0;
   const activeFilters = () => filterState().filters;
   const selCount = () => filterState().count;
@@ -170,7 +170,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   // L.top(reload) — свой блок над списком (полоса состояния загрузки и т. п.), создаётся один раз
   const topBox = L.top ? L.top(() => load()) : null;
   topBox?.onParams?.(P, st()); // top может следить за адресом (крошки)
-  const panel = h('div', { class: 'panel list-panel' }, chipFilters.length && !sideChips ? chipsBox : null, topBox, hintBox, side ? null : toolbar, L.bulk?.actions ? null : bulkBar, quickBox, tableBox, galleryBox, L.bulk?.actions ? bulkBar : null, foot);
+  const panel = h('div', { class: 'panel list-panel' }, chipFilters.length && !sideChips ? chipsBox : null, topBox, hintBox, toolbar, L.bulk?.actions ? null : bulkBar, quickBox, tableBox, galleryBox, L.bulk?.actions ? bulkBar : null, foot);
   const boardBox = h('div');
   const ganttBox = h('div', { hidden: true });
   let board = null; let gantt = null;

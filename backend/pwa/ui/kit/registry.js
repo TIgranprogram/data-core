@@ -1,13 +1,17 @@
 import { h } from '../../core/dom.js';
 
 // Меняем только порядок готовых строк. Их dataset.i и привязки выбора остаются исходными.
-export function registryView(section, onOpen, onVisibility = () => {}) {
+export function registryView(section, onOpen, onVisibility = () => {}, reload = () => {}) {
   const spec = section.list.registry;
   let grouped = true, arrange, active;
   const collapsed = new Set();
   const mode = h('div', { class: 'seg registry-mode', role: 'group', 'aria-label': 'Группировка таблицы' });
+  let foldGroups;
+  const collapseAll = spec.subgroup && h('button', { type: 'button', class: 'btn btn-sm',
+    onclick: () => foldGroups?.() }, 'Свернуть группы');
   function select(value) {
     grouped = value;
+    if (collapseAll) collapseAll.hidden = !grouped;
     [...mode.children].forEach((btn, i) => {
       btn.classList.toggle('active', grouped === !!i);
       btn.setAttribute('aria-pressed', String(grouped === !!i));
@@ -27,7 +31,7 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
     toggle.setAttribute('aria-expanded', 'false');
     if (focus) toggle.focus();
   }
-  function reset() { close(); arrange = null; }
+  function reset() { close(); arrange = null; foldGroups = null; if (collapseAll) collapseAll.disabled = true; }
 
   async function expand(tr, toggle, row, colspan) {
     if (active?.tr === tr) { close(true); return; }
@@ -55,6 +59,13 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
       }
       pages.forEach(({ label }, i) => tabs.append(h('button', { type: 'button', class: 'chip', onclick: () => show(i) }, label)));
       show(0);
+      if (spec.actions) {
+        const extra = spec.actions(full, { reload, close: () => close(true), open: () => { close(true); onOpen(row); } });
+        if (extra?.length) {
+          actions.lastElementChild.classList.remove('btn-primary');
+          actions.append(...extra);
+        }
+      }
     } catch {
       if (active?.preview !== preview) return;
       tabs.replaceChildren();
@@ -72,12 +83,24 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
     for (const tr of records) tr.querySelector(':scope > .registry-control')?.remove();
     const colspan = records[0].cells.length + 1;
     const groups = new Map();
+    function addGroup(map, key, label) {
+      if (!map.has(key)) map.set(key, { key, label, rows: [], children: new Map(), direct: [] });
+      return map.get(key);
+    }
     for (const tr of records) {
       const row = rows[Number(tr.dataset.i)];
-      const key = spec.group(row) || 'Без группы';
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(tr);
-      if (row.id === opened) collapsed.delete(key);
+      const label = spec.group(row) || 'Без группы';
+      const key = JSON.stringify([label]);
+      const group = addGroup(groups, key, label);
+      group.rows.push(tr);
+      const sub = spec.subgroup?.(row);
+      const child = sub && addGroup(group.children, JSON.stringify([key, sub]), sub);
+      if (child) child.rows.push(tr);
+      (child || group).direct.push(tr);
+      if (row.id === opened) {
+        collapsed.delete(key);
+        if (child) collapsed.delete(child.key);
+      }
       const toggle = h('button', { class: 'registry-toggle', type: 'button', 'aria-expanded': 'false',
         'aria-label': 'Сведения · ' + (row.number || row.productionNo || row.article || row.name || Number(tr.dataset.i) + 1),
         onclick: e => { e.stopPropagation(); expand(tr, toggle, row, colspan); },
@@ -87,23 +110,53 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
     }
     arrange = () => {
       close();
+      const headers = [];
       records.forEach(tr => { tr.hidden = false; });
       if (!grouped) { tbody.replaceChildren(...records); return; }
       const result = [];
-      for (const [key, list] of groups) {
+      const anyExpanded = () => [...groups.keys()].some(key => !collapsed.has(key));
+      function updateAllLabel() {
+        if (collapseAll) collapseAll.textContent = anyExpanded()
+          ? 'Свернуть группы' : 'Раскрыть группы';
+      }
+      function renderGroup(group, nested = false) {
+        const { key, label, rows: list, children, direct } = group;
         const button = h('button', { type: 'button', onclick: () => {
           if (collapsed.has(key)) collapsed.delete(key);
           else { if (list.includes(active?.tr)) close(); collapsed.add(key); }
           update();
+          updateAllLabel();
           onVisibility();
-        } }, key, h('span', { class: 'muted' }, list.length + (total > rows.length ? ' на странице' : '')));
-        function update() {
-          button.setAttribute('aria-expanded', String(!collapsed.has(key)));
-          list.forEach(tr => { tr.hidden = collapsed.has(key); });
+        } }, label, h('span', { class: 'muted' }, list.length + (spec.countLabel || '') + (total > rows.length ? ' на странице' : '')));
+        headers.push(key);
+        const header = h('tr', { class: 'group-row registry-group' + (nested ? ' registry-subgroup' : '') },
+          pick ? h('td', { class: 'pick' }) : null, h('td', { colspan: colspan - Number(pick) }, button));
+        result.push(header, ...direct);
+        const updates = [...children.values()].map(child => renderGroup(child, true));
+        function update(hidden = false) {
+          header.hidden = hidden;
+          const folded = collapsed.has(key);
+          button.setAttribute('aria-expanded', String(!folded));
+          direct.forEach(tr => { tr.hidden = hidden || folded; });
+          updates.forEach(fn => fn(hidden || folded));
         }
-        update();
-        result.push(h('tr', { class: 'group-row registry-group' }, pick ? h('td', { class: 'pick' }) : null, h('td', { colspan: colspan - Number(pick) }, button)), ...list);
+        return update;
       }
+      const roots = [...groups.values()].map(group => renderGroup(group));
+      foldGroups = () => {
+        close();
+        const fold = anyExpanded();
+        for (const key of headers) {
+          if (fold) collapsed.add(key);
+          else collapsed.delete(key);
+        }
+        roots.forEach(fn => fn());
+        updateAllLabel();
+        onVisibility();
+      };
+      roots.forEach(fn => fn());
+      if (collapseAll) collapseAll.disabled = false;
+      updateAllLabel();
       tbody.replaceChildren(...result);
     };
     arrange();
@@ -123,5 +176,5 @@ export function registryView(section, onOpen, onVisibility = () => {}) {
     toggle.focus({ preventScroll: true });
     toggle.click();
   }
-  return { mode, paint, reset, visible, hint, toggleRow };
+  return { mode, collapseAll, paint, reset, visible, hint, toggleRow };
 }

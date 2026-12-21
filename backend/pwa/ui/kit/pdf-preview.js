@@ -10,19 +10,29 @@ import { toastError } from './toast.js';
  */
 export function openPdfPreview({ title = 'Предпросмотр', load }) {
   let url = '';
+  let loading = false;
+  let closed = false;
   let name = 'document.pdf';
   const frame = h('iframe', { class: 'k-pdf', title });
   const status = h('p', { class: 'muted small' }, '');
   const show = async () => {
+    if (closed || loading) return;
+    loading = true;
     status.textContent = 'Готовим PDF…';
     try {
       const r = await load();
+      if (closed) return;
+      const next = URL.createObjectURL(new Blob([r.blob], { type: 'application/pdf' }));
       if (url) URL.revokeObjectURL(url);
       name = r.name || name;
-      url = URL.createObjectURL(new Blob([r.blob], { type: 'application/pdf' }));
+      url = next;
       frame.src = url;
-      status.textContent = '';
-    } catch (e) { status.textContent = ''; toastError(e, 'показать PDF'); }
+    } catch (e) {
+      if (!closed) toastError(e, 'показать PDF');
+    } finally {
+      loading = false;
+      if (!closed) status.textContent = '';
+    }
   };
   const print = () => { try { frame.contentWindow.focus(); frame.contentWindow.print(); } catch { window.open(url, '_blank'); } };
   const save = () => { if (!url) return; const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); };
@@ -36,6 +46,9 @@ export function openPdfPreview({ title = 'Предпросмотр', load }) {
   const done = modal({ title, body, wide: true, okText: 'Вернуться к правке' });
   document.querySelector('.modal-back:last-of-type .modal-foot .btn:not(.btn-primary)')?.remove(); // одна кнопка закрытия
   show();
-  done.then(() => { if (url) URL.revokeObjectURL(url); });
+  done.then(() => {
+    closed = true;
+    if (url) URL.revokeObjectURL(url);
+  });
   return done;
 }

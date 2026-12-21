@@ -5,6 +5,8 @@ table.list tr.group-row.registry-group > td { padding: 0; }
   min-height: var(--control-compact); padding: 0 var(--s2);
 }
 .registry-group button { display: flex; width: 100%; gap: var(--s3); align-items: center; padding: var(--s1) var(--s2); font-size: var(--fs-table); text-align: left; white-space: normal; }
+table.list tr.registry-subgroup > td { background: var(--surface-2); }
+.registry-subgroup button { color: var(--primary); }
 table.list .registry-control { width: 1%; padding: 0; }
 .registry-toggle { display: flex; align-items: center; font-size: var(--fs-table); }
 .registry-toggle::before, .registry-group button::before {
@@ -41,3 +43,7 @@ html table.list td.part-thumb .pic { width: 32px; height: 32px; }
 .part-dimensions dt { color: var(--muted); font-weight: 400; }
 .part-dimensions dd { margin: 0; color: var(--heading); font-weight: 600; font-variant-numeric: tabular-nums; }
 @media (max-width: 720px) { .registry-mode.seg { display: none; } }
+
+.toolbar.registry-filters { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.toolbar.registry-filters > :not(.search, .btn) { flex: 1 1 10rem; min-width: 0; }
+.toolbar.registry-filters > .search { flex: 2 1 16rem; min-width: 0; }

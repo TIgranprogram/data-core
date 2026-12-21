@@ -1,0 +1,26 @@
+.offer-position, .offer-position-fields, .offer-position-main, .offer-position-line {
+  display: grid;
+  gap: var(--s3);
+  min-width: 0;
+  align-content: start;
+}
+.offer-position [hidden] { display: none; }
+.offer-position-fields .k-ti { max-width: none; }
+.offer-position-main { grid-template-columns: minmax(0, 3fr) minmax(220px, 2fr); }
+.offer-position-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.offer-position > .offer-position-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.offer-position-photo {
+  display: grid;
+  place-items: center;
+  height: 190px;
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.offer-position-photo img { width: 100%; height: 190px; object-fit: contain; }
+@media (max-width: 680px) {
+  .offer-position-main { grid-template-columns: minmax(0, 1fr); }
+}
