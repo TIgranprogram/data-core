@@ -366,6 +366,7 @@ export const NOT_ON_BUTTONS = {
   'deploy/synology/kp-data-fill.sh': 'разовая запись данных КП на прод (KP-2, 2026-11-09): реквизиты, НДС, бланки фирм; запускает пользователь один раз',
   'deploy/synology/kp-blank-names.sh': 'разовое исправление названий бланков КП на проде (KP-2, 2026-11-09); запускает пользователь один раз',
   'deploy/synology/sync-dir.sh': 'часть выкладки и отката на сервере; вручную не запускается',
+  'deploy/synology/sync-dir-regression.sh': 'регрессионный тест синхронизации на временных файлах с подменой comm, не операторская команда',
   'deploy/synology/backup.sh': 'cron 03:00 и выкладка; отдельной кнопки нет',
   'deploy/synology/bundle-pc.sh': 'пакет сервера — в админке, вкладка «Сервер»',
   'deploy/synology/bundle.cmd': 'меню в консоли; пакет в админке',
