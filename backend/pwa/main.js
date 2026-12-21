@@ -44,7 +44,9 @@ const SECTIONS = {};   // имя раздела -> описание (запол�
 const FN = {};         // имя функции монтирования -> функция
 // ключ загрузчика -> [загрузчик модуля, [[имя в SECTIONS или @функция, экспорт]]]
 const LAZY = {
-  listUi: [() => import('./ui/kit/list.js'), [['@mountList', 'mountList']]],
+  // list.js импортирует набор компонентов. Начинаем оба запроса одновременно,
+  // чтобы при первом открытии таблицы не ждать ещё один сетевой обмен.
+  listUi: [() => Promise.all([import('./ui/kit/list.js'), import('./ui/kit/index.js')]).then(([list]) => list), [['@mountList', 'mountList']]],
   cardUi: [() => import('./ui/kit/card.js'), [['@openCard', 'openCard']]],
   desk: [() => import('./sections/desk.js'), [['@mountDesk', 'mountDesk'], ['desk', 'deskTask']]],
   woodgrid: [() => import('./sections/wood-grid.js'), [['@mountWoodGrid', 'mountWoodGrid'], ['wooditem', 'woodItem']]],
@@ -127,12 +129,15 @@ function loadSec(key) {
     for (const [name, exp] of def[1]) { if (name[0] === '@') FN[name.slice(1)] = m[exp]; else SECTIONS[name] = m[exp]; }
   }).catch((e) => { delete loading[key]; throw e; })); // старая копия + переехавшие файлы — сами на новую версию
 }
+// Для реестров запрашиваем таблицу одновременно с разделом. Иначе браузер
+// обнаружит её лишь через два уровня импортов, а render повторит поиск модулей.
+const LIST_ROUTES = new Set(['requests', 'parts', 'modules', 'products', 'offers', 'salesorders']);
 /** Какие модули ещё нужны экрану: сам раздел + раздел панели справа (?of=). */
 function needed(section, params) {
   const keys = new Set();
   const add = (n) => { const k = LOADER_OF[n] || n; if (LAZY[k]) keys.add(k); };
   add(section); add(params?.of);
-  if (section === 'requests' || SECTIONS[section]?.list) keys.add('listUi');
+  if (LIST_ROUTES.has(section) || SECTIONS[section]?.list) keys.add('listUi');
   if (params?.new || params?.open) keys.add('cardUi');
   if (section === 'stock' && woodScreen(session, params?.view)) keys.add('woodgrid');
   if (section === 'requests') { keys.add('reqtabs'); if (params?.tab === 'invoices') keys.add('invoiceTab'); }

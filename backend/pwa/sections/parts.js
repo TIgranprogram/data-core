@@ -1,4 +1,3 @@
-import { infoCard } from '../ui/kit/screens/blocks.js';
 import { workTypes } from './work-route.js';
 import { table } from '../ui/kit/table.js';
 import { qty } from '../core/format.js';
@@ -32,6 +31,39 @@ const catName = (m) => {
   if (c && typeof c === 'object') return c.name || c.fullPath || '';
   return m?.categoryName || '';
 };
+
+const dimensionNames = { length: 'Длина', width: 'Ширина', height: 'Высота', thickness: 'Толщина', diameter: 'Диаметр', depth: 'Глубина' };
+const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 6 });
+// Как в stock/weight.ts, у старых записей без отметки kg вес хранится в граммах.
+const mass = (r) => r.weightKg > 0 ? number.format(r.weightUnit === 'kg' ? r.weightKg : r.weightKg / 1000) : '—';
+const material = (r) => [r.assortment, r.materialGrade, r.standardRef].filter(Boolean).join(' · ');
+const size = (r) => (r.dimensions || []).filter(d => dimensionNames[d.type] && d.value > 0)
+  .map(d => dimensionNames[d.type] + ' ' + number.format(d.value) + ' мм').join(' · ');
+const facts = (pairs) => h('dl', { class: 'part-facts' }, pairs
+  .filter(([, value]) => value != null && value !== '')
+  .map(([label, value, wide]) => h('div', wide ? { class: 'part-wide' } : null, h('dt', null, label), h('dd', null, String(value)))));
+
+function summary(r) {
+  return h('div', { class: 'part-summary' }, h('div', { class: 'part-photo' }, catalogPhotoColumn.render(r)), facts([
+    ['Категория', catName(r) || 'Без категории'], ['Масса, кг', mass(r)], ['Единица', r.unit || '—'],
+    ['Цвета', r.colors?.join(', ')], ['Состояние', r.pdm?.state], ['Версия', r.pdm?.version],
+    ['Размеры', size(r) || 'Не указаны', true], ['Материал', material(r) || 'Не указан', true],
+    ['Описание', r.description || (r.fullName !== r.name ? r.fullName : '') || 'Нет описания', true],
+    ['Примечание', r.notes, true],
+  ]));
+}
+
+function documents(r) {
+  const { path, fileId, version, configuration, state, syncedAt } = r.pdm || {};
+  const name = path?.split(/[\\/]/).pop();
+  const date = syncedAt && new Date(syncedAt);
+  const fields = [
+    ['Файл', name], ['Код PDM', r.pdmCode], ['Номер файла', fileId],
+    ['Версия', version], ['Состояние', state], ['Конфигурация', configuration],
+    ['Синхронизация', date && Number.isFinite(date.getTime()) ? date.toLocaleString('ru-RU') : null],
+  ];
+  return fields.some(([, value]) => value != null && value !== '') ? facts(fields) : h('p', null, 'Сведения о документах PDM отсутствуют.');
+}
 
 let blankId = null;
 
@@ -75,10 +107,7 @@ export const parts = {
     registry: {
       label: 'По категориям', group: (r) => catName(r) || 'Без категории',
       tabs: (r) => [
-        { label: 'Основное', render: () => infoCard({ facts: [
-          ['Обозначение', r.article], ['Деталь', r.name], ['Единица', r.unit], ['Марка', r.materialGrade],
-          ['Сортамент', r.assortment], ['Вес, кг', r.weightKg],
-        ] }) },
+        { label: 'Основное', render: () => summary(r) },
         { label: 'Сырьё', render: () => {
           const host = h('div');
           fillComposition(host, { base: '/materials', id: r.id, emptyHint: 'Заготовка пока не указана.' });
@@ -93,10 +122,11 @@ export const parts = {
               types.find((t) => t.value === String(w.workTypeId))?.label || 'Название недоступно',
               w.hours != null ? qty(w.hours) : '—', w.days != null ? qty(w.days) : 'По виду работы',
             ] })),
-          })));
+          }))).catch(() => host.replaceChildren('Не удалось загрузить работы. Откройте вкладку ещё раз.'));
           return host;
         } },
-        { label: 'Где используется', render: () => catalogWhereUsed('/materials', r.id) },
+        { label: 'Документы', render: () => documents(r) },
+        { label: 'Где используется', render: () => catalogWhereUsed('/materials', r.id, { inline: true }) },
       ],
     },
     path: '/materials',
@@ -114,12 +144,11 @@ export const parts = {
       { key: 'categoryId', label: 'Категория', allLabel: 'Все категории', type: 'select', options: async () => asList(await api('/categories', { query: { type: 'material' } }).catch(() => [])).map((c) => ({ value: String(c.id || c._id), label: c.name || c.fullPath || 'Категория' })) },
     ],
     columns: [
-      catalogPhotoColumn,
+      { ...catalogPhotoColumn, cls: 'pic-cell part-thumb' },
       { key: 'article', label: 'Обозначение', cls: 'nowrap', render: (r) => kitSku(r.article) },
       { key: 'name', label: 'Название', cls: 'name-2', render: (r) => h('span', { title: r.name }, r.name || '') },
-      { key: 'category', label: 'Категория', cls: 'md-hide', render: (r) => catName(r) },
-      { key: 'unit', label: 'Ед.', cls: 'nowrap md-hide', render: (r) => r.unit || '' },
-      { key: 'grade', label: 'Марка', cls: 'md-hide', render: (r) => r.materialGrade || '' },
+      { key: 'grade', label: 'Материал', cls: 'name-2 md-hide', render: (r) => material(r) || '—' },
+      { key: 'mass', label: 'Масса, кг', cls: 'num nowrap', render: mass },
     ],
     card: {
       title: (r) => r.name || 'Без имени',
@@ -138,7 +167,8 @@ export const parts = {
         ['Единица', r.unit],
         ['Марка', r.materialGrade],
         ['Сортамент', r.assortment],
-        ['Вес', r.weightKg ? `${r.weightKg} кг` : null],
+        ['Масса, кг', mass(r)], ['Размеры', size(r)], ['Стандарт', r.standardRef],
+        ['Описание', r.description], ['Примечание', r.notes], ['Цвета', r.colors?.join(', ')],
       ],
       body: (r) => stack(
         catalogPhotoBlock(r),

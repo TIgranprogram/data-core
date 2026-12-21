@@ -68,7 +68,7 @@ const parents = {
   module: { route: 'modules', label: 'Модуль' },
 };
 
-export function catalogWhereUsed(base, id) {
+export function catalogWhereUsed(base, id, { inline = false } = {}) {
   const host = h('div');
   const more = button({ label: 'Показать ещё', size: 'S', onClick: () => load() });
   const rows = [];
@@ -112,6 +112,6 @@ export function catalogWhereUsed(base, id) {
     }
   }
   load();
-  return section({ title: 'Где используется', open: true, body: host });
+  return inline ? host : section({ title: 'Где используется', open: true, body: host });
 }
 

@@ -37,9 +37,13 @@ async function cleanup() {
 /** Положить файлы оболочки в кэш по одному (канал медленный); сбой файла не страшен — подтянется при запросе. */
 async function fill(name, files, fresh) {
   const c = await caches.open(name);
-  for (const f of files) {
+  const load = async (f) => {
     try { if (fresh || !(await c.match(f))) { const r = await fetch(f, { cache: 'reload' }); if (r.ok) await c.put(f, r); } } catch { /* позже */ }
-  }
+  };
+  // Три файла ядра новой версии независимы. Остальную оболочку по-прежнему
+  // догружаем последовательно, чтобы не конкурировать с открытым экраном.
+  if (fresh) await Promise.all(files.map(load));
+  else for (const f of files) await load(f);
 }
 
 let checking = null;

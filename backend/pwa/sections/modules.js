@@ -88,10 +88,10 @@ export const moduleComp = {
 
 const openComp = (row) => { compId = row.id; patch({ of: 'modulecomp', new: '1', open: undefined }); };
 
-function moduleWorkBlock(rows) {
+function moduleWorkBlock(rows, { inline = false } = {}) {
   if (!rows?.length) return null;
   const ordered = [...rows].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  return section({ title: 'Виды работ', count: ordered.length, body: table({
+  const body = table({
     columns: [{ label: 'Вид работы' }, { label: 'Часов на 1 шт', num: true }, { label: 'Дней в плане', num: true }],
     rows: ordered.map(work => {
       const days = work.days ?? work.workTypeId?.days;
@@ -101,7 +101,8 @@ function moduleWorkBlock(rows) {
         days != null ? qty(days) : '—',
       ] };
     }),
-  }) });
+  });
+  return inline ? body : section({ title: 'Виды работ', count: ordered.length, body });
 }
 
 export const modules = {
@@ -126,8 +127,8 @@ export const modules = {
           fillComposition(host, { base: '/modules', id: r.id, emptyHint: 'Состав пока не указан.' });
           return host;
         } },
-        { label: 'Работы', render: () => moduleWorkBlock(r.workTypes) || h('p', null, 'Работы пока не указаны.') },
-        { label: 'Где используется', render: () => catalogWhereUsed('/modules', r.id) },
+        { label: 'Работы', render: () => moduleWorkBlock(r.workTypes, { inline: true }) || h('p', null, 'Работы пока не указаны.') },
+        { label: 'Где используется', render: () => catalogWhereUsed('/modules', r.id, { inline: true }) },
       ],
     },
     path: '/modules',

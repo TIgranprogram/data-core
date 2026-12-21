@@ -7,13 +7,32 @@ import { api } from './api.js';
  */
 const EVERY = 20000, AFTER_OWN_WRITE = 1500;
 let timer = 0, last = null, waiting = new Set(), hooks = null;
+let pending = null;
 
 async function tick({ quiet = false } = {}) {
   if (!hooks || document.hidden) return;
+  // Возврат в окно вызывает сразу focus и visibilitychange. После своей записи
+  // нужна свежая версия, даже если предыдущая проверка ещё выполняется.
+  if (pending) {
+    if (quiet || pending.quiet || pending.next) {
+      // Обычная проверка имеет приоритет, иначе тихая поглотит чужую запись.
+      pending.next = { quiet: quiet && pending.next?.quiet !== false };
+      if (!quiet) pending.quiet = false;
+    }
+    return;
+  }
+  const request = pending = { quiet, next: null };
   let now;
-  try { now = await api('/me/versions'); } catch { return; } // старый сервер или нет связи — как раньше, без обновления
+  try { now = await api('/me/versions'); } catch { return; }
+  finally {
+    if (pending === request) {
+      pending = null;
+      if (request.next) tick(request.next);
+    }
+  }
+  if (!hooks || request.cancelled) return;
   if (!now?.live) return;
-  if (last && last.epoch === now.epoch && !quiet) for (const k of Object.keys(now.v)) if (now.v[k] !== last.v[k]) waiting.add(k);
+  if (last && last.epoch === now.epoch && !request.quiet) for (const k of Object.keys(now.v)) if (now.v[k] !== last.v[k]) waiting.add(k);
   last = now;
   if (waiting.size && !hooks.busy()) { const keys = waiting; waiting = new Set(); hooks.onChange(keys); }
 }
@@ -33,6 +52,8 @@ export function startLiveSync(h) {
 }
 
 export function stopLiveSync() {
+  if (pending) pending.cancelled = true;
+  pending = null;
   clearInterval(timer); clearTimeout(ownTimer);
   document.removeEventListener('visibilitychange', onVisible);
   window.removeEventListener('focus', onVisible);
