@@ -168,7 +168,7 @@ export function openBuilderCatalog(parent, { productId, target, part, check, add
   panel = openCard({ id: 'builder-catalog', newTitle: target ? 'Разрешить замену' : 'Добавить позицию',
     form: { build: () => {
       show(1);
-      requestAnimationFrame(() => { if (el.isConnected) search.focus(); });
+      requestAnimationFrame(() => { if (el.isConnected && !el.contains(document.activeElement)) search.focus(); });
       return { el, readonly: true, dirty: () => false, focus: search.focus };
     } } }, { mode: 'create', parent }, { changed() {}, close() { revision++; search.destroy(); } });
 }

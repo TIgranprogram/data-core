@@ -27,6 +27,7 @@ export function mountRequests(params, mkList, mountInvoicesTab) {
   return {
     el,
     reload: () => inner?.reload?.(),
+    focusAfterRemoval: opener => inner?.focusAfterRemoval?.(opener),
     focusSearch: () => inner?.focusSearch?.(),
     destroy: () => inner?.destroy?.(),
     update: (p) => {

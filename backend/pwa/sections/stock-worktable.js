@@ -104,7 +104,7 @@ export function mountStockWorktable(kind, { readOnly = false } = {}) {
       // dc:changed перечитывает view после записи. Берём текущий фокус/черновик перед заменой, а не при старте запроса.
       const active = document.activeElement;
       const focus = keep && body.contains(active) && active.dataset.workerKey && /^(INPUT|BUTTON)$/.test(active.tagName)
-        ? { key: active.dataset.workerKey, value: active.value, start: active.selectionStart, end: active.selectionEnd, input: active.tagName === 'INPUT', pipe: isPipeInput(active) } : null;
+        ? { key: active.dataset.workerKey, value: active.value, start: active.selectionStart, end: active.selectionEnd, input: active.tagName === 'INPUT', editedNote: active.classList.contains('pg-note') && active.value !== active.defaultValue } : null;
       if (focus) active.dataset.gridReplacing = '1';
       const scroll = keep ? [...body.querySelectorAll('.table-wrap')].map(node => ({ top: node.scrollTop, left: node.scrollLeft })) : [];
       const pages = Math.max(1, Math.ceil(result.total / PAGE_SIZE));
@@ -129,7 +129,8 @@ export function mountStockWorktable(kind, { readOnly = false } = {}) {
       if (focus) {
         const target = [...body.querySelectorAll('[data-worker-key]')].find(node => node.dataset.workerKey === focus.key);
         if (target) {
-          if (focus.input && !focus.pipe) target.value = focus.value;
+          // Черновик количества возвращает workerConfirmation. Без правки показываем свежий остаток.
+          if (focus.editedNote) target.value = focus.value;
           target.focus({ preventScroll: true });
           if (focus.input && target.value === focus.value) target.setSelectionRange(focus.start, focus.end);
         }

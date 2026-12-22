@@ -35,8 +35,7 @@ export function itemsStep(S, { onChange, onDone }) {
       const sizes = Array.isArray(p.sizes) ? p.sizes.filter(Boolean) : [];
       const price = Number(S.prices?.get(String(p.id)) ?? p.price) || 0;
       S.lines.push({
-        catalogPrice: Number(p.price) || 0,
-        askPrice: !(price > 0), // цены нет ни в прошлом КП, ни в каталоге — спрашиваем здесь, одна на все фирмы пакета
+        catalogPrice: Number(p.price) || 0, askPrice: !(price > 0), // цены нет ни в прошлом КП, ни в каталоге — спрашиваем здесь, одна на все фирмы пакета
         id: p.id, sku: p.sku, name: p.name, unit: p.unit || 'шт', qty: 1, price,
         colors, sizes, color: p.color || colors[0] || '', size: p.size || sizes[0] || '',
         photoUrl: p.photo?.thumb || p.photo?.url || '', description: String(p.description || '').trim(),
@@ -49,18 +48,36 @@ export function itemsStep(S, { onChange, onDone }) {
   const empty = hint('Найдите изделие по названию или артикулу и нажмите на него.');
   warn.hidden = true;
   const done = button({ label: 'Дальше', kind: 'primary', onClick: () => { if (S.lines.some((l) => !(l.qty > 0))) { warn.textContent = 'Укажите количество больше нуля.'; warn.hidden = false; return; } onDone(); } });
+  const fields = new Map();
+  function track(line, key, control) {
+    if (control.input) fields.set(control.input, { line, key });
+    return control;
+  }
   function paint() {
+    // Ответ с ценой может прийти во время ввода количества или ручной цены.
+    const active = list.ownerDocument?.activeElement;
+    const field = fields.get(active);
+    const selection = field && [active.selectionStart, active.selectionEnd];
+    fields.clear();
     list.replaceChildren(...S.lines.flatMap((l) => [row({
       title: l.name, meta: [l.sku, l.askPrice ? '' : money(l.price)].filter(Boolean).join(' · '), wrap: true,
       side: [
-        qtyInput({ value: String(l.qty), label: `Количество: ${l.name}`, onInput: (n) => { l.qty = n > 0 ? n : 0; onChange(); } }),
+        track(l, 'qty', qtyInput({ value: String(l.qty), label: `Количество: ${l.name}`, onInput: (n) => { l.qty = n > 0 ? n : 0; onChange(); } })),
         iconButton({ icon: '×', label: `Убрать: ${l.name}`, size: 'S', onClick: () => { S.lines = S.lines.filter((x) => x !== l); paint(); onChange(); } }),
       ],
-    }), l.askPrice ? textInput({
+    }), l.askPrice ? track(l, 'price', textInput({
       label: `Цена за единицу, ₽ — ${l.name}`, value: l.price > 0 ? String(l.price) : '', inputmode: 'decimal',
       hint: 'Цены в каталоге нет. Впишите — подставится в КП всех фирм.',
-      onInput: (v) => { const n = parseNum(v); l.price = n > 0 ? n : 0; l.manualPrice = true; onChange(); },
-    }).el : null].filter(Boolean)));
+      onInput: (v) => { const n = parseNum(v); l.manualPrice = true; l.price = n > 0 ? n : 0; onChange(); },
+    })).el : null].filter(Boolean)));
+    if (field) {
+      for (const [input, current] of fields) {
+        if (field.line !== current.line || field.key !== current.key) continue;
+        input.value = active.value;
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(...selection);
+      }
+    }
     done.hidden = !S.lines.length; empty.hidden = !!S.lines.length; warn.hidden = true;
   }
   const el = section({ title: 'Изделия', open: true, tone: 'main', body: [stack(picker, empty, list, warn, done)] });
@@ -76,13 +93,20 @@ export function itemsStep(S, { onChange, onDone }) {
       many(l.sizes) ? select({ label: `Размер: ${l.name}`, options: l.sizes.map((c) => [c, c]), value: l.size, onChange: (v) => { l.size = v; } }) : null,
     )))] });
   }
+  // При смене заказчика пересчитываем только автоматически выбранные цены.
   function refreshPrices() {
+    if (!S.lines.length) return;
+    let changed = false;
     for (const line of S.lines) {
       if (line.manualPrice) continue;
-      line.price = Number(S.prices.get(String(line.id)) ?? line.catalogPrice) || 0;
-      line.askPrice = !(line.price > 0);
+      const price = Number(S.prices?.get(String(line.id)) ?? line.catalogPrice) || 0;
+      if (price === line.price) continue;
+      line.price = price;
+      line.askPrice = !(price > 0);
+      changed = true;
     }
-    paint(); onChange();
+    if (changed) { paint(); onChange(); }
   }
+
   return { el, variants, refreshPrices };
 }

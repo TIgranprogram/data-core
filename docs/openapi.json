@@ -7278,7 +7278,7 @@
       "get": {
         "operationId": "SupplyController_catalogExport",
         "summary": "Выгрузить каталог поставщиков в XLSX",
-        "description": "До 20000 доступных предложений с учётом фильтров. Материалы без предложений в экспорт не включаются.",
+        "description": "До 20000 доступных предложений с учётом фильтров. Материалы без предложений в экспорт не включаются. Без права на денежные данные в книге нет колонок «Цена» и «Дата цены».",
         "parameters": [
           {
             "name": "catalogStandard",
@@ -7427,6 +7427,8 @@
     "/api/supply/catalog/import": {
       "post": {
         "operationId": "SupplyController_catalogImport",
+        "summary": "Загрузить прайс поставщика или проверить его без записи",
+        "description": "Без права на денежные данные принимаются только строки без цены. В предпросмотре прежняя цена скрыта.",
         "parameters": [
           {
             "name": "preview",
@@ -7447,7 +7449,17 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Предпросмотр прайса или результат загрузки"
+          },
+          "403": {
+            "description": "Нет доступа к импорту или к загрузке цен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HttpErrorResponseDto"
+                }
+              }
+            }
           }
         },
         "tags": [

@@ -427,7 +427,7 @@ export class SupplyController {
   @ApiBearerAuth()
   @Roles('admin', 'director', 'manager', 'user')
   @ApiOperation({ summary: 'Выгрузить каталог поставщиков в XLSX',
-    description: 'До 20000 доступных предложений с учётом фильтров. Материалы без предложений в экспорт не включаются.' })
+    description: 'До 20000 доступных предложений с учётом фильтров. Материалы без предложений в экспорт не включаются. Без права на денежные данные в книге нет колонок «Цена» и «Дата цены».' })
   @ApiOkResponse({
     description: 'Книга XLSX',
     headers: { 'Content-Disposition': { description: 'Вложение с UTF-8 именем «Каталог поставщиков.xlsx»', schema: { type: 'string' } } },
@@ -446,15 +446,20 @@ export class SupplyController {
   @ApiQuery({ name: 'catalogFamily', required: false }) @ApiQuery({ name: 'catalogType', required: false })
   @ApiQuery({ name: 'catalogThread', required: false }) @ApiQuery({ name: 'catalogLength', required: false })
   @ApiQuery({ name: 'catalogPitch', required: false }) @ApiQuery({ name: 'catalogStandard', required: false })
-  async catalogExport(@Query() q: Record<string, string>, @Res() res: Response, @StockScoped() scope: StockScope | null) {
+  async catalogExport(@Query() q: Record<string, string>, @Res() res: Response, @StockScoped() scope: StockScope | null,
+    @CurrentUser() user?: AuthenticatedUser) {
     res.setHeader('Content-Type', XLSX);
     res.setHeader('Content-Disposition', "attachment; filename*=UTF-8''" + encodeURIComponent('Каталог поставщиков.xlsx'));
-    res.send(await this.catalog.export(q, scope));
+    res.send(await this.catalog.export(q, scope, canSeeMoney(user)));
   }
 
   /** multipart: file; supplierId — поставщик по умолчанию (необязателен, если в файле ИНН/название). ?preview=1 — без записи. */
   @AppSection('requests', 'suppliercatalog')
   @Post('catalog/import')
+  @ApiOperation({ summary: 'Загрузить прайс поставщика или проверить его без записи',
+    description: 'Без права на денежные данные принимаются только строки без цены. В предпросмотре прежняя цена скрыта.' })
+  @ApiOkResponse({ description: 'Предпросмотр прайса или результат загрузки' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к импорту или к загрузке цен' })
   @HttpCode(200)
   @Roles('admin', 'manager')
   @ApiConsumes('multipart/form-data')
@@ -464,7 +469,8 @@ export class SupplyController {
     noScoped(scope);
     if (!file?.buffer) throw new BadRequestException('Файл не передан');
     const supplierId = qSupplier || bSupplier || undefined;
-    return preview === '1' ? this.catalog.preview(file.buffer, supplierId) : this.catalog.apply(file.buffer, supplierId, user?.id);
+    const money = canSeeMoney(user);
+    return preview === '1' ? this.catalog.preview(file.buffer, supplierId, money) : this.catalog.apply(file.buffer, supplierId, user?.id, money);
   }
 
   @AppSection('requests', 'suppliercatalog')

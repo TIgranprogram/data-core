@@ -243,4 +243,49 @@ describe('Supplier catalog UX', () => {
     const next = (await http().get('/api/supply/catalog/items').query({ ...query, view: 'offers' }).set(keeper).expect(200)).body;
     expect(next.items.map((row: { article: string }) => row.article)).toEqual(['RACE-STABLE-OFFER', 'RACE-NEW-OFFER']);
   });
+
+  it('C354 менеджер без денег не получает исходную цену при предпросмотре смены группы', async () => {
+    const role = (await http().post('/api/roles').set(auth()).send({
+      label: 'Каталог без цен C354', baseRole: 'manager', appSections: ['requests', 'suppliercatalog'], money: false,
+    }).expect(201)).body;
+    const person = { username: 'test-c354-catalog', password: require('node:crypto').randomBytes(18).toString('hex') + 'Z1!' };
+    await http().post('/api/admin/users').set(auth()).send({ ...person, role: role.name }).expect(201);
+    const login = (await http().post('/api/auth/login').send(person).expect(200)).body;
+    expect(login.user).toMatchObject({ baseRole: 'manager', role: role.name, canMoney: false });
+    expect(role.warehouseIds ?? []).toHaveLength(0);
+    const supplierId = new Types.ObjectId();
+    await db().collection('organizations').insertOne({ _id: supplierId, name: 'Поставщик C354', deletedAt: null });
+    const row = { _id: new Types.ObjectId(), supplierId, article: 'C354-A', name: 'Шнур', unit: 'м',
+      optGroup: 'Первая', priceHint: 147.25, deletedAt: null, priceDate: new Date(2026, 10, 1), priceHistory: [{ price: 147.25 }] };
+    const catalog = db().collection('supplieritems');
+    await catalog.insertOne(row);
+    const book = new Workbook();
+    const sheet = book.addWorksheet('Прайс');
+    sheet.addRow(['Артикул поставщика', 'Название у поставщика', 'Ед. изм.', 'Группа']);
+    sheet.addRow([row.article, row.name, row.unit, 'Вторая']);
+    const file = Buffer.from(await book.xlsx.writeBuffer());
+    const upload = (access: string, data: Buffer, preview = true) => http().post('/api/supply/catalog/import')
+      .query({ supplierId: String(supplierId), preview: preview ? '1' : '0' })
+      .set(authHeader(access)).attach('file', data, 'price.xlsx');
+    const control = await upload(token.access, file).expect(200);
+    expect(control.body.rows).toMatchObject([{ article: row.article, status: 'update', oldPrice: row.priceHint }]);
+    const hidden = await upload(login.access, file).expect(200);
+    expect(hidden.body.rows).toMatchObject([{ article: row.article, status: 'update', oldPrice: null, optGroup: 'Вторая' }]);
+
+    sheet.getCell('E1').value = 'Цена';
+    sheet.addRow(['C354-B', 'Кольцо', 'шт', 'Вторая', 0]);
+    const priced = Buffer.from(await book.xlsx.writeBuffer());
+    const imports = db().collection('catalog_imports');
+    const before = await imports.countDocuments();
+    for (const preview of [true, false]) {
+      await upload(login.access, priced, preview).expect(403);
+      expect(await catalog.findOne({ _id: row._id })).toEqual(row);
+      expect(await catalog.countDocuments({ supplierId })).toBe(1);
+      expect(await imports.countDocuments()).toBe(before);
+    }
+    await upload(login.access, file, false).expect(200);
+    expect(await catalog.findOne({ _id: row._id })).toMatchObject({
+      optGroup: 'Вторая', priceHint: row.priceHint, priceDate: row.priceDate, priceHistory: row.priceHistory,
+    });
+  });
 });

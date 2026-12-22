@@ -222,6 +222,7 @@
             "backend/pwa/sections/money.js",
             "backend/pwa/sections/movements.js",
             "backend/pwa/sections/offers.js",
+            "backend/pwa/sections/offers/new-lines.js",
             "backend/pwa/sections/order-blocks.js",
             "backend/pwa/sections/order-bulk.js",
             "backend/pwa/sections/order-product-picker.js",

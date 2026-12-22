@@ -91,7 +91,8 @@ async function modules() {
     const mod = new vm.SourceTextModule(text, { context, identifier: file }); cache.set(file, mod);
     await mod.link(async (specifier) => {
       const url = new URL(specifier, new URL(file, root)); const rel = url.pathname.slice(root.pathname.length);
-      if (['sections/basket-line-details.js', 'sections/basket-line-facts.js', 'ui/kit/stock-pic.js', 'core/photo-url.js'].includes(rel)) return load(rel);
+      if (['sections/basket-line-details.js', 'sections/basket-line-facts.js', 'ui/kit/stock-pic.js', 'ui/kit/pos-pic.js', 'core/photo-url.js'].includes(rel)) return load(rel);
+      if (rel === 'ui/kit/index.js' && file === 'sections/basket-line-details.js') { const mod = await load('ui/kit/pos-pic.js'); await mod.evaluate(); common.posPic = mod.namespace.posPic; }
       if (rel.includes('invoice-workspace') || rel === 'sections/invoice-attachment-extra.js' || rel.includes('financial-articles') || rel === 'sections/expense-article-options.js' || rel === 'ui/kit/card-parent.js' || rel === 'ui/kit/readonly.js' || rel === 'ui/kit/auto-more.js' || rel === 'ui/op-row.js' || rel === 'ui/kit/screens/card.js' || rel.endsWith('money-operations-state.js')) return load(rel);
       const match = [...text.matchAll(/import\s*\{([^}]+)\}\s*from\s*['"]([^'"]+)['"]/g)].find((item) => item[2] === specifier);
       const names = match[1].split(',').map((name) => name.trim().split(/\s+as\s+/)[0]);

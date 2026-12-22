@@ -10,6 +10,7 @@ import { lookups } from './lookups.js';
 import { incomeLookups } from './orders.js';
 import { errText } from '../ui/kit/errors.js';
 import { closeStep, go } from '../core/router.js';
+import { sumOf } from './offers/funnel/api.js';
 import { createOffer } from './offers.js';
 import { lastOfferBanner, loadOfferParties, partyOptions, rubWas } from './offer-memory.js';
 import { cartOfferItems, cartPack, fillCartDescriptions, kpAdd, loadCart as load, saveCart as save } from './kp-cart.js';
@@ -37,7 +38,6 @@ ${d.note ? `<div class="note">${esc(d.note)}</div>` : ''}</body></html>`;
   const w = window.open(URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' })), '_blank');
   if (!w) throw new Error('Браузер не дал открыть вкладку — разрешите всплывающие окна для сайта');
 }
-
 const partyKey = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru-RU');
 async function buildKpForm() {
   const [lk, il, offerCos, loaded] = await Promise.all([
@@ -156,7 +156,7 @@ async function buildKpForm() {
     return '';
   };
   const paintTotal = () => {
-    total.textContent = `Итого: ${money(lines.reduce((s, l) => s + (Number(l.qty) || 0) * (Number(l.price) || 0), 0))}${vatNote()}`;
+    total.textContent = `Итого: ${money(sumOf(lines, 0))}${vatNote()}`;
     pack.sync();
   };
   let pastPrices = new Map();

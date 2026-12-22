@@ -273,7 +273,10 @@ function builderForm(data, product, title) {
       if (target !== tab) target?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     };
     if (el.isConnected) restore();
-    else requestAnimationFrame(restore);
+    else requestAnimationFrame(() => {
+      // За время открытия пользователь уже мог перейти на другую вкладку.
+      if (!el.contains(document.activeElement)) restore();
+    });
   }
   paint('mode');
   return {

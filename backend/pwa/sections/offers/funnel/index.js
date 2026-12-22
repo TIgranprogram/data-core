@@ -14,6 +14,7 @@ import { itemsStep } from './items-step.js';
  */
 function build() {
   const S = { customer: '', partyId: '', lines: [], last: null, prices: new Map() };
+  let waitingPrices = false, lookupFailed = false;
   let busy = false; let fail = '';
   let stage = 1; // 1 заказчик · 2 изделия · 3 цвет и размер · 4 фирмы и проверка
   const nextLine = funnel({ steps: [] });
@@ -21,7 +22,15 @@ function build() {
   const summary = stack();
   const create = button({ label: 'Создать КП', kind: 'primary', disabled: true, onClick: submit });
 
-  const cust = customerStep(S, { onDone: () => go2(2), onPrices: () => items.refreshPrices() });
+  const cust = customerStep(S, {
+    onDone: () => go2(2),
+    onPrices: () => items.refreshPrices(),
+    onPending: (waiting, failed = false) => {
+      waitingPrices = waiting;
+      lookupFailed = failed;
+      paintSummary();
+    },
+  });
   const items = itemsStep(S, { onChange: paintSummary, onDone: () => go2(items.variants() ? 3 : 4) });
   const firms = firmsStep({ onChange: paintSummary });
   const finish = section({ title: 'Проверка', open: true, tone: 'gold', body: [stack(summary, create)] });
@@ -31,17 +40,18 @@ function build() {
   function paintSummary() {
     const f = firms.picked();
     const noPrice = S.lines.filter((l) => !(Number(l.price) > 0)).map((l) => l.name);
-    const problem = !S.lines.length ? 'Добавьте изделия.' : !f.length ? 'Отметьте хотя бы одну фирму.' : firms.bad();
+    const problem = lookupFailed ? 'Не удалось проверить условия и цены заказчика.' : !S.lines.length ? 'Добавьте изделия.' : !f.length ? 'Отметьте хотя бы одну фирму.' : firms.bad();
     summary.replaceChildren(
-      hint(f.length ? `Получится ${f.length} КП: ${f.map((x) => `${x.name} ${money(sumOf(S.lines, x.pct))}`).join(' · ')}` : 'Отметьте фирмы — получится по КП на каждую.'),
+      hint(waitingPrices || lookupFailed ? 'Итог появится после проверки цен.' : f.length ? `Получится ${f.length} КП: ${f.map((x) => `${x.name} ${money(sumOf(S.lines, x.pct))}`).join(' · ')}` : 'Отметьте фирмы — получится по КП на каждую.'),
       ...(noPrice.length ? [hint(`Нет цены: ${noPrice.join(', ')}. КП создастся, но отправить его можно будет после ввода цены.`, 'warn')] : []),
-      ...(problem ? [hint(problem, 'danger')] : []),
+      ...(waitingPrices ? [hint('Проверяем условия и цены заказчика…')] : problem ? [hint(problem, 'danger')] : []),
+      ...(lookupFailed ? [button({ label: 'Повторить проверку цен', onClick: cust.retry })] : []),
       ...(fail ? [hint(fail, 'danger')] : []),
     );
     create.textContent = f.length ? `Создать ${f.length} КП` : 'Создать КП';
-    create.disabled = busy || !!problem;
+    create.disabled = busy || waitingPrices || !!problem;
     const total = items.variants() ? 4 : 3; const num = stage === 4 ? total : stage;
-    const say = stage === 1 ? 'впишите заказчика' : stage === 2 ? 'добавьте изделия и количество' : stage === 3 ? 'выберите цвет и размер' : problem ? problem.toLowerCase().replace(/\.$/, '') : 'нажмите «Создать КП»';
+    const say = stage === 1 ? 'впишите заказчика' : stage === 2 ? 'добавьте изделия и количество' : stage === 3 ? 'выберите цвет и размер' : waitingPrices ? 'дождитесь проверки цен' : lookupFailed ? 'повторите проверку цен' : problem ? problem.toLowerCase().replace(/\.$/, '') : 'нажмите «Создать КП»';
     nextLine.setNext(`Шаг ${num} из ${total} · ${say}`);
   }
 
@@ -61,6 +71,7 @@ function build() {
   }
 
   async function submit() {
+    if (waitingPrices || lookupFailed || busy) return;
     const f = firms.picked();
     busy = true; fail = ''; create.disabled = true;
     try {

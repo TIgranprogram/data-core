@@ -7,7 +7,7 @@ import { createTestApp, type TestContext } from '../setup/test-db';
 
 describe('C318 — каталог поставщиков: подбор по всей доступной выборке', () => {
   let ctx: TestContext | undefined;
-  let admin: string, manager: string;
+  let admin: string, manager: string, noMoney: string;
   const ids = {
     own: new Types.ObjectId(), foreign: new Types.ObjectId(), pipe: new Types.ObjectId(),
     supplier: new Types.ObjectId(), secondSupplier: new Types.ObjectId(), linked: new Types.ObjectId(),
@@ -37,6 +37,14 @@ describe('C318 — каталог поставщиков: подбор по вс
     const person = { username: 'test-c318-supplier', password: 'synthetic-c318-local-pass' };
     await http().post('/api/admin/users').set(authHeader(admin)).send({ ...person, role: role.body.name }).expect(201);
     manager = (await http().post('/api/auth/login').send(person).expect(200)).body.access;
+    const limited = await http().post('/api/roles').set(authHeader(admin))
+      .send({ label: 'Каталог C354 без сумм', baseRole: 'manager', appSections: ['suppliercatalog'],
+        money: false, warehouseIds: [zone.body.id] }).expect(201);
+    const observer = { ...person, username: 'test-c354-supplier' };
+    await http().post('/api/admin/users').set(authHeader(admin)).send({ ...observer, role: limited.body.name }).expect(201);
+    const login = await http().post('/api/auth/login').send(observer).expect(200);
+    expect(login.body.user.canMoney).toBe(false);
+    noMoney = login.body.access;
     const dims = [{ type: 'width', value: 40 }, { type: 'height', value: 20 }, { type: 'thickness', value: 2 }];
     await db.collection('materials').insertMany([
       { _id: ids.linked, categoryId: ids.own, name: 'Гайка М10', sku: 'SP318-LNK', article: 'SP318-LNK' },
@@ -110,20 +118,41 @@ describe('C318 — каталог поставщиков: подбор по вс
     expect(articles(await get({ ...size, search: '40x20x20' }))).toEqual([]);
   });
 
-  it('выгружает только предложения из того же отбора, независимо от страницы списка', async () => {
-    const result = await http().get('/api/supply/catalog/export').set(authHeader(manager)).query({
-      ...opt, view: 'all', search: 'гайка м10', catalogFamily: 'nut', supplierId: String(ids.supplier), page: 2, limit: 1,
-    }).buffer(true).parse((res, cb) => {
+  async function exportSheet(access: string, query: Record<string, unknown>) {
+    const result = await http().get('/api/supply/catalog/export').set(authHeader(access)).query(query).buffer(true).parse((res, cb) => {
       const chunks: Buffer[] = [];
       res.on('data', chunk => chunks.push(Buffer.from(chunk)));
       res.on('end', () => cb(null, Buffer.concat(chunks)));
     }).expect(200);
     const workbook = new Workbook();
     await workbook.xlsx.load(result.body);
-    const sheet = workbook.worksheets[0];
+    expect(workbook.worksheets).toHaveLength(1);
+    return workbook.worksheets[0];
+  }
+
+  const exportQuery = { ...opt, view: 'all', search: 'гайка м10', catalogFamily: 'nut',
+    supplierId: String(ids.supplier), page: 2, limit: 1 };
+
+  it('выгружает только предложения из того же отбора, независимо от страницы списка', async () => {
+    const sheet = await exportSheet(manager, exportQuery);
     expect(sheet.rowCount).toBe(3);
     expect([sheet.getCell('A2').value, sheet.getCell('A3').value]).toEqual(['000318A', '000318B']);
     expect(sheet.getCell('E2').value).toBe(0);
+    expect(sheet.getCell('E3').value).toBe(10);
+  });
+
+  it('C354: без денег выгружает только доступные предложения без колонок цены и её даты', async () => {
+    const full = await exportSheet(manager, exportQuery);
+    for (const query of [exportQuery, { supplierId: String(ids.supplier), search: '000318' }, { supplierId: 'none' }]) {
+      const sheet = await exportSheet(noMoney, query);
+      expect(sheet.columnCount).toBe(11);
+      expect(sheet.rowCount).toBe(query.supplierId === 'none' ? 1 : 3);
+      for (let i = 1; i <= sheet.rowCount; i++) {
+        const original = full.getRow(i);
+        const expected = [1, 2, 3, 4, 7, 8, 9, 10, 11, 12, 13].map(n => original.getCell(n).value);
+        expect(Array.from({ length: 11 }, (_, n) => sheet.getCell(i, n + 1).value)).toEqual(expected);
+      }
+    }
   });
 
   it('на 2400 предложениях возвращает 30 строк и считает группы целиком', async () => {

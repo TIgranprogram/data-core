@@ -646,9 +646,11 @@ for (const theme of ['light', 'dark']) {
         : row.locator('xpath=ancestor::article[1]');
       const image = host.locator('img').first();
       await image.evaluate(img => img.scrollIntoView({ block: 'nearest' }));
-      await page.waitForFunction(({ label, file }) => [...document.querySelectorAll('img')].some((img) =>
+      // На доске бывают две копии позиции. Ждём замену миниатюры у выбранной строки.
+      await page.waitForFunction(({ img, label, file }) =>
         img.currentSrc.endsWith('/db/uploads/' + file + '.svg') && img.complete && img.naturalWidth === 32
-        && (img.closest('tr,article')?.textContent || '').includes(label)), { label, file });
+        && (img.closest('tr,article')?.textContent || '').includes(label),
+      { img: await image.elementHandle(), label, file });
       assert.equal(await image.evaluate(img => img.decode().then(() => img.draggable)), false);
     };
     await page.goto(app + '#requests?view=board');

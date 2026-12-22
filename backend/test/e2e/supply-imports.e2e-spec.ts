@@ -174,6 +174,8 @@ describe('C284 — реестр и подтверждение происхожд
   });
 
   it('повтор POST с прежним Idempotency-Key проверяет видимость счёта заново', async () => {
+    // Перед чтением snapshot ждём подтверждения прямых записей фикстуры большинством реплики.
+    const fixtureWrite = { writeConcern: { w: 'majority', j: true } } as const;
     const invoiceId = new Types.ObjectId();
     const input = { ...data, number: 'QA-KEY', sourceId: '4'.repeat(64), sha256: '5'.repeat(64) };
     const register = () => post('register', input).set('Idempotency-Key', 'qa-key-register');
@@ -183,26 +185,28 @@ describe('C284 — реестр и подтверждение происхожд
     await retry().expect(200);
     await db().collection('supplyinvoices').insertOne({ _id: invoiceId, no: input.number, date: new Date(input.date),
       supplierId: supplier, payerCompanyId: payer, currency: 'RUB', amount: 120, status: 'issued',
-      vatMode: 'included', vatRate: 20, declaredVatAmount: 20, version: 1 });
+      vatMode: 'included', vatRate: 20, declaredVatAmount: 20, version: 1 }, fixtureWrite);
     await db().collection('supplyrequests').insertOne({ invoiceId, companyId: payer, supplierId: supplier,
-      materialId: material, title: 'Прокладка М8', unit: 'шт', qty: 2, priceHint: 120, status: 'ordered' });
+      materialId: material, title: 'Прокладка М8', unit: 'шт', qty: 2, priceHint: 120, status: 'ordered' }, fixtureWrite);
     const match = (await get('duplicates', manager).query({ number: input.number }).expect(200)).body.items[0];
+    expect(match.id).toBe(id);
     const link = () => post(id + '/link', { invoiceId: String(invoiceId), version: match.version }, manager)
       .set('Idempotency-Key', 'qa-key-link');
     await link().expect(200);
     const items = (await get('all', manager).query({ number: input.number, selection: '1' }).expect(200)).body.items;
     const select = () => post('selection', { items }, manager).set('Idempotency-Key', 'qa-key-selection').expect(200);
     expect((await select()).body.items[0].lines).toHaveLength(1);
-    await db().collection('supplyrequests').updateOne({ invoiceId }, { $set: { companyId: new Types.ObjectId() } });
+    const moved = await db().collection('supplyrequests').updateOne({ invoiceId }, { $set: { companyId: new Types.ObjectId() } }, fixtureWrite);
+    expect(moved).toMatchObject({ matchedCount: 1, modifiedCount: 1 });
     expect((await select()).body.items).toEqual([{ ...items[0], reason: expect.stringMatching(/недоступен/) }]);
     await link().expect(404);
     await retry().expect(404);
     expect((await db().collection('supplyimports').findOne({ invoiceId }))?.history).toHaveLength(3);
-    await db().collection('organizations').updateOne({ _id: payer }, { $set: { isOurCompany: false } });
+    await db().collection('organizations').updateOne({ _id: payer }, { $set: { isOurCompany: false } }, fixtureWrite);
     try {
       await register().expect(404);
     } finally {
-      await db().collection('organizations').updateOne({ _id: payer }, { $set: { isOurCompany: true } });
+      await db().collection('organizations').updateOne({ _id: payer }, { $set: { isOurCompany: true } }, fixtureWrite);
     }
   });
 });

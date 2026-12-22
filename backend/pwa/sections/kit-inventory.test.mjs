@@ -10,7 +10,7 @@ const names = line => line?.trim().split(/\s+/).filter(Boolean) || [];
 // Семейства и примеры сопоставлены в Crew KIT.md, фактический DOM проверяет kit-browser.test.mjs.
 const inventory = {
   'atlas-map.js': 'atlasMap',
-  'auto-more.js': 'autoMore | moreSentinel',
+  'auto-more.js': 'autoMore | moreSentinel listPagination',
   'badges.js': 'badge status || SUPPLY_STATUS INVOICE_STATUS supplyKey STOCK_STATUS COST_CENTER PRIORITY DESIGN_STATUS ORDER_PRIORITY',
   'basics.js': 'fileButton select field textInput badge card actions clamp row headbar segmented link grp sku section stack scroll fieldRow stat stats pad toolbar boardStatic layout ||| button iconButton empty tabs hint tileGrid landing miniChart navList photoStrip',
   'blocks.js': 'hint tileGrid catalogShelves landing miniChart navList photoStrip',

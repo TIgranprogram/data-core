@@ -22,9 +22,9 @@ function thumbnailFromPhotos(photos, cls) {
   return pic(photos[0], { fallback: photos.slice(1), cls });
 }
 
-export function basketLinePicture(details, label, row) {
+export function basketLinePicture(details, label, row, { zoom = false } = {}) {
   const photos = row ? positionPhotos(row, details?.photos || []) : details?.photos || [];
-  const photo = thumbnailFromPhotos(photos);
+  const photo = zoom && photos.length ? posPic(photos[0], 'sm', { fallback: photos.slice(1) }) : thumbnailFromPhotos(photos);
   if (!photo) return label;
   const item = actions(photo, label);
   item.classList.add('k-cart-position');

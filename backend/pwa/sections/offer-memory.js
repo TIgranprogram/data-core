@@ -48,13 +48,14 @@ export function partyOptions(parties, recent, extraNames = []) {
   return opts;
 }
 
-export async function fetchLastOffer({ customer, counterpartyId } = {}) {
+export async function fetchLastOffer({ customer, counterpartyId, strict = false } = {}) {
   const query = {};
   if (counterpartyId) query.counterpartyId = counterpartyId;
   const name = String(customer || '').trim();
   if (name) query.customer = name;
   if (!query.counterpartyId && !query.customer) return null;
-  const d = await api('/offers/last', { query }).catch(() => null);
+  const request = api('/offers/last', { query });
+  const d = await (strict ? request : request.catch(() => null));
   return d && d.offerId ? d : null;
 }
 

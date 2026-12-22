@@ -65,7 +65,7 @@ function positions(invoice, ctx, { editable = true, commands = true, receiveChec
     const titleLink = line.id
       ? link({ label: lineTitle(line), href: '#requests?open=' + line.id, title: 'Открыть исходную заявку' })
       : h('span', { title: lineTitle(line) }, lineTitle(line));
-    const cells = [stack(basketLinePicture(null, titleLink, line), receipt,
+    const cells = [stack(basketLinePicture(null, titleLink, line, { zoom: true }), receipt,
       line.salesOrderId ? link({ label: lineOrder(line), href: '#salesorders?open=' + line.salesOrderId }) : null),
       invoiceQuantity(line, editable && commands && p.receive && mutable ? link({ label: 'Принять часть', href: workspaceHref({ of: 'reqreceive', open: line.id }) }) : null),
       ...(session.canMoney ? [stack(sumCell, h('span', { class: 'muted small' }, priceCell === '—' ? priceCell : `${priceCell} / ед.`))] : [])];

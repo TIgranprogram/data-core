@@ -616,6 +616,7 @@ function restoreCardFocus({ screen, opener }) {
     if (card || mounted !== screen || routeSeq !== generation || location.hash !== route || document.activeElement !== document.body
         || document.querySelector('.modal-back, aside.drawer[role="dialog"]:not([hidden])')) return;
     if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true });
+    if (opener && !opener.isConnected) screen?.list?.focusAfterRemoval?.(opener);
     if (document.activeElement === document.body) {
       ui.main.tabIndex = -1;
       ui.main.focus({ preventScroll: true });

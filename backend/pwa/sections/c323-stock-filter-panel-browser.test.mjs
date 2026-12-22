@@ -75,7 +75,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, { width = 1440, height = 900, theme = 'light', zoom = 1, allGroups = false } = {}) {
+async function fixture(t, { width = 1440, height = 900, theme = 'light', zoom = 1, allGroups = false, extraRows = [], secondary } = {}) {
   // Меньшая CSS-область при том же физическом размере проверяет reflow 125%.
   const page = await browser.newPage({ viewport: { width: Math.floor(width / zoom), height: Math.floor(height / zoom) },
     deviceScaleFactor: zoom, serviceWorkers: 'block' });
@@ -83,7 +83,7 @@ async function fixture(t, { width = 1440, height = 900, theme = 'light', zoom = 
   page.setDefaultTimeout(7500);
   const session = { id: 'c323-qa-user', role: 'admin', displayName: 'Учебная проверка' };
   const faults = [], calls = [];
-  const availableRows = allGroups ? [...rows, ...wideGroupRows] : rows;
+  const availableRows = allGroups ? [...rows, ...wideGroupRows] : [...rows, ...extraRows];
   let delay;
   await page.addInitScript(({ session, theme }) => {
     localStorage.setItem('dca_user', JSON.stringify(session));
@@ -101,7 +101,7 @@ async function fixture(t, { width = 1440, height = 900, theme = 'light', zoom = 
       return route.fulfill({ status: 405 });
     }
     if (url.pathname === '/api/auth/me') return route.fulfill({ json: session });
-    if (url.pathname === '/api/stock/zones') return route.fulfill({ json: { items: [zone] } });
+    if (url.pathname === '/api/stock/zones') return route.fulfill({ json: { items: secondary ? [zone, secondary.zone] : [zone] } });
     if (url.pathname === '/api/stock/categories') return route.fulfill({ json: {
       items: [category, ...(allGroups ? extraCategories : [])].map(c =>
         ({ ...c, total: availableRows.filter(row => row.categoryId === c.id).length })),
@@ -109,7 +109,7 @@ async function fixture(t, { width = 1440, height = 900, theme = 'light', zoom = 
     if (url.pathname === '/api/stock/items') {
       calls.push(Object.fromEntries(url.searchParams));
       if (delay?.needle === url.searchParams.get('search')) await delay.until;
-      return route.fulfill({ json: stockResponse(url.searchParams, availableRows) });
+      return route.fulfill({ json: stockResponse(url.searchParams, secondary && url.searchParams.get('zoneId') === secondary.zone.id ? secondary.rows : availableRows) });
     }
     if (url.pathname.startsWith('/api/')) return route.fulfill({ json: { items: [], counts: {}, metrics: {}, feed: [], week: [] } });
     if (url.pathname === '/app/version.json') return route.fulfill({ json: { v: 'fixture-c323' } });
@@ -332,7 +332,7 @@ test('C323: поиск по длинным значениям, возврат ф
   assert.equal(await group('Длина, мм').count(), 0);
   assert.equal(await page.getByRole('textbox', { name: 'Найти: Тип', exact: true }).count(), 0);
   await type.click();
-  await scope.getByText('Карабин учебный', { exact: true }).waitFor();
+  await scope.locator('tbody tr[data-i]:only-child').getByText('Карабин учебный', { exact: true }).waitFor();
   assert.equal(await scope.locator('tbody tr[data-i]').count(), 1);
   assert.equal(await panel.getByRole('button', { name: /Тип: карабин/u }).count(), 1);
 });
@@ -413,4 +413,117 @@ for (const opts of [{ ...layouts[1], theme: 'dark' }, layouts[2]]) test(
   await longType.scrollIntoViewIfNeeded();
   await shot('long-type-' + opts.width + '-dark');
   assert.equal(await page.locator('.filter-tools').getByText('Выберите тип', { exact: true }).count(), 0);
+});
+
+test('C354 · Excel сохраняет зону, поиск и единицы двух одноимённых позиций', async t => {
+  const { default: ExcelJS } = await import('exceljs');
+  const secondary = {
+    zone: { id: 'spare', name: 'Запасной' },
+    rows: [
+      sample('s1', 'Шнур учебный', 'TR-001', {}, { unit: 'м', quantity: 2.5 }),
+      sample('s2', 'Шнур учебный', 'TR-002', {}, { unit: 'шт', quantity: 7 }),
+      sample('s3', 'Кольцо', 'TR-003', {}),
+    ],
+  };
+  const { page, scope, waitSearch, calls, faults } = await fixture(t, { secondary });
+  await page.getByText('Запасной', { exact: true }).click();
+  await scope.getByText('Кольцо', { exact: true }).waitFor();
+  await waitSearch('Шнур');
+  await scope.getByText('Кольцо', { exact: true }).waitFor({ state: 'detached' });
+  const visible = scope.locator('tbody tr[data-i]');
+  assert.equal(await visible.count(), 2);
+  for (const [i, row] of secondary.rows.slice(0, 2).entries()) {
+    assert.ok((await visible.nth(i).innerText()).includes(row.article));
+    assert.ok((await visible.nth(i).locator('td').allTextContents()).includes(row.unit));
+  }
+  const screen = calls.findLast(q => q.search === 'Шнур' && q.zoneId === 'spare');
+  assert.ok(screen);
+  await page.getByTitle('Остальные действия', { exact: true }).click();
+  const [file] = await Promise.all([page.waitForEvent('download'), page.getByText('⇩ Excel', { exact: true }).click()]);
+  assert.deepEqual(calls.at(-1), { ...screen, page: '1', limit: '500' });
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.readFile(await file.path());
+  const sheet = book.worksheets[0];
+  assert.equal(sheet.rowCount, 3);
+  const headers = sheet.getRow(1).values;
+  const cell = (i, title) => sheet.getCell(i, headers.indexOf(title)).value;
+  for (const [i, row] of secondary.rows.slice(0, 2).entries()) {
+    assert.ok(cell(i + 2, 'Наименование').includes(row.article));
+    assert.equal(cell(i + 2, 'Ед. учёта'), row.unit);
+    assert.equal(cell(i + 2, 'Остаток'), row.quantity);
+  }
+  assert.deepEqual(faults, []);
+});
+
+test('C354 · после отказа поиска Excel не выгружает прежний складской список', async t => {
+  const extraRows = Array.from({ length: 160 }, (_, i) => sample('old-' + i, 'Старая позиция ' + i, 'OLD-' + i, {}));
+  const { page, scope, waitSearch, calls } = await fixture(t, { extraRows });
+  assert.ok(await scope.locator('tbody tr[data-i]').count() < rows.length + extraRows.length);
+  const all = scope.locator('thead .pick-all');
+  await scope.locator('tbody input.pick-cb').first().check();
+  const bulk = page.getByRole('region', { name: 'Выбранные записи' });
+  await bulk.waitFor();
+  await page.route(url => url.pathname === '/api/stock/items' && url.searchParams.get('search') === 'Карабин', route => {
+    return route.fulfill({ status: 400, json: { message: 'Учебный отказ поиска' } });
+  }, { times: 1 });
+  await waitSearch('Карабин');
+  await scope.getByText('Повторить', { exact: true }).waitFor();
+  const retry = scope.getByText('Повторить', { exact: true });
+  const failedUrl = page.url();
+  await retry.press('ArrowDown');
+  assert.equal(page.url(), failedUrl);
+  assert.equal(await all.isDisabled(), true);
+  assert.equal(await bulk.isVisible(), false);
+  const counters = page.locator('.list-panel .chips .chip b');
+  assert.deepEqual(await counters.allTextContents(), []);
+  assert.equal(await page.getByRole('button', { name: /^Гайки,/ }).count(), 0);
+  const start = calls.length, downloads = [];
+  page.on('download', file => downloads.push(file.suggestedFilename()));
+  const excel = async () => {
+    await page.getByTitle('Остальные действия', { exact: true }).click();
+    await page.getByText('⇩ Excel', { exact: true }).click();
+  };
+  const menu = page.getByTitle('Остальные действия', { exact: true });
+  await menu.press('Enter');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.locator('.toasts').getByText('Сначала загрузите список', { exact: true }).waitFor();
+  assert.ok(await menu.evaluate(btn => document.activeElement === btn), 'Фокус вернулся на «Ещё»');
+  assert.equal(calls.length, start);
+  assert.deepEqual(downloads, []);
+  await scope.getByText('Повторить', { exact: true }).click();
+  await scope.locator('tbody tr[data-i]:only-child').getByText('Карабин учебный').waitFor();
+  assert.ok((await counters.allTextContents()).includes('1'));
+  assert.equal(await all.isEnabled(), true);
+  assert.equal(await bulk.isVisible(), false);
+  await all.check();
+  await bulk.getByText('Выбрано: 1', { exact: true }).waitFor();
+  await all.uncheck();
+  await Promise.all([page.waitForEvent('download'), excel()]);
+  assert.equal(calls.at(-1).search, 'Карабин');
+  assert.equal(downloads.length, 1);
+});
+
+for (const stage of ['подготовка', 'загрузка']) test('C354 · вторая страница сохраняет строки и выбор при отказе · ' + stage, async t => {
+  const extraRows = Array.from({ length: 24 }, (_, i) => sample('more-' + i, 'Позиция ' + i, 'NEW-' + i, {}));
+  const { page, scope } = await fixture(t, { extraRows });
+  const visible = scope.locator('tbody tr[data-i]');
+  const firstPage = await visible.count();
+  const first = scope.locator('tbody input.pick-cb').first();
+  await first.check();
+  const prepare = stage === 'подготовка';
+  if (prepare) await page.evaluate(async () => (await import('/app/core/stock-list.js')).resetHeldStock());
+  await page.route(url => url.pathname === '/api/stock/items' &&
+    (prepare ? url.searchParams.get('limit') === '1000' : url.searchParams.get('page') === '2'),
+    route => route.fulfill({ status: 400, json: { message: 'Учебный отказ второй страницы' } }), { times: 1 });
+  const foot = page.locator('.ls-main .list-foot');
+  await foot.getByRole('button', { name: 'Показать ещё' }).click();
+  const retry = foot.getByRole('button', { name: 'Повторить' });
+  await page.locator('.ls-main').getByRole('button', { name: 'Повторить' }).first().waitFor();
+  assert.equal(await visible.count(), firstPage);
+  assert.equal(await first.isChecked(), true);
+  await retry.press('Enter');
+  await visible.nth(firstPage).waitFor({ state: 'attached' });
+  assert.equal(await first.isChecked(), true);
+  assert.equal(await visible.count(), rows.length + extraRows.length);
 });

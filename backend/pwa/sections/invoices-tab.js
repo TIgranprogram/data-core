@@ -45,6 +45,28 @@ export function mountInvoicesTab(params = {}) {
   const from = h('input', { type: 'date', class: 'invl-f', 'aria-label': 'С даты', onchange: () => { F.from = from.value; reload(); } });
   const to = h('input', { type: 'date', class: 'invl-f', 'aria-label': 'По дату', onchange: () => { F.to = to.value; reload(); } });
   const rows = h('div', { class: 'invl-list' });
+  // Ответ следующей страницы может прийти до или после закрытия карточки.
+  // Оболочка возвращает фокус на исходный узел. Переиспользуем его только для того же счёта.
+  let opener = null;
+  // Если список обновился под карточкой, оболочка запросит замену ссылки после закрытия.
+  const removedLinks = new WeakSet();
+  function restoreLink(focused) {
+    if (opener && !opener.isConnected) {
+      removedLinks.add(opener);
+      opener = null;
+    }
+    if (focused?.isConnected) focused.focus({ preventScroll: true });
+    else if (focused) q.focus();
+  }
+  rows.addEventListener('focusin', e => { opener = e.target.closest('a'); });
+  const invoiceLink = invoice => {
+    const label = invoice.no ? `Счёт № ${invoice.no}` : 'Счёт без номера';
+    const href = invoiceHref(invoice.id);
+    if (!opener || opener.closest('tr')?.dataset.id !== invoice.id) return link({ label, href });
+    opener.textContent = label;
+    opener.href = href;
+    return opener;
+  };
   const F_ = () => Object.fromEntries(Object.entries(F).filter(([, value]) => value));
   // ПГ-1c: порции при прокрутке вниз — kit.autoMore; «Итого» — из ответа сервера
   const more = autoMore({
@@ -52,13 +74,17 @@ export function mountInvoicesTab(params = {}) {
     load: (p, { limit }) => api('/supply/invoices', { query: { page: p, limit, ...F_() } }),
     summary: (shown, total, r) => h('div', { class: 'invl-sum' }, `Показано ${shown} из ${total}`, session.canMoney ? [F.articleId ? ' · Сумма целых отобранных счетов: ' : ' · Итого: ', h('b', null, money(r?.sum ?? 0))] : null),
     render: (items) => {
+      const focused = rows.querySelector('a:focus');
       if (!items.length) {
-        rows.replaceChildren(empty({ title: Object.values(F).some(Boolean) ? 'По этим условиям счетов нет' : 'Счетов пока нет', hint: 'Измените фильтры или создайте счёт на вкладке «Заявки».' })); return;
+        rows.replaceChildren(empty({ title: Object.values(F).some(Boolean) ? 'По этим условиям счетов нет' : 'Счетов пока нет', hint: 'Измените фильтры или создайте счёт на вкладке «Заявки».' }));
+        restoreLink(focused);
+        return;
       }
       rows.replaceChildren(table({ label: 'Счета поставщиков',
         columns: [{ label: 'Счёт' }, { label: 'Дата' }, { label: 'Поставщик', cls: 'clip' }, ...(session.canMoney ? [{ label: 'Сумма счёта', num: true }, { label: 'Оплачено, ₽', num: true }, { label: 'Остаток', num: true }] : []), { label: 'Статус' }, { label: 'Договор' }, { label: 'Позиций', num: true }],
-        rows: items.map((invoice) => ({ data: invoice.id, cells: [link({ label: invoice.no ? `Счёт № ${invoice.no}` : 'Счёт без номера', href: invoiceHref(invoice.id) }), date(invoice.date) || '—', invoice.supplierName || '—', ...(session.canMoney ? [invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount), needsPaymentDate(invoice) ? 'Подтверждено без даты' : invoice.paidAmount == null ? 'Не указано' : money(invoice.paidAmount), needsPaymentDate(invoice) ? 'Дата не заполнена' : invoice.reconciliationRequired ? 'Требует сверки' : foreignInvoice(invoice) ? sourceMoney(invoice.sourceBalance, invoice) : invoice.balanceDue == null ? 'Не указано' : money(invoice.balanceDue)] : []),
+        rows: items.map((invoice) => ({ data: invoice.id, cells: [invoiceLink(invoice), date(invoice.date) || '—', invoice.supplierName || '—', ...(session.canMoney ? [invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount), needsPaymentDate(invoice) ? 'Подтверждено без даты' : invoice.paidAmount == null ? 'Не указано' : money(invoice.paidAmount), needsPaymentDate(invoice) ? 'Дата не заполнена' : invoice.reconciliationRequired ? 'Требует сверки' : foreignInvoice(invoice) ? sourceMoney(invoice.sourceBalance, invoice) : invoice.balanceDue == null ? 'Не указано' : money(invoice.balanceDue)] : []),
           h('span', null, invoice.maxHistory ? paymentStateLabel(invoice) : needsPaymentDate(invoice) ? badge(paymentStateLabel(invoice), 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? h('span', { title: invoice.reconciliationReason || '' }, paymentStateLabel(invoice)) : invoice.paymentState === 'partial' ? 'Частично оплачен' : badge(INVOICE_STATUS, invoice.status), invoice.partial ? badge('Часть строк скрыта', 'warn') : null), invoice.contractNo ? `№ ${invoice.contractNo}` : 'Без договора', invoice.requestsCount ?? 0] })) }));
+      restoreLink(focused);
     },
   });
   const load = (opt) => more.reload(opt);
@@ -98,5 +124,6 @@ export function mountInvoicesTab(params = {}) {
     if (term !== F.q) { F.q = term; q.set(term, true); }
     reload();
   }
-  return { el, reload: () => load({ keep: true }), update, focusSearch: q.focus, destroy: () => { q.destroy(); more.destroy(); } };
+  const focusAfterRemoval = link => { if (removedLinks.has(link)) q.focus(); };
+  return { el, focusAfterRemoval, reload: () => load({ keep: true }), update, focusSearch: q.focus, destroy: () => { q.destroy(); more.destroy(); } };
 }

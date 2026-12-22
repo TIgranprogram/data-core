@@ -708,12 +708,14 @@ export class SupplierCatalogService {
   }
 
   /** Разбор + сопоставление + статусы (общий для предпросмотра и записи). */
-  private async plan(buffer: Buffer, supplierId?: string) {
+  private async plan(buffer: Buffer, supplierId: string | undefined, money: boolean) {
     const hash = createHash('sha256').update(buffer).digest('hex').slice(0, 16);
     const { rows, headerRow } = parseSheet(await this.readMatrix(buffer));
     if (headerRow < 0) throw new BadRequestException('Excel: не найдена колонка «Артикул поставщика». Скачайте шаблон.');
     if (!rows.length) throw new BadRequestException('Excel: нет строк для импорта');
     if (rows.length > MAX_IMPORT_ROWS) throw new BadRequestException(`Excel: больше ${MAX_IMPORT_ROWS} строк — разделите файл`);
+    // До сопоставления: даже статус изменения цены не должен раскрывать её совпадение.
+    if (!money && rows.some(row => row.price !== null)) throw new ForbiddenException('Для загрузки цен нужен доступ к деньгам. Уберите цены из файла.');
     const chosen = supplierId ? oid(supplierId, 'поставщика') : null;
 
     const orgs = await this.coll('organizations').find({ deletedAt: null }, { projection: { name: 1, shortName: 1, inn: 1 } }).toArray();
@@ -771,15 +773,15 @@ export class SupplierCatalogService {
   }
 
   /** Предпросмотр: ничего не пишет. */
-  async preview(buffer: Buffer, supplierId?: string) {
-    const { hash, out } = await this.plan(buffer, supplierId);
+  async preview(buffer: Buffer, supplierId: string | undefined, money: boolean) {
+    const { hash, out } = await this.plan(buffer, supplierId, money);
     const counts = { total: out.length, new: 0, price: 0, update: 0, same: 0, error: 0 };
     for (const o of out) counts[o.status]++;
     return {
       hash, duplicate: await this.duplicateOf(hash), counts,
       rows: out.map(({ row, org, ex, mat, status }) => ({
         rowNum: row.rowNum, status, errors: row.errors, supplierName: org ? String(org.shortName || org.name) : '',
-        article: row.article, name: row.name, color: row.color, unit: row.unit, price: row.price, oldPrice: typeof ex?.priceHint === 'number' ? ex.priceHint : null,
+        article: row.article, name: row.name, color: row.color, unit: row.unit, price: row.price, oldPrice: money && typeof ex?.priceHint === 'number' ? ex.priceHint : null,
         priceDate: row.priceDate ? row.priceDate.toISOString() : null, optGroup: row.optGroup, note: row.note,
         ourArticle: row.ourArticle, materialId: mat ? String(mat._id) : null, materialName: mat ? String(mat.name) : '',
       })),
@@ -787,8 +789,8 @@ export class SupplierCatalogService {
   }
 
   /** Запись: строки с ошибками пропускаются, остальные применяются; изменение цены — в историю. */
-  async apply(buffer: Buffer, supplierId: string | undefined, userId?: string) {
-    const { hash, out } = await this.plan(buffer, supplierId);
+  async apply(buffer: Buffer, supplierId: string | undefined, userId: string | undefined, money: boolean) {
+    const { hash, out } = await this.plan(buffer, supplierId, money);
     const res = { hash, created: 0, updated: 0, same: 0, errors: 0, errorRows: [] as Array<{ rowNum: number; article: string; errors: string[] }> };
     for (const { row, org, ex, mat, status } of out) {
       if (status === 'error') { res.errors++; res.errorRows.push({ rowNum: row.rowNum, article: row.article, errors: row.errors }); continue; }
@@ -804,20 +806,20 @@ export class SupplierCatalogService {
     return res;
   }
 
-  private async book(title: string, rows: unknown[][]) {
+  private async book(columns: { title: string; width: number }[], rows: unknown[][]) {
     const wb = new ExcelJS.Workbook();
     const ws = wb.addWorksheet('Прайс');
-    ws.addRow(title.split('|'));
+    ws.addRow(columns.map(c => c.title));
     rows.forEach((r) => ws.addRow(r));
     ws.getRow(1).font = { bold: true };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
-    TEMPLATE_COLUMNS.forEach((c, i) => { ws.getColumn(i + 1).width = c.width; });
+    columns.forEach((c, i) => { ws.getColumn(i + 1).width = c.width; });
     return { wb, ws };
   }
 
   /** Пустой шаблон: лист «Прайс» с примером и лист «Инструкция». */
   async template(): Promise<Buffer> {
-    const { wb } = await this.book(TEMPLATE_COLUMNS.map((c) => c.title).join('|'), [['AB-100', 'Труба 40х40 стальная', 'серый', 'м', 120.5, '01.10.2026', 'Металл', '', '', 'пример — удалите строку']]);
+    const { wb } = await this.book(TEMPLATE_COLUMNS, [['AB-100', 'Труба 40х40 стальная', 'серый', 'м', 120.5, '01.10.2026', 'Металл', '', '', 'пример — удалите строку']]);
     const ins = wb.addWorksheet('Инструкция');
     ins.getColumn(1).width = 110;
     [
@@ -833,7 +835,7 @@ export class SupplierCatalogService {
   }
 
   /** Экспорт по текущему фильтру: колонки шаблона + «Остаток», «ИНН поставщика», «Поставщик» — файл можно исправить и залить обратно. */
-  async export(q: Record<string, string | undefined>, scope?: StockScope | null): Promise<Buffer> {
+  async export(q: Record<string, string | undefined>, scope: StockScope | null, showMoney: boolean): Promise<Buffer> {
     const request = stockCatalogRequest(q);
     let view: Doc[] = [];
     if (q.supplierId !== 'none') {
@@ -846,11 +848,15 @@ export class SupplierCatalogService {
         view = await this.present(docs, scope);
       }
     }
-    const { wb, ws } = await this.book([...TEMPLATE_COLUMNS.map((c) => c.title), 'Остаток', 'ИНН поставщика', 'Поставщик'].join('|'), view.map((v) => [
-      v.article, v.name, v.color, v.unit, v.priceHint ?? '', v.priceDate ? v.priceDate.slice(0, 10).split('-').reverse().join('.') : '',
+    // XLSX отправляется напрямую, маскирование JSON к нему не применяется.
+    const columns = TEMPLATE_COLUMNS.filter(c => showMoney || (c.field !== 'price' && c.field !== 'priceDate'));
+    const { wb } = await this.book([
+      ...columns, { title: 'Остаток', width: 10 }, { title: 'ИНН поставщика', width: 16 }, { title: 'Поставщик', width: 28 },
+    ], view.map(v => [
+      v.article, v.name, v.color, v.unit,
+      ...(showMoney ? [v.priceHint ?? '', v.priceDate ? v.priceDate.slice(0, 10).split('-').reverse().join('.') : ''] : []),
       v.optGroup, v.materialArticle, v.materialName, v.note, v.stockQty ?? '', v.supplierInn, v.supplierName,
     ]));
-    ws.getColumn(11).width = 10; ws.getColumn(12).width = 16; ws.getColumn(13).width = 28;
     return Buffer.from(await wb.xlsx.writeBuffer());
   }
 }
