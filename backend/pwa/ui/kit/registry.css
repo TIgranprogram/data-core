@@ -18,6 +18,13 @@ table.list .registry-control { width: 1%; padding: 0; }
 table.list > tbody > tr.registry-active { background: var(--row-selected); box-shadow: inset 3px 0 var(--gold); }
 table.list > tbody:has(> .registry-active) > tr[data-i]:not(.registry-active,:hover,:focus-within) { background: var(--surface-2); }
 table.list tr.registry-preview > td { white-space: normal; background: var(--surface); padding: var(--s2) var(--s3); cursor: default; border-bottom-color: var(--gold); }
+/* Широкая строка прокручивается, раскрытие остаётся в видимой области списка. */
+.table-wrap:has(> table.list > tbody > .registry-preview) { container-type: inline-size; }
+.table-wrap > table.list > tbody > .registry-preview > td > :is(.registry-body, .registry-actions) {
+  position: sticky;
+  left: var(--s3);
+  max-width: calc(100cqi - 2 * var(--s3));
+}
 .registry-body { height: min(45vh, 13rem); overflow: auto; overflow-wrap: anywhere; contain: size; scrollbar-gutter: stable; }
 .registry-actions, .registry-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s1); }
 .registry-actions { padding-top: var(--s2); margin-top: var(--s2); border-top: 1px solid var(--border); }
