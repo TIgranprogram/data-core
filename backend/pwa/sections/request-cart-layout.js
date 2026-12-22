@@ -1,10 +1,11 @@
 import { h } from '../core/dom.js';
+import { normSearch } from '../core/facets.js';
 import { paintOrder } from '../core/order-color.js';
 import { actions, attachCombo, button, empty, headbar, hint, section, stack, table, textInput } from '../ui/kit/index.js';
 import { plural, qty } from '../core/format.js';
 import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
 import { basketLineCaption, basketLinePicture } from './basket-line-details.js';
-import { basketLineFacts, basketLineIdentity, basketLineLabel, basketMaterialIndex } from './basket-line-facts.js';
+import { basketLineFacts, basketLineIdentity, basketMaterialIndex } from './basket-line-facts.js';
 import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
 import { reviewDisclosure } from './request-cart-review-disclosure.js';
 import { requestHref } from './request-basket-lines.js';
@@ -56,12 +57,24 @@ export function cartPickerSummary(positionTitle) {
   };
 }
 
+// Размер дополняет только подпись. Название в заявке и ключ выбора остаются прежними.
+export function catalogSizeLabel(row, name = row.name) {
+  const size = String(row.size ?? '').trim();
+  if (!size || row.pipe || row.variantOnly) return name;
+  const title = normSearch(name), key = normSearch(size);
+  if (!key) return name;
+  for (let i = title.indexOf(key); i >= 0; i = title.indexOf(key, i + 1)) {
+    if (!/[\d.]/.test(title[i - 1]) && !/[\d.]/.test(title[i + key.length])) return name;
+  }
+  return name + ' · ' + size;
+}
+
 export function cartPosition(row, selected, title, details = basketLineFacts(row)) {
   const caption = basketLineCaption(details);
   const secondary = actions(details.number ? h('small', { class: 'muted' }, 'Заявка ' + details.number) : null,
     row.pipe ? pipeDescription(row) : null, caption ? h('small', { class: 'muted' }, caption) : null, selected);
   secondary.classList.add('k-cart-row-meta');
-  return basketLinePicture(details, stack(title || h('strong', null, details.name), secondary), row);
+  return basketLinePicture(details, stack(title || h('strong', null, catalogSizeLabel(row, details.name)), secondary), row);
 }
 
 export function cartReview(rows, { pending, numberOf, persist, repaint, remove, removeMany, suppliers, catalogItems, cardEvents, assignSupplier, changeSupplier, canEditLinked = false, showNotes = false }) {
@@ -77,6 +90,11 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
   const disclosure = reviewDisclosure(columns.length);
   const materials = basketMaterialIndex(pending ? [] : catalogItems);
   const current = row => materials.get(String(row.materialId || ''));
+  const identity = row => {
+    const { name, number } = basketLineIdentity(row, current(row));
+    const title = catalogSizeLabel(row, name);
+    return { name: title, number, label: number ? number + ' · ' + title : title };
+  };
   const groups = basketGroups(rows);
   const options = new Map();
   const names = new Map();
@@ -108,7 +126,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
     context.hidden = true;
     function setTarget(row) {
       target = row;
-      caption.textContent = row ? 'Для позиции: ' + basketLineLabel(row, current(row)) : '';
+      caption.textContent = row ? 'Для позиции: ' + identity(row).label : '';
       context.hidden = !row;
       picker.focus();
       picker.input.click();
@@ -142,7 +160,8 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
       fixed: true, tone: 'neutral', cls: 'k-cart-supplier', body: table({
     label: groups.length === 1 ? 'Корзина' : 'Корзина: ' + group.label, cls: 'k-cart-review', columns,
     rows: group.rows.map(row => {
-      const label = basketLineLabel(row, current(row));
+      const details = { ...basketLineFacts(row, current(row)), ...identity(row), cardEvents };
+      const { label } = details;
       const locked = !!pending || row.linked && (!canEditLinked || row.cuttingLocked);
       const pair = paired(row) ? pipeInputs(row, { quantity: row.qty, disabled: !!pending,
         onChange: (value, length) => { row.qty = value; if (row.orderLengthM || !row.pipe.lengthM) row.orderLengthM = length; persist(); } }) : null;
@@ -156,7 +175,7 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
         } }) : null;
       const removeButton = pending || row.linked && !canEditLinked ? null : button({ label: 'Убрать', title: row.linked ? 'Убрать из корзины, сохранив заявку' : 'Убрать: ' + label, kind: 'ghost', size: 'S', onClick: () => remove(row) });
       removeButton?.setAttribute('aria-label', 'Убрать: ' + label);
-      const details = { ...basketLineFacts(row, current(row)), ...basketLineIdentity(row, current(row)), label, cardEvents };
+
       const title = supplier?.position(row, details) || disclosure.control(row, details, {
         note: showNotes ? row.notes : undefined,
         extraActions: row.linked ? [{ label: 'Открыть заявку', href: requestHref(row) }] : [],

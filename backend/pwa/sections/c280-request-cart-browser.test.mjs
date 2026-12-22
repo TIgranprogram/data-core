@@ -606,11 +606,12 @@ test('C315: профили · исчезнувший после обновлен
   await panel.getByRole('button', { name: /^Профили\s/u }).click();
   const size = panel.getByRole('group', { name: 'Сечение, мм', exact: true });
   await btn(size, '50×40').click();
-  await btn(panel, changed.name).click();
+  await btn(panel, changed.name + ' · 50×40').click();
   await btn(panel, 'Редактировать').click();
   await panel.getByRole('textbox', { name: /Короткое название/ }).fill('Профиль строительный ПН обновлён');
   await btn(panel, 'Сохранить').click();
   await btn(size, '55×40').waitFor();
+  await btn(panel, 'Профиль строительный ПН обновлён · 55×40').waitFor();
   assert.equal(await btn(size, '50×40').count(), 0);
   assert.equal(await btn(size, 'Все').getAttribute('aria-pressed'), 'true');
   await panel.getByText('Подходит: 3 позиции', { exact: true }).waitFor();
