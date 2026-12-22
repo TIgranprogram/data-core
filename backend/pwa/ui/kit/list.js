@@ -375,7 +375,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     P = { ...next };
     const same = (k) => (prev[k] || '') === (P[k] || '');
     const dataKeys = new Set([...Object.keys(prev), ...Object.keys(P)].filter((k) => !['open', 'new', 'title', 'unit', 'categoryName'].includes(k)));
-    const onlyOpen = [...dataKeys].every(same);
+    const onlyOpen = [...dataKeys].every(k => same(k) || (k === 'of' && L.registry?.cardSection));
     if (onlyOpen) { markSelected(); return; }
     if (downloads && [...dataKeys].some(k => !same(k) && !['page', 'limit', 'sort'].includes(k))) {
       downloads.reset();
