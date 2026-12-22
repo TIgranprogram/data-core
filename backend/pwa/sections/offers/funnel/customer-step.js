@@ -8,7 +8,7 @@ import { fetchLastOffer, loadOfferParties, partyOptions } from '../../offer-memo
  */
 const key = (s) => String(s || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('ru-RU');
 
-export function customerStep(S, { onDone }) {
+export function customerStep(S, { onDone, onPrices }) {
   const src = { options: [] };
   const field = textInput({ label: 'Заказчик', placeholder: 'Кому: название заказчика', max: 300, value: S.customer });
   const input = field.input;
@@ -19,24 +19,43 @@ export function customerStep(S, { onDone }) {
   const none = hint('Подсказок пока нет — впишите название заказчика сами.');
   none.hidden = true;
   let seq = 0;
-  const askLast = async () => {
-    const my = ++seq;
+  let pending, timer;
+  const askLast = async (my) => {
     const d = await fetchLastOffer({ customer: input.value, counterpartyId: S.partyId });
     if (my !== seq) return;
     S.last = d; S.prices = new Map((d?.prices || []).map((p) => [String(p.productId), Number(p.unitPrice)]));
     note.hidden = !d;
+    onPrices?.();
     if (d) note.textContent = `Условия и цены — как в прошлом КП № ${d.number}.`;
   };
   const sync = () => {
-    S.customer = input.value;
     const hit = src.options.find((o) => key(o.label) === key(input.value) && o.value);
-    S.partyId = hit ? String(hit.value) : '';
+    const partyId = hit ? String(hit.value) : '';
+    if (S.customer === input.value && S.partyId === partyId) return;
+    S.customer = input.value;
+    S.partyId = partyId;
+    const my = ++seq;
+    clearTimeout(timer);
+    pending = null;
+    S.last = null;
+    S.prices = new Map();
+    note.hidden = true;
+    onPrices?.();
+    timer = setTimeout(() => { pending = askLast(my); }, 400);
   };
-  attachCombo(input, { options: () => src.options, onPick: (o) => { input.value = o.label; sync(); askLast(); } });
-  let timer;
-  input.addEventListener('input', () => { sync(); clearTimeout(timer); timer = setTimeout(askLast, 400); });
+  attachCombo(input, { options: () => src.options, onPick: (o) => { input.value = o.label; sync(); } });
+  input.addEventListener('input', sync);
   loadOfferParties().then((r) => { src.options = partyOptions(r.parties, r.recent); none.hidden = !!src.options.length; });
-  const next = button({ label: 'Дальше — изделия', kind: 'primary', onClick: () => { sync(); need.hidden = !!S.customer.trim(); if (!S.customer.trim()) { input.focus(); return; } onDone(); } });
+  const next = button({ label: 'Дальше — изделия', kind: 'primary', onClick: async () => {
+    sync();
+    need.hidden = !!S.customer.trim();
+    if (!need.hidden) { input.focus(); return; }
+    const my = seq;
+    clearTimeout(timer);
+    pending ??= askLast(my);
+    await pending;
+    if (my === seq && next.isConnected) onDone();
+  } });
   const el = section({ title: 'Заказчик', open: true, tone: 'main', body: [stack(field.el, none, note, need, next)] });
   return { el, focus: () => input.focus() };
 }

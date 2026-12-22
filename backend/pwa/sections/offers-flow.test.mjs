@@ -89,7 +89,8 @@ test('Интеграция реестра КП', async t => {
   assert.deepEqual(writes,[['POST',`/api/offers/${offer.id}/copy`,{companyId,markupPercent:0}]]);
   await open();
   await page.reload();
-  await click('+ КП');
+  await page.getByRole('button', { name: /Другие способы/ }).click();
+  await page.getByRole('menuitem', { name: 'Расширенная форма' }).click();
   const lines=page.locator('.of-line');
   await lines.waitFor();
   const lineName=lines.getByLabel('Название *',{exact:true});
@@ -118,6 +119,7 @@ test('Интеграция реестра КП', async t => {
   await page.locator('.registry-toggle').first().click();
   await page.locator('.registry-preview tbody').waitFor();
   assert.equal(await page.getByRole('button',{name:'+ КП',exact:true}).count(),0);
+  assert.equal(await page.getByRole('button',{name:/Другие способы/}).count(),0);
   assert.doesNotMatch(await subtitle(offer),/₽|без цены|12\s*500/);
   assert.doesNotMatch(await page.locator('.registry-preview').innerText(),/Редактировать|PDF|Ещё|Итого|₽/);
   assert.deepEqual(errors,[]);

@@ -14,7 +14,7 @@ export function totalOf(r) {
   return unknown ? 'без цены' : money(r.total);
 }
 
-function offerPicture(value) {
+export function offerPicture(value) {
   const url = '/' + String(value || '').replace(/^\//, '');
   const valid = /^\/uploads\/[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(url) && !url.includes('..');
   return posPic(valid ? { url } : null, 'sm');
@@ -29,7 +29,7 @@ export const offerRegistry = (STATUS, actions) => ({
         h('th', { colspan: 4, scope: 'row', class: 'right' }, 'Итого'),
         h('td', { class: 'num right' }, h('b', null, totalOf(r))))] : [],
       label: 'Состав КП', empty: { title: 'В КП пока нет позиций' },
-      columns: [{ label: 'Фото', pic: true }, { label: 'Позиция' }, { label: 'Количество', num: true },
+      columns: [{ label: 'Фото', pic: true, cls: 'pic-cell part-thumb' }, { label: 'Позиция', wrap: true }, { label: 'Количество', num: true },
         { label: 'Цена', num: true, money: true }, { label: 'Сумма', num: true, money: true }],
       rows: (r.items || []).map((x) => ({ cells: [
         offerPicture(x.photoUrl),

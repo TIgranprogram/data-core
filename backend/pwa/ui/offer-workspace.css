@@ -1,0 +1,20 @@
+/* Создание КП занимает всю рабочую область. Обычные карточки сохраняют свою ширину. */
+.drawer:has(> .drawer-body [data-offer-new]) { width: 100%; max-width: 100%; }
+[data-offer-new], [data-offer-content]:not([hidden]) { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); }
+[data-offer-new] .form-grid { align-items: end; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); }
+@media (min-width: 1200px) {
+  [data-offer-new] .form-grid:has([name=customer]) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, 1fr) 10rem 10rem 9rem;
+  }
+}
+[data-offer-new-firms], [data-offer-new-templates] { display: grid; gap: var(--s2); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-offer-new-firm] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+[data-offer-new-firm] input:not([type=checkbox]) { width: 5rem; }
+@media (max-width: 1100px) {
+  [data-offer-new-firms], [data-offer-new-templates] { grid-template-columns: minmax(0, 1fr); }
+}
+.drawer:has(> .drawer-body [data-offer-new]) > .resizer { display: none; }
+[data-offer-new] > .k-seg { justify-self: start; max-width: 100%; }
+[data-offer-new-firm] > label { display: inline-flex; gap: var(--s1); align-items: center; margin: 0; }
+[data-offer-new-firm] > label > input[type=checkbox] { margin: 0; }
+[data-offer-new-firm] > strong { margin-inline-start: auto; }

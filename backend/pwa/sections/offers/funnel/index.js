@@ -21,7 +21,7 @@ function build() {
   const summary = stack();
   const create = button({ label: 'Создать КП', kind: 'primary', disabled: true, onClick: submit });
 
-  const cust = customerStep(S, { onDone: () => go2(2) });
+  const cust = customerStep(S, { onDone: () => go2(2), onPrices: () => items.refreshPrices() });
   const items = itemsStep(S, { onChange: paintSummary, onDone: () => go2(items.variants() ? 3 : 4) });
   const firms = firmsStep({ onChange: paintSummary });
   const finish = section({ title: 'Проверка', open: true, tone: 'gold', body: [stack(summary, create)] });

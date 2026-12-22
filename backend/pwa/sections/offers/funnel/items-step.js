@@ -35,6 +35,7 @@ export function itemsStep(S, { onChange, onDone }) {
       const sizes = Array.isArray(p.sizes) ? p.sizes.filter(Boolean) : [];
       const price = Number(S.prices?.get(String(p.id)) ?? p.price) || 0;
       S.lines.push({
+        catalogPrice: Number(p.price) || 0,
         askPrice: !(price > 0), // цены нет ни в прошлом КП, ни в каталоге — спрашиваем здесь, одна на все фирмы пакета
         id: p.id, sku: p.sku, name: p.name, unit: p.unit || 'шт', qty: 1, price,
         colors, sizes, color: p.color || colors[0] || '', size: p.size || sizes[0] || '',
@@ -58,7 +59,7 @@ export function itemsStep(S, { onChange, onDone }) {
     }), l.askPrice ? textInput({
       label: `Цена за единицу, ₽ — ${l.name}`, value: l.price > 0 ? String(l.price) : '', inputmode: 'decimal',
       hint: 'Цены в каталоге нет. Впишите — подставится в КП всех фирм.',
-      onInput: (v) => { const n = parseNum(v); l.price = n > 0 ? n : 0; onChange(); },
+      onInput: (v) => { const n = parseNum(v); l.price = n > 0 ? n : 0; l.manualPrice = true; onChange(); },
     }).el : null].filter(Boolean)));
     done.hidden = !S.lines.length; empty.hidden = !!S.lines.length; warn.hidden = true;
   }
@@ -75,5 +76,13 @@ export function itemsStep(S, { onChange, onDone }) {
       many(l.sizes) ? select({ label: `Размер: ${l.name}`, options: l.sizes.map((c) => [c, c]), value: l.size, onChange: (v) => { l.size = v; } }) : null,
     )))] });
   }
-  return { el, variants };
+  function refreshPrices() {
+    for (const line of S.lines) {
+      if (line.manualPrice) continue;
+      line.price = Number(S.prices.get(String(line.id)) ?? line.catalogPrice) || 0;
+      line.askPrice = !(line.price > 0);
+    }
+    paint(); onChange();
+  }
+  return { el, variants, refreshPrices };
 }

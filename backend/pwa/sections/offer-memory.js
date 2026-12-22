@@ -84,11 +84,17 @@ export function lastOfferBanner(ctx) {
       button({ label: 'Нет', size: 'S', onClick: () => { dismissed = sig(); hide(); } }),
     );
   };
-  return { el: box, ask, get value() { return ''; }, set value(_) { /* только показ */ } };
+  const invalidate = () => {
+    ++seq;
+    hide();
+    ctx.setPrices?.(new Map());
+    ctx.repaint?.();
+  };
+  return { el: box, ask, invalidate, get value() { return ''; }, set value(_) { /* только показ */ } };
 }
 
 /** Поле заказчика формы: выбор контрагента пишет partyPick.id, набор ищет по имени. */
-export function bindCustomer(fa, source, onChange) {
+export function bindCustomer(fa, source, onChange, invalidate) {
   const input = fa.input('customer');
   if (!input) return;
   let timer;
@@ -98,9 +104,11 @@ export function bindCustomer(fa, source, onChange) {
     partyPick.id = hit ? String(hit.value) : '';
     source.partyId = partyPick.id;
   };
-  input.addEventListener('change', () => { sync(); onChange(); });
+  input.addEventListener('change', () => { clearTimeout(timer); sync(); onChange(); });
   input.addEventListener('input', () => {
     clearTimeout(timer);
+    sync();
+    invalidate?.();
     timer = setTimeout(async () => {
       sync();
       onChange();

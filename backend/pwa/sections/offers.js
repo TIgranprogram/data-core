@@ -1,15 +1,16 @@
-import { offerRegistry, totalOf } from './registry-sales.js';
+import { offerRegistry, offerPicture, totalOf } from './registry-sales.js';
 import { ourCompanies, pdf, preview, extraActions, registryActions } from './offers/registry-actions.js';
 import { editOfferItem } from './offers/position-dialog.js';
+import { num, lineSum, totalLabel, columns, serializeItem, validPrice } from './offers/items-widget.js';
 import { canOpenOfferEditor, offerEditorButton } from './offers/editor.js';
 import { api, apiBlob, session } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { date, isoDay, money, parseNum } from '../core/format.js';
+import { date, isoDay, money } from '../core/format.js';
 import { go } from '../core/router.js';
 import { offerSelection } from './offers/selection.js';
 import { projectEntry } from './offers/project-entry.js';
 import { badge } from '../ui/kit/badges.js';
-import { button, iconButton, enhanceSelect, section, stack, readonlyGroup, openPdfPreview } from '../ui/kit/index.js';
+import { table, button, iconButton, enhanceSelect, section, stack, readonlyGroup, openPdfPreview } from '../ui/kit/index.js';
 import { confirmDlg } from '../ui/kit/dialog.js';
 import { toast, toastError } from '../ui/kit/toast.js';
 import { incomeLookups } from './orders.js';
@@ -17,7 +18,7 @@ import { screenCard } from '../ui/kit/screens/card.js';
 import { editLegal, legalBlocks } from './sales-legal.js';
 import { offerHistory, offerPositions, linkOfferContract } from './offer-source.js';
 import { isAdmin, withReason } from './admin-override.js';
-import { packBlock, packListMark, funnelButton } from './offer-pack.js';
+import { packBlock, packListMark } from './offer-pack.js';
 import { LAST_KEYS, applyLastToForm, bindCustomer, lastOfferBanner, loadOfferParties, partyOptions, partyPick, rubWas } from './offer-memory.js';
 /** КП: свободные позиции и данные из каталога. */
 export const STATUS = {
@@ -57,9 +58,6 @@ function bgWidget(page, initial, companies, blanks, firmOnly) {
   };
 }
 
-const num = (v) => { const n = parseNum(String(v ?? '')); return Number.isFinite(n) ? n : 0; };
-const lineSum = (l) => Math.round(num(l.quantity) * num(l.unitPrice) * 100) / 100;
-
 /** Таблица строк КП: название*, кол-во*, ед., цена, цвет, размер. Значение — JSON списка. */
 function itemsWidget(initial, ctx) {
   const rows = (Array.isArray(initial) ? initial : []).map((l) => ({ ...l }));
@@ -68,9 +66,10 @@ function itemsWidget(initial, ctx) {
   if (!rows.length) rows.push(starter);
   const box = h('div', { class: 'of-lines' });
   const total = h('div', { class: 'of-total num' });
-  const sum = () => { total.textContent = `Итого: ${money(rows.reduce((s, l) => s + lineSum(l), 0))}`; };
+  const sum = () => { total.textContent = totalLabel(rows); };
   let dlSeed = 0;
   const editLine = async (line) => {
+    if (line && !validPrice(line)) return toastError(new Error('Исправьте цену или оставьте поле пустым'));
     const data = Object.fromEntries(Object.entries(line || {}).filter(([key]) => !key.startsWith('_')));
     const result = await editOfferItem(data, { isNew: !line });
     if (!result) return;
@@ -82,14 +81,16 @@ function itemsWidget(initial, ctx) {
   };
   const paint = () => {
     sum();
-    box.replaceChildren(...rows.map((l, i) => {
+    const body = rows.map((l, i) => {
+      const locked = Boolean(l.sourceRowKey || l.sourceLine);
       const inp = (key, label, extra = {}) => {
         const el = h('input', { value: l[key] ?? '', 'aria-label': label, placeholder: extra.ph || label, inputmode: extra.dec ? 'decimal' : undefined, maxlength: extra.max || 200 });
-        el.addEventListener('input', () => { l[key] = el.value; el.classList.remove('has-error'); if (extra.dec) sumRow(); });
+        el.readOnly = locked && !['color', 'size'].includes(key);
+        el.addEventListener('input', () => { l[key] = el.value; el.classList.remove('has-error'); el.removeAttribute('aria-invalid'); if (extra.dec) { sumRow(); sum(); } });
         return el;
       };
       const sumEl = h('span', { class: 'of-sum num' });
-      const sumRow = () => { sumEl.textContent = lineSum(l) ? money(lineSum(l)) : ''; sum(); };
+      const sumRow = () => { sumEl.textContent = l.scopeState === 'excluded' ? 'Исключено' : lineSum(l) != null ? money(lineSum(l)) : '—'; };
       const name = inp('productName', 'Название *', { max: 300 });
       const q = inp('quantity', 'Кол-во', { dec: true, ph: 'Кол' });
       const price = inp('unitPrice', 'Цена, ₽', { dec: true, ph: 'Цена' });
@@ -97,42 +98,40 @@ function itemsWidget(initial, ctx) {
       const uid = `of-u-${++dlSeed}`;
       unitInp.setAttribute('list', uid);
       const unitDl = h('datalist', { id: uid }, ...['шт', 'компл.', 'пар', 'м', 'м²', 'кг'].map((u) => h('option', { value: u })));
-      l._name = name; l._qty = q;
-      price.addEventListener('input', () => { l.fromLast = false; price.parentElement?.querySelector('[data-mark]')?.remove(); });
+      l._name = name; l._qty = q; l._price = price;
+      price.addEventListener('input', () => { l.fromLast = false; price.closest('.of-line')?.querySelector('[data-mark]')?.remove(); });
       sumRow();
       const pid = String(l.productId || '');
       const past = pid && ctx?.prices?.get(pid);
       const cur = num(l.unitPrice);
       const differ = typeof past === 'number' && !Number.isNaN(past) && (!(cur > 0) || Math.round(cur * 100) !== Math.round(past * 100));
-      const take = differ ? button({ label: `в прошлом КП было ${rubWas(past)} — взять?`, size: 'S', kind: 'ghost', onClick: () => { l.unitPrice = String(past); l.fromLast = true; paint(); } }) : null;
+      const take = !locked && differ ? button({ label: `в прошлом КП было ${rubWas(past)} — взять?`, size: 'S', kind: 'ghost', onClick: () => { l.unitPrice = String(past); l.fromLast = true; paint(); } }) : null;
       const from = l.fromLast && !differ ? h('span', { class: 'muted small', 'data-mark': 'last' }, 'из прошлого КП') : null;
       const desc = l.description ? h('div', { class: 'muted small' }, String(l.description).slice(0, 200)) : null;
-      return h('div', { class: 'of-line' },
-        h('div', { class: 'of-l1' },
-          h('b', { class: 'of-n' }, String(i + 1)), name,
-          q, unitInp, h('div', null, price, from, take), sumEl,
-          iconButton({ icon: '×', label: 'Убрать строку', title: 'Убрать строку', size: 'S', onClick: () => { rows.splice(i, 1); paint(); } }),
-          unitDl),
-        desc, button({ label: 'Редактировать позицию', size: 'S', onClick: () => editLine(l).catch(toastError) }),
-        h('div', { class: 'of-l3' }, inp('color', 'Цвет', { max: 80 }), inp('size', 'Размер', { max: 80 })));
-    }), h('div', { class: 'of-add' }, button({ label: 'Добавить позицию', size: 'S', onClick: () => editLine().catch(toastError) }), total));
+      const options = h('div', { class: 'of-l3' }, inp('color', 'Цвет', { max: 80 }), inp('size', 'Размер', { max: 80 }));
+      const actions = h('div', { class: 'of-l1' },
+        iconButton({ icon: '✎', label: 'Редактировать позицию', title: 'Редактировать позицию', size: 'S', onClick: () => editLine(l).catch(toastError) }),
+        locked ? null : iconButton({ icon: '×', label: 'Убрать строку', title: 'Убрать строку', size: 'S', onClick: () => {
+          rows.splice(i, 1);
+          paint();
+          box.dispatchEvent(new Event('input', { bubbles: true }));
+        } }));
+      return { cls: 'of-line', cells: [
+        offerPicture(l.photoUrl), h('div', null, name, desc, options, from, take),
+        h('div', null, q, unitInp, unitDl), h('div', null, price, sumEl), actions,
+      ] };
+    });
+    box.replaceChildren(table({ columns, rows: body, label: 'Состав КП' }), h('div', { class: 'of-add' }, button({ label: 'Добавить позицию', size: 'S', onClick: () => editLine().catch(toastError) }), total));
   };
   if (ctx) ctx.repaint = paint;
   paint();
   return {
     el: box,
-    get value() {
-      return JSON.stringify(rows.map((l) => {
-        const o = { productName: String(l.productName || '').trim(), quantity: num(l.quantity), unit: String(l.unit || '').trim() || 'шт' };
-        if (String(l.unitPrice ?? '') !== '' && num(l.unitPrice) > 0) o.unitPrice = num(l.unitPrice);
-        for (const k of ['productId', 'productSku', 'description', 'color', 'size', 'photoUrl']) if (l[k]) o[k] = String(l[k]).trim();
-        for (const k of ['sourceRowKey', 'sourceLine', 'scopeState', 'exclusionReason', 'exclusionConfirmedAt', 'exclusionEventDate', 'matchStatus', 'lineKind', 'photoMm', 'rowMm', 'pageBreakBefore']) if (l[k] !== undefined) o[k] = l[k];
-        return o;
-      }));
-    },
+    get value() { return JSON.stringify(rows.map(serializeItem)); },
     set value(_) { /* только показ */ },
     /** Подсветить незаполненное; true — всё в порядке. */
     check() {
+      if (!rows.every(validPrice)) throw new Error('Исправьте цену или оставьте поле пустым');
       let ok = true;
       rows.forEach((l) => { if (!String(l.productName || '').trim()) { l._name.classList.add('has-error'); ok = false; } if (!(num(l.quantity) > 0)) { l._qty.classList.add('has-error'); ok = false; } });
       return ok;
@@ -212,7 +211,7 @@ const fields = async (row) => {
         if (d.vatRate != null && gap(fapi, 'vatRate')) fapi.set('vatRate', String(d.vatRate), { auto: true, src: 'из настроек фирмы' });
       }) },
     { key: 'customer', label: 'Заказчик', type: 'combo', required: true, max: 300, options: () => source.options, hint: 'Контрагент из списка (недавние сверху) или новое название',
-      mount: (fa) => bindCustomer(fa, source, () => hint.ask()) },
+      mount: (fa) => bindCustomer(fa, source, () => hint.ask(), hint.invalidate) },
     { key: '_last', label: '', type: 'widget', wide: true, widget: () => hint, mount: (fa) => { bag.fapi = fa; if (String(fa.get('customer') || '').trim() || partyPick.id) hint.ask(); } },
     { key: '_legalVersion', type: 'hidden' },
     { key: 'date', label: 'Дата', type: 'date', required: true },
@@ -321,7 +320,7 @@ export const offers = {
     downloadSelection: ctx => session.canMoney ? offerSelection(ctx) : null,
     sortDefault: '-date',
     export: false,
-    createLabel: 'КП', headActions: () => [...projectEntry(), funnelButton()],
+    createLabel: 'КП', headActions: projectEntry,
     searchPlaceholder: 'КП, заказчик, объект, позиция…',
     wrapChips: true,
     emptyText: 'КП пока нет.',
@@ -376,10 +375,11 @@ export const offers = {
 
   form: {
     fields,
+    build: async base => (await import('./offers/new-workspace.js')).buildOffer(base, fields),
     initial: () => ({ date: isoDay(), validUntil: isoDay(new Date(Date.now() + 10 * 86400000)), items: [] }), // срок КП по умолчанию — 10 дней (как в форме; корзина kp.js — то же)
     toInitial: (r) => ({ ...r, _legalVersion: r.legal ? r.legalVersion : '', companyId: r.companyId ? String(r.companyId) : '', date: day(r.date), validUntil: day(r.validUntil), bg1Id: r.bg1Id ? String(r.bg1Id) : '', bg2Id: r.bg2Id ? String(r.bg2Id) : '', vatMode: r.vatMode || '', delivery: r.delivery || '', objectName: r.objectName || '', items: r.items || [] }),
-    toBody,
-    create: (b) => api('/offers', { method: 'POST', body: strip(b) }),
+    toBody: v => v.submitOffer ? v : toBody(v),
+    create: (b) => b.submitOffer ? b.submitOffer(b.body) : api('/offers', { method: 'POST', body: strip(b) }),
     update: async (id, b) => (await withReason((reason) => api(`/offers/${id}`, { method: 'PATCH', body: { ...strip(b), bg1Id: b.bg1Id || null, bg2Id: b.bg2Id || null, objectName: b.objectName || '', vatMode: b.vatMode || null, delivery: b.delivery || null, ...(reason ? { reason } : {}) } }), 'Править оплаченное КП')) ?? api(`/offers/${id}`),
   },
   remove: {
