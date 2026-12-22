@@ -17,7 +17,7 @@ import { toast, toastError } from '../ui/kit/toast.js';
 import { confirmDlg, modal } from '../ui/kit/dialog.js';
 import { withConfirm } from '../ui/confirm-password.js';
 import { incomeLookups } from './orders.js';
-import { lineMore } from './order-line-more.js';
+import { lineMore, shippedText } from './order-line-more.js';
 import { attachLinePassports } from './order-line-passports.js';
 import { customerLink, companyLink } from '../ui/links.js';
 import { responsibleField, handoffLine } from '../ui/responsible.js';
@@ -224,7 +224,7 @@ function positionsPane(d, ctx, pick = null) {
       h('div', null, l.title, ourLine(l), l.color || l.notes ? h('div', { class: 'muted small' }, [l.color && 'Цвет: ' + l.color, l.notes].filter(Boolean).join(' · ')) : null,
         distributionRow(l, canAdd(o), reload)),
       { v: markOf(l.id), cls: 'num nowrap' },
-      { v: `${qty(l.qty)} ${l.unit || ''}`, cls: 'num nowrap' }, ...(showShip ? [{ v: l.shipped ? `${qty(l.shipped)} из ${qty(l.qty)}` : '', cls: 'num nowrap muted' }] : []), ...(showColor ? [{ v: l.color || '', cls: 'muted' }] : []),
+      { v: `${qty(l.qty)} ${l.unit || ''}`, cls: 'num nowrap' }, ...(showShip ? [{ v: l.shipped ? shippedText(l) : '', cls: 'num nowrap muted' }] : []), ...(showColor ? [{ v: l.color || '', cls: 'muted' }] : []),
 ] }));
     return { head: many ? contractHead(o, many) : null, rows, foot: contractFoot(o, many) }; // один договор — без строки-заголовка: чистая таблица (владелец 15.11)
   });

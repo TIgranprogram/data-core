@@ -49,7 +49,7 @@ export function dots(r) {
 /** Где сейчас карточка словами. */
 export const stepText = (r) => (r.status === 'waiting' ? 'Ждёт запуска' : r.status === 'done' ? 'Готово' : r.status === 'cancelled' ? 'Отменена' : r.currentStep || 'В работе');
 const colKey = (r) => (r.status === 'waiting' ? 'waiting' : r.status === 'done' ? 'done' : r.stepKey);
-const subLine = (r) => [clean(r.customer), clean(r.productionNo) && 'заказ № ' + clean(r.productionNo), r.qty ? `${qty(r.qty)} ${clean(r.unit) || 'шт'}` : ''].filter(Boolean).join(' · ');
+const subLine = (r) => [clean(r.customer), clean(r.productionNo) && 'заказ № ' + clean(r.productionNo), Number.isFinite(r.qty) ? `${qty(r.qty)} ${clean(r.unit) || 'шт'}` : ''].filter(Boolean).join(' · ');
 
 // ---------- люди ----------
 let peopleP = null;
