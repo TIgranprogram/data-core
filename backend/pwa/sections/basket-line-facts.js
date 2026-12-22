@@ -1,3 +1,17 @@
+import { normSearch } from '../core/facets.js';
+
+// Размер дополняет только подпись. Название в заявке и ключ выбора остаются прежними.
+export function catalogSizeLabel(row, name = row.name, fallback = '') {
+  const size = text(row.size) || text(row.assortment) || text(fallback);
+  if (!size || row.pipe || row.variantOnly) return name;
+  const title = normSearch(name), key = normSearch(size);
+  if (!key) return name;
+  for (let i = title.indexOf(key); i >= 0; i = title.indexOf(key, i + 1)) {
+    if (!/[\d.]/.test(title[i - 1]) && !/[\d.]/.test(title[i + key.length])) return name;
+  }
+  return name + ' · ' + size;
+}
+
 const text = value => String(value ?? '').trim();
 export const basketArticleKey = value => text(value).toLocaleUpperCase('ru');
 
@@ -23,7 +37,7 @@ export function basketLineIdentity(row, material) {
     (!row.color || text(row.color) === materialColor(material));
   const name = (sameItem && text(material?.name)) || (editable && !material && text(row.catalogName)) || saved;
   const number = row.linked && row.num ? '№' + row.num : '';
-  return { name, number };
+  return { name, number, ...(sameItem && material.assortment ? { size: material.assortment } : {}) };
 }
 
 export function basketLineLabel(row, material) {

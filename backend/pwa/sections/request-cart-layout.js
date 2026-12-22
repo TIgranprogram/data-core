@@ -1,11 +1,10 @@
 import { h } from '../core/dom.js';
-import { normSearch } from '../core/facets.js';
 import { paintOrder } from '../core/order-color.js';
 import { actions, attachCombo, button, empty, headbar, hint, section, stack, table, textInput } from '../ui/kit/index.js';
 import { plural, qty } from '../core/format.js';
 import { reviewQuantity, reviewSelection } from './request-cart-review-controls.js';
 import { basketLineCaption, basketLinePicture } from './basket-line-details.js';
-import { basketLineFacts, basketLineIdentity, basketMaterialIndex } from './basket-line-facts.js';
+import { basketLineFacts, basketLineIdentity, basketMaterialIndex, catalogSizeLabel } from './basket-line-facts.js';
 import { canCountPipe, hasPipeOrder, pipeDescription, pipeInputs } from './request-cart-pipe-input.js';
 import { reviewDisclosure } from './request-cart-review-disclosure.js';
 import { requestHref } from './request-basket-lines.js';
@@ -57,18 +56,6 @@ export function cartPickerSummary(positionTitle) {
   };
 }
 
-// Размер дополняет только подпись. Название в заявке и ключ выбора остаются прежними.
-export function catalogSizeLabel(row, name = row.name) {
-  const size = String(row.size ?? '').trim();
-  if (!size || row.pipe || row.variantOnly) return name;
-  const title = normSearch(name), key = normSearch(size);
-  if (!key) return name;
-  for (let i = title.indexOf(key); i >= 0; i = title.indexOf(key, i + 1)) {
-    if (!/[\d.]/.test(title[i - 1]) && !/[\d.]/.test(title[i + key.length])) return name;
-  }
-  return name + ' · ' + size;
-}
-
 export function cartPosition(row, selected, title, details = basketLineFacts(row)) {
   const caption = basketLineCaption(details);
   const secondary = actions(details.number ? h('small', { class: 'muted' }, 'Заявка ' + details.number) : null,
@@ -91,8 +78,8 @@ export function cartReview(rows, { pending, numberOf, persist, repaint, remove, 
   const materials = basketMaterialIndex(pending ? [] : catalogItems);
   const current = row => materials.get(String(row.materialId || ''));
   const identity = row => {
-    const { name, number } = basketLineIdentity(row, current(row));
-    const title = catalogSizeLabel(row, name);
+    const { name, number, size } = basketLineIdentity(row, current(row));
+    const title = catalogSizeLabel(row, name, size);
     return { name: title, number, label: number ? number + ' · ' + title : title };
   };
   const groups = basketGroups(rows);

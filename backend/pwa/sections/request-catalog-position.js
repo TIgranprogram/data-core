@@ -6,7 +6,8 @@ import { openCard } from '../ui/kit/card.js';
 import { materialCardLink } from './material-card-link.js';
 import { stock } from './stock.js';
 import { lookupRequestCatalog, opensMetalList, syncCatalogPhotos } from './request-cart-catalog.js';
-import { catalogSizeLabel, cartPosition, cartToolbar } from './request-cart-layout.js';
+import { catalogSizeLabel } from './basket-line-facts.js';
+import { cartPosition, cartToolbar } from './request-cart-layout.js';
 
 function openCatalogPosition(event, { id, copy = false, category, refreshed, closed, useExisting }) {
   const parent = event.currentTarget.closest('.drawer');

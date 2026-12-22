@@ -220,6 +220,7 @@ export function basketLines(basket, limit, ctx, numberOf, details = true) {
   const movable = !hasPendingBasketOrder(basket);
   const canOrder = !!ctx && canOrderBasket() && movable;
   return renderBasketLines(basket, {
+    showSizes: details && movable,
     compactBoard: !details,
     limit, details, movable,
     onOrder: canOrder ? command => orderBasket(basket, ctx, numberOf, command) : undefined,
