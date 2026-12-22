@@ -20,15 +20,16 @@ import { promises as fs } from 'fs';
 import sharp from 'sharp';
 import { safeUploadPath } from '../../common/uploads/safe-path';
 import { renderOrderPdf, ruDate, ruNum } from './order-pdf';
+import { orderWorkStates } from './order-work-states';
 import { orderDesignStates } from './order-design-states';
 import { orderPositionThumbs } from './order-position-thumbs';
 
 type Doc = Record<string, unknown>;
-type See = { requests?: boolean; stock?: boolean; design?: boolean };
+type See = { requests?: boolean; stock?: boolean; design?: boolean; work?: boolean };
 const SORT = ['productionNo', 'deadline', 'customer', 'createdAt'];
 const FIELDS = { activeArchiveVersion: 1, cancelledAt: 1, 'legal.state':1, orderNo: 1, customer: 1, companyId: 1, stage: 1, priority: 1, productionNo: 1, productionAddedAt: 1, createdAt: 1, shipDate: 1, productionDeadline: 1, deliveryDeadline: 1 };
 const ts = (d: unknown) => (d ? new Date(d as Date).getTime() : Infinity);
-const designLineKey = (orderId: unknown, incomeId: unknown) => `${String(orderId)}/${String(incomeId)}`;
+const orderLineKey = (orderId: unknown, incomeId: unknown) => `${String(orderId)}/${String(incomeId)}`;
 
 /** Для юридических источников действует та же видимость примечаний, что и в карточке. */
 function printableNote(row: Doc, seeMoney: boolean) {
@@ -38,7 +39,7 @@ function printableNote(row: Doc, seeMoney: boolean) {
 
 /** Печать показывает задачу только для её договора и позиции. */
 function designTasksForPrint(tasks: Doc[], lines: Doc[], products: Doc[]) {
-  const printed = new Set(lines.map(line => designLineKey(line.orderId, line._id)));
+  const printed = new Set(lines.map(line => orderLineKey(line.orderId, line._id)));
   const byIncome = new Map<string, Doc | null>();
   for (const line of lines) {
     const id = String(line._id);
@@ -62,7 +63,7 @@ function designTasksForPrint(tasks: Doc[], lines: Doc[], products: Doc[]) {
           || !(task.createdAt instanceof Date) || !(+line.updatedAt < +task.createdAt)) continue;
       orderId = line.orderId;
     }
-    const key = designLineKey(orderId, task.incomeId);
+    const key = orderLineKey(orderId, task.incomeId);
     if (printed.has(key) && !suppressed({ ...task, orderId })) result.set(key, task);
   }
   return result;
@@ -314,11 +315,14 @@ export class ProductionOrdersService {
     const docs = await this.members(key);
     const cards = await Promise.all(docs.map((d) => this.orders.get(String(d._id), see)));
     const seq = numberLines(docs as never, (oid) => (cards.find((c) => c.id === oid)?.lines ?? []) as never);
-    const states = see.design ? await orderDesignStates(this.connection.db!, cards) : null;
+    const [states, work] = await Promise.all([
+      see.design ? orderDesignStates(this.connection.db!, cards) : null,
+      see.work ? orderWorkStates(this.connection.db!, cards) : null,
+    ]);
     const lines: ProduceLine[] = [];
     const orders = cards.map((c) => {
       const ls = sortLines(c.lines as never[]) as unknown as Array<Doc & { id: string }>;
-      const withSeq = ls.map((l) => ({ ...l, ...(states?.get(designLineKey(c.id, l.id)) ?? {}), seqNo: seq.get(l.id) ?? null, matched: isMatched(l) })) as Array<Doc & { id: string; seqNo: number | null }>;
+      const withSeq = ls.map((l) => ({ ...l, ...states?.get(orderLineKey(c.id, l.id)), ...work?.get(orderLineKey(c.id, l.id)), seqNo: seq.get(l.id) ?? null, matched: isMatched(l) })) as Array<Doc & { id: string; seqNo: number | null }>;
       if (c.stage !== 'cancelled') {
         for (const l of withSeq) {
           if (l.cancelledAt) continue;
@@ -392,7 +396,7 @@ export class ProductionOrdersService {
       lines: linesOf(o).map((l) => {
         const id = String(l.id ?? l._id);
         pieces += Number(l.qty) || 0;
-        const w = workOf.get(id), t = designOf.get(designLineKey(o.id, id));
+        const w = workOf.get(id), t = designOf.get(orderLineKey(o.id, id));
         const steps = ((w?.route as Array<{ name: string }> | undefined) ?? []).map((s) => s.name);
         const at = w ? (w.status === 'done' ? steps.length : Number(w.stepIndex ?? -1)) : -1;
         let route = (w ? steps : plan.get(String(l.productId ?? '')) ?? []).map((name, k) => ({ name, state: (w && (w.status === 'done' || k < at) ? 'done' : w && k === at && w.status === 'work' ? 'now' : 'next') as 'done' | 'now' | 'next' }));

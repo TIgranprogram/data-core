@@ -1,4 +1,5 @@
 import { api, session } from '../core/api.js';
+import { qty } from '../core/format.js';
 import { h } from '../core/dom.js';
 import { failBlock } from '../ui/kit/busy.js';
 import { link, openSide, button, stack } from '../ui/kit/index.js';
@@ -11,6 +12,15 @@ import { planLink } from './work-composition.js';
  * Отказы (`refused`) и предупреждения (`warnings`) показываются словами под кнопками и тостом.
  * Блок виден тем, у кого открыт раздел «В работе»; кнопки — тем, кто может править.
  */
+function shipmentText(l) {
+  if (!Number.isFinite(l.qty) || l.qty <= 0) return '';
+  const parts = ['заказано ' + qty(l.qty)];
+  if (Number.isFinite(l.shipped) && l.shipped >= 0) {
+    parts.push('отгружено ' + qty(l.shipped));
+    if (l.shipped <= l.qty) parts.push('осталось ' + qty(l.qty - l.shipped));
+  }
+  return ' · ' + parts.join(', ') + (l.unit ? ' ' + l.unit : '');
+}
 const lineName = (l, i) => `${l.seqNo ?? l.lineNo ?? i + 1}. ${l.title || 'Без названия'}`;
 
 /** Итог запуска словами: что запущено, что не запущено и почему, на что обратить внимание. */
@@ -40,16 +50,27 @@ export function orderWork(orders) {
       const ids = [...new Set(all.map((l) => l._order.id))].join(',');
       tasks = (await api('/work-tasks', { query: { orderId: ids, status: 'waiting,work,done', limit: 500, sort: '-seq' } })).items || [];
     } catch (e) { box.replaceChildren(failBlock(e, () => load())); return; }
+    const positions = new Map(all.map(l => [String(l.id), l]));
+    const conflicts = new Map();
     const byLine = new Map();
     const modules = new Map();
     for (const t of tasks) {
-      if (!t.incomeId) continue;
+      if (!t.incomeId || t.status === 'cancelled') continue;
+      const id = String(t.incomeId);
+      const line = positions.get(id);
+      if (!line) continue;
+      const wrongOrder = t.orderId && String(t.orderId) !== String(line._order.id);
+      const wrongProduct = t.productId && String(t.productId) !== String(line.productId);
+      if (wrongOrder || wrongProduct) {
+        if (!conflicts.has(id)) conflicts.set(id, { task: t, reason: wrongOrder ? 'другого договора' : 'другого изделия' });
+        continue;
+      }
       if (t.moduleWork) {
-        if (!modules.has(t.incomeId)) modules.set(t.incomeId, []);
-        modules.get(t.incomeId).push(t);
-      } else if (!byLine.has(t.incomeId)) byLine.set(t.incomeId, t);
+        if (!modules.has(id)) modules.set(id, []);
+        modules.get(id).push(t);
+      } else if (!byLine.has(id)) byLine.set(id, t);
     }
-    const blocked = (id) => (modules.get(String(id)) || []).some((job) => job.status !== 'done');
+    const blocked = (id) => conflicts.has(String(id)) || (modules.get(String(id)) || []).some((job) => job.status !== 'done');
     const free = all.filter((l) => !byLine.has(String(l.id)) && !blocked(l.id));
     for (const id of [...picked]) if (!free.some((l) => String(l.id) === id)) picked.delete(id);
     const can = session.canEditOrders && free.length > 0 && orders.every(o => !o.activeArchiveVersion && o.stage === 'production');
@@ -58,12 +79,16 @@ export function orderWork(orders) {
       (res) => { picked.clear(); if (box.isConnected) load({ created: res.created || 0, refused: res.refused || [], warnings: res.warnings || [] }); }, openSide);
     const rows = all.map((l, i) => {
       const t = byLine.get(String(l.id));
+      const conflict = conflicts.get(String(l.id));
       const cb = can && !t && !blocked(l.id) ? h('input', { type: 'checkbox', 'aria-label': 'Запустить позицию в работу', checked: picked.has(String(l.id)),
         onchange: (e) => { if (e.target.checked) picked.add(String(l.id)); else picked.delete(String(l.id)); paint(); } }) : h('span');
       const st = t ? (t.status === 'done' ? 'готово' : t.status === 'waiting' ? 'ждёт запуска' : t.currentStep || 'в работе') : '';
       return h('li', { class: 'spec-row' }, cb,
-        h('div', { class: 'spec-main' }, h('div', { class: 'clip', title: l.title }, (many ? `Договор ${l._order.orderNo || '—'} · ` : '') + lineName(l, i))),
-        t ? h('a', { href: '#work?open=' + t.id, title: 'Открыть карточку в работе' }, `${t.code} · ${st}`) : h('span', { class: 'muted' }, blocked(l.id) ? 'Модули в работе' : modules.has(String(l.id)) ? 'Изделие ждёт сборки' : 'не запущена'),
+        h('div', { class: 'spec-main' }, h('div', { class: 'clip', title: l.title }, (many ? `Договор ${l._order.orderNo || '—'} · ` : '') + lineName(l, i) + shipmentText(l))),
+        t ? h('a', { href: '#work?open=' + t.id, title: 'Открыть карточку в работе' }, `${t.code} · ${st}`)
+          : conflict ? h('a', { href: '#work?open=' + encodeURIComponent(conflict.task.id) },
+            `Запуск заблокирован · ${conflict.task.code} для ${conflict.reason}`)
+          : h('span', { class: 'muted' }, blocked(l.id) ? 'Модули в работе' : modules.has(String(l.id)) ? 'Изделие ждёт сборки' : 'не запущена'),
         modules.has(String(l.id)) ? h('div', null, ...modules.get(String(l.id)).map((job) => h('div', null,
           h('a', { href: '#work?open=' + encodeURIComponent(job.id) }, job.code + ' · ' + job.moduleWork.name + (job.status === 'done' ? ' · готово' : ''))))) : null,
         planLink(String(l.id), { title: lineName(l, i), orderNo: l._order.orderNo, qty: l.qty }, 'Состав'));
@@ -76,7 +101,7 @@ export function orderWork(orders) {
     box.replaceChildren(stack(
       h('ul', { class: 'spec-list' }, ...rows),
       result ? launchResult(result, titleOf) : null,
-      link({ href: '#work?orderId=' + all[0]._order.id, title: 'Доска «В работе» с этим заказом', label: 'Открыть в «В работе»' }),
+      ...[...new Set(all.map(l => l._order))].map(o => link({ href: '#work?orderId=' + encodeURIComponent(o.id), title: 'Доска «В работе» с этим заказом', label: 'Открыть в «В работе»' + (many ? ' · договор ' + (o.orderNo || '—') : '') })),
       can ? h('div', { class: 'spec-acts' }, sendSel, pickHint, sendAll)
         : session.canEditOrders && free.some(l => l._order.stage === 'new') ? h('p', { class: 'muted' }, 'Для запуска переведите договор в производство.') : null));
   }

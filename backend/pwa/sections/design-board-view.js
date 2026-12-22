@@ -82,7 +82,7 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
     side?.reload();
   });
   return {
-    el, reload,
+    el, reload, reloadColumns: () => afterDrag(reloadColumns),
     reloadFor: design ? reload : (row) => {
       active.reloadFor(row);
       views.get(shown?.key)?.reloadFor(row);

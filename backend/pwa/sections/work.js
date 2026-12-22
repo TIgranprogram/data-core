@@ -177,7 +177,7 @@ export const work = {
           label: no ? '№ ' + no : 'Заказ',
           sub: clean(r.customer),
           // open.href → группа даже из одной позиции + чип ведёт в заказ
-          open: { href: '#salesorders?open=' + encodeURIComponent(no || String(r.orderId || '')) },
+          open: r.orderId ? { href: '#salesorders?of=salesorder&open=' + encodeURIComponent(r.orderId) } : { href: '#salesorders?open=' + encodeURIComponent(no) },
         };
       },
       columns: [], // собираются по ответу сервера (mountWorkBoard)

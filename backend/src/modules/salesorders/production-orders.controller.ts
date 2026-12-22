@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, UseIntercepto
 import type { Response } from 'express';
 import { ApiQuery, ApiTags } from '@nestjs/swagger';
 import { AppSection } from '../../common/decorators/app-section.decorator';
+import { keyScopeViolation } from '../../common/guards/key-scope';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
@@ -95,6 +96,6 @@ export class ProductionOrdersController {
 
   private see(user?: AuthenticatedUser) {
     const open = openSectionsFor(user);
-    return { requests: sectionOpen(open, 'requests'), stock: sectionOpen(open, 'stock'), design: sectionOpen(open, 'design') };
+    return { requests: sectionOpen(open, 'requests'), stock: sectionOpen(open, 'stock'), design: sectionOpen(open, 'design'), work: !!user && sectionOpen(open, 'work') && !keyScopeViolation(user.keyScope, 'GET', '/api/work-tasks') };
   }
 }

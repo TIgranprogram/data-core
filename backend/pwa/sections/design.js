@@ -86,7 +86,7 @@ function targetWidget(v) {
     else skuBox.hidden = true;
   };
   const tp = targetPicker({ mode: 'reserve', onChange: onLineChange });
-  if (v?.orderId && v.lineId) tp.preset({ id: v.orderId, label: v.orderNo ? '№ ' + v.orderNo : 'Заказ', orderNo: v.orderNo }, v.lineId);
+  if (v?.orderId) tp.preset({ id: v.orderId, label: v.orderNo ? '№ ' + v.orderNo : 'Заказ', orderNo: v.orderNo }, v.lineId);
   const wrap = h('div', null, tp.el, skuBox);
   return {
     el: wrap,
@@ -132,7 +132,7 @@ export const design = {
     export: false,
     searchPlaceholder: 'Поиск: D-12, название, № заказа, заказчик, артикул…',
     emptyText: 'Задач проектирования пока нет.', emptyHint: 'В карточке заказа нажмите «Передать в проектирование» — задачи появятся здесь.',
-    query: (P) => ({ status: P.status && P.status !== 'all' ? P.status : OPEN_STATUSES, orderId: P.designOrder }),
+    query: (P) => ({ status: P.status && P.status !== 'all' ? P.status : OPEN_STATUSES, orderId: P.orderId || P.designOrder }),
     // Сервер группирует статусы без отбора по вопросам. Только total учитывает оба фильтра.
     normalize: (resp, query) => query.needsAnswer === '1' ? { ...resp, questionStatus: query.status } : resp,
     extraKeys: ['designOrder'],
@@ -170,7 +170,7 @@ export const design = {
       inlineChips: true,
       mount: withRequestsTab((b, path, q, o) => {
         const inner = mountDesignBoard(b, path, q, o);
-        if (!stk.length) visibleStickers().then((l) => { if (l.length) { stk = l; inner.reload(); } });
+        if (!stk.length) visibleStickers().then((l) => { if (l.length) { stk = l; inner.reloadColumns(); } });
         return inner;
       }),
       env: { people },

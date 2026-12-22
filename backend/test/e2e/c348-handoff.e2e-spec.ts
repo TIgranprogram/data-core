@@ -37,6 +37,26 @@ describe('C348: из заказа в проектирование и произ�
     expect((await get(endpoint).expect(200)).body.orders[0].lines[0].designState).toBe('done');
     expect((await post(endpoint + '/stage').send(stage).expect(200)).body.stage).toBe('production');
     expect((await get('work-tasks').query({ orderId }).expect(200)).body.total).toBe(0);
+    const tasks = ctx.connection.db!.collection('worktasks');
+    const pair = { orderId: new Types.ObjectId(orderId), incomeId: new Types.ObjectId(lineId) };
+    const product = new Types.ObjectId(productId);
+    const duplicate = await ctx.connection.db!.collection('incomes').insertOne({
+      orderId: pair.orderId, productId: product, title: 'Позиция 1', qty: 1, unitPrice: 100,
+    });
+    await tasks.insertMany([
+      { ...pair, seq: 36501, productId: product, status: 'waiting' },
+      { ...pair, seq: 36502, status: 'work', moduleWork: { name: 'Модуль' } },
+      { ...pair, seq: 36503, status: 'work', deletedAt: new Date() },
+      { ...pair, seq: 36504, incomeId: duplicate.insertedId, productId: new Types.ObjectId(), status: 'done' },
+    ]);
+    for (let i = 0; i < 2; i++) {
+      const lines = (await get(endpoint).expect(200)).body.orders[0].lines;
+      expect(lines).toContainEqual(expect.objectContaining({ id: lineId, productId, workState: 'waiting' }));
+      const second = lines.find((line: { id: string }) => line.id === String(duplicate.insertedId));
+      expect(second).toMatchObject({ productId });
+      expect(second).not.toHaveProperty('workState');
+    }
+    expect(await tasks.countDocuments(pair)).toBe(3);
   });
 
   it('подтверждение старого списка не захватывает добавленный договор, снятые строки не идут в изготовление', async () => {

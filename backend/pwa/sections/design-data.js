@@ -12,10 +12,12 @@ import { actions, button, confirmDlg, errText, link, modal, enhanceSelect, toast
  */
 export const COL_LABEL = { queue: 'Распределение', work: 'В работе', paused: 'Приостановлены', done: 'Завершены', cancelled: 'Отменены' };
 /** Из соседней карточки переходим в той же панели, поэтому крестик возвращает к доске за один шаг. */
-export function openDesignCard(id, of) {
+export function openDesignCard(id, of, orderId = of === 'designorder' ? id : null) {
   const route = current();
   const params = route.section === 'design' ? route.params : {};
-  go('design', { ...params, of, open: id, new: undefined, fill: undefined, dstatus: undefined },
+  const filter = params.orderId || params.designOrder;
+  const context = orderId && filter && filter !== orderId ? { orderId, designOrder: undefined, search: undefined, page: undefined } : {};
+  go('design', { ...params, ...context, lineId: undefined, orderNo: undefined, of, open: id, new: undefined, fill: undefined, dstatus: undefined },
     { replace: !!(params.open || params.new), kind: 'card' });
 }
 /** Пустое значение (null, undefined, пустая строка, случайное слово «null») — ''. Такое на экране не печатаем. */
@@ -121,7 +123,7 @@ export function blockingTaskLink(task) {
     event.stopPropagation();
     if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    openDesignCard(task.id);
+    openDesignCard(task.id, undefined, task.orderId);
   } });
 }
 
@@ -132,6 +134,11 @@ export function normOrder(o) {
     note: o.note || '', addedAt: o.addedAt || null, counts: { queue: c.queue || 0, work: c.work || 0, paused: c.paused || 0, done: c.done || 0, cancelled: c.cancelled || 0, free }, linesCount: o.linesCount ?? o.lines?.length, lines: o.lines };
 }
 /** Позиция заказа (с задачей или без) → единый вид. */
+export function matchLabel(line) {
+  if (typeof line.matched !== 'boolean') return 'Сопоставление не указано';
+  if (!line.matched) return 'Не сопоставлено';
+  return 'Сопоставлено';
+}
 export function normLine(l, order) {
   const t = l.task ? normTask({ matched: l.matched ?? l.task.matched ?? null, ...l.task, incomeId: l.incomeId ?? l.id, lineNo: l.seqNo ?? l.lineNo, title: l.task.title ?? l.title, productName: l.productName, sku: l.sku, photo: l.photo }, order) : null;
   return { matched: l.matched ?? null, incomeId: String(l.incomeId ?? l.id ?? ''), lineNo: l.seqNo ?? l.lineNo ?? null, title: clean(l.title) || clean(l.productName) || 'Без названия', qty: l.qty ?? null, unit: l.unit ?? null, productId: l.productId || null, sku: clean(l.sku) || null, photo: l.photo || null, task: t, blockedByTask: l.blockedByTask ?? null };
@@ -149,14 +156,10 @@ export function normBoard(r) {
   if (!r.tasks) for (const o of orders) for (const l of o.lines || []) { const x = normLine(l, o); if (x.task && x.task.status !== 'done') tasks.push(x.task); }
   return { orders, tasks, total: r.total ?? orders.length };
 }
-// последняя загрузка доски — панель заказа берёт шапку заказа отсюда
-let lastOrders = new Map();
-export const boardOrder = (id) => lastOrders.get(String(id)) || null;
 /** Заказ доски по id со свежими счётчиками (панель заказа; работает и по прямой ссылке). */
 export async function fetchBoardOrder(id) {
   const nb = normBoard(await api('/design-board'));
-  lastOrders = new Map(nb.orders.map((o) => [o.orderId, o]));
-  return boardOrder(id);
+  return nb.orders.find(o => o.orderId === String(id)) || null;
 }
 export async function loadLines(orderId, order) {
   const r = await api(`/design-board/${orderId}/lines`);

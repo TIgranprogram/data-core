@@ -27,6 +27,9 @@ test('C364 — состояния позиций и фактические от�
       { designState: 'work' }, { designState: 'done' }, { designState: 'queue', shipped: 1 },
       { shipped: 3 }, { shipped: 1, qty: null }, { shipped: 1, cancelledAt: '2026-01-01' },
       { lineType: 'service' }, { matched: true },
+      ...['waiting', 'work', 'done', 'cancelled'].map((workState, i) => ({
+        id: String(i), title: 'Скамья', qty: 5, shipped: i === 1 ? 2 : 0, unit: 'шт.', workState,
+      })),
     ].map((line, i) => ({ title: 'Позиция ' + i, qty: 3, ...line }));
     const rows = [
       { stage: 'ready', lines },
@@ -36,9 +39,60 @@ test('C364 — состояния позиций и фактические от�
     document.body.append(table);
     return [...table.querySelectorAll('tbody tr')].map(tr => tr.lastElementChild.textContent.trim());
   });
+  assert.deepEqual(await page.locator('tbody tr td:nth-last-child(2)').allTextContents(),
+    ['—', '—', '2', '0', '—', '—', '—', '—', '5 шт.', '3 шт.', '5 шт.', '5 шт.', '—']);
   assert.deepEqual(states, [
     'Проектирование', 'Спроектировано', 'Отгружено 1 из 3 · В очереди на проектирование',
     'Отгружено', 'Отгружено 1', 'Отгружено 1 из 3 · Отменена', 'Услуга', '—',
+    'Ожидает запуска', 'Отгружено 2 из 5 · В изготовлении', 'Задачи изделия выполнены', 'Задачи изделия отменены',
     'Отгружено 1 из 2 · Договор отменён',
   ]);
+  await page.evaluate(async () => {
+    const { registryView } = await import('./ui/kit/registry.js');
+    const { orderRegistry } = await import('./sections/registry-sales.js');
+    const row = { id: '42', orders: [{ lines: [{ title: 'Скамья уличная '.repeat(30), qty: 5, shipped: 2 }] }] };
+    const view = registryView({ list: { registry: orderRegistry(() => 'Заказчик') }, get: async () => row },
+      r => document.body.dataset.open = r.id);
+    const table = document.createElement('table');
+    table.className = 'list';
+    const tbody = table.createTBody();
+    const tr = tbody.insertRow();
+    tr.dataset.i = '0';
+    tr.insertCell().textContent = 'Заказ';
+    const wrap = document.createElement('div');
+    wrap.className = 'table-wrap';
+    table.style.minWidth = '1600px';
+    wrap.append(table);
+    document.body.replaceChildren(wrap);
+    document.documentElement.style.zoom = '125%';
+    view.paint(tbody, [row], 1);
+  });
+  const toggle = page.locator('.registry-toggle');
+  const tabs = page.locator('.registry-tabs button');
+  for (const theme of ['light', 'soft', 'dark']) {
+    await page.evaluate(t => document.documentElement.dataset.theme = t, theme);
+    await toggle.press('Enter');
+    await tabs.first().waitFor();
+    const visible = await page.locator('.registry-actions').evaluate(actions => {
+      const wrap = actions.closest('.table-wrap');
+      const bounds = wrap.getBoundingClientRect();
+      return wrap.scrollWidth > wrap.clientWidth && [0, wrap.scrollWidth].every(offset => {
+        wrap.scrollLeft = offset;
+        const first = actions.firstElementChild.getBoundingClientRect();
+        const last = actions.lastElementChild.getBoundingClientRect();
+        return first.left >= bounds.left && last.right <= bounds.right;
+      });
+    });
+    assert.ok(visible, theme);
+    const before = await tabs.first().boundingBox();
+    await tabs.last().press('Space');
+    assert.equal(await tabs.last().getAttribute('aria-pressed'), 'true');
+    assert.deepEqual(await tabs.first().boundingBox(), before);
+    assert.equal(await tabs.last().evaluate(b => getComputedStyle(b).textDecorationLine), 'none');
+    await tabs.last().press('Escape');
+    assert.ok(await toggle.evaluate(b => b === document.activeElement));
+  }
+  await toggle.press('Space');
+  await page.getByText('Открыть заказ', { exact: true }).press('Enter');
+  assert.equal(await page.locator('body').getAttribute('data-open'), '42');
 });

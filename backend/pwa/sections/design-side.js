@@ -4,7 +4,7 @@ import { qty } from '../core/format.js';
 import { current, go } from '../core/router.js';
 import { paintOrder } from '../core/order-color.js';
 import { sku as kitSku, button, iconButton, row, badge, empty, toast, toastError, failBlock, busyBlock, openPopMenu, draggable, afterDrag, DESIGN_STATUS } from '../ui/kit/index.js';
-import { blockingTaskLink, clean, createTask, distributeOrder, dropOrder, isFreeDesignLine, loadLines, normBoard, openDesignCard, orderName } from './design-data.js';
+import { blockingTaskLink, clean, createTask, distributeOrder, dropOrder, isFreeDesignLine, loadLines, matchLabel, normBoard, openDesignCard, orderName } from './design-data.js';
 import { copyLink } from './design-menu.js';
 
 /**
@@ -27,7 +27,7 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
   const taskText = (t) => plain([t.code, t.title, t.productName, t.sku, t.productionNo, t.orderNo, t.customerTitle].join(' '));
   const visible = () => {
     const s = plain(q.search);
-    return S.orders.filter((o) => (!q.orderId || o.orderId === q.orderId)
+    return S.orders.filter((o) => (q.orderId ? o.orderId === q.orderId : o.counts.free > 0)
       && (!s || plain([o.productionNo, o.orderNo, o.customer].join(' ')).includes(s) || S.tasks.some((t) => t.orderId === o.orderId && taskText(t).includes(s))));
   };
   const openOrder = (id) => openDesignCard(id, 'designorder');
@@ -47,13 +47,16 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
     S.positions.set(id, state);
     try { state.lines = await loadLines(id, order); } catch (error) { state.error = error; }
     state.loading = false;
+    state.finished = performance.now();
     if (S.positions.get(id) === state && S.expanded.has(id)) afterDrag(paint);
   }
   function toggle(id) {
     if (S.expanded.has(id)) S.expanded.delete(id);
     else {
       S.expanded.add(id);
-      if (!S.positions.get(id)?.loading) fetchLines(id);
+      // Быстрое повторное раскрытие в пределах текущей доски. Обновление доски всегда перечитывает позиции.
+      const state = S.positions.get(id);
+      if (!state || state.error || (!state.loading && performance.now() - state.finished > 5000)) fetchLines(id);
     }
     paint();
   }
@@ -63,7 +66,7 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
     const t = l.task;
     const free = canEdit && isFreeDesignLine(l);
     const status = t?.status === 'done' ? badge('Завершено', DESIGN_STATUS.done.tone) : t ? badge(DESIGN_STATUS, t.status) : blocker ? null : badge('Ещё не взято', 'dim');
-    const title = t ? button({ label: l.title, kind: 'ghost', size: 'S', cls: 'design-side-task', title: l.title, onClick: () => openDesignCard(t.id) }) : l.title;
+    const title = t ? button({ label: l.title, kind: 'ghost', size: 'S', cls: 'design-side-task', title: l.title, onClick: () => openDesignCard(t.id, undefined, t.orderId) }) : l.title;
     const menu = free && iconButton({ icon: '⋯', label: `Действия с позицией ${l.title}`, size: 'S', menu: true, onClick: (e) => {
       openPopMenu({ anchor: e.currentTarget, side: 'down', groups: [{ items: [
         { label: 'На распределение', onSelect: () => take(l, 'queue') },
@@ -73,6 +76,7 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
     const lead = free ? h('span', { class: 'design-side-grip', title: 'Перетащить позицию в столбец доски', 'aria-hidden': 'true' }, '⠿') : null;
     const meta = h('span', null, l.lineNo != null && `Поз. ${l.lineNo}`, l.lineNo != null && l.sku ? ' · ' : null, kitSku(l.sku),
       (l.lineNo != null || l.sku) && l.qty != null ? ' · ' : null, l.qty != null && `${qty(l.qty)} ${l.unit || 'шт'}`,
+      h('br'), matchLabel(l),
       blocker ? [h('br'), blockingTaskLink(blocker)] : null);
     const node = row({ tag: 'li', cls: 'design-side-line' + (free ? ' design-side-line-free' : ''), title, meta, lead, below: status, action: menu, wrap: true });
     if (free) draggable(node, {
@@ -86,8 +90,8 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
   function orderMenu(btn, o) {
     const only = q.orderId === o.orderId;
     const url = `${location.origin}${location.pathname}#design?of=designorder&open=${o.orderId}`;
-    const g1 = [{ label: 'Открыть в «Заказах»', onSelect: () => go('salesorders', { open: o.orderId }, { kind: 'card' }) },
-      { label: only ? 'Сбросить: показать все заказы' : 'Показать только этот заказ', onSelect: () => go('design', { ...current().params, orderId: only ? undefined : o.orderId, designOrder: undefined, page: undefined }, { replace: true }) },
+    const g1 = [{ label: 'Открыть в «Заказах»', onSelect: () => go('salesorders', { of: 'salesorder', open: o.orderId }, { kind: 'card' }) },
+      { label: only ? 'Сбросить: показать все заказы' : 'Показать только этот заказ', onSelect: () => go('design', { ...current().params, orderId: only ? undefined : o.orderId, designOrder: undefined, lineId: undefined, orderNo: undefined, open: undefined, of: undefined, page: undefined }, { replace: true }) },
       { label: 'Копировать ссылку', onSelect: () => copyLink(url) }];
     const g2 = canEdit && o.counts.free !== 0 ? [{ label: 'На распределение все позиции', onSelect: () => act(() => distributeOrder(o.orderId)) }] : [];
     const g3 = canEdit ? [{ label: 'Убрать из проектирования', danger: true, onSelect: () => act(() => dropOrder(o)) }] : [];
@@ -95,7 +99,7 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
   }
   function orderNode(o) {
     const open = S.expanded.has(o.orderId), c = o.counts;
-    const name = orderName(o), nameId = `design-order-${o.orderId}`, groupId = `${nameId}-lines`;
+    const name = orderName(o) + (o.orderNo ? ` · договор ${o.orderNo}` : ''), nameId = `design-order-${o.orderId}`, groupId = `${nameId}-lines`;
     const badges = [...COLS.filter((k) => c[k]).map((k) => badge(`${SHORT[k]} ${c[k]}`, DESIGN_STATUS[k].tone)), c.free ? badge(`не взято ${c.free}`, 'info') : null];
     const more = iconButton({ icon: '⋯', size: 'S', label: `Действия с заказом ${name}`, menu: true, onClick: (e) => orderMenu(e.currentTarget, o) });
     const openButton = button({ label: name, kind: 'ghost', size: 'S', cls: 'db-oname design-order-open', onClick: () => openOrder(o.orderId) });
@@ -122,7 +126,7 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
   }
   function paint() {
     const vis = visible();
-    const bar = h('div', { class: 'toolbar' }, h('h3', null, 'Заказы к распределению', ' · ', String(vis.length)));
+    const bar = h('div', { class: 'toolbar' }, h('h3', null, q.orderId ? 'Заказ в проектировании' : 'Заказы к распределению', ' · ', String(vis.length)));
     if (!S.ready) { el.replaceChildren(bar, busyBlock('заказы')); return; }
     if (S.error) { el.replaceChildren(bar, failBlock(S.error, () => load(), { text: 'Доска не загрузилась' })); return; }
     const active = el.contains(document.activeElement) ? document.activeElement : null;
@@ -136,11 +140,14 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
   async function load() {
     const my = ++seq;
     try {
+      const first = !S.ready || !!S.error;
       const nb = normBoard(await api('/design-board'));
       if (my !== seq) return;
-      S.orders = nb.orders.filter((o) => o.counts.free > 0).sort((a, z) => (a.deadline ? 0 : 1) - (z.deadline ? 0 : 1) || String(a.deadline).localeCompare(String(z.deadline)) || String(a.orderNo).localeCompare(String(z.orderNo), 'ru', { numeric: true }));
+      S.orders = nb.orders.sort((a, z) => (a.deadline ? 0 : 1) - (z.deadline ? 0 : 1) || String(a.deadline).localeCompare(String(z.deadline)) || String(a.orderNo).localeCompare(String(z.orderNo), 'ru', { numeric: true }));
       S.tasks = nb.tasks; S.error = null;
-      S.expanded = new Set([...S.expanded].filter((id) => S.orders.some((o) => o.orderId === id)));
+      const visibleIds = new Set(visible().map(o => o.orderId));
+      S.expanded = new Set([...S.expanded].filter(id => visibleIds.has(id)));
+      if (first && q.orderId && visibleIds.has(q.orderId)) S.expanded.add(q.orderId);
       S.ready = true;
       for (const id of S.positions.keys()) if (!S.expanded.has(id)) S.positions.delete(id);
       await Promise.all([...S.expanded].map(fetchLines));
@@ -148,5 +155,15 @@ export function designSide({ query, board, pauseTarget, env, onBoard }) {
     afterDrag(paint);
   }
   paint(); load();
-  return { el, reload: () => load(), setQuery: (qq) => { q = qq; afterDrag(paint); } };
+  return { el, reload: () => load(), setQuery: (qq) => {
+    const switched = qq.orderId !== q.orderId;
+    q = qq;
+    if (switched) {
+      S.expanded.clear();
+      S.positions.clear();
+      if (q.orderId && visible().length) S.expanded.add(q.orderId);
+      if (S.expanded.size) fetchLines(q.orderId);
+    }
+    afterDrag(paint);
+  } };
 }

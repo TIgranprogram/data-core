@@ -84,7 +84,7 @@ export const NODES = [
     tech: 'salesorders, incomes', code: ['backend/src/modules/salesorders', 'backend/pwa/sections/sales-legal.js', 'backend/pwa/sections/customercontracts.js', 'backend/pwa/sections/salesorders-unassigned.js', 'backend/pwa/sections/salesorders.js', 'backend/pwa/sections/salesorders-stage.js', 'backend/pwa/sections/salesorders-next.js', 'backend/pwa/sections/order-design.js', 'backend/pwa/sections/order-work.js', 'backend/pwa/sections/work-launch.js', 'backend/pwa/sections/salesorders-lines.js', 'backend/pwa/sections/salesorders-import.js', 'backend/pwa/sections/order-attachments-zip.js'] },
   { id: 'salesorders', tpl: 'board', tplStatus: 'ok', band: 'sale', col: 3, sec: 'salesorders', t: 'Заказы', l: ['позиции, срок, этапы:', 'в работу → отгрузка'],
     seq: true, inside: [
-      { id: 'salesorders-registry', t: 'Таблица', l: 'группировка по заказчикам, под строкой — фактическая отгрузка и доступные сведения о проектировании каждой позиции' },
+      { id: 'salesorders-registry', t: 'Таблица', l: 'группировка по заказчикам, под строкой — по каждой позиции показаны остаток к отгрузке и доступные сведения о проектировании или изготовлении' },
       { id: 'zakaz-i-dogovory', t: 'Договоры в заказе', l: 'менеджер включает один или несколько договоров в заказ под одним номером производства. На доске видны до четырёх фото позиций. «В таблице» открывает выбранный статус, «ещё списком» открывает точный этап колонки', in: ['customercontract', 'partners', 'offers'], out: ['desk'] },
       { id: 'komplekt-dogovora', t: 'Комплект договора', l: 'оригинал, исходящий счёт и план оплаты связаны с договором; неизвестное пустым и пометка «Требует заполнения»', out: ['fill'] },
       { id: 'pozicii', t: 'Позиции', l: 'изделие, новое изделие или услуга; таблица первой. «+ Позиция» рядом с таблицей договора, в том числе заполненного; в карточке позиции «Выбрать изделие» или «⋯ → Сменить изделие»: найдите по фото, названию или артикулу, подтвердите привязку. «⋯ → Отменить сопоставление» возвращает позицию в очередь; фото позиции имеет приоритет, иначе показывается фото изделия, включая общий вид из паспорта; в раскрытии строки — «Вложения»: папки, файл скачать, перетащить или загрузить; «Документы» — паспорт точной позиции заказа: шаблон изделия, образец без номера и отдельный выпуск; существующий паспорт открывается по своему id, старый образец только просматривается/печатается', in: ['products', 'matching'], out: ['matching'] },
@@ -157,7 +157,7 @@ export const NODES = [
     code: ['backend/src/modules/material', 'backend/pwa/sections/parts.js', 'backend/pwa/sections/comp-editor.js', 'backend/pwa/sections/part-work.js', 'backend/pwa/sections/catalog-entry-blocks.js'] },
   { id: 'design', tpl: 'board', tplStatus: 'legacy', band: 'paper', col: 0, sec: 'design', t: 'Проектирование', l: ['новые изделия', 'из заказов'],
     seq: true, inside: [
-      { id: 'na-raspredelenii', t: 'На распределении', l: 'изделия без задачи; услуги не распределяются', in: ['salesorders'] },
+      { id: 'na-raspredelenii', t: 'На распределении', l: 'изделия без задачи, при переходе из заказа видны его позиции и сопоставление. Услуги не распределяются', in: ['salesorders'] },
       { id: 'v-rabote', t: 'В проектировании', l: 'в карточке задание, требования, количество, исполнитель, срок и следующее действие', out: ['desk'] },
       { id: 'sostav-modulya', t: 'Состав изделия', l: 'модули, вложенные детали, виды работ и файлы позиции', in: ['products'] },
       { id: 'peredat-modul', t: 'Передать модуль в работу', l: 'готовность отдельного модуля, снимок состава и маршрута', out: ['work'] },
@@ -200,7 +200,7 @@ export const NODES = [
     code: ['backend/src/modules/user', 'backend/src/modules/role', 'backend/src/modules/zones', 'backend/src/modules/person', 'backend/pwa/sections/staff.js', 'backend/pwa/sections/search.js'] },
   { id: 'work', tpl: 'board', tplStatus: 'legacy', band: 'make', col: 1, sec: 'work', t: 'В работе', l: ['части × работы,', 'доска, Гант, факт'],
     seq: true, inside: [
-      { id: 'sostav-pozicii', t: 'Состав позиции', l: 'части × виды работ, количество и часы на 1 шт.; при доступе на чтение видны состав и отметки проверки', in: ['salesorders', 'products', 'modules', 'parts'] },
+      { id: 'sostav-pozicii', t: 'Состав позиции', l: 'из задания можно вернуться к договору. Состав — части × виды работ, количество и часы на 1 шт.; при доступе на чтение видны состав и отметки проверки', in: ['salesorders', 'products', 'modules', 'parts'] },
       { id: 'provereno-i-sohranit', t: '«Проверено» и «Сохранить»', l: 'зелёная метка; правка часов снимает' },
       { id: 'zadaniya', t: 'Задания', l: 'в начале карточки маршрут и текущая операция, затем исполнитель, количество и следующий шаг; назначение и отмена в «⋯»', in: ['staff', 'master'], out: ['gantt'] },
       { id: 'nachal-zakonchil', t: '«Начал» / «Закончил»', l: 'материалы со склада; из отметок — факт, изготовленные позиции участвуют в проверке готовности к отгрузке', in: ['stock'], out: ['shiporder'] },

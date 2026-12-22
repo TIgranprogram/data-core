@@ -3,7 +3,7 @@ import { h } from '../core/dom.js';
 import { date, isoDay, qty } from '../core/format.js';
 import { badge, DESIGN_STATUS, ORDER_PRIORITY } from '../ui/kit/badges.js';
 import { posPic } from '../ui/kit/pos-pic.js';
-import { askAssignee, blockingTaskLink, changed, COL_LABEL, createTask, distributeOrder, dropOrder, fetchBoardOrder, isFreeDesignLine, loadLines, openDesignCard } from './design-data.js';
+import { askAssignee, blockingTaskLink, changed, COL_LABEL, createTask, distributeOrder, dropOrder, fetchBoardOrder, isFreeDesignLine, loadLines, matchLabel, openDesignCard } from './design-data.js';
 import { toastError } from '../ui/kit/toast.js';
 import { dueNode, moveTask, people } from './design.js';
 import { STAGE } from './salesorders.js';
@@ -38,11 +38,11 @@ function linesBlock(row, ctx) {
     return kitRow({
       lead: posPic(l.photo ? { url: l.photo, thumb: l.photo } : null, 'sm'),
       title: lineTitle(l), wrap: true,
-      meta: [kitSku(l.sku), l.sku ? ' · ' : null, [l.qty != null && `${qty(l.qty)} ${l.unit || ''}`.trim(), t?.assignee?.name].filter(Boolean).join(' · '),
+      meta: [kitSku(l.sku), l.sku ? ' · ' : null, [l.qty != null && `${qty(l.qty)} ${l.unit || ''}`.trim(), t?.assignee?.name, matchLabel(l)].filter(Boolean).join(' · '),
         ...(blocker ? [h('br'), blockingTaskLink(blocker)] : [])],
       side: t ? badge(DESIGN_STATUS, t.status) : blocker ? null : badge('Ещё не взято', 'dim'),
       below: acts.length ? kitActions(...acts) : null,
-      onClick: t ? () => openDesignCard(t.id) : undefined,
+      onClick: t ? () => openDesignCard(t.id, undefined, t.orderId) : undefined,
     });
   });
   return block('Изделия к проектированию', true, rows.length, rows.length ? stack(...rows) : h('div', { class: 'db-hint' }, 'В заказе нет позиций.'));
@@ -83,7 +83,7 @@ export const designOrder = {
       ].filter(Boolean);
     },
     view: (r) => [
-      ['Заказ', h('a', { href: '#salesorders?open=' + r.orderId }, 'Открыть заказ')],
+      ['Заказ', h('a', { href: '#salesorders?of=salesorder&open=' + r.orderId }, 'Открыть заказ')],
       ['Заказчик', r.customer],
       ['Срок', r.deadline ? dueNode({ deadline: r.deadline, status: 'queue' }) : 'без срока'],
       ['Приоритет', ORDER_PRIORITY[r.priority]?.label],

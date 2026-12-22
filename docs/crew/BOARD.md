@@ -5,6 +5,7 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C365 | Производство по позициям | [ТЗ](C365-production-flow/TZ.md) · [План](../../starozhil/PLAN.md#task-C365) |
 | C362 | Общие реестры рабочего сайта | [ТЗ](C362-registry/TZ.md) · [План](../../starozhil/PLAN.md#task-C362) |
 | C361 | Данные КП | [Отчёт](C361-offer-data/REPORT.md) · [План](../../starozhil/PLAN.md#task-C361) |
 | C353–C360 | Качество проекта, таблицы и приёмка | [ТЗ](quality-20261218/TZ.md) · [Отчёт](quality-20261218/REPORT.md) · [План](../../starozhil/PLAN.md#task-C353) |

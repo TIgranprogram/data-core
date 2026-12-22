@@ -10,6 +10,9 @@ S — маленькая правка, S/M — небольшое изменен
 
 ### Ежедневные сценарии сотрудников
 
+<a id="task-C365"></a>
+- [ ] **C365** · Статусы позиций, переходы в проектирование и изготовление, остаток, реестр и скорость. · L · P1 · [ТЗ](../docs/crew/C365-production-flow/TZ.md) · участок: salesorders, design, work
+
 <a id="task-C362"></a>
 - [x] **C362** · Реестры КП, заказов, продукции, модулей и деталей. Office v2.322. [Приёмка](../docs/crew/C362-registry/UI-REVIEW.md) · [Выпуск](../docs/crew/C362-registry/REPORT.md). · L · P1 · [ТЗ](../docs/crew/C362-registry/TZ.md) · участок: offers, salesorders, products, modules, parts
 

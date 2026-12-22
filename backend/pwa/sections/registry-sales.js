@@ -58,8 +58,17 @@ function registryLineState(l, o) {
   return state && state !== '—' ? fact + ' · ' + state : fact;
 }
 
+function remaining(l, o) {
+  if (l.cancelledAt || o.stage === 'cancelled' || !Number.isFinite(l.qty) || l.qty <= 0 ||
+      !Number.isFinite(l.shipped) || l.shipped < 0 || l.shipped > l.qty) return '—';
+  return [qty(l.qty - l.shipped), l.unit].filter(Boolean).join(' ');
+}
+
 function lineProgress(l) {
   if (isService(l)) return 'Услуга';
+  const work = { waiting: 'Ожидает запуска', work: 'В изготовлении',
+    done: 'Задачи изделия выполнены', cancelled: 'Задачи изделия отменены' }[l.workState];
+  if (work) return work;
   const state = ({ queue: 'В очереди на проектирование', work: 'Проектирование', paused: 'Проектирование приостановлено',
     done: 'Спроектировано', cancelled: 'Проектирование отменено' })[l.designState];
   if (state) return state;
@@ -74,9 +83,9 @@ export const orderRegistry = (names) => ({
   tabs: (r) => [
     { label: 'Позиции', render: () => table({
       label: 'Состав заказа', empty: { title: 'В заказе пока нет позиций' },
-      columns: [{ label: 'Договор' }, { label: 'Позиция' }, { label: 'Количество', num: true }, { label: 'Состояние позиции' }],
+      columns: [{ label: 'Договор' }, { label: 'Позиция' }, { label: 'Количество', num: true }, { label: 'Осталось отгрузить', num: true }, { label: 'Состояние позиции' }],
       rows: (r.orders || []).flatMap((o) => (o.lines || []).map((l) => ({ cells: [
-        o.orderNo || '—', l.title, [qty(l.qty), l.unit].filter(Boolean).join(' '), registryLineState(l, o),
+        o.orderNo || '—', l.title, [qty(l.qty), l.unit].filter(Boolean).join(' '), remaining(l, o), registryLineState(l, o),
       ] }))),
     }) },
     { label: 'Основное', render: () => infoCard({ facts: [
