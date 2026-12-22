@@ -101,7 +101,10 @@ function renderNav() {
   t.dataset.section = 'all';
   t.title = 'Проверки, отчёты, копии и стенды делают Claude и расписание сами. Нужны — откройте здесь';
   t.onclick = () => { S.all = !S.all; try { localStorage.setItem('pult.all', S.all ? '1' : '0'); } catch { /* без памяти */ } render(); };
-  box.append(t);
+  const mode = el('button', 'nav-item nav-all', quick.classic ? 'Упрощённый режим' : 'Исходный режим');
+  mode.id = 'quickMode';
+  mode.onclick = () => { quick.classic = !quick.classic; saveQuick(); render(); };
+  box.append(t, mode);
   if (activeSection) [...box.querySelectorAll('button')].find(button => button.dataset.section === activeSection)?.focus({ preventScroll: true });
   scroller.scrollTop = scrollTop;
 }
@@ -170,6 +173,7 @@ function card(c) {
   const meta = el('div', 'meta');
   updateCardMeta(meta, c);
   box.append(el('h3', '', c.title));
+  if (!quick.classic) addPin(box, c);
   if (!c.unavailable) box.append(el('p', '', c.hint));
   box.append(meta);
   for (const p of c.params) {
@@ -411,7 +415,88 @@ function renderNow() {
   $('now').replaceChildren(box);
 }
 
+const quickKey = 'pult.quick.v1';
+const quick = { pins: [], counts: Object.create(null), classic: false };
+function loadQuick() {
+  try {
+    const data = JSON.parse(localStorage.getItem(quickKey) || '{}');
+    quick.classic = data?.classic === true;
+    for (const { id } of S.catalog.commands) {
+      if (Array.isArray(data?.pins) && data.pins.includes(id)) quick.pins.push(id);
+      const n = data?.counts?.[id];
+      if (Number.isSafeInteger(n) && n > 0) quick.counts[id] = n;
+    }
+  } catch { /* Повреждённая или отключённая память не мешает работе. */ }
+}
+function saveQuick() {
+  try { localStorage.setItem(quickKey, JSON.stringify(quick)); } catch { /* Только в памяти. */ }
+}
+function countManual(id) {
+  const key = Object.keys(PAIRS).find(k => PAIRS[k] === id) || id;
+  quick.counts[key] = Math.min(Number.MAX_SAFE_INTEGER, (quick.counts[key] || 0) + 1);
+  saveQuick();
+  if (!quick.classic && S.section === 'now' && !S.query) renderQuick();
+}
+function addPin(box, c) {
+  const pinned = quick.pins.includes(c.id);
+  const button = el('button', 'ghost pin', pinned ? '★ Открепить' : '☆ Закрепить');
+  button.setAttribute('aria-pressed', String(pinned));
+  button.onclick = () => {
+    if (pinned) quick.pins = quick.pins.filter(id => id !== c.id);
+    else quick.pins.push(c.id);
+    saveQuick();
+    if (S.section === 'now' && !S.query) renderQuick();
+    else { button.remove(); addPin(box, c); }
+  };
+  box.append(button);
+}
+
+// Панель не заменяет поручения и не создаёт собственного пути запуска.
+function renderQuick() {
+  const root = $('quick');
+  const open = root.querySelector('details')?.open || false;
+  root.replaceChildren();
+  if (quick.classic || S.section !== 'now' || S.query) return;
+  const shown = S.catalog.commands.filter(shownCmd);
+  const all = shown.filter(c => !shown.some(x => PAIRS[x.id] === c.id));
+  const pinned = all.filter(c => quick.pins.includes(c.id));
+  const frequent = all.filter(c => !pinned.includes(c) && quick.counts[c.id] >= 2)
+    .sort((a,b) => quick.counts[b.id] - quick.counts[a.id]).slice(0, 4);
+  const list = all.filter(c => !pinned.includes(c) && !frequent.includes(c));
+  for (const [title, cls, items] of [['Закреплено', 'pinned', pinned], ['Часто используемые', 'frequent', frequent]]) {
+    if (!items.length) continue;
+    const group = el('div', `cards ${cls}`);
+    group.append(...items.map(quickCard));
+    root.append(el('h2', 'sub-head', title), group);
+  }
+  if (!pinned.length && !frequent.length) root.append(el('p', '', 'Откройте «Ещё» и закрепите нужные команды. Частые появятся после двух ручных запусков.'));
+  const more = el('details');
+  more.open = open;
+  more.append(el('summary', 'ghost', `Ещё · ${list.length}`));
+  const grid = el('div', 'cards');
+  more.append(grid);
+  function populate() {
+    if (!more.open || grid.childElementCount) return;
+    grid.append(...list.map(quickCard));
+  }
+  more.ontoggle = populate;
+  populate();
+  root.append(more);
+}
+
+function quickCard(c) {
+  if (c.id !== 'ait-run') return card(c);
+  // Тестер управляет состоянием кнопки в своём разделе.
+  const link = el('button', 'ghost', `Открыть раздел: ${c.title}`);
+  link.onclick = () => $('nav').querySelector('[data-section="aitester"]').click();
+  const box = el('article', 'card');
+  box.append(link);
+  addPin(box, c);
+  return box;
+}
+
 function render() {
+  renderQuick();
   renderNav();
   const showIntake = intakeVisible();
   $('intakeSide').hidden = !showIntake;
@@ -539,7 +624,14 @@ function refreshVisibleStatus() {
   const section = S.section;
   renderNav();
   if (section !== S.section) return render();
-  if (S.section === 'now' && !S.query) return refreshNow();
+  if (S.section === 'now' && !S.query) {
+    refreshNow();
+    for (const box of $('quick').querySelectorAll('.card[data-id]')) {
+      const c = S.catalog.commands.find(x => x.id === box.dataset.id);
+      if (c) updateCardMeta(box.querySelector('.meta'), c);
+    }
+    return;
+  }
   if (S.section === 'auto' && !S.query) refreshAuto();
   const commands = new Map(S.catalog.commands.map(command => [command.id, command]));
   const switches = new Map(S.catalog.switches.map(item => [item.id, item]));
@@ -566,9 +658,10 @@ async function press(c) {
   return launch(c, {});
 }
 
-async function launch(c, extra) {
+async function launch(c, extra, manual = true) {
   try {
     const r = await api('/api/run', { id: c.id, params: paramsOf(c), ...extra });
+    if (manual && (r.job?.id || r.opened === true)) countManual(c.id);
     if (r.job) { addJob({ ...r.job, lines: [] }); select(r.job.id); return r.job.id; }
   } catch (e) { toast(e.message); }
   return null;
@@ -596,7 +689,7 @@ async function runChain() {
       seen.add(x.todo);
       const c = chainCmd(x);
       if (x.params) S.values[c.id] = { ...(S.values[c.id] || {}), ...x.params };
-      const id = await launch(c, { confirmed: true });
+      const id = await launch(c, { confirmed: true }, false);
       if (!id) break;
       const j = await waitJob(id);
       if (j.state === 'fail') { toast(`Остановлено: ошибка в «${x.title}»`); break; }
@@ -851,10 +944,14 @@ async function readStatus() {
 }
 
 async function start() {
+  const panel = el('div');
+  panel.id = 'quick';
+  $('now').after(panel);
   S.catalog = await api('/api/catalog');
   const [section, query] = location.hash.slice(1).split('?');
   if (standaloneSections.has(section)) S.section = section;
   if (section === intakeSection && query) intake.selectMaterial(new URLSearchParams(query));
+  loadQuick();
   S.all = allMode();
   S.schedule = await api('/api/schedule').catch(() => null);
   renderLegend();

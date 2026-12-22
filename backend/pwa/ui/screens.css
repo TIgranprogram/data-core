@@ -1197,6 +1197,10 @@ table.cal tr.pend th, table.cal tr.pend td { color: var(--muted); font-style: it
 .invl-bar .invl-f { min-width: 0; max-width: 100%; }
 .invl-period { display: inline-flex; gap: var(--s1); align-items: center; }
 .invl-list { display: flex; flex-direction: column; gap: var(--s2); }
+@media (max-width: 720px) {
+  .invl-tab .sb-x { width: 44px; height: 44px; }
+  .invl-tab .sb input { padding-right: 52px; }
+}
 .invl-row { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .invl-head { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; width: 100%; padding: var(--s3); text-align: left; background: none; border: 0; cursor: pointer; color: inherit; font: inherit; }
 .invl-head .invl-no { font-weight: 600; }
@@ -1500,7 +1504,19 @@ body:has(.drawer:not(.docked)) .chat-win { z-index: 40; }
 .of-total { font-weight: 600; }
 .of-bg { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
 .of-bg select { flex: 1; min-width: 160px; }
-@media (max-width: 600px) { .of-l1 { grid-template-columns: 1.5em minmax(0,1fr) 28px; } .of-l1 > input { display: none; } .of-l1 > .of-sum { display: none; } .of-l3 { grid-template-columns: 1fr 1fr; } }
+.of-line > .muted { overflow-wrap: anywhere; }
+.of-sum, .of-total { white-space: normal; overflow-wrap: anywhere; min-width: 0; }
+.of-line input, .of-l1 > div { min-width: 0; width: 100%; }
+@media (max-width: 720px) {
+  .of-l1 { grid-template-columns: 1.5em repeat(2, minmax(0,1fr)) 44px; }
+  .of-l1 > input:first-of-type { grid-column: 2 / 4; }
+  .of-l1 > button { grid-column: 4; grid-row: 1; }
+  .of-l1 > input:nth-of-type(2) { grid-column: 1 / 3; }
+  .of-l1 > input:nth-of-type(3) { grid-column: 3 / 5; }
+  .of-l1 > div, .of-l1 > .of-sum { grid-column: 1 / -1; }
+  .of-l3 { padding-left: 0; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .of-add { flex-wrap: wrap; }
+}
 .of-items { margin: 0; padding-left: var(--s5); display: flex; flex-direction: column; gap: var(--s2); }
 
 /* === Мастер заполнения паспорта === */
