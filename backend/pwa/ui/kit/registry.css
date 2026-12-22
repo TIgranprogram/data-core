@@ -54,3 +54,8 @@ html table.list td.part-thumb .pic { width: 32px; height: 32px; }
 .toolbar.registry-filters { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .toolbar.registry-filters > :not(.search, .btn) { flex: 1 1 10rem; min-width: 0; }
 .toolbar.registry-filters > .search { flex: 2 1 16rem; min-width: 0; }
+.registry-body table.list.order-registry-lines :is(td, th).k-col-wrap { white-space: normal; overflow-wrap: anywhere; min-width: 7rem; max-width: none; }
+.registry-body table.list.order-registry-lines td.part-thumb .mt-nopic { white-space: normal; line-height: 1.1; width: 42px; }
+table.list td.clip.order-contracts { min-width: 7rem; width: 14%; }
+table.list td.clip.order-customer { min-width: 9rem; width: 18%; }
+.registry-body table.list.order-registry-lines .num { width: 1%; white-space: nowrap; }
