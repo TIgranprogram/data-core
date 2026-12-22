@@ -11,7 +11,7 @@ S — маленькая правка, S/M — небольшое изменен
 ### Ежедневные сценарии сотрудников
 
 <a id="task-C366"></a>
-- [ ] **C366** · [Перенос макета 57](../docs/crew/C366-mock-transfer/TZ.md) · L · P0 · [Матрица 110 экранов](../docs/crew/C366-mock-transfer/MATRIX.md) · участок: offers
+- [ ] **C366** · [Перенос макета 57](../docs/crew/C366-mock-transfer/TZ.md) · L · P0 · [Матрица 110 экранов](../docs/crew/C366-mock-transfer/MATRIX.md) · участок: offers · Создание КП выпущено в v2.341, остальная матрица открыта.
 
 <a id="task-C365"></a>
 - [x] **C365** · Office v2.338. [Приёмка](../docs/crew/C365-production-flow/REPORT.md). Статусы позиций, переходы в проектирование и изготовление, остаток, реестр и скорость. · L · P1 · [ТЗ](../docs/crew/C365-production-flow/TZ.md) · участок: salesorders, design, work
