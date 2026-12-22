@@ -1,12 +1,41 @@
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { catalogFacetQuery } from '../core/facets.js';
+import { qty } from '../core/format.js';
+import { catalogFacetQuery, normSearch } from '../core/facets.js';
 import { actions, button, facetFilter, hint, row, searchBox, stack } from '../ui/kit/index.js';
 import { moveMenuFocus } from '../ui/kit/pop-menu.js';
 
 const pageSize = 30;
 const minLength = 2;
 const normalize = value => value.replace(/\s+/g, ' ').trim();
+
+// Одна подпись для строки, доступного имени кнопки и подтверждения выбора.
+function materialTitle(item) {
+  const section = item.sectionProfile;
+  const size = section?.state === 'complete' ? section.label : item.assortment?.trim();
+  const parts = [item.name];
+  const dims = item.dims || {};
+  const name = normSearch(item.name);
+  if (size) {
+    const key = normSearch(size);
+    const index = name.indexOf(key);
+    const thread = /^м(\d+(?:\.\d+)?)х(\d+(?:\.\d+)?)$/u.exec(key);
+    // «Болт М10» и «М10×30» → «Болт М10×30».
+    if (thread && name.endsWith('м' + thread[1])) parts[0] += '×' + thread[2].replace('.', ',');
+    else if (index < 0 || /[\d.]/.test(name[index - 1]) || /[\d.]/.test(name[index + key.length])) parts.push(size);
+  } else {
+    const axes = [['diameter', 'диаметр'], ['width', 'ширина'], ['height', 'высота'], ['depth', 'глубина'], ['thickness', 'толщина']];
+    for (const [key, label] of axes) {
+      if (dims[key] > 0) parts.push(label + ' ' + qty(dims[key]) + ' мм');
+    }
+  }
+  if (dims.length > 0) {
+    const title = normSearch(parts.join(' '));
+    const measured = [...title.matchAll(/(?:х|длина\s+)(\d+(?:\.\d+)?)/gu)].some(m => Number(m[1]) === dims.length);
+    if (!measured) parts.push('длина ' + qty(dims.length) + ' мм');
+  }
+  return parts.filter(Boolean).join(' · ');
+}
 
 export function supplierMaterialPick(onPick) {
   let query = '', ft, page = 1, total = 0, version = 0, timer;
@@ -72,14 +101,15 @@ export function supplierMaterialPick(onPick) {
       facets.receive(response);
       const options = (response.items || []).map(item => {
         const article = item.article || item.supplierArticle || item.sku;
-        const label = [item.name, article].filter(Boolean).join(' · ');
+        const title = materialTitle(item);
+        const label = [title, article].filter(Boolean).join(' · ');
         const pick = button({ label: 'Выбрать', size: 'S', cls: 'k-hover', onClick: () => {
           reset();
           onPick(item.id, label);
           search.focus();
         } });
         pick.setAttribute('aria-label', 'Выбрать: ' + label);
-        return row({ title: item.name, meta: [article, item.categoryName].filter(Boolean).join(' · '), action: pick });
+        return row({ title, meta: [article, item.categoryName].filter(Boolean).join(' · '), action: pick });
       });
       results.replaceChildren(...options);
       status.replaceChildren(hint(total ? 'Найдено: ' + total + (total > pageSize ? ' · Страница ' + page + ' из ' + Math.ceil(total / pageSize) : '')
