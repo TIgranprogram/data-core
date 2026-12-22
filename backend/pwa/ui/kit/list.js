@@ -1,17 +1,16 @@
 import { exportList } from '../list-export.js';
 import { filterPanel } from './filter-panel.js';
 import { searchBox } from './searchbox.js';
-import { enhanceSelect } from './index.js';
+import { button, enhanceSelect, toast } from './index.js';
 import { api, canEditSection, session } from '../../core/api.js';
 import { h } from '../../core/dom.js';
 import { failBlock } from './busy.js';
-import { moreSentinel } from './auto-more.js';
+import { listPagination } from './auto-more.js';
 import { qty, plural } from '../../core/format.js';
 import { patch as patchRoute, current } from '../../core/router.js';
 import { mountBoard } from '../board.js';
 import { icon } from '../icons.js';
 import { openPopMenu } from './pop-menu.js';
-import { button } from './index.js';
 import { reportSlow } from '../../core/errors.js';
 import { mark } from './mark.js';
 import { viewStore, listKeys, listQuery } from './list-view.js';
@@ -35,7 +34,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     setTimeout(() => { const c = current(); if (c.section === section.id && !Object.keys(c.params).length) patch(L.defaults); }, 0);
   }
   const { savedView, saveView, st, filterState, openTable, openBoard } = viewStore(L, () => P, patch);
-  let rows = [];
+  let rows = [], rawRows = [], lastResp = null;
   const registry = L.registry && registryView(section, onOpen, () => { if (bulkOn) paintBulk(); }, () => { if (!destroyed) return load({ keep: true }); });
   const countEl = h('span', { class: 'count' });
   const btnTable = h('button', { type: 'button', onclick: () => openTable() }, icon('table'), L.gantt ? 'Список' : 'Таблица');
@@ -49,7 +48,8 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   let tableSnapshot = null;
   const doExport = (btn) => {
     const snapshot = L.columnsFor || L.sortFor ? tableSnapshot : { columns: L.columns, query: currentQuery(), sort: st().sort };
-    if (snapshot) exportList({ title: section.title, path: L.path, ...snapshot, maxRows: L.exportLimit }, btn);
+    if (!snapshot) { btn.focus({ preventScroll: true }); return toast('Сначала загрузите список', { tone: 'warn', notice: false }); }
+    exportList({ title: section.title, path: L.path, ...snapshot, maxRows: L.exportLimit }, btn);
   };
   // «Ещё ▾» (аудит П2): второстепенные действия и «⇩ Excel» — одним меню, в шапке одна главная кнопка
   const moreBtn = h('button', { class: 'btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', title: 'Остальные действия' }, 'Ещё ▾');
@@ -61,7 +61,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   };
   moreBtn.onclick = () => openPopMenu({ anchor: moreBtn, side: 'down', groups: moreGroups() });
   moreBtn.hidden = !canExport && !(L.moreActions && canEditSection(section));
-  const exportBtn = moreBtn;
   // общий поиск (ПО.3): пусто = весь список — q убирается из адреса и запроса, страница — на первую
   const defaultSearch = L.searchPlaceholder || 'Поиск…';
   const sb = searchBox({ value: P.q || '', placeholder: defaultSearch, onSearch: (q) => patch({ q: q || undefined, page: undefined }) });
@@ -76,7 +75,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     h('span', { class: 'spacer' }),
     registry?.collapseAll, registry?.mode, viewSwitch,
     ...(L.headActions && (L.canHeadActions ? L.canHeadActions() : canEditSection(section)) ? L.headActions(() => load()) : []),
-    exportBtn,
+    moreBtn,
     canCreate ? h('button', { class: 'btn btn-primary', type: 'button', onclick: onCreate, title: 'Клавиша N' }, '+ ' + (L.createLabel || 'Создать')) : null);
   const controls = {};
   const sideParts = []; // выпадающие списки/даты левой панели
@@ -113,8 +112,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   const chipsBox = h('div', { class: sideChips ? 'ls-chips' : L.wrapChips ? 'chips chips-wrap' : 'chips' });
   const hintBox = h('div', { class: 'list-hint', hidden: true });
   let chipOpts = null;
-  let lastResp = null;
-  let rawRows = [];
   Promise.all(chipFilters.map((f) => Promise.resolve(f.options()))).then((o) => { chipOpts = o; renderChips(); });
   function renderChips() { paintChips({ chipsBox, chipFilters, chipOpts, sideChips, P, isBoard: st().board, lastResp, openTable }); }
   const theadRow = h('tr');
@@ -237,19 +234,25 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     // галерея («Продукция», «Паспорта»): таблица скрыта — то же состояние («ничего не найдено», загрузка, ошибка) здесь
     galleryBox.replaceChildren(make());
   }
-  let seq = 0; let destroyed = false;
-  let loaded = false;
+  function loadFailed(e, append) {
+    loadingMore = false;
+    if (append) { moreNote.textContent = ''; foot.replaceChildren(failBlock(e, () => load({ append: true }))); return; }
+    panel.classList.remove('loading');
+    lastResp = null; countEl.textContent = ''; renderChips();
+    extra?.receive?.({ catalogFacets: {} });
+    rows = []; rawRows = []; // Скрытые строки не должны открываться стрелками или попадать в выбор.
+    stateRow(() => failBlock(e, () => load())); foot.replaceChildren();
+    downloads?.reset(); exitBulkMode();
+  }
+  let seq = 0, destroyed = false, loaded = false;
   const currentQuery = (isBoard = false) => listQuery(L, P, activeFilters(), isBoard);
   // ПГ-1: автоподгрузка — строки добавляются при прокрутке к низу; адресный page не используется
   let pagesLoaded = 1, loadingMore = false;
-  const moreNote = h('span', { class: 'muted' });
-  const canMore = () => !destroyed && !loadingMore && lastResp && rows.length < lastResp.total && !panel.classList.contains('loading') && !st().board && !st().gantt && !L.periods?.(P);
-  // таблица прокручивается в своём окне .table-wrap: подвал вне окна всегда виден и тянул бы страницы подряд → в окне свой наблюдатель, у подвала — только без таблицы (карточки, галерея)
-  const watch = moreSentinel({ hasMore: () => canMore() && !tableWrap.offsetParent, onMore: () => load({ append: true }) }), sentinel = watch.el;
-  const watchIn = moreSentinel({ root: tableWrap, hasMore: canMore, onMore: () => load({ append: true }) }); tableWrap.append(watchIn.el);
-  const rewatch = () => { watch.rewatch(); watchIn.rewatch(); };
+  const canMore = () => !destroyed && !loadingMore && tableSnapshot && lastResp && rows.length < lastResp.total && !panel.classList.contains('loading') && !st().board && !st().gantt && !L.periods?.(P);
+  const { sentinel, rewatch, destroy: stopMore, deferMore, moreNote } = listPagination({ tableWrap, tbody, registry, opened: () => P.open, canMore, load });
   async function load(opt = {}) {
     if (destroyed || (opt.append && !canMore())) return;
+    if (!opt.append) tableSnapshot = null; // Подгрузка и Excel ждут первую страницу новой выборки.
     const my = ++seq, loadT0 = performance.now();
     loadingMore = !!opt.append;
     let { limit, page, sort, board: isBoard, gallery: isGallery, gantt: isGantt } = st();
@@ -258,9 +261,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     let query;
     try { query = await currentQuery(isBoard); } catch (e) {
       if (my !== seq || destroyed) return;
-      panel.classList.remove('loading'); loadingMore = false;
-      stateRow(() => failBlock(e, () => load()));
-      return;
+      return loadFailed(e, opt.append);
     }
     if (my !== seq || destroyed) return;
     // query может загрузить контекст зоны. Его чистые колонки/default нужны до запроса и заголовка.
@@ -303,6 +304,10 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     try {
       if (append) {
         resp = await pull(pagesLoaded + 1);
+        if (my === seq && opt.automatic && deferMore()) {
+          loadingMore = false; moreNote.textContent = '';
+          return;
+        }
         if (my === seq) { resp = { ...resp, items: [...rawRows, ...resp.items] }; pagesLoaded++; }
       } else if (infinite && opt.keep && pagesLoaded > 1) {
         const n = pagesLoaded; resp = await pull(1);
@@ -310,12 +315,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       } else resp = await pull(page);
     } catch (e) {
       if (my !== seq) return;
-      loadingMore = false;
-      if (append) { moreNote.textContent = ''; foot.replaceChildren(failBlock(e, () => load({ append: true }))); return; }
-      panel.classList.remove('loading');
-      stateRow(() => failBlock(e, () => load()));
-      foot.replaceChildren();
-      return;
+      return loadFailed(e, append);
     }
     if (my !== seq) return;
     loaded = true; loadingMore = false;
@@ -394,6 +394,6 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     // после записи (dc:changed): строки, числа плиток и шаги «Уточнить» обновляются на месте, без мигания
     reload: (row) => { if (tilesBox) loadTiles(true); extra?.update(P, st()); if (st().gantt && gantt) return gantt.reload(); return st().board && board ? (row && board.reloadFor ? board.reloadFor(row) : board.reload()) : load({ keep: true }); },
     focusSearch: () => sb.focus(),
-    destroy: () => { destroyed = true; downloads?.reset(); seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); watch.destroy(); watchIn.destroy(); },
+    destroy: () => { destroyed = true; downloads?.reset(); seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); stopMore(); },
   };
 }

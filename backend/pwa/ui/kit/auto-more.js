@@ -101,3 +101,30 @@ export function autoMore({ load, render, root, limit = 30, skeleton = false, cls
     destroy: () => { S.destroyed = true; S.seq++; sen.destroy(); },
   };
 }
+
+export function listPagination({ tableWrap, tbody, registry, opened, canMore, load }) {
+  // таблица прокручивается в своём окне .table-wrap: подвал вне окна всегда виден и тянул бы страницы подряд → в окне свой наблюдатель, у подвала — только без таблицы (карточки, галерея)
+  // Автоподгрузка перестраивает tbody. Не снимаем раскрытие и фокус при переходе в карточку.
+  let deferredMore = false;
+  const readingRow = () => registry && (opened() || tbody.querySelector('.registry-preview'));
+  function deferMore() {
+    deferredMore = !!(readingRow() || (registry && tbody.querySelector('.registry-toggle:focus')));
+    return deferredMore;
+  }
+  const loadMoreOnScroll = () => { if (!deferMore()) return load({ append: true, automatic: true }); };
+  // После возврата наблюдатель может всё ещё видеть конец таблицы.
+  function resume() {
+    if (!deferredMore || readingRow() || !canMore()) return;
+    if (tableWrap.scrollTop + tableWrap.clientHeight < tableWrap.scrollHeight - 1) return;
+    deferredMore = false;
+    load({ append: true });
+  }
+  tableWrap.addEventListener('scroll', resume);
+  const watch = moreSentinel({ hasMore: () => canMore() && !tableWrap.offsetParent, onMore: loadMoreOnScroll }), sentinel = watch.el;
+  const watchIn = moreSentinel({ root: tableWrap, hasMore: canMore, onMore: loadMoreOnScroll }); tableWrap.append(watchIn.el);
+  const rewatch = () => { watch.rewatch(); watchIn.rewatch(); };
+  return { sentinel, moreNote: h('span', { class: 'muted' }), deferMore, rewatch, destroy() {
+    tableWrap.removeEventListener('scroll', resume);
+    watch.destroy(); watchIn.destroy();
+  } };
+}
