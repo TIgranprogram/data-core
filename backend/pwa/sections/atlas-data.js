@@ -69,7 +69,7 @@ export const NODES = [
     rules: ['КП не меняет изделие: цена в КП — своя, у изделия — базовая.', 'Исключённая строка не входит в согласованную сумму, исходный состав остаётся в истории.', 'Исходное КП и связанный договор не создают два денежных поступления.'],
     docs: ['docs/PRODUCT.md — «КП»', 'docs/MAP.md — offers'], tech: 'offers',
     code: ['backend/src/modules/offers', 'backend/pwa/sections/offers.js', 'backend/pwa/sections/offer-source.js', 'backend/pwa/sections/sales-legal.js', 'backend/pwa/sections/offers/', 'backend/pwa/sections/kp.js'] },
-  { id: 'customercontract', tpl: 'list', tplStatus: 'ok', band: 'sale', col: 2, sec: null,
+  { id: 'customercontract', tpl: 'list', tplStatus: 'ok', band: 'sale', col: 2, sec: 'customercontracts',
     href: '#customercontracts', where: 'Производство → Договоры заказчиков',
     t: 'Договор заказчика', l: ['что подписали:', 'оригинал, условия, сроки и позиции'],
     inside: [
