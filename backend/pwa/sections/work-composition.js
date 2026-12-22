@@ -74,9 +74,11 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
 
   const totalText = () => {
     const t = steps.reduce((a, s) => a + (num(s.hours) || 0) * (s.partRowId ? (num(parts.find((p) => p.id === s.partRowId)?.qty) ?? 1) : 1), 0);
-    return t ? `Часов на одно изделие: ${Math.round(t * 100) / 100}` : 'Часы не заданы';
+    const known = steps.filter(s => num(s.hours) !== null).length;
+    if (!known) return 'Часы не заданы';
+    return 'Часов на одно изделие: ' + qty(Math.round(t * 100) / 100) + (known < steps.length ? ' · неполная норма' : '');
   };
-  const totalEl = h('span', { class: 'muted' }, totalText());
+  const totalEl = h('span', { class: 'muted' });
 
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= steps.length) return; edit(() => { [steps[i], steps[j]] = [steps[j], steps[i]]; }); };
 
@@ -182,6 +184,7 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
   }
 
   function paint() {
+    totalEl.textContent = totalText();
     const all = parts.length + steps.length, ok = parts.filter((p) => p.checked).length + steps.filter((s) => s.checked).length;
     const pending = [...parts, ...steps].filter((r) => !r.checked && (!check || r.saved));
     const factText = fact && Number(fact.hours) > 0 ? `Факт: ${qty(fact.hours)} ч` : ''; // план позиции: сколько реально работали
