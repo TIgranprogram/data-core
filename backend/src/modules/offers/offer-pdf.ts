@@ -347,15 +347,18 @@ export function renderOfferPdf(i: OfferPdfInput): Promise<Buffer> {
       const room = zoneOf(page, zones).bottom - y;
       let end = rest.length;
       if (hOf(rest, width, size) > room) {
-        let lo = 0, hi = end;
+        // Измеряем только целые символы. Индексы slice и поиска пробела остаются в единицах UTF-16.
+        const offsets = [0];
+        for (const symbol of rest) offsets.push(offsets[offsets.length - 1] + symbol.length);
+        let lo = 0, hi = offsets.length - 1;
         while (lo < hi) {
           const mid = Math.ceil((lo + hi) / 2);
-          if (hOf(rest.slice(0, mid), width, size) <= room) lo = mid;
+          if (hOf(rest.slice(0, offsets[mid]), width, size) <= room) lo = mid;
           else hi = mid - 1;
         }
         if (!lo) throw new BadRequestException('Недостаточно места для текста на бланке');
-        const word = rest.slice(0, lo).search(/\s+\S*$/u);
-        end = word > 0 ? word : lo;
+        const word = rest.slice(0, offsets[lo]).search(/\s+\S*$/u);
+        end = word > 0 ? word : offsets[lo];
       }
       text(rest.slice(0, end), ML + inset, y, { size, color, width });
       hitText(key, rest.slice(0, end), ML + inset, y, width);
