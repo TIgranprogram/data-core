@@ -82,10 +82,16 @@ export const orderRegistry = (names) => ({
   label: 'По заказчикам', group: (r) => names(r.customers) || 'Без заказчика',
   tabs: (r) => [
     { label: 'Позиции', render: () => table({
-      label: 'Состав заказа', empty: { title: 'В заказе пока нет позиций' },
-      columns: [{ label: 'Договор' }, { label: 'Позиция' }, { label: 'Количество', num: true }, { label: 'Осталось отгрузить', num: true }, { label: 'Состояние позиции' }],
+      label: 'Состав заказа', cls: 'order-registry-lines', empty: { title: 'В заказе пока нет позиций' },
+      columns: [
+        { label: 'Фото', pic: true, cls: 'pic-cell part-thumb' },
+        ...(r.orders?.length > 1 ? [{ label: 'Договор', wrap: true }] : []),
+        { label: r.orders?.length === 1 && r.orders[0].orderNo ? 'Позиция · договор ' + r.orders[0].orderNo : 'Позиция', wrap: true },
+        { label: 'Количество', num: true }, { label: 'Осталось отгрузить', num: true },
+        { label: 'Состояние позиции', wrap: true },
+      ],
       rows: (r.orders || []).flatMap((o) => (o.lines || []).map((l) => ({ cells: [
-        o.orderNo || '—', l.title, [qty(l.qty), l.unit].filter(Boolean).join(' '), remaining(l, o), registryLineState(l, o),
+        posPic(l.photo, 'sm', { fallback: [] }), ...(r.orders.length > 1 ? [o.orderNo || '—'] : []), l.title, [qty(l.qty), l.unit].filter(Boolean).join(' '), remaining(l, o), registryLineState(l, o),
       ] }))),
     }) },
     { label: 'Основное', render: () => infoCard({ facts: [

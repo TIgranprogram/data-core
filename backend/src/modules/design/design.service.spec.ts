@@ -135,6 +135,22 @@ describe('DesignService', () => {
     );
   });
 
+  it.each([
+    ['work', 'cancelled', 'work'],
+    ['cancelled', 'queue', 'queue'],
+    ['paused', 'done', 'paused'],
+    ['done', 'cancelled', 'done'],
+    ['cancelled', 'done', 'done'],
+    ['done', 'done', 'done'],
+  ])('C356: доска из задач %s и %s выбирает %s', async (first, second, expected) => {
+    const pair = [first, second].map((status, index) => ({
+      _id: id(), orderId, incomeId: line1, seq: index + 1, status, deletedAt: null,
+    }));
+    tasks.rows.push(...pair);
+    const line = (await board.lines(String(orderId))).lines.find((row) => row.incomeId === String(line1));
+    expect(line?.task).toMatchObject({ status: expected, id: String(pair[second === expected ? 1 : 0]._id) });
+  });
+
   it('«в работе» без исполнителя и «приостановлена» без причины — 400', async () => {
     await expect(service.create({ title: 'Свободная', status: 'work' })).rejects.toBeInstanceOf(BadRequestException);
     await expect(service.create({ title: 'Свободная', status: 'paused' })).rejects.toBeInstanceOf(BadRequestException);

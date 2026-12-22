@@ -12,6 +12,7 @@ test('C364 — состояния позиций и фактические от�
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== 'https://orders.test') return route.abort();
+    if (url.pathname === '/photo.svg') return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>' });
     if (url.pathname === '/app/') {
       const index = await readFile(new URL('index.html', root), 'utf8');
       return route.fulfill({ contentType: 'text/html', body: index.match(/<link rel="stylesheet"[^>]+>/g).join('') + '<body></body>' });
@@ -24,7 +25,7 @@ test('C364 — состояния позиций и фактические от�
   const states = await page.evaluate(async () => {
     const { orderRegistry } = await import('./sections/registry-sales.js');
     const lines = [
-      { designState: 'work' }, { designState: 'done' }, { designState: 'queue', shipped: 1 },
+      { designState: 'work', photo: { thumb: '/missing.png', url: '/photo.svg' } }, { designState: 'done' }, { designState: 'queue', shipped: 1 },
       { shipped: 3 }, { shipped: 1, qty: null }, { shipped: 1, cancelledAt: '2026-01-01' },
       { lineType: 'service' }, { matched: true },
       ...['waiting', 'work', 'done', 'cancelled'].map((workState, i) => ({
@@ -39,6 +40,11 @@ test('C364 — состояния позиций и фактические от�
     document.body.append(table);
     return [...table.querySelectorAll('tbody tr')].map(tr => tr.lastElementChild.textContent.trim());
   });
+  assert.equal(await page.getByText('Договор', { exact: true }).count(), 1);
+  await page.waitForFunction(() => document.querySelector('td img')?.naturalWidth === 32);
+  await page.getByRole('button', { name: 'Открыть фото крупно' }).first().click();
+  await page.getByRole('button', { name: 'Закрыть фото' }).click();
+  assert.ok(await page.locator('td .mt-nopic').count() > 0);
   assert.deepEqual(await page.locator('tbody tr td:nth-last-child(2)').allTextContents(),
     ['—', '—', '2', '0', '—', '—', '—', '—', '5 шт.', '3 шт.', '5 шт.', '5 шт.', '—']);
   assert.deepEqual(states, [

@@ -20,7 +20,7 @@ function setup() {
   const mv = { _id: movementId, type: 'out', materialId, qty: 5, delta: -5, date: new Date() };
   const updates = jest.fn(async (_f: unknown, _p: unknown, options: { session: unknown }) => { check('materials.update', options.session); return {}; });
   const connection = { startSession: async () => session, db: { collection: () => ({ updateOne: updates }) } };
-  const movements = { exists: jest.fn(() => query('movements.exists', null)), findOne: jest.fn(() => query('movements.findOne', mv)), create: jest.fn(async () => []), updateOne: jest.fn((_f: unknown, _u: unknown, options: { session: unknown }) => ({ exec: async () => { check('movement.claim', options.session); return { matchedCount: 1 }; } })) };
+  const movements = { exists: jest.fn(() => query('movements.exists', null)), findOne: jest.fn((filter: { clientUid?: string }) => query('movements.findOne', filter.clientUid === 'outer' ? { ...mv, type: 'in', qty: 2, delta: 2 } : mv)), create: jest.fn(async () => []), updateOne: jest.fn((_f: unknown, _u: unknown, options: { session: unknown }) => ({ exec: async () => { check('movement.claim', options.session); return { matchedCount: 1 }; } })) };
   const reservations = { exists: jest.fn(() => query('reservations.exists', null)) };
   const materials = { exists: jest.fn(() => query('materials.exists', true)) };
   const core = { defaultWarehouse: jest.fn(async (s?: unknown) => { check('defaultWarehouse', s); return { _id: warehouseId }; }), loadStorage: jest.fn(async (_w: unknown, _m: unknown, s: unknown) => { check('loadStorage', s); return item; }), markEdited: jest.fn(async () => undefined) };

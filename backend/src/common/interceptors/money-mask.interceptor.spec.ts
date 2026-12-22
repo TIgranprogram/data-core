@@ -35,6 +35,12 @@ describe('MoneyMaskInterceptor — статус оплаты (2026-10-24)', () =
 });
 
 describe('MoneyMaskInterceptor — total (суммы КП)', () => {
+  it('C356: в карточке КП сумму и цены видит только денежная роль', async () => {
+    const offer = { id: '1', total: 2000, agreedTotal: 2000, items: [{ quantity: 2, unitPrice: 1000, total: 2000 }] };
+    expect((await run('user', offer)).out).toEqual({ id: '1', items: [{ quantity: 2 }] });
+    expect((await run('manager', offer)).out).toEqual(offer);
+  });
+
   it('total режется глубже корня, а в корне (пагинация) остаётся', async () => {
     const { out } = await run('user', { items: [{ total: 2000, items: [{ total: 5, name: 'a' }] }], total: 7, page: 1, limit: 20 });
     expect(out.total).toBe(7);

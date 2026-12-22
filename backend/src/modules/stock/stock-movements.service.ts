@@ -37,6 +37,42 @@ export class StockMovementsService {
     private readonly flags?: FeatureFlagService,
   ) {}
 
+  private async previousBatch(clientUid: string, session?: ClientSession) {
+    // Ключ одиночного списания тоже нельзя повторно использовать для пакетного прихода.
+    const prev = await this.movements.findOne({ clientUid, $or: [{ batchId: { $ne: null } }, { type: 'out' }] })
+      .session(session ?? null).lean().exec();
+    if (prev?.type === 'out') throw new ConflictException('Ключ уже использован для списания');
+    return prev;
+  }
+
+  /** Сверяем весь пакет, в том числе строки без собственного clientUid. */
+  private async previousOut(dto: Pick<MoveInput, 'clientUid' | 'salesOrderId' | 'salesOrderLineId' | 'personId' | 'issuedTo' | 'reason' | 'documentRef' | 'writeOff' | 'isReturn'>,
+    quantities: Map<string, number>, batch: boolean, session?: ClientSession) {
+    const filter = { clientUid: dto.clientUid };
+    const head = await this.movements.findOne(filter).session(session ?? null).lean().exec();
+    const conflict = new ConflictException('Ключ уже использован для другой складской операции');
+    if (!head) {
+      if (await this.reservations.findOne(filter).session(session ?? null).lean().exec()) throw conflict;
+      return null;
+    }
+    if (!!head.batchId !== batch || dto.isReturn || (dto.writeOff && !dto.reason?.trim())) throw conflict;
+    const rows = batch ? await this.movements.find({ batchId: head.batchId }).session(session ?? null).lean().exec() : [head];
+    const remaining = new Map(quantities);
+    const id = (v: unknown) => String(v ?? '').toLowerCase();
+    const reason = (v?: string) => v?.trim().toLowerCase().replace(/ё/g, 'е') || '';
+    for (const row of rows) {
+      const key = String(row.materialId);
+      if (row.type !== 'out' || row.reservationId || row.cancelOf || remaining.get(key) !== row.qty ||
+          id(row.salesOrderLineId) !== id(dto.salesOrderLineId) ||
+          ((!dto.salesOrderLineId || dto.salesOrderId) && id(row.salesOrderId) !== id(dto.salesOrderId)) ||
+          id(row.issuedToPersonId) !== id(dto.personId) || (row.issuedTo || '') !== (dto.issuedTo?.trim().slice(0, 200) || '') ||
+          reason(row.reason) !== reason(dto.reason) || (row.documentRef || '') !== (dto.documentRef || '')) throw conflict;
+      remaining.delete(key);
+    }
+    if (remaining.size) throw conflict;
+    return head;
+  }
+
   /** C263: выкл — CRM снова может писать Mongo. Внутренний вызов (чужая транзакция или приход C265) флаг не смотрит. */
   private async assertMoveApi() {
     const on = this.flags ? await this.flags.isEnabled(STOCK_MOVE_API_FLAG) : false;
@@ -80,10 +116,17 @@ export class StockMovementsService {
     if (!Number.isFinite(qty) || (!['adjust', 'count'].includes(dto.type) && qty <= 0) || (dto.type === 'adjust' && qty === 0) || (dto.type === 'count' && qty < 0)) {
       throw new BadRequestException('Укажите количество');
     }
-    if (dto.clientUid) {
+    const outgoing = dto.type === 'out' && dto.clientUid ? new Map([[materialId.toLowerCase(), qty]]) : undefined;
+    if (outgoing) {
+      if (await this.previousOut(dto, outgoing, false, outer)) return outer ? undefined : this.search.getItem(materialId);
+    } else if (dto.clientUid) {
       const movementQuery = this.movements.exists({ clientUid: dto.clientUid });
       if (outer) movementQuery.session(outer);
       let done = await movementQuery;
+      if (done && via !== 'receipt') {
+        const previous = await this.movements.findOne({ clientUid: dto.clientUid }, { type: 1 }).session(outer ?? null).lean().exec();
+        if (previous?.type === 'out') throw new ConflictException('Ключ уже использован для списания');
+      }
       if (!done) {
         const reservationQuery = this.reservations.exists({ clientUid: dto.clientUid });
         if (outer) reservationQuery.session(outer);
@@ -109,16 +152,23 @@ export class StockMovementsService {
     let repeat = false;
     const run = async (session: ClientSession) => {
       repeat = false;
-      await claimStockLinks(this.connection.db!, session, [target, resTarget]);
+
       // повтор проверяется внутри транзакции первой строкой: параллельный двойной вызов не проведёт движение дважды (HARDEN-1 п.5)
-      if (dto.clientUid) {
-        const done = (await this.movements.findOne({ clientUid: dto.clientUid }, { _id: 1 }).session(session).lean().exec()) || (await this.reservations.findOne({ clientUid: dto.clientUid }, { _id: 1 }).session(session).lean().exec());
+      if (outgoing) {
+        // Разные материалы не конфликтуют при записи остатка. Сериализуем проверку ключа.
+        await this.core.lockWarehouse(session);
+        if (await this.previousOut(dto, outgoing, false, session)) { repeat = true; return; }
+      } else if (dto.clientUid) {
+        const previous = await this.movements.findOne({ clientUid: dto.clientUid }, { type: 1 }).session(session).lean().exec();
+        if (previous?.type === 'out' && via !== 'receipt') throw new ConflictException('Ключ уже использован для списания');
+        const done = previous || (await this.reservations.findOne({ clientUid: dto.clientUid }, { _id: 1 }).session(session).lean().exec());
         if (done) {
           if (via === 'receipt') throw new ConflictException('Ключ прихода уже использован. Обновите карточку заявки.');
           repeat = true;
           return;
         }
       }
+      await claimStockLinks(this.connection.db!, session, [target, resTarget]);
       if (dto.type === 'count') await this.assertSingleCountStorage(wh._id as Types.ObjectId, [matId], session);
       if (first) await first(session);
       // Приёмка в той же транзакции проверяет склад и пишет позицию. Смена категории вызывает повтор проверки.
@@ -214,8 +264,8 @@ export class StockMovementsService {
     if (dto.type === 'in' && /^SupplyRequest:/i.test(dto.documentRef?.trim() || '')) {
       throw new BadRequestException('Приход по заявке оформите в разделе «Заявки»');
     }
-    if (dto.clientUid) {
-      const prev = await this.movements.findOne({ clientUid: dto.clientUid, batchId: { $ne: null } }).lean().exec();
+    if (dto.clientUid && dto.type !== 'out') {
+      const prev = await this.previousBatch(dto.clientUid);
       if (prev) return this.batchResult(String((prev as { batchId?: Types.ObjectId }).batchId), dto.type);
     }
     // Одна позиция дважды — складываем (приход/списание) или берём последнюю (пересчёт)
@@ -228,6 +278,11 @@ export class StockMovementsService {
       merged.set(l.materialId, dto.type === 'count' ? n : (merged.get(l.materialId) ?? 0) + n);
     }
     const matIds = [...merged.keys()].map((id) => oid(id, 'позиции'));
+    const outgoing = dto.type === 'out' && dto.clientUid ? new Map([...merged].map(([key, n]) => [key.toLowerCase(), n])) : undefined;
+    if (outgoing) {
+      const prev = await this.previousOut(dto, outgoing, true);
+      if (prev) return this.batchResult(String(prev.batchId), dto.type);
+    }
     const mats = await this.materials.find({ _id: { $in: matIds }, deletedAt: null }, { name: 1 }).lean().exec();
     if (mats.length !== matIds.length) throw new NotFoundException('Часть позиций не найдена (удалены?) — обновите страницу');
     const nameOf = new Map(mats.map((m) => [String(m._id), String(m.name)]));
@@ -243,12 +298,16 @@ export class StockMovementsService {
     const session = await this.connection.startSession();
     try {
       await session.withTransaction(async () => {
-        await claimStockLinks(this.connection.db!, session, [soRef]);
         moved = 0; repeatBatch = undefined;
-        if (dto.clientUid) { // повтор — внутри транзакции первой строкой (HARDEN-1 п.5)
-          const prev = await this.movements.findOne({ clientUid: dto.clientUid, batchId: { $ne: null } }).session(session).lean().exec();
+        if (outgoing) {
+          await this.core.lockWarehouse(session);
+          const prev = await this.previousOut(dto, outgoing, true, session);
+          if (prev) { repeatBatch = String(prev.batchId); return; }
+        } else if (dto.clientUid) { // повтор — внутри транзакции первой строкой (HARDEN-1 п.5)
+          const prev = await this.previousBatch(dto.clientUid, session);
           if (prev) { repeatBatch = String((prev as { batchId?: Types.ObjectId }).batchId); return; }
         }
+        await claimStockLinks(this.connection.db!, session, [soRef]);
         if (dto.type === 'count') await this.assertSingleCountStorage(wh._id as Types.ObjectId, matIds, session);
         const items = new Map<string, StorageItemDocument>();
         for (const id of matIds) items.set(String(id), await this.core.loadStorage(wh._id as Types.ObjectId, id, session));

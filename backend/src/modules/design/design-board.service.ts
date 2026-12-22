@@ -143,9 +143,11 @@ export class DesignBoardService {
     });
     const views = await presentTasks(this.connection, visibleTasks);
     const pick = new Map<string, (typeof views)[number]>();
-    for (const t of views) { // по возрастанию seq: открытая перекрывает завершённую, более поздняя завершённая — более раннюю
+    // Как в orderDesignStates. При равном приоритете берём последнюю по seq.
+    const rank = (status: string) => status === 'cancelled' ? 0 : status === 'done' ? 1 : 2;
+    for (const t of views) {
       const cur = pick.get(String(t.incomeId));
-      if (!cur || t.status !== 'done' || cur.status === 'done') pick.set(String(t.incomeId), t);
+      if (!cur || rank(t.status) >= rank(cur.status)) pick.set(String(t.incomeId), t);
     }
     const visibleLines = incomes.filter((i) => designLineAllowed(i, products) || pick.has(String(i._id)));
     const firstPhoto = (p?: Doc) => ((p?.photoIds as Oid[] | undefined) ?? [])[0];

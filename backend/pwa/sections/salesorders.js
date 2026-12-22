@@ -504,8 +504,8 @@ export const salesorders = {
     rowAction: listAction,
     columns: [
       { key: 'productionNo', label: '№ заказа', sort: 'productionNo', cls: 'nowrap', render: (r) => (r.productionNo ? h('b', null, r.productionNo) : h('span', { class: 'muted' }, 'нет №')) },
-      { key: 'orderNos', label: 'Договоры заказчика', cls: 'clip md-hide', render: (r) => h('span', { class: 'muted small', title: names(r.orderNos) }, names(r.orderNos) || '—') },
-      { key: 'customer', label: 'Заказчик', sort: 'customer', cls: 'clip', render: (r) => h('span', { title: names(r.customers) }, names(r.customers)) },
+      { key: 'orderNos', label: 'Договоры заказчика', cls: 'clip md-hide order-contracts', render: (r) => h('span', { class: 'muted small', title: names(r.orderNos) }, names(r.orderNos) || '—') },
+      { key: 'customer', label: 'Заказчик', sort: 'customer', cls: 'clip order-customer', render: (r) => h('span', { title: names(r.customers) }, names(r.customers)) },
       { key: 'companyName', label: 'Наша компания', cls: 'md-hide', render: (r) => names(r.companyNames) || h('span', { class: 'muted' }, '—') },
       { key: 'lineCount', label: 'Поз.', cls: 'num right', render: (r) => {
         const n = orderCounts(r);

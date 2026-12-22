@@ -82,12 +82,16 @@ export class StockCoreService implements OnModuleInit {
     }
   }
 
+  async lockWarehouse(session: ClientSession) {
+    // Общая запись сериализует транзакции даже тогда, когда оба запроса видят пустой набор складов.
+    const result = await this.connection.db!.collection<WarehouseGuard>(warehouseGuardCollection)
+      .updateOne({ _id: defaultWarehouseGuard }, { $inc: { revision: 1 } }, { session });
+    if (!result.matchedCount) throw new ServiceUnavailableException('Блокировка склада ещё недоступна');
+  }
+
   private async withWarehouseGuard<T>(work: (session: ClientSession) => Promise<T>, external?: ClientSession): Promise<T> {
     const run = async (session: ClientSession) => {
-      // Общая запись сериализует транзакции даже тогда, когда оба запроса видят пустой набор складов.
-      const result = await this.connection.db!.collection<WarehouseGuard>(warehouseGuardCollection)
-        .updateOne({ _id: defaultWarehouseGuard }, { $inc: { revision: 1 } }, { session });
-      if (!result.matchedCount) throw new ServiceUnavailableException('Блокировка склада ещё недоступна');
+      await this.lockWarehouse(session);
       return work(session);
     };
     if (external?.inTransaction()) return run(external);
