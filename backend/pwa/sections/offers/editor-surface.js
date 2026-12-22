@@ -69,14 +69,30 @@ export function offerSurface(actions) {
     event.preventDefault();
     const control = event.currentTarget;
     control.setPointerCapture(event.pointerId);
-    const from = { x: event.clientX, y: event.clientY };
-    const client = layer.getBoundingClientRect();
-    const sx = size.width / client.width, sy = size.height / client.height;
+    // Прокрутка с зажатой кнопкой сдвигает лист даже без pointermove.
+    const sheet = layer;
+    const point = (e) => {
+      const box = sheet.getBoundingClientRect();
+      return { x: (e.clientX - box.left) * size.width / box.width, y: (e.clientY - box.top) * size.height / box.height };
+    };
+    const from = point(event);
+    let last = event;
     const ghost = h('span', { class: 'offer-ghost' });
     layer.append(ghost);
-    const offset = (e) => ({ dx: (e.clientX - from.x) * sx, dy: (e.clientY - from.y) * sy });
-    const move = (e) => {
-      const { dx, dy } = offset(e);
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal };
+    const active = () => sheet === layer && control.isConnected && sheet.contains(control) && !actions.busy();
+    const observer = new MutationObserver(() => { if (!active()) cancel(); });
+    const cancel = () => {
+      observer.disconnect();
+      listeners.abort();
+      ghost.remove();
+      if (control.hasPointerCapture(event.pointerId)) control.releasePointerCapture(event.pointerId);
+    };
+    const offset = ({ x, y }) => ({ dx: x - from.x, dy: y - from.y });
+    const paint = () => {
+      if (!active()) return cancel();
+      const { dx, dy } = offset(point(last));
       const scaled = area.key === 'photo' ? Math.max(-area.w + 1, dx + dy > 0 ? Math.max(dx, dy) : Math.min(dx, dy)) : 0;
       const next = mode === 'move' ? { ...area, x: area.x + dx, y: area.y + dy }
         : { ...area, w: Math.max(1, area.w + (area.key === 'table' ? dx : scaled)),
@@ -84,15 +100,13 @@ export function offerSurface(actions) {
       rect(ghost, next, size);
     };
     const finish = (e) => {
-      ghost.remove();
-      control.removeEventListener('pointermove', move);
-      control.removeEventListener('pointerup', finish);
-      control.removeEventListener('pointercancel', finish);
-      control.removeEventListener('lostpointercapture', finish);
-      if (e.type !== 'pointerup' || !layer.contains(control)) return;
-      const delta = offset(e);
+      if (e.pointerId !== event.pointerId) return;
+      cancel();
+      if (e.type !== 'pointerup' || !active()) return;
+      const end = point(e);
+      const delta = offset(end);
       if (Math.hypot(delta.dx, delta.dy) < 2) return;
-      const y = (e.clientY - client.top) * sy;
+      const y = end.y;
       const targets = regions.filter((a) => (area.key === 'row' ? a.key === 'row' : block(a.key)) && idOf(a) !== idOf(area));
       let target = targets.find((a) => y >= a.y && y <= a.y + a.h);
       if (!target && area.key === 'row' && (y < area.y || y > area.y + area.h)) {
@@ -101,10 +115,12 @@ export function offerSurface(actions) {
       actions.drag({ area, mode, ...delta, target, below: !!target && y > target.y + target.h / 2 });
     };
     rect(ghost, area, size);
-    control.addEventListener('pointermove', move);
-    control.addEventListener('pointerup', finish);
-    control.addEventListener('pointercancel', finish);
-    control.addEventListener('lostpointercapture', finish);
+    observer.observe(sheet.ownerDocument, { childList: true, subtree: true });
+    sheet.ownerDocument.addEventListener('scroll', paint, { ...options, capture: true });
+    control.addEventListener('pointermove', (e) => {
+      if (e.pointerId === event.pointerId) { last = e; paint(); }
+    }, options);
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) control.addEventListener(type, finish, options);
   }
   function edit(area, config = actions.field(area)) {
     if (!config || !layer || field || actions.busy()) return;
@@ -166,8 +182,9 @@ export function offerSurface(actions) {
       Object.assign(control.dataset, { area: idOf(area), kind: area.key.split(':')[0], editable: editable ? '1' : '0' });
       control.addEventListener('dblclick', () => edit(area));
       control.addEventListener('keydown', (e) => {
+        if (field || actions.busy()) return;
         if (e.key === 'Enter' && editable) { e.preventDefault(); select(area); edit(area); }
-        if (e.key === 'Delete' && !actions.busy()) { e.preventDefault(); actions.remove(area); }
+        if (e.key === 'Delete') { e.preventDefault(); actions.remove(area); }
       });
       rect(control, area, size);
       layer.append(control);

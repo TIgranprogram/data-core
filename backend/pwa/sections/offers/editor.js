@@ -9,7 +9,7 @@ import { loadOfferParties, partyOptions } from '../offer-memory.js';
 import { offerWriteItems } from '../offer-source.js';
 import { offerPaper } from './editor-paper.js';
 import { offerGeometry, offerSurface } from './editor-surface.js';
-import { blocks, editorControls, group, rowTotal } from './editor-controls.js';
+import { editorError, badNumber, blocks, editorControls, group, incompleteNumber, rowTotal } from './editor-controls.js';
 
 const fields = ['date', 'customer', 'counterpartyId', 'objectName', 'notes', 'terms', 'validUntil', 'prepaymentPercent',
   'productionDays', 'deliveryDays', 'vatMode', 'vatRate', 'delivery', 'bg1Id', 'bg2Id'];
@@ -56,7 +56,13 @@ export async function openOfferEditor(id, onSaved) {
     field: inlineField, drag: dragOnSheet, remove: removeOnSheet, editState: enable,
     busy: () => busy || shown !== seq,
   });
-  const paper = offerPaper((e) => { status.textContent = 'Не удалось показать лист: ' + e.message; }, mountSurface);
+  const pageError = 'Не удалось показать лист. Выберите другой лист или повторите попытку.';
+  let previousStatus = '';
+  const paper = offerPaper(() => {
+    if (status.textContent !== pageError) previousStatus = status.textContent;
+    status.textContent = pageError;
+    retry.hidden = false;
+  }, mountSurface);
   paper.stage.title = 'Двойной щелчок по дате, тексту или ячейке для правки. Выберите фото или таблицу и потяните за маркер.';
   const nav = h('nav', { class: 'bk-toc', 'aria-label': 'Содержание КП' });
   const side = h('aside', { class: 'bk-side', 'aria-label': 'Свойства документа' });
@@ -64,6 +70,8 @@ export async function openOfferEditor(id, onSaved) {
   const pageLabel = h('span', { class: 'num', 'aria-live': 'polite' });
   const previous = btn('Назад', () => showPage(page - 1));
   const next = btn('Далее', () => showPage(page + 1));
+  const retry = btn('Повторить', changed);
+  retry.hidden = true;
   const zoom = segmented({ label: 'Масштаб листа', fit: true, value: 'width',
     items: [{ key: 'fit', label: 'Лист целиком' }, { key: 'width', label: 'По ширине' }, { key: 'large', label: 'Увеличить' }],
     onChange: (mode) => { zoomMode = mode; showPage(page); } });
@@ -75,6 +83,7 @@ export async function openOfferEditor(id, onSaved) {
   const positionCount = h('span', { class: 'num' });
   const quick = (label, key) => btn(label, () => {
     if (surface.editing || busy) return;
+    if (incompleteNumber(side)) return;
     selectView(key);
     nav.querySelector('[aria-current=true]')?.scrollIntoView({ block: 'nearest' });
     side.querySelector('input, textarea, select, button')?.focus();
@@ -88,27 +97,21 @@ export async function openOfferEditor(id, onSaved) {
       h('div', { class: 'offer-toolbar' }, quick('Поля КП', 'document'), quick('Условия', 'terms'),
         addText, positionCount, addPosition),
       h('div', { class: 'bk-main' }, nav, paper.stage, side, frame),
-      h('footer', { class: 'bk-foot' }, h('div', { class: 'bk-ed-row' }, previous, pageLabel, next, zoom.el), status)));
+      h('footer', { class: 'bk-foot' }, h('div', { class: 'bk-ed-row' }, previous, pageLabel, next, zoom.el),
+        h('div', { class: 'bk-ed-row' }, status, retry))));
 
   function edits() {
     return Object.fromEntries(Object.entries(draft).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(initial[key])));
   }
   const body = (changes) => ({ ...changes, expectedUpdatedAt: saved.updatedAt ?? null, ...(saved.legal ? { version: saved.legalVersion } : {}) });
-  function validity() {
-    if (!draft.date) return 'Укажите дату КП';
-    if (!draft.customer?.trim()) return 'Укажите заказчика';
-    if (!draft.items.length) return 'Добавьте хотя бы одну позицию';
-    const width = draft.layout.tableWidthMm;
-    if (width != null && (!Number.isInteger(width) || width < 160 || width > 181)) return 'Укажите ширину таблицы от 160 до 181 мм';
-    const bad = draft.items.findIndex((r) => !r.productName?.trim() || !(r.quantity >= 0.001) || (r.unitPrice != null && !(r.unitPrice >= 0)));
-    if (bad >= 0) return 'Проверьте название, количество и цену строки ' + (bad + 1);
-    return '';
-  }
   function enable() {
+    side.inert = nav.inert = busy || surface.editing;
+    zoom.el.inert = surface.editing;
+    retry.disabled = busy || surface.editing;
     const ready = shown === seq && !!url && !busy && !surface.editing;
     previous.disabled = !ready || page <= 1; next.disabled = !ready || page >= (pageMap?.count || 1);
     addPosition.disabled = busy || surface.editing || draft.items.length >= 300;
-    addText.disabled = !ready || !geometry || (draft.layout.texts?.length || 0) >= 12;
+    addText.disabled = !ready || !paper.ready || !geometry || (draft.layout.texts?.length || 0) >= 12;
     closeButton.disabled = busy || surface.editing;
     downloadButton.disabled = !ready;
     printButton.disabled = !ready || !printReady;
@@ -135,7 +138,7 @@ export async function openOfferEditor(id, onSaved) {
     const grip = h('span', { class: 'offer-grip', title: 'Перетащить для изменения порядка', 'aria-hidden': 'true' }, '⠿');
     const entry = h('div', { class: 'offer-sort', dataset: { sortKind: kind, sortKey: key } }, grip, item);
     draggable(entry, { scroller: nav, targetSel: '[data-sort-kind="' + kind + '"]',
-      canDrop: (el) => nav.contains(el) && el !== entry,
+      canDrop: (el) => !badNumber(side) && nav.contains(el) && el !== entry,
       onDrop: (el) => {
         const list = isRow ? draft.items : draft.layout.blocks;
         const from = isRow ? key : list.indexOf(key);
@@ -147,7 +150,7 @@ export async function openOfferEditor(id, onSaved) {
   }
   let positionOpen = false;
   async function editPosition(existing) {
-    if (positionOpen || busy || surface.editing || existing?.sourceLine || existing?.sourceRowKey) return;
+    if (incompleteNumber(side) || positionOpen || busy || surface.editing || existing?.sourceLine || existing?.sourceRowKey) return;
     if (!existing && draft.items.length >= 300) return;
     positionOpen = true;
     root.inert = true;
@@ -170,7 +173,7 @@ export async function openOfferEditor(id, onSaved) {
     }
   }
   async function removeRow(row) {
-    if (row.sourceLine || row.sourceRowKey) return;
+    if (incompleteNumber(side) || row.sourceLine || row.sourceRowKey) return;
     const confirmed = await confirmDlg('Удалить позицию?', row.productName || 'Новая позиция', { okText: 'Удалить', danger: true });
     const index = draft.items.indexOf(row);
     if (!confirmed || index < 0) return;
@@ -184,7 +187,7 @@ export async function openOfferEditor(id, onSaved) {
         ...draft.items.map((r, n) => navButton(n, (n + 1) + '. ' + (r.productName || 'Новая позиция'), rowTotal(r)))));
   }
   function selectView(key, follow = true) {
-    if (surface.editing) return;
+    if (surface.editing || incompleteNumber(side)) return;
     view = key; paintNav(); if (follow && selectedPage()) showPage(selectedPage());
     side.replaceChildren(editorControls({ draft, saved, view, parties, backgrounds: backgrounds.items || [],
       changed, paintNav, selectView, editPosition, removeRow, removeText }));
@@ -234,7 +237,7 @@ export async function openOfferEditor(id, onSaved) {
   }
   async function removeText(key) {
     const text = textByKey(key);
-    if (!text || !await confirmDlg('Удалить текст?', text.text.slice(0, 150), { okText: 'Удалить', danger: true })) return;
+    if (incompleteNumber(side) || !text || !await confirmDlg('Удалить текст?', text.text.slice(0, 150), { okText: 'Удалить', danger: true })) return;
     draft.layout.texts = draft.layout.texts.filter((entry) => entry !== text);
     if (!draft.layout.texts.length) delete draft.layout.texts;
     draft.layout.blocks = draft.layout.blocks.filter((entry) => entry !== key);
@@ -273,9 +276,12 @@ export async function openOfferEditor(id, onSaved) {
     changed(); selectView(next);
   }
   function mountSurface(layer, props) {
+    if (props.page === page && shown === seq) retry.hidden = true;
     const active = geometry;
     const data = active?.pages?.[props.page - 1] || surfaces.get(props.page)?.regions;
+    if (status.textContent === pageError && props.page === page) status.textContent = previousStatus;
     surface.mount(layer, props, data);
+    enable();
     if (!active?.paged || surfaces.has(props.page)) return;
     const entry = {};
     const fetch = active.load({ geometryPage: props.page });
@@ -325,14 +331,17 @@ export async function openOfferEditor(id, onSaved) {
       status.textContent = Object.keys(changes).length ? 'Есть несохранённые изменения' : 'Сохранённая версия';
     } catch (e) {
       if (stamp !== seq || !root.isConnected) return;
+      paper.invalidate();
+      retry.hidden = false;
       status.textContent = e.message || 'Не удалось получить PDF'; enable();
     }
   }
   function changed() {
+    retry.hidden = true;
     clearTimeout(timer);
     const stamp = ++seq;
     paintNav(); enable(); surface.refresh();
-    const error = validity();
+    const error = editorError(side, draft);
     status.textContent = error || 'Готовим печатные страницы…';
     if (!error) timer = setTimeout(() => preview(stamp), 450);
   }
@@ -349,7 +358,7 @@ export async function openOfferEditor(id, onSaved) {
       await preview(++seq);
     } catch (e) { status.textContent = e.message; toastError(e); }
     finally {
-      busy = false; side.inert = nav.inert = false;
+      busy = false;
       // Общий обработчик кнопки восстанавливает disabled после асинхронного действия.
       setTimeout(enable, 0);
     }
@@ -364,7 +373,7 @@ export async function openOfferEditor(id, onSaved) {
     const a = h('a', { href: url, download: name }); root.append(a); a.click(); a.remove();
   }
   async function close() {
-    if (busy || surface.editing || (Object.keys(edits()).length && !await confirmDlg('Закрыть без сохранения?', 'Изменения КП будут потеряны.', { okText: 'Закрыть без сохранения', danger: true }))) return;
+    if (busy || surface.editing || ((badNumber(side) || Object.keys(edits()).length) && !await confirmDlg('Закрыть без сохранения?', 'Изменения КП будут потеряны.', { okText: 'Закрыть без сохранения', danger: true }))) return;
     clearTimeout(timer); paper.close(); seq++;
     document.removeEventListener('keydown', keydown, true);
     root.remove(); if (url) URL.revokeObjectURL(url);

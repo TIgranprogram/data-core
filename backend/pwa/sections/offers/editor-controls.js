@@ -7,10 +7,45 @@ export const group = (title, ...body) => h('section', { class: 'bk-panel' },
   h('header', { class: 'bk-panel-h' }, h('h3', { class: 'bk-toc-h' }, title)), ...body);
 const field = (label, input) => h('label', { class: 'field' }, h('span', null, label), input);
 
+export const badNumber = side => [...side.querySelectorAll('input[type=number]')].find(el => el.validity.badInput);
+export function incompleteNumber(side) {
+  const field = badNumber(side);
+  const details = field?.closest('details');
+  if (details) details.open = true;
+  field?.focus();
+  return !!field;
+}
+
 export function editorControls({ draft, saved, view, backgrounds, parties, changed, selectView, paintNav, editPosition, removeRow, removeText }) {
   const rowIndex = typeof view === 'number' ? view : -1;
   const text = draft.layout.texts?.find((entry) => 'text:' + entry.id === view);
   const target = text || (rowIndex < 0 ? draft : draft.items[rowIndex]);
+  // Браузер возвращает пустую строку и для «5e», и для намеренной очистки.
+  let errorIndex = 0;
+  function numberInput(control, commit) {
+    const { input, el } = control;
+    let message;
+    input.addEventListener('input', () => {
+      if (input.validity.badInput) {
+        if (!message) {
+          message = h('span', { class: 'hint', id: 'offer-number-' + ++errorIndex, role: 'alert' },
+            'Завершите ввод числа или очистите поле.');
+          el.append(message);
+          input.setAttribute('aria-invalid', 'true');
+          input.setAttribute('aria-errormessage', message.id);
+        }
+        changed();
+        return;
+      }
+      if (message) {
+        message.remove(); message = null;
+        input.removeAttribute('aria-invalid');
+        input.removeAttribute('aria-errormessage');
+      } else if (!commit) return; // Наценка применяется отдельной кнопкой.
+      commit?.(input.value === '' ? null : input.valueAsNumber);
+      changed();
+    });
+  }
   function input(key, label, opts = {}) {
     const { area, type = 'text', min, max, length, step, locked, after } = opts;
     const control = area
@@ -18,8 +53,9 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
       : textInput({ label, type, max: length, value: target[key], disabled: locked });
     const el = control.input || control.el.querySelector('textarea');
     for (const [attr, v] of Object.entries({ min, max, step })) if (v !== undefined) el.setAttribute(attr, v);
-    el.addEventListener('input', () => {
-      target[key] = type === 'number' ? (el.value === '' ? null : el.valueAsNumber) : el.value;
+    if (type === 'number') numberInput(control, value => { target[key] = value; });
+    else el.addEventListener('input', () => {
+      target[key] = el.value;
       after?.(target[key]);
       changed();
     });
@@ -36,13 +72,12 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
       const control = textInput({ type: 'number', label, placeholder: '0', value: draft.layout[key]?.[prop] });
       const el = control.input;
       Object.assign(el, { min, max, step: 1 });
-      el.addEventListener('input', () => {
+      numberInput(control, value => {
         const values = { ...draft.layout[key] };
-        if (el.value === '') delete values[prop];
-        else values[prop] = el.valueAsNumber;
+        if (value === null) delete values[prop];
+        else values[prop] = value;
         if (Object.keys(values).length) draft.layout[key] = values;
         else delete draft.layout[key];
-        changed();
       });
       return control.el;
     };
@@ -108,6 +143,7 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
   if (view === 'table') {
     const amount = textInput({ type: 'number', label: 'Наценка на изделия, %', placeholder: '0' });
     const markup = amount.input;
+    numberInput(amount);
     Object.assign(markup, { min: -50, max: 200, step: 'any' });
     const note = h('span', { class: 'hint', role: 'status' }, 'Доставка и исходные цены юридического документа сохраняются.');
     const apply = () => {
@@ -121,10 +157,9 @@ export function editorControls({ draft, saved, view, backgrounds, parties, chang
     };
     const width = textInput({ type: 'number', label: 'Ширина таблицы, мм', placeholder: '181', value: draft.layout.tableWidthMm });
     Object.assign(width.input, { min: 160, max: 181, step: 1 });
-    width.input.addEventListener('input', () => {
-      if (width.input.value === '') delete draft.layout.tableWidthMm;
-      else draft.layout.tableWidthMm = width.input.valueAsNumber;
-      changed();
+    numberInput(width, value => {
+      if (value === null) delete draft.layout.tableWidthMm;
+      else draft.layout.tableWidthMm = value;
     });
     content = stack(amount.el, button({ label: 'Применить наценку', size: 'S', onClick: apply }), note,
       section({ title: 'Точная ширина', plain: true, open: false, body: [width.el] }));
@@ -148,4 +183,16 @@ export function rowTotal(row) {
   if (row.sourceLine?.lineAmount != null) return money(row.sourceLine.lineAmount);
   if (row.unitPrice == null || row.unitPrice === '') return 'Нет цены';
   return money(Math.round(row.unitPrice * row.quantity * 100) / 100);
+}
+
+export function editorError(side, draft) {
+  if (badNumber(side)) return 'Завершите ввод числа или очистите поле';
+  if (!draft.date) return 'Укажите дату КП';
+  if (!draft.customer?.trim()) return 'Укажите заказчика';
+  if (!draft.items.length) return 'Добавьте хотя бы одну позицию';
+  const width = draft.layout.tableWidthMm;
+  if (width != null && (!Number.isInteger(width) || width < 160 || width > 181)) return 'Укажите ширину таблицы от 160 до 181 мм';
+  const bad = draft.items.findIndex((r) => !r.productName?.trim() || !(r.quantity >= 0.001) || (r.unitPrice != null && !(r.unitPrice >= 0)));
+  if (bad >= 0) return 'Проверьте название, количество и цену строки ' + (bad + 1);
+  return '';
 }

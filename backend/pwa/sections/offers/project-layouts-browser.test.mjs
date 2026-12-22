@@ -1,3 +1,4 @@
+import { gzipSync } from 'node:zlib';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -238,4 +239,74 @@ test('Редактор КП показывает лист и свойства в
   }
   await action('Закрыть').click();
   await root.waitFor({ state: 'detached' });
+});
+
+test('Редактор КП при отказе второго листа не оставляет для правки первый', async t => {
+  const { page } = await mount(t);
+  const pdf = await page.pdf({ format: 'A4' });
+  // Счётчик обещает два листа, а сам PDF содержит один. Запрос не опаздывает.
+  const headers = {
+    'x-offer-pages': JSON.stringify({ count: 2, rows: [], blocks: {} }),
+    'x-offer-geometry': gzipSync(JSON.stringify({ pages: [[{ key: 'customer', x: 50, y: 120, w: 200, h: 30 }], []] })).toString('base64'),
+  };
+  await page.route('**/api/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() !== 'GET') return route.fallback();
+    if (path === '/api/offers/demo/pdf') return route.fulfill({ contentType: 'application/pdf', body: pdf, headers });
+    if (path === '/api/offers/demo') return route.fulfill({ json: {
+      number: 'КП-1', companyName: 'Клён', status: 'draft', date: '2026-01-01', customer: 'Заказчик',
+      items: [{ productName: 'Стол', quantity: 1 }],
+    } });
+    return route.fulfill({ json: { items: [] } });
+  });
+  await page.evaluate(async () => {
+    const { session } = await import('./core/api.js');
+    session.user = { role: 'manager', canMoney: true };
+    const { openOfferEditor } = await import('./sections/offers/editor.js');
+    await openOfferEditor('demo');
+  });
+  const root = page.locator('.offer-editor');
+  const customer = root.locator('.offer-hit[data-area="customer/"]');
+  await customer.waitFor();
+  await root.getByRole('button', { name: 'Далее', exact: true }).click();
+  await root.locator('.bk-stat').filter({ hasText: 'Не удалось показать лист' }).waitFor();
+  if (await customer.count()) await customer.press('Enter');
+  assert.equal(await root.locator('[data-offer-input]').count(), 0);
+  assert.equal(await root.locator('.offer-hit, canvas').count(), 0);
+  await root.getByRole('button', { name: 'Назад', exact: true }).click();
+  await customer.press('Enter');
+  assert.equal(await root.locator('.bk-stat').innerText(), 'Сохранённая версия');
+  assert.equal(await root.locator('[data-offer-input]').inputValue(), 'Заказчик');
+  await root.locator('[data-offer-input]').fill('Новый заказчик');
+  assert.equal(await customer.evaluate(el => el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', cancelable: true }))), true);
+  for (const selector of ['.bk-side', '.bk-toc']) {
+    assert.equal(await root.locator(selector).evaluate(el => el.inert), true);
+  }
+  await root.locator('.bk-side').getByLabel('Объект', { exact: true }).evaluate(el => el.focus());
+  assert.equal(await page.evaluate(() => document.activeElement.value), 'Новый заказчик');
+  await page.keyboard.press('Escape');
+  assert.equal(await root.locator('.bk-side').evaluate(el => el.inert), false);
+  assert.equal(await root.getByRole('button', { name: 'Закрыть', exact: true }).isEnabled(), true);
+  let failed = false;
+  let restored = false;
+  await page.route('**/api/offers/demo/preview', route => {
+    failed = !restored && route.request().postDataJSON().objectName === 'Новая площадка';
+    return failed ? route.fulfill({ status: 503, json: { message: 'Отказ PDF' } })
+      : route.fulfill({ contentType: 'application/pdf', body: pdf, headers });
+  });
+  const object = root.locator('.bk-side').getByLabel('Объект', { exact: true });
+  await object.fill('Новая площадка');
+  await customer.waitFor({ state: 'detached' });
+  assert.ok(failed);
+  assert.equal(await root.locator('.offer-hit, canvas').count(), 0);
+  assert.equal(await object.inputValue(), 'Новая площадка');
+  for (const name of ['Сохранить', 'Печать', 'Скачать PDF', 'Добавить текст']) {
+    assert.equal(await root.getByRole('button', { name, exact: true }).isDisabled(), true);
+  }
+  restored = true;
+  await root.getByRole('button', { name: 'Повторить', exact: true }).click();
+  await customer.waitFor();
+  assert.equal(await object.inputValue(), 'Новая площадка');
+  assert.equal(await root.getByRole('button', { name: 'Повторить', exact: true }).count(), 0);
+  assert.equal(failed, false);
 });

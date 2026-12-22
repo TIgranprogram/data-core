@@ -6,11 +6,23 @@ export function offerPaper(onError, paintSurface) {
   const sheet = h('div', { class: 'offer-sheet' }, overlay);
   const stage = h('main', { class: 'bk-scroll offer-stage', tabindex: 0, 'aria-label': 'Страницы печатного КП' }, sheet);
   let document, pending, rendering, props, fileToken = 0, paintToken = 0, current = 1, mode = 'width';
-  let paintKey = '', signal;
+  let paintKey = '', signal, lastPage;
   function stopDrawing() {
     paintToken++;
     rendering?.cancel();
     rendering = null;
+  }
+  // Координаты и инструменты относятся только к успешно показанному листу.
+  function clearSheet() {
+    props = null;
+    sheet.querySelector('canvas')?.remove();
+    overlay.replaceChildren();
+  }
+  function invalidate() {
+    fileToken++;
+    stopDrawing();
+    document = null;
+    clearSheet();
   }
   function updateSurface() {
     if (props) paintSurface(overlay, props);
@@ -22,6 +34,7 @@ export function offerPaper(onError, paintSurface) {
     if (key === paintKey) return;
     paintKey = key;
     stopDrawing();
+    if (props && props.page !== number) clearSheet();
     const token = paintToken;
     try {
       const page = await document.getPage(number);
@@ -41,7 +54,8 @@ export function offerPaper(onError, paintSurface) {
       sheet.style.setProperty('--offer-paper-width', viewport.width + 'px');
       sheet.querySelector('canvas')?.remove();
       sheet.prepend(canvas);
-      if (props?.page !== number) stage.scrollTo(0, 0);
+      if (lastPage !== number) stage.scrollTo(0, 0);
+      lastPage = number;
       props = { width: original.width, height: original.height, page: number, fileToken };
       updateSurface();
     } catch (e) {
@@ -52,10 +66,10 @@ export function offerPaper(onError, paintSurface) {
   observer.observe(stage);
   async function load(blob, requestSignal) {
     signal = requestSignal;
-    const token = ++fileToken;
-    stopDrawing();
+    invalidate();
+    const token = fileToken;
     const old = pending;
-    pending = null; document = null;
+    pending = null;
     if (old) await old.destroy();
     const [pdfjs, data] = await Promise.all([import('../../vendor/pdfjs-6.5.438/pdf.min.mjs'), blob.arrayBuffer()]);
     if (token !== fileToken || signal?.aborted) return;
@@ -69,5 +83,5 @@ export function offerPaper(onError, paintSurface) {
   function close() {
     observer.disconnect(); fileToken++; stopDrawing(); void pending?.destroy(); document = null;
   }
-  return { stage, draw, load, close, updateSurface };
+  return { stage, draw, load, close, updateSurface, invalidate, get ready() { return !!props; } };
 }
