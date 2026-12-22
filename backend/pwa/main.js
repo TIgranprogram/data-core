@@ -55,6 +55,7 @@ const LAZY = {
   stock: [() => import('./sections/stock.js'), [['stock','stock'], ['@mountPipeGrid','mountPipeGrid'], ['@mountSheetGrid','mountSheetGrid']]],
   movements: [() => import('./sections/movements.js'), [['movements','movements']]],
   orders: [() => import('./sections/orders.js'), [['orders','orders'],['incpay','incPay'],['incprice','incPrice']]],
+  customercontracts: [() => import('./sections/customercontracts.js'), [['customercontracts','customercontracts']]],
   salesorders: [() => import('./sections/salesorders.js'), [['salesorders','salesorders'],['salesorder','salesorder'],['orderedit','orderEdit']]],
   design: [() => import('./sections/design.js'), [['design','design']]],
   work: [() => import('./sections/work.js'), [['work','work'],['worklaunch','workLaunch'],['workplan','workPlan']]],
@@ -131,7 +132,7 @@ function loadSec(key) {
 }
 // Для реестров запрашиваем таблицу одновременно с разделом. Иначе браузер
 // обнаружит её лишь через два уровня импортов, а render повторит поиск модулей.
-const LIST_ROUTES = new Set(['requests', 'parts', 'modules', 'products', 'offers', 'salesorders']);
+const LIST_ROUTES = new Set(['requests', 'parts', 'modules', 'products', 'offers', 'customercontracts', 'salesorders']);
 /** Какие модули ещё нужны экрану: сам раздел + раздел панели справа (?of=). */
 function needed(section, params) {
   const keys = new Set();
@@ -144,15 +145,15 @@ function needed(section, params) {
   if (section === 'money' && params?.tab === 'debts') keys.add('orders'); // «Долги» — список из orders.js
   return [...keys].filter((k) => LAZY[k][1].some(([n]) => (n[0] === '@' ? !FN[n.slice(1)] : !SECTIONS[n])));
 }
-const NAV = [['desk', 'Рабочий стол', 'board'], ['home', 'Сегодня', 'home'], ['requests', 'Заявки', 'requests'], ['stock', 'Остатки', 'stock'], ['catalog', 'Каталог номенклатуры', 'partners'], ['contracts', 'Договоры поставщиков', 'orders'], ['salesorders', 'Заказы', 'orders'], ['matching', 'Сопоставление', 'orders'], ['design', 'Проектирование', 'board'], ['work', 'В работе', 'ops'], ['workschedule', 'Гант', 'ops'], ['products', 'Продукция', 'stock'], ['modules', 'Модули', 'gallery'], ['parts', 'Детали', 'table'], ['offers', 'КП', 'orders'], ['docs', 'Документация', 'orders'], ['partners', 'Контрагенты', 'partners'], ['money', 'Доходы и расходы', 'money'], ['expenses', 'Прочие расходы', 'money'], ['payroll', 'ФОТ', 'partners'], ['staff', 'Сотрудники', 'partners'], ['stock-mobile', 'Склад · мобильный', 'stock']];
+const NAV = [['desk', 'Рабочий стол', 'board'], ['home', 'Сегодня', 'home'], ['requests', 'Заявки', 'requests'], ['stock', 'Остатки', 'stock'], ['catalog', 'Каталог номенклатуры', 'partners'], ['contracts', 'Договоры поставщиков', 'orders'], ['customercontracts', 'Договоры заказчиков', 'orders'], ['salesorders', 'Заказы', 'orders'], ['matching', 'Сопоставление', 'orders'], ['design', 'Проектирование', 'board'], ['work', 'В работе', 'ops'], ['workschedule', 'Гант', 'ops'], ['products', 'Продукция', 'stock'], ['modules', 'Модули', 'gallery'], ['parts', 'Детали', 'table'], ['offers', 'КП', 'orders'], ['docs', 'Документация', 'orders'], ['partners', 'Контрагенты', 'partners'], ['money', 'Доходы и расходы', 'money'], ['expenses', 'Прочие расходы', 'money'], ['payroll', 'ФОТ', 'partners'], ['staff', 'Сотрудники', 'partners'], ['stock-mobile', 'Склад · мобильный', 'stock']];
 /** Стартовый экран: роль «Ассистент кладовщика» — сразу своя страница. */
 const defaultSection = () => session.onlyStockMobile ? 'stock-mobile' : isStockRole() && allowed('stock') ? 'stock' : 'home';
 // ЦВ-1: раздел данных → цвет (--sec-*)
-const SEC_OF = { requests: 'supply', catalog: 'supply', suppliercatalog: 'supply', contracts: 'supply', stock: 'stock', movements: 'stock', salesorders: 'orders', matching: 'orders', design: 'orders', work: 'orders', workschedule: 'orders', docs: 'products', products: 'products', modules: 'products', parts: 'products', offers: 'products', orders: 'money', money: 'money', expenses: 'money' };
+const SEC_OF = { requests: 'supply', catalog: 'supply', suppliercatalog: 'supply', contracts: 'supply', stock: 'stock', movements: 'stock', customercontracts: 'orders', salesorders: 'orders', matching: 'orders', design: 'orders', work: 'orders', workschedule: 'orders', docs: 'products', products: 'products', modules: 'products', parts: 'products', offers: 'orders', orders: 'money', money: 'money', expenses: 'money' };
 // Группа меню по разделу — для хлебных крошек (те же группы, что в боковом меню)
 /** Куда ведёт группа в крошках: первый раздел по цепочке. */
-const GROUP_FIRST = { 'Производство': 'salesorders', 'Продукция': 'products', 'Склад': 'stock', 'Снабжение': 'requests', 'Деньги': 'money', 'Управление': 'staff' };
-const GROUP_OF = { salesorders: 'Производство', matching: 'Производство', design: 'Производство', work: 'Производство', workschedule: 'Производство', products: 'Продукция', modules: 'Продукция', parts: 'Продукция', offers: 'Продукция', docs: 'Продукция', stock: 'Склад', 'stock-mobile': 'Склад', requests: 'Снабжение', catalog: 'Снабжение', suppliercatalog: 'Снабжение', contracts: 'Снабжение', orders: 'Деньги', money: 'Деньги', expenses: 'Деньги', payroll: 'Деньги', staff: 'Управление' };
+const GROUP_FIRST = { 'Производство': 'offers', 'Продукция': 'products', 'Склад': 'stock', 'Снабжение': 'requests', 'Деньги': 'money', 'Управление': 'staff' };
+const GROUP_OF = { customercontracts: 'Производство', salesorders: 'Производство', matching: 'Производство', design: 'Производство', work: 'Производство', workschedule: 'Производство', products: 'Продукция', modules: 'Продукция', parts: 'Продукция', offers: 'Производство', docs: 'Продукция', stock: 'Склад', 'stock-mobile': 'Склад', requests: 'Снабжение', catalog: 'Снабжение', suppliercatalog: 'Снабжение', contracts: 'Снабжение', orders: 'Деньги', money: 'Деньги', expenses: 'Деньги', payroll: 'Деньги', staff: 'Управление' };
 const NAV_IDS = new Set(NAV.map(([id]) => id));
 const allowed = (route, screen, params) => canOpen(session, route, screen, params) && (!['payroll', 'payout'].includes(route) || FEATURES.payroll);
 const root = $('#root');
@@ -266,8 +267,8 @@ function shell() {
     navLinks.desk, navLinks.home,
     // порядок разделов — пользователь 2026-10-28: Производство, Продукция, Склад, Снабжение, Деньги
     // «Сопоставление» не в меню (C016/C017): вход из Заказов и бейджа «не сопоставлено»; #matching и права в NAV оставляем
-    group('Производство', navLinks.salesorders, navLinks.design, navLinks.work), // Гант — один: «В работе → Гант» (C053); #workschedule — для старых ссылок
-    group('Продукция', navLinks.products, navLinks.modules, navLinks.parts, navLinks.offers, session.canEdit ? navLinks.docs : null),
+    group('Производство', navLinks.offers, navLinks.customercontracts, navLinks.salesorders, navLinks.design, navLinks.work), // Гант — один: «В работе → Гант» (C053); #workschedule — для старых ссылок
+    group('Продукция', navLinks.products, navLinks.modules, navLinks.parts, session.canEdit ? navLinks.docs : null),
     group('Склад', navLinks.stock, navLinks['stock-mobile'], ...(navLinks.stock && (session.isAdmin || !isStockRole()) ? [canViewStock(session, 'pipe') ? link('stock?view=pipe', 'Экран «Труборез»', 'stock') : null, canViewStock(session, 'sheet') ? link('stock?view=sheet', 'Экран «Лазер лист»', 'stock') : null, session.isAdmin ? link('stock?view=wood', 'Деревообработка', 'stock') : null] : [])),
     group('Снабжение', navLinks.requests, navLinks.catalog, navLinks.contracts),
     session.canMoney ? group('Деньги', navLinks.money, navLinks.expenses, FEATURES.payroll && session.canMoney && session.canPayroll ? navLinks.payroll : null) : null,
@@ -503,7 +504,7 @@ function render(c) {
   shellEl?.classList.toggle('k-kiosk', section === 'stock-mobile' || session.onlyStockMobile);
 
   const key = screenKey(section, params);
-  if (!mounted || mounted.key !== key) { const own = OWNER[section] || section; const group = GROUP_OF[own] || ''; const first = GROUP_FIRST[group]; setCrumbs({ group, groupHref: first && first !== own && session.sees(first) ? '#' + first : '', title: titleOf(own) || '', href: '#' + own }); }
+  if (!mounted || mounted.key !== key) { const own = OWNER[section] || section; const group = GROUP_OF[own] || ''; const first = group === 'Производство' && !allowed('offers') ? ['customercontracts', 'salesorders', 'design', 'work'].find(id => allowed(id)) : GROUP_FIRST[group]; setCrumbs({ group, groupHref: first && first !== own && allowed(first) ? '#' + first : '', title: titleOf(own) || '', href: '#' + own }); }
   const sec = SECTIONS[section];
   if (!mounted || mounted.key !== key) {
     unmountList();
@@ -569,6 +570,8 @@ function openRecord(section, id) {
   const { params } = current();
   const screen = Object.fromEntries(Object.entries(params).filter(([k]) => !CARD_PARAMS.includes(k)
     || (k === 'orderId' && keepsWorkOrderFilter(section, params))));
+  const cardSection = SECTIONS[section]?.list?.registry?.cardSection;
+  if (cardSection) screen.of = cardSection;
   go(section, { ...screen, open: id }, { replace: !!current().params.open, kind: 'card' });
 }
 
@@ -799,7 +802,7 @@ function onDataChanged(e) {
 /** Человек вводит данные или тащит карточку — обновление подождёт (СМ.9). */
 const isBusy = () => isDragging() || !!document.querySelector('.modal-back') || !!card?.handle?.isDirty?.() || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
 /** Какие разделы данных показывает экран. */
-const SHOWS = { requests: ['requests', 'stock'], stock: ['stock'], movements: ['stock'], salesorders: ['salesorders', 'money'], orders: ['money'], money: ['money', 'requests'], design: ['design', 'salesorders'], work: ['work', 'salesorders'], products: ['products'], modules: ['products'], parts: ['stock'], docs: ['passports', 'products'], offers: ['products'] };
+const SHOWS = { requests: ['requests', 'stock'], stock: ['stock'], movements: ['stock'], customercontracts: ['salesorders'], salesorders: ['salesorders', 'money'], orders: ['money'], money: ['money', 'requests'], design: ['design', 'salesorders'], work: ['work', 'salesorders'], products: ['products'], modules: ['products'], parts: ['stock'], docs: ['passports', 'products'], offers: ['products'] };
 /** Изменились данные у других: экран — если он их показывает, числа в меню — всегда. */
 function onVersions(keys) {
   quietLoadFor(); // чужая правка обновляет экран фоном, без полоски загрузки

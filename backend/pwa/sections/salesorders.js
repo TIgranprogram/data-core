@@ -621,7 +621,9 @@ export const salesorder = {
     title: (r) => `Договор ${r.orderNo || '—'}`,
     sub: (r) => [r.customer, r.companyName].filter(Boolean).join(' · '),
     side: (r) => [r.contractDate ? date(r.contractDate) : null, archivedOrder(r) ? kbadge('В архиве', 'ok') : badge(STAGE, r.stage)],
-    parent: (r) => r.productionNo ? ({ label: `Заказ № ${r.productionNo}`, run: () => patch({ of: undefined, open: r.productionNo }, { replace: false }) }) : null,
+    parent: (r) => r.productionNo ? ({ label: `Заказ № ${r.productionNo}`, run: () => current().section === 'customercontracts'
+      ? go('salesorders', { open: r.productionNo }, { kind: 'card' })
+      : patch({ of: undefined, open: r.productionNo }, { replace: false }) }) : null,
     bodyFirst: true,
     facts: () => [],
     before: (r) => crumbTrail([...(r.productionNo ? [orderCrumb(r)] : []), `Договор ${r.orderNo || '—'}`]),

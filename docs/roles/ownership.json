@@ -249,6 +249,7 @@
             "backend/pwa/sections/products/card-blocks.js",
             "backend/pwa/sections/products/purchase-needs.js",
             "backend/pwa/sections/products/tech-steps.js",
+            "backend/pwa/sections/customercontracts.js",
             "backend/pwa/sections/registry-sales.js",
             "backend/pwa/sections/request-cart-layout.js",
             "backend/pwa/sections/request-cart.js",

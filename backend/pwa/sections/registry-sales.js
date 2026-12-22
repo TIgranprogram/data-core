@@ -48,10 +48,17 @@ export const offerRegistry = (STATUS, actions) => ({
 
 // Этап договора не отражает готовность отдельных позиций.
 function registryLineState(l, o) {
-  if (l.cancelledAt) return 'Отменена';
-  if (o.stage === 'cancelled') return 'Договор отменён';
-  if (Number(l.shipped) > 0) return Number(l.shipped) >= Number(l.qty)
-    ? 'Отгружено' : 'Отгружено ' + qty(l.shipped) + ' из ' + qty(l.qty);
+  const cancelled = l.cancelledAt ? 'Отменена' : o.stage === 'cancelled' ? 'Договор отменён' : '';
+  const shipped = Number(l.shipped), total = Number(l.qty);
+  if (!Number.isFinite(shipped) || shipped <= 0) return cancelled || lineProgress(l);
+  const known = Number.isFinite(total) && total > 0;
+  if (!cancelled && known && shipped === total) return 'Отгружено';
+  const fact = 'Отгружено ' + qty(shipped) + (known ? ' из ' + qty(total) : '');
+  const state = cancelled || (known && shipped < total ? lineProgress(l) : '');
+  return state && state !== '—' ? fact + ' · ' + state : fact;
+}
+
+function lineProgress(l) {
   if (isService(l)) return 'Услуга';
   const state = ({ queue: 'В очереди на проектирование', work: 'Проектирование', paused: 'Проектирование приостановлено',
     done: 'Спроектировано', cancelled: 'Проектирование отменено' })[l.designState];
