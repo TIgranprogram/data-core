@@ -34,8 +34,12 @@ import { SupplyDraftBasketReplayGuard, SupplyDraftMergeReplayGuard } from './sup
 import { SupplyReceiveAccessGuard } from './supply-receive-access.guard';
 import { SupplyInvoiceService } from './supply-invoice.service';
 import { CatalogBulkDto, CatalogItemDto, CatalogItemPatchDto } from './dto-catalog';
-import { SupplierCatalogPageDto } from './supplier-catalog-response.dto';
+import { SupplierCatalogPageDto, SupplierCatalogRowDto } from './supplier-catalog-response.dto';
 import { SupplyRequestPatchResultDto } from './supply-request-patch-result.dto';
+
+// Для внешних организаций и машинных ключей сохраняем прежний состав ответа прайсов.
+const canReadCatalogSize = (user?: AuthenticatedUser) =>
+  !!user?.role && !user.keyScope && user.organizationId == null && sectionOpen(openSectionsFor(user), 'stock');
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -395,15 +399,16 @@ export class SupplyController {
   @ApiQuery({ name: 'catalogPitch', required: false }) @ApiQuery({ name: 'catalogStandard', required: false })
   @ApiQuery({ name: 'page', required: false, schema: { type: 'integer', minimum: 1, default: 1 } })
   @ApiQuery({ name: 'limit', required: false, schema: { type: 'integer', minimum: 1, maximum: 500, default: 100 } })
-  catalogList(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null) {
-    return this.catalog.list(q, scope);
+  catalogList(@Query() q: Record<string, string>, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.catalog.list(q, scope, canReadCatalogSize(user));
   }
 
   @AppSection('requests', 'suppliercatalog')
   @Get('catalog/items/:id')
   @Roles('admin', 'director', 'manager', 'user')
-  catalogItem(@Param('id') id: string, @StockScoped() scope: StockScope | null) {
-    return this.catalog.get(id, scope);
+  @ApiOkResponse({ type: SupplierCatalogRowDto, description: 'Позиция прайса или склада в пределах доступной области.' })
+  catalogItem(@Param('id') id: string, @StockScoped() scope: StockScope | null, @CurrentUser() user?: AuthenticatedUser) {
+    return this.catalog.get(id, scope, canReadCatalogSize(user));
   }
 
   @AppSection('requests', 'suppliercatalog')

@@ -1,5 +1,6 @@
 import { session } from '../core/api.js';
 import { h } from '../core/dom.js';
+import { normSearch } from '../core/facets.js';
 import { money } from '../core/format.js';
 import { modal, stack, table, guide, hint } from '../ui/kit/index.js';
 
@@ -7,8 +8,10 @@ import { catalogStockLinksAction } from './stock-duplicate-preview.js';
 
 export async function compareCatalogRows(rows) {
   if (rows.length !== 2) return;
+  const size = (r) => r.materialSize?.trim();
   const fields = [
     ['Название', (r) => r.name],
+    ...(rows.some(size) ? [['Размер', size, (r) => normSearch(size(r))]] : []),
     ['Поставщик', (r) => r.supplierName],
     ['Артикул', (r) => r.article?.startsWith('manual:') ? '' : r.article],
     ['Цвет', (r) => r.color],

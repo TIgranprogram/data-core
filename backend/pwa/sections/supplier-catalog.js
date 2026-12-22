@@ -3,6 +3,7 @@ import { offerFields } from './supplier-offer-form.js';
 import { canOpen } from '../core/route-access.js';
 import { catTops } from './supplier-catalog-categories.js';
 import { catalogExportQuery, catalogFilterControls, catalogFilterCount, catalogFilterKeys, catalogListQuery, catalogOrder, catalogSortControl, hasCatalogFilters } from './supplier-catalog-filters.js';
+import { catalogSizeLabel } from './basket-line-facts.js';
 import { compareCatalogRows } from './supplier-catalog-compare.js';
 import { api, apiFile, canUseRequestCart, session, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
@@ -221,6 +222,12 @@ function orderRows(rows) {
 
 const thumb = (r) => posPic(r.thumb ? { thumb: r.thumb, url: r.thumb } : null, 'sm');
 
+// Дополним складскую подпись один раз, не меняя данные предложения и заказа.
+const galleryTitle = (r) => catalogSizeLabel({ size: r.materialSize }, r.name);
+const rowTitle = (r) => isMaterial(r) ? galleryTitle(r) : r.name;
+const stockLabel = (r) => isMaterial(r) || !r.materialName || galleryTitle(r) === r.name
+  ? r.materialName : catalogSizeLabel({ size: r.materialSize }, r.materialName);
+
 export const supplierCatalog = {
   id: 'suppliercatalog',
   title: 'Прайсы поставщиков',
@@ -257,7 +264,7 @@ export const supplierCatalog = {
     top: topBlock,
     query: catalogListQuery,
     sortFor: (params) => catalogOrder(params).replace(/^-/, ''),
-    gallery: { default: true, limit: 100, card: (r) => ({ pic: r.thumb ? PREFIX + r.thumb : null, title: r.name, meta: [r.supplierName, r.article && !r.article.startsWith('manual:') ? 'арт. ' + r.article : ''].filter(Boolean).join(' · '), price: r.priceHint != null ? money(r.priceHint) : null }) },
+    gallery: { default: true, limit: 100, card: (r) => ({ pic: r.thumb ? PREFIX + r.thumb : null, title: galleryTitle(r), meta: [r.supplierName, r.article && !r.article.startsWith('manual:') ? 'арт. ' + r.article : ''].filter(Boolean).join(' · '), price: r.priceHint != null ? money(r.priceHint) : null }) },
     landing: { when: (P) => !hasCatalogFilters(P) && !P.q && !P.all, render: catLanding },
     createLabel: false, // «+ Создать» — меню позиция / предложение (headActions)
     headActions: () => (canWrite() ? [createButton()] : []),
@@ -271,8 +278,11 @@ export const supplierCatalog = {
       { key: 'photo', label: '', render: (r) => thumb(r) },
       { key: 'supplierName', label: 'Поставщик предложения', cls: 'clip', render: (r) => { rowCache.set(r.id, r); return isMaterial(r) ? Object.assign(badge('Нет предложения', 'dim'), { title: 'Нет действующего предложения в каталоге. Поставщики и цены прошлых закупок могут быть в карточке.' }) : r.supplierName || h('span', { class: 'muted' }, '—'); } },
       { key: 'article', label: 'Артикул поставщика', cls: 'nowrap', render: (r) => r.article && !r.article.startsWith('manual:') ? r.article : h('span', { class: 'muted' }, '—') },
-      { key: 'name', label: 'Название у поставщика', cls: 'clip', render: (r) => h('span', { title: r.name }, r.name, r.color ? h('span', { class: 'muted' }, ' · ' + r.color) : null) },
-      { key: 'material', label: 'Наш материал', cls: 'clip md-hide', render: (r) => r.materialId ? h('span', { title: r.materialArticle }, r.materialName) : h('span', { class: 'badge warn', title: 'Не связана с позицией склада' }, 'нет связи') },
+      { key: 'name', label: 'Название у поставщика', cls: 'clip', render: (r) => {
+        const title = rowTitle(r);
+        return h('span', { title }, title, r.color ? h('span', { class: 'muted' }, ' · ' + r.color) : null);
+      } },
+      { key: 'material', label: 'Наш материал', cls: 'clip md-hide', render: (r) => r.materialId ? h('span', { title: r.materialArticle }, stockLabel(r)) : h('span', { class: 'badge warn', title: 'Не связана с позицией склада' }, 'нет связи') },
       { key: 'unit', label: 'Ед. изм.', cls: 'md-hide', render: (r) => r.unit || '' },
       { key: 'priceHint', money: true, label: 'Цена предложения, ₽', cls: 'num right', render: (r) => r.priceHint != null ? money(r.priceHint) : h('span', { class: 'muted' }, '—') },
       { key: 'priceDate', label: 'Дата цены предложения', cls: 'nowrap md-hide muted', render: (r) => (!r.priceDate ? '—' : isStale(r) ? staleBadge(r.priceDate) : date(r.priceDate)) },
@@ -280,8 +290,8 @@ export const supplierCatalog = {
     ],
     card: {
       thumb,
-      title: (r) => r.name,
-      sub: (r) => [r.supplierName, r.article && !r.article.startsWith('manual:') ? 'арт. ' + r.article : '', r.materialName].filter(Boolean).join(' · '),
+      title: rowTitle,
+      sub: (r) => [r.supplierName, r.article && !r.article.startsWith('manual:') ? 'арт. ' + r.article : '', stockLabel(r)].filter(Boolean).join(' · '),
       side: (r) => [h('b', { class: 'num' }, r.priceHint != null ? money(r.priceHint) + ' ₽' : '—')],
     },
   },
@@ -292,8 +302,8 @@ export const supplierCatalog = {
     photoAdd: (r, photoId) => photoCall(r, '', { method: 'POST', body: { photoId } }),
     photoMain: (r, photoId) => photoCall(r, `/${photoId}/main`, { method: 'PUT' }),
     photoRemove: (r, photoId) => photoCall(r, `/${photoId}`, { method: 'DELETE' }),
-    heading: (r) => r.name,
-    subheading,
+    heading: rowTitle,
+    subheading: (r) => subheading({ ...r, materialName: stockLabel(r) }),
     editTop: true,
     actions: (r) => cardActions(r),
     editable: (r) => !isMaterial(r), editLabel: 'Изменить предложение',
