@@ -24,6 +24,7 @@ const inventory = {
   'card-menu.js': 'fillCardMenu',
   'card-parent.js': '| cardParent registerCardParent',
   'card-tabs.js': '| buildCardTabs',
+  'card-view.js': '| cardViewLoader',
   'card.js': 'openCard | LAYOUTS',
   'catalogue-filter.js': '| catalogueFilter',
   'crumbs.js': '| crumbsEl | setCrumbs setCrumbTail',
