@@ -100,7 +100,7 @@ export const NODES = [
     ],
     rules: ['Производственный заказ обозначается собственным номером производства; номер договора не подставляется вместо него в заголовке и PDF.', 'В существующем договоре команда «Вставить списком…» добавляет отмеченные строки из Excel после просмотра. При частичном сбое повтор продолжает с оставшихся строк.', 'Для строк из юридических документов автоматическое создание изделий и проектных задач отключено; сначала ручное сопоставление.', 'Задачи проектирования обычных заказов создаются только после распределения.', 'Позиция связывает изделие, количество, срок и работу.', 'Изменение заказа не переписывает выпущенный паспорт.', '«В производство» недоступно, пока есть нераспределённые позиции.'],
     docs: ['docs/PRODUCT.md — «Заказы»', 'docs/MAP.md — salesorders, shipments, incomes'], tech: 'salesorders, incomes, shipments',
-    code: ['backend/src/modules/salesorders', 'backend/src/modules/incomes', 'backend/src/modules/shipments', 'backend/pwa/sections/salesorders.js', 'backend/pwa/sections/registry-sales.js', 'backend/pwa/sections/salesorders-lines.js', 'backend/pwa/sections/salesorders-import.js', 'backend/pwa/sections/sales-legal.js', 'backend/pwa/sections/sales-legal-state.js', 'backend/pwa/sections/order-lines.js', 'backend/pwa/sections/order-product-picker.js', 'backend/pwa/sections/order-footer.js', 'backend/pwa/sections/order-shipments.js'] },
+    code: ['backend/src/modules/salesorders', 'backend/src/modules/incomes', 'backend/src/modules/shipments', 'backend/pwa/sections/salesorders.js', 'backend/pwa/sections/registry-sales.js', 'backend/pwa/sections/salesorders-lines.js', 'backend/pwa/sections/salesorders-import.js', 'backend/pwa/sections/sales-legal.js', 'backend/pwa/sections/sales-legal-state.js', 'backend/pwa/sections/order-lines.js', 'backend/pwa/sections/order-product-picker.js', 'backend/pwa/sections/order-footer.js', 'backend/pwa/sections/order-shipments.js', 'backend/pwa/sections/order-history.js', 'backend/pwa/sections/order-readiness.js'] },
   { id: 'contracts', tpl: 'list', tplStatus: 'legacy', band: 'supply', col: 1, sec: 'contracts', t: 'Договоры поставщиков', l: ['с поставщиками:', 'номер, срок, файлы'],
     inside: [
       { id: 'dogovor-postavki', t: 'Договор поставки', l: 'Поставщик, номер и дата. При заполнении счёта выберите или создайте договор.', out: ['requests'] },
@@ -281,7 +281,7 @@ export const NODES = [
   { id: 'movements', tpl: 'list', tplStatus: 'ok', band: 'stock', col: 3, sec: 'movements', t: 'Журнал движений', l: ['каждый приход', 'и каждая выдача'],
     seq: true, inside: [
       { id: 'zapis-operacii', t: 'Запись операции', l: 'кто, что, сколько, когда. Повтор списания или пакетного прихода с тем же ключом и другим составом отклоняется', in: ['stock'] },
-      { id: 'ispravit', t: '«Исправить»', l: 'Старая запись отменяется, новая проходит. Если ответ потерян, повторите действие в том же окне с прежним количеством. Отмена всей операции требует отдельного подтверждения.' },
+      { id: 'ispravit', t: '«Исправить»', l: 'Сверьте назначение и состояние. При успешном исправлении старая запись отменяется, новая проходит. Если запись уже отменена, проверьте журнал. Если ответ потерян, повторите действие в том же окне с прежним количеством. Отмена всей операции требует отдельного подтверждения.' },
     ],
     rules: ['День движения, время строк и фильтры считаются по Москве. В итогах дня обратные движения показаны отдельно от приходов и расходов. Записи не удаляются — только исправляются.', 'В списке движений и истории карточки учитывается доступная пользователю складская область.'],
     docs: ['docs/MAP.md — stock', 'docs/crew/C277-stock-read-scope/REPORT.md', 'docs/crew/C278-audit-journal-scope/REPORT.md'], tech: 'stockmovements (общая с CRM)',
@@ -300,11 +300,11 @@ export const NODES = [
   { id: 'shiporder', tpl: 'card', tplStatus: 'ok', band: 'after', col: 3, sec: null, href: '#salesorders', where: 'Заказы → нужный заказ → «Отгрузить…»',
     t: 'Отгрузка заказа', l: ['готовность и позиции', 'к отгрузке внутри заказа'],
     seq: true, inside: [
-      { id: 'gotovnost', t: 'Проверить готовность', l: 'в карточке заказа видны состояние изготовления и результаты проверок готовности', in: ['work'] },
-      { id: 'otgruzit', t: 'Отгрузить позиции', l: 'в окне заказа выберите позиции. Если изготовление выбранной позиции ещё не завершено или отгружается не весь остаток, укажите причину. В заказе сохранится отметка о незавершённом изготовлении', in: ['salesorders'] },
+      { id: 'gotovnost', t: 'Проверить готовность', l: 'в «Выполнении» видны требования, фактическое состояние и отклонения, в том числе после частичной отгрузки. Перед отметкой готовности проверьте список отклонений', in: ['work'] },
+      { id: 'otgruzit', t: 'Отгрузить позиции', l: 'в окне заказа выберите позиции. Если изготовление выбранной позиции ещё не завершено или отгружается не весь остаток, укажите причину. В отгрузках сверяйте месяц и незавершённое изготовление. В истории можно выбрать тип события и сверить время по Москве, ответственного и изменение', in: ['salesorders'] },
     ],
     docs: ['docs/MAP.md — shipments'],
-    code: ['backend/pwa/sections/salesorders.js', 'backend/pwa/sections/order-shipments.js', 'backend/src/common/text/shipment-ready.ts', 'backend/src/modules/shipments'] },
+    code: ['backend/pwa/sections/salesorders.js', 'backend/pwa/sections/order-shipments.js', 'backend/pwa/sections/order-history.js', 'backend/pwa/sections/order-readiness.js', 'backend/src/common/text/shipment-ready.ts', 'backend/src/modules/shipments'] },
   { id: 'shipping', tpl: 'queue', tplStatus: 'plan', band: 'after', col: 0, sec: null, plan: 'идея', t: 'Отгрузки и доставка', l: ['что везём на неделе,', 'документы, кто везёт'],
     seq: true, inside: [
       { id: 'k-otgruzke', t: 'К отгрузке', l: 'изготовленные позиции всех заказов', in: ['salesorders', 'stock'] },

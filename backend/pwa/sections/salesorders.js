@@ -1,3 +1,4 @@
+import { readinessTable } from './order-readiness.js';
 import { orderRegistry } from './registry-sales.js';
 import { heading } from './order-options.js';
 export { prodNo, activeOrders, orderLabel, orderOptions, joinRef, splitRef } from './order-options.js';
@@ -73,17 +74,13 @@ function readinessBlock(r, after) {
     const bad = checks.filter((c) => !c.ok);
     const can = editableOrder(r) && distribution(r).ready && ['new', 'production'].includes(r.stage);
     const mark = async (btn) => {
-      if (bad.length && !(await confirmDlg('Не выполнено: ' + bad.map((c) => c.label).join('; ') + '. Всё равно отметить?', 'Заказ перейдёт в «Готово к отгрузке».', { okText: 'Да, отметить' }))) return;
+      if (bad.length && !(await confirmDlg('Не выполнено: ' + bad.map((c) => [c.label, c.hint].filter(Boolean).join(' — ')).join('; ') + '. Всё равно отметить?', 'Заказ перейдёт в «Готово к отгрузке».', { okText: 'Да, отметить' }))) return;
       btn.disabled = true; btn.classList.add('is-busy');
       try { await setStage(r, 'ready'); window.dispatchEvent(new CustomEvent('data-changed')); after?.(); } catch (e) { toastError(e); } finally { btn.disabled = false; btn.classList.remove('is-busy'); }
     };
     const btn = can ? button({ label: 'Отметить: готов к отгрузке', kind: bad.length ? 'ghost' : 'primary', cls: bad.length ? '' : 'btn-warm', onClick: (e) => mark(e.currentTarget) }) : null;
     box.replaceChildren(section({ title: 'Готовность к отгрузке', tone: 'main', open: true, cls: 'rdy', body: [
-      ...checks.map((c) => kitRow({ tone: c.ok && c.state !== 'unknown' ? 'ok' : 'neutral',
-        title: (c.state === 'unknown' ? '? ' : c.ok ? '✓ ' : '○ ') + c.label,
-        below: [(!c.ok || c.state === 'unknown') && c.hint ? h('span', { class: 'muted small' }, ' — ' + c.hint) : null,
-          !c.ok && c.key === 'lines' ? linesLink(r) : null,
-          !c.ok && c.key !== 'lines' && c.href ? h('a', { href: c.href.startsWith('#') ? c.href : '#' + c.href.replace(/^\//, ''), class: 'small' }, ' Открыть') : null] })), btn] }));
+      readinessTable(checks, () => linesLink(r)), btn] }));
   };
   const load = () => api(`/production-orders/${encodeURIComponent(r.key)}/readiness`).then(paint)
     .catch((e) => box.replaceChildren(failBlock(e, load, { cls: 'so-state', text: 'Готовность к отгрузке не загрузилась' })));
@@ -298,7 +295,7 @@ function runPane(d, ctx) {
     if (!secs.length) return null;
     return orders.length > 1 ? sec('Договор ' + (o.orderNo || '—') + (o.customer ? ' · ' + o.customer : ''), 'neutral', null, ...secs) : stack(...secs);
   });
-  box.append(...[!['closed', 'cancelled', 'shipped', 'ready', 'partly'].includes(d.stage) && readinessBlock(d, reload), ...perContract].filter(Boolean));
+  box.append(...[!['closed', 'cancelled', 'shipped', 'ready'].includes(d.stage) && readinessBlock(d, reload), ...perContract].filter(Boolean));
   if (!box.children.length) box.append(h('p', { class: 'muted' }, 'Здесь пока ничего нет.'));
   if (want) setTimeout(() => box.querySelector(`[data-sub="${want}"]`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 150);
   return box;

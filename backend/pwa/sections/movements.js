@@ -1,10 +1,11 @@
-import { api } from '../core/api.js';
+import { api, captureRequestSession } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { newKey } from '../core/write-retry.js';
 import { qty, parseNum } from '../core/format.js';
 import { go } from '../core/router.js';
 import { zoneQuery } from '../core/zone.js';
-import { modal } from '../ui/kit/dialog.js';
+import { stack, readonlyGroup } from '../ui/kit/index.js';
+import { confirmDlg, modal } from '../ui/kit/dialog.js';
 import { targetNote, targetShort } from '../ui/kit/target-picker.js';
 import { toast } from '../ui/kit/toast.js';
 
@@ -44,30 +45,68 @@ export const moveLabel = (m) => (m.cancelOf ? 'Отмена' : TYPE_LABEL[m.type
 const typeBadge = (m) => h('span', { class: 'badge ' + (m.cancelOf ? 'dim' : TYPE_TONE[m.type] || 'dim') }, moveLabel(m));
 const deltaCell = (m) => h('span', { class: 'num ' + (m.delta > 0 ? 'pos' : m.delta < 0 ? 'neg' : '') }, `${m.delta > 0 ? '+' : ''}${qty(m.delta)} ${m.unit || ''}`.trim());
 
-// Один ключ на неизменённое исправление в открытом окне. При обрыве
-// пользователь видит введённое количество и может повторить ту же команду.
-export async function correctMovement(m) {
-  const input = h('input', { inputmode: 'decimal', value: String(Math.abs(m.delta ?? m.qty)) });
+// Один ключ на неизменённое исправление в открытом окне, в том числе
+// при возврате из подтверждения выхода без сохранения.
+export async function correctMovement(m, refresh) {
+  const session = captureRequestSession();
+  const original = Math.abs(m.delta ?? m.qty);
+  const input = h('input', { inputmode: 'decimal', value: String(original) });
+  const purpose = targetNote(m) || (m.salesOrderId ? 'Под заказ' : '');
+  const state = h('span', { class: 'badge ok' }, 'Проведено');
+  const hint = h('p', { class: 'hint' }, 'Прежнее списание отменится. Новое сохранит назначение.');
+  const body = stack(
+    readonlyGroup({ rows: [
+      ['Материал', m.materialName || m.name],
+      ['Дата и время (МСК)', dateTime(m.date)],
+      ['Состояние записи', state],
+      ['Назначение', [purpose, purpose && m.issuedTo ? ' · ' : '', m.issuedTo || (!purpose ? 'не указано' : '')]],
+      ['Списано', `${qty(original)} ${m.unit || ''}`.trim()],
+    ] }),
+    h('label', { class: 'field' }, h('span', null, `Фактически выдано${m.unit ? ', ' + m.unit : ''}`), input), hint);
   const keys = new Map();
-  const saved = await modal({
-    title: 'Исправить списание', okText: 'Исправить',
-    body: h('div', null,
-      h('p', { class: 'hint' }, `${m.materialName || m.name || ''}. Укажите, сколько выдано на самом деле.`),
-      h('label', { class: 'field' }, h('span', null, `Количество${m.unit ? ', ' + m.unit : ''}`), input)),
-    onOk: async () => {
-      const n = parseNum(input.value);
-      if (!(n > 0)) throw new Error('Укажите количество больше нуля');
-      if (!keys.has(n)) keys.set(n, newKey());
-      input.readOnly = true;
-      try {
-        const item = await api(`/stock/movements/${m.id}/correct`, { method: 'POST', body: { qty: n }, writeKey: keys.get(n) });
-        if (item?.id !== m.materialId || item?.queued) throw new Error('Исправление не подтверждено. Повторите без изменения количества.');
-        return item;
-      } finally { input.readOnly = false; }
-    },
-  });
-  if (saved) toast('Списание исправлено');
-  return saved;
+  let cancelled, pending;
+  async function submit() {
+    const n = parseNum(input.value);
+    if (!(n > 0)) throw new Error('Укажите количество больше нуля');
+    if (!keys.has(n)) keys.set(n, newKey());
+    input.readOnly = true;
+    try {
+      const item = await api(`/stock/movements/${m.id}/correct`, { method: 'POST', body: { qty: n }, writeKey: keys.get(n) });
+      if (item?.id !== m.materialId || item?.queued) throw new Error('Исправление не подтверждено. Повторите без изменения количества.');
+      return item;
+    } catch (error) {
+      // Сам конфликт ещё не доказывает отмену. Сверяем запись, а не текст ошибки.
+      if (error.status !== 409) throw error;
+      const latest = await movements.get(m.id).catch(() => null);
+      if (latest?.id !== m.id) {
+        state.className = 'badge dim';
+        state.textContent = 'Не удалось проверить';
+        throw error;
+      }
+      if (!latest.cancelledAt) throw error;
+      cancelled = true;
+      state.className = 'badge dim';
+      state.textContent = 'Отменено ' + dateTime(latest.cancelledAt);
+      hint.textContent = 'Списание уже отменено. Сверьте результат исправления в журнале.';
+    } finally { input.readOnly = !!cancelled; }
+  }
+  while (!session.signal.aborted) {
+    if (cancelled) {
+      await modal({ title: 'Списание отменено', body, okText: 'Закрыть', cancelText: null });
+    } else {
+      let saved = await modal({ title: 'Исправить списание', body, okText: 'Исправить', onOk: () => (pending = submit()) });
+      // Окно можно закрыть клавишей Escape и во время запроса.
+      if (!saved && pending) saved = await pending.catch(() => null);
+      if (session.signal.aborted) return null;
+      if (saved) { refresh?.(); toast('Списание исправлено'); return saved; }
+      if (cancelled) continue;
+    }
+    if (session.signal.aborted) return null;
+    if (parseNum(input.value) === original || await confirmDlg('Отказаться от изменений?', 'Введённое количество не сохранится.', { okText: 'Выйти без сохранения', danger: true })) {
+      if (cancelled) refresh?.();
+      return null;
+    }
+  }
 }
 
 export async function cancelMovement(m, batch = false) {
@@ -161,7 +200,7 @@ export const movements = {
       ['Отменено', m.cancelledAt ? dateTime(m.cancelledAt) : ''],
     ],
     actions: (m) => [
-      m.canCancel && m.type === 'out' && !m.reservationId && { label: 'Исправить списание', primary: true, run: async (row, ctx) => { if (await correctMovement(row)) { ctx.changed(); ctx.reload(); } } },
+      m.canCancel && m.type === 'out' && !m.reservationId && { label: 'Исправить списание', primary: true, run: (row, ctx) => correctMovement(row, () => { ctx.changed(); ctx.reload(); }) },
       m.canCancel && { label: 'Отменить движение', run: async (row, ctx) => { if (await cancelMovement(row)) { ctx.changed(); ctx.reload(); } } },
       m.batchId && !m.cancelledAt && { label: 'Отменить всю операцию', run: async (row, ctx) => { if (await cancelMovement(row, true)) { ctx.changed(); ctx.reload(); } } },
       { label: 'Открыть позицию', run: (row) => go('stock', { open: row.materialId }) },
