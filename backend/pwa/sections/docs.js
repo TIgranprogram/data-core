@@ -115,7 +115,7 @@ export const passarchive = {
     emptyText: 'Паспортов пока нет.', emptyHint: 'Они появятся здесь, когда вы выпустите паспорт: вкладка «К выпуску» или кнопка «Новый паспорт».',
     hints: { ...passports.list.hints, '': 'Выпущенные паспорта. Найти — по номеру в поиске. Клик — карточка.' },
     columns: passports.list.columns.map((c) => (c.key === 'status'
-      ? { ...c, render: (r) => h('span', null, c.render(r), oldBadge(r) ? ' ' : null, oldBadge(r)) } : c)),
+      ? { ...c, render: (r) => h('span', { class: 'u-pre' }, c.render(r), ' ', oldBadge(r)) } : c)),
   },
   card: { ...passports.card, editTop: false },
 };

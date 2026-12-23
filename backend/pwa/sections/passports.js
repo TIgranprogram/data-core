@@ -13,7 +13,7 @@ import { annulDialog, convertDialog, issueAction, linkDialog, numberDialog, prin
 import { passportBulkFields } from './passports/bulk.js';
 import { bomBlock, checkBlock, imagesBlock, printFileBlock } from './passports/card-blocks.js';
 import { pdfBlock } from './passports/pdf-block.js';
-import { revisionsBlock } from './passports/revisions.js';
+import { passportEventDate, revisionsBlock } from './passports/revisions.js';
 import { numbersStrip } from './passports/numbers-strip.js';
 import { stepFunnel } from '../ui/kit/index.js';
 import { openBookEditor } from './passports/book-editor.js';
@@ -37,6 +37,13 @@ function listQuery() {
 
 export { issuePassport } from './passports/models.js';
 const newFormat = (r) => r.presentationVersion === 1;
+// Дата документа — календарный день, как в паспорте. Выпуск — одно событие на все редакции.
+const calendar = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC' });
+const documentDate = value => value && Number.isFinite(Date.parse(value)) ? calendar.format(new Date(value)) : '';
+// У старых импортов issuedAt мог быть заполнен датой миграции или скачивания.
+const issueDate = r => statusOf(r) !== 'draft' && (newFormat(r) || r.source === 'ready-file') && !r.source?.startsWith('sheet:')
+  ? passportEventDate(r.issuedAt) : '';
+const issueLabel = r => { const day = issueDate(r); return day ? 'Выпуск ' + day : ''; };
 const canWriteDraft = (r) => newFormat(r) && statusOf(r) === 'draft' && canWorkPassport();
 const openBook = (row, ctx) => openBookEditor(row.id, {
   onClose: (next, changed) => { if (changed) { ctx.setRow?.(next); ctx.changed?.(); } },
@@ -98,7 +105,7 @@ export const passports = {
       card: (r) => ({
         pic: r.thumb ? PREFIX + r.thumb : null,
         title: r.name || 'без названия',
-        meta: [numberOf(r) ? `№ ${numberOf(r)}` : 'черновик', date(r.date), r.customerName || r.objectName].filter(Boolean).join(' · '),
+        meta: [numberOf(r) ? `№ ${numberOf(r)}` : 'черновик', documentDate(r.date), issueLabel(r), r.customerName || r.objectName].filter(Boolean).join(' · '),
         badge: statusOf(r) !== 'issued' ? h('span', { class: 'badge gc-badge ' + (statusOf(r) === 'draft' ? 'warn' : 'dim') }, STATUS_LABEL[statusOf(r)].toLowerCase()) : r.categoryDiffers ? h('span', { class: 'badge warn gc-badge', title: 'Тип паспорта не совпадает с категорией изделия' }, 'тип отличается') : r.manualText?.length ? h('span', { class: 'badge info gc-badge', title: 'Текст изменён вручную, не из справочника' }, 'изменено вручную') : null,
       }),
     },
@@ -118,7 +125,8 @@ export const passports = {
       { key: 'pic', label: '', cls: 'pic-cell', render: (r) => (r.thumb ? h('img', { class: 'pic so-pic', src: PREFIX + r.thumb, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null) },
       { key: 'passportNumber', label: '№', sort: 'passportNo', cls: 'nowrap', render: (r) => h('b', null, numberOf(r) || '—') },
       { key: 'status', label: 'Статус', cls: 'nowrap', render: (r) => h('span', null, statusBadge(r), r.manualText?.length ? h('span', { class: 'badge info', title: 'Текст изменён вручную, не из справочника' }, ' изменено вручную') : null) },
-      { key: 'date', label: 'Дата', sort: 'date', cls: 'nowrap', render: (r) => date(r.date) },
+      { key: 'date', label: 'Дата паспорта', sort: 'date', cls: 'nowrap', render: (r) => documentDate(r.date) || '—' },
+      { key: 'issuedAt', label: 'Дата выпуска', export: false, cls: 'nowrap', render: (r) => issueDate(r) || '—' },
       { key: 'name', label: 'Название', sort: 'name', cls: 'clip', render: (r) => h('span', { title: r.name || '' }, r.name || h('span', { class: 'muted' }, 'без названия')) },
       { key: 'category', label: 'Категория', sort: 'category', cls: 'md-hide', render: (r) => r.category || h('span', { class: 'muted' }, '—') },
       { key: 'customerName', label: 'Заказчик', sort: 'customerName', cls: 'clip md-hide', render: (r) => h('span', { title: [r.customerName, r.orderNo && 'заказ ' + r.orderNo, r.objectName].filter(Boolean).join(' · ') }, [r.customerName, r.orderNo && '№' + r.orderNo, r.objectName].filter(Boolean).join(' · ') || h('span', { class: 'muted' }, '—')) },
@@ -128,7 +136,7 @@ export const passports = {
     card: {
       thumb: (r) => (r.thumb ? h('img', { class: 'thumb', src: PREFIX + r.thumb, alt: '', loading: 'lazy', onerror: (e) => e.target.remove() }) : null),
       title: (r) => `${numberOf(r) ? '№ ' + numberOf(r) : 'Черновик'} · ${r.name || 'без названия'}`,
-      sub: (r) => [date(r.date), r.customerName || r.objectName, r.missing?.length ? `не хватает: ${r.missing.length}` : ''].filter(Boolean).join(' · '),
+      sub: (r) => [documentDate(r.date), issueLabel(r), r.customerName || r.objectName, r.missing?.length ? `не хватает: ${r.missing.length}` : ''].filter(Boolean).join(' · '),
       side: () => [],
     },
   },
@@ -157,7 +165,8 @@ export const passports = {
       facts: (r) => [
         ['Талон', r.warrantyCode],
         ['Номер изделия', r.productCode],
-        ['Дата', date(r.date)],
+        ['Дата паспорта', documentDate(r.date)],
+        ['Дата выпуска', issueDate(r)],
         ['Гарантия', `${r.warrantyMonths ?? 12} мес.`],
         ['Заказчик', r.customerName],
         ['Фирма', r.supplierOrg ? `${r.supplierOrg.name}${r.supplierOrg.hasSeal ? '' : ' (печать не загружена)'}` : r.supplier],
@@ -215,6 +224,6 @@ export const passports = {
     };
   },
 
-  searchRow: (r) => ({ title: `${heading(r)} · ${r.name || ''}`, sub: [date(r.date), r.customerName || r.objectName, r.warrantyCode].filter(Boolean).join(' · '), side: '' }),
+  searchRow: (r) => ({ title: `${heading(r)} · ${r.name || ''}`, sub: [documentDate(r.date), issueLabel(r), r.customerName || r.objectName, r.warrantyCode].filter(Boolean).join(' · '), side: '' }),
   open: (id) => go('passports', { open: id }),
 };

@@ -51,3 +51,12 @@ test('частичная отгрузка по-прежнему зовёт до�
   assert.match(s.text, /остаток/);
   assert.equal(s.btn.label, 'Отгрузка');
 });
+
+test('C366: следующий шаг согласует названия с количеством', () => {
+  const hint = (counts, stage = 'production') => nextStep({ stage, orderIds: ['a'], lineCount: 1, counts }).text;
+  assert.match(hint({ inWork: 1 }), /1 задание в работе/);
+  assert.match(hint({ inWork: 22 }), /22 задания в работе/);
+  assert.match(hint({ inWork: 11 }), /11 заданий в работе/);
+  assert.match(hint({ requests: 2 }), /2 заявки/);
+  assert.match(hint({ design: 1 }, 'new'), /1 задача в работе/);
+});

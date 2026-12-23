@@ -13,6 +13,9 @@ const STATES = {
 const MODES = [['work', 'В работе'], ['handover', 'К передаче'], ['history', 'История передачи'], ['all', 'Все реестры']];
 const registryPath = (id) => '/passports/registry/' + encodeURIComponent(id);
 
+// Дата передачи — календарный день договора, без пересчёта по часовому поясу браузера.
+const handoverDate = day => /^\d{4}-\d{2}-\d{2}$/.test(day) ? day.split('-').reverse().join('.') : date(day);
+
 function printRegistry(id) {
   return openPdfPreview({
     title: 'Реестр паспортов',
@@ -54,7 +57,7 @@ function registryRows(registry, pick) {
         line.lineNo ?? i + 1, line.title, line.qty == null ? '—' : qty(line.qty), name || '—',
         h('div', null, badge(label, tone),
           line.note ? h('div', { class: 'muted small' }, line.note) : null),
-        handedOn ? h('div', null, badge('Передан', 'ok'), h('div', { class: 'muted small' }, date(handedOn))) : ready ? 'К передаче' : '—',
+        handedOn ? h('div', null, badge('Передан', 'ok'), h('div', { class: 'muted small' }, handoverDate(handedOn))) : ready ? 'К передаче' : '—',
       ] };
     }) }],
   });
@@ -62,7 +65,12 @@ function registryRows(registry, pick) {
 
 function registryPanel(item, refresh) {
   const panel = h('div', null, hint('Загружаем реестр…'));
+  let request = 0, snapshot;
   const render = (registry) => {
+    // При том же ответе сохраняем фокус, отметки и открытые записи истории.
+    // Переносить выбор на другую редакцию с тем же номером нельзя.
+    const next = JSON.stringify([registry, session.canEdit]);
+    if (snapshot === next) return;
     const order = '#salesorders?open=' + encodeURIComponent(registry.productionNo || registry.orderId);
     const mayWrite = session.canEdit;
     const produce = () => import('./order-passport-plan.js').then(({ openOrderPassports }) => openOrderPassports(item.id));
@@ -72,6 +80,7 @@ function registryPanel(item, refresh) {
       onClick: async () => {
         const updated = await confirmHandover(registry, [...selected]);
         if (!updated) return;
+        request++;
         render(updated);
         toast('Передача зафиксирована');
         refresh(updated);
@@ -98,22 +107,32 @@ function registryPanel(item, refresh) {
       registryRows(registry, pick),
       registry.unlinked.length ? hint('Старые паспорта без однозначной позиции: ' + registry.unlinked.map((p) => p.number ? '№ ' + p.number : p.name || 'без номера').join(', ')) : null,
       registry.history.length ? h('section', null, h('h3', null, 'История передачи'), ...registry.history.map((record) =>
-        guide.cat({ title: date(record.handedOn) + ' · ' + record.recipient, count: record.rows.length, body: [
+        guide.cat({ title: handoverDate(record.handedOn) + ' · ' + record.recipient, count: record.rows.length, body: [
           record.actorName ? hint('Отметил: ' + record.actorName) : null,
           registryRows({ rows: record.rows, current: record })] }))) : null,
     ));
+    snapshot = next;
   };
-  api(registryPath(item.id)).then(render).catch((e) => {
-    panel.replaceChildren(empty({ kind: 'fail', title: 'Реестр не открылся' }));
-    toastError(e, 'открыть реестр');
-  });
-  return panel;
+  const reload = async () => {
+    const current = ++request;
+    try {
+      const registry = await api(registryPath(item.id), { fresh: true });
+      if (current === request) render(registry);
+    } catch (e) {
+      if (current !== request) return;
+      snapshot = null;
+      panel.replaceChildren(empty({ kind: 'fail', title: 'Реестр не открылся' }));
+      toastError(e, 'открыть реестр');
+    }
+  };
+  reload();
+  return { el: panel, reload };
 }
 
 export function mountRegistryTab(params = {}) {
   let mode = MODES.some(([key]) => key === params.registryState) ? params.registryState : 'work';
   let term = params.search || '';
-  let reopen = null;
+  let reopen = null, requested;
   const rows = h('div');
   const chosen = h('div');
   const search = searchBox({ value: term, label: 'Поиск реестра', className: 'search', placeholder: 'Номер договора, заказа или заказчик', onSearch: (value) => {
@@ -124,13 +143,13 @@ export function mountRegistryTab(params = {}) {
   function changeMode(value) {
     mode = value;
     reopen = null;
-    chosen.replaceChildren();
+    openRequested();
     pager.reload();
   }
   const switcher = tabs({ items: MODES.map(([key, label]) => ({ key, label })), value: mode, label: 'Состояние комплекта', onChange: changeMode });
   const pager = autoMore({
     root: rows, limit: 20, text: { fail: 'Реестры не загрузились' },
-    load: (page, { limit }) => api('/passports/registry', { query: { page, limit, search: term, state: mode } }),
+    load: (page, { limit }) => api('/passports/registry', { fresh: true, query: { page, limit, search: term, state: mode } }),
     render: (items) => {
       const reopenId = reopen;
       reopen = null;
@@ -152,7 +171,7 @@ export function mountRegistryTab(params = {}) {
           expand: () => registryPanel(item, (updated) => {
             reopen = updated.current ? null : item.id;
             pager.reload({ keep: true });
-          }),
+          }).el,
         })) }],
         empty: { title: mode === 'work' ? 'Нет незавершённых комплектов' : 'Реестров в этой выборке нет' },
       });
@@ -165,15 +184,15 @@ export function mountRegistryTab(params = {}) {
   });
 
   function openRequested(id) {
-    chosen.replaceChildren();
-    if (id) chosen.append(registryPanel({ id }, () => pager.reload({ keep: true })));
+    requested = id ? registryPanel({ id }, () => pager.reload({ keep: true })) : null;
+    chosen.replaceChildren(...(requested ? [requested.el] : []));
   }
   openRequested(params.registryOrder);
   pager.reload();
   return {
     el: stack(toolbar(search.el), switcher.el, chosen, rows, pager.el),
     focusSearch: () => search.focus(),
-    reload: () => pager.reload({ keep: true }),
+    reload: () => { requested?.reload(); return pager.reload({ keep: true }); },
     update: (next) => openRequested(next.registryOrder),
     destroy: () => pager.destroy(),
   };
