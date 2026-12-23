@@ -57,6 +57,7 @@ async function fixture(t, { user = { role: 'director', sections: ['stock'] }, vi
         if (quickFailure && !rejected) { rejected = true; return route.fulfill({ status: 409, json: { message: 'Пересчёт не принят.' } }); }
         const line = body.lines[0]; const item = records.find(row => row.id === line.materialId);
         if (item) item.quantity = line.qty;
+        return route.fulfill({ json: { batchId: 'batch', type: body.type, items: [item] } });
       }
       return route.fulfill({ json: { items: [], counts: {}, metrics: {}, feed: [], week: [] } });
     }
