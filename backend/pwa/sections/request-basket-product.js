@@ -1,6 +1,7 @@
 import { api, session } from '../core/api.js';
 import { parseNum } from '../core/format.js';
-import { attachCombo, hint, modal, stack, textInput, toast } from '../ui/kit/index.js';
+import { attachCombo, button, hint, modal, stack, textInput, toast } from '../ui/kit/index.js';
+import { storageUnavailable, storeCart } from './request-cart-drafts.js';
 import { basketCommandId } from './request-basket-moves.js';
 
 export const basketsPath = '/supply/baskets';
@@ -65,16 +66,52 @@ export function basketMetadataDialog(basket = {}, { creating = false } = {}) {
   }).finally(() => { closed = true; clearTimeout(debounce); });
 }
 
-export async function saveCatalogBasket(draft, rows, persist) {
-  const metadata = await basketMetadataDialog(draft.shareAttempt?.metadata, { creating: true });
+async function confirmAnotherBasket() {
+  const review = new AbortController();
+  const body = stack(
+    hint('Состав или назначение изменились. Проверьте раздел «Формировать». Если первая корзина уже на доске, новая появится рядом с ней.', 'warn'),
+    button({ label: 'Проверить на доске', onClick: () => review.abort() }),
+  );
+  const title = 'Первая корзина могла сохраниться';
+  const answer = modal({ title, body, okText: 'Создать ещё одну корзину', danger: true, signal: review.signal });
+  const dialog = body.closest('[role="dialog"]');
+  dialog?.setAttribute('aria-label', title);
+  dialog?.querySelector('.modal-foot button[type="button"]')?.focus();
+  const confirmed = await answer;
+  return review.signal.aborted ? 'review' : confirmed;
+}
+
+export async function saveCatalogBasket(draft, rows, key) {
+  const previous = draft.shareAttempt;
+  const metadata = await basketMetadataDialog(draft.shareMetadata || previous?.metadata, { creating: true });
   if (!metadata) return undefined;
   const { productDisplay: _display, ...fields } = metadata;
   const snapshot = JSON.stringify({ rows, ...fields });
-  if (draft.shareAttempt?.snapshot !== snapshot) {
-    draft.shareAttempt = { snapshot, metadata, clientUid: basketCommandId() };
-    persist();
+  const repeat = previous?.snapshot === snapshot;
+  // Пока нет подтверждения, правки черновика не заменяют прежнюю команду.
+  if (previous && !repeat) {
+    draft.shareMetadata = metadata;
+    if (!storeCart(key, draft)) throw new Error(storageUnavailable);
+    const decision = await confirmAnotherBasket();
+    if (decision !== true) return decision || undefined;
   }
-  return api(basketsPath, { method: 'POST', body: { rows, ...fields, clientUid: draft.shareAttempt.clientUid } });
+  const attempt = repeat ? previous : { snapshot, metadata, clientUid: basketCommandId() };
+  draft.shareMetadata = metadata;
+  draft.shareAttempt = attempt;
+  if (!storeCart(key, draft)) {
+    draft.shareAttempt = previous;
+    throw new Error(storageUnavailable);
+  }
+  try {
+    return await api(basketsPath, { method: 'POST', body: { rows, ...fields, clientUid: attempt.clientUid } });
+  } catch (error) {
+    // Отказ в новой записи не опровергает возможный успех предыдущей отправки.
+    if (!repeat && !error.writeRetried && [400, 403, 422].includes(error.status)) {
+      draft.shareAttempt = previous;
+      storeCart(key, draft);
+    }
+    throw error;
+  }
 }
 
 export async function editBasketMetadata(basket, ctx) {

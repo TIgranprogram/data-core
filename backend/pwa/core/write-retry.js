@@ -38,7 +38,12 @@ export async function withWriteRetry(attempt, { sleep = (ms) => new Promise((r) 
       return out;
     } catch (e) {
       const left = limit - (now() - t0);
-      if (!waitable(e) || left <= 0) { if (waited) onEnd(false); throw e; }
+      if (!waitable(e) || left <= 0) {
+        // Отказ при повторе не доказывает, что первая запись не прошла.
+        if (waited && e instanceof Error && Object.isExtensible(e)) e.writeRetried = true;
+        if (waited) onEnd(false);
+        throw e;
+      }
       if (!waited) { waited = true; onStart(); }
       try { await sleep(Math.min(writeDelay(i), left)); }
       catch (waitError) { onEnd(false); throw waitError; }
