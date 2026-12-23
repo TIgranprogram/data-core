@@ -7,12 +7,12 @@ import { paintOrder } from '../core/order-color.js';
 import { mobile, segmented, errText, toast, catArt } from '../ui/kit/index.js';
 import { orderLabel } from './salesorders.js';
 import { ordersLookup } from '../core/orders-lookup.js';
-import { lookupCode } from './qr.js';
+import { createStockQr } from './stock-mobile-qr.js';
 import { loadZones, setZone, zoneNow, zoneQuery } from '../core/zone.js';
 
 /** «Склад (телефон)» — выдача, приёмка, лента за 7 дней и QR (#stock-mobile?q=<код>).
  * Надёжность и повтор — DESIGN-MOBILE §2–3, ключи действуют до выхода из раздела. */
-const { screen, bigButton, choice, tiles, feed, dateChoice, qty, textField, drill, error, scan, scanSupported } = mobile;
+const { screen, bigButton, choice, tiles, feed, dateChoice, qty, textField, drill, error } = mobile;
 const call = (path, opts = {}) => api(path, { timeout: 15000, ...opts });
 const memo = new Map();
 /** Справочник один раз за сеанс (ключ учитывает склад); сбой кэш не запоминает. */
@@ -59,30 +59,15 @@ export const stockMobile = {
   mount(el, { params } = {}) {
     let alive = true;
     const move = createStockMove(call);
-    const show = (node) => { if (!alive) return; el.replaceChildren(node); window.scrollTo(0, 0); };
+    let qr;
+    const show = (node) => { if (!alive) return; qr?.cancel(); el.replaceChildren(node); window.scrollTo(0, 0); };
     const failMsg = (e) => (!e?.status ? (e?.timeout ? 'Сервер долго отвечает. Повторите.' : 'Нет связи. Ничего не потеряно — повторите, когда появится связь.') : (errText(e) || 'Не получилось. Попробуйте ещё раз.'));
     const failed = (e, retry) => error(failMsg(e), { onRetry: retry });
     const onErr = (ev) => { if (/ResizeObserver/.test(ev?.message || '')) return; show(screen({ body: [error('Что-то пошло не так.', { onRetry: () => home() })] })); };
     window.addEventListener('error', onErr); window.addEventListener('unhandledrejection', onErr);
 
-    /** Считанный код → позиция склада (с остатком) или понятное сообщение. */
-    const itemByText = async (text) => {
-      const r = await lookupCode(text);
-      if (!r.ok) return { fail: r };
-      if (r.data.entityType !== 'S') return { fail: { message: 'Этот код не для склада. Наведите на наклейку позиции склада.' } };
-      return { item: await call(`/stock/items/${r.data.id}`) };
-    };
-    /** Кнопка «Сканировать QR» над категориями: камера → позиция → onItem; отмена/сбой — назад к выбору. */
-    const scanBtn = (onItem, back) => (scanSupported() ? bigButton({ label: 'Сканировать QR', tone: 'neutral', onClick: () => {
-      const s = scan({ onCancel: back, onCode: async (text) => {
-        let res;
-        try { res = await itemByText(text); } catch (e) { show(screen({ back, body: [failed(e, back)] })); return; }
-        if (res.item) onItem(res.item);
-        else show(screen({ back, body: [error(res.fail.message)], foot: bigButton({ label: 'Найти вручную', tone: 'neutral', onClick: back }) }));
-      } });
-      show(screen({ title: 'Наведите на QR-код', back: () => { s.stop(); back(); }, body: [s.el] }));
-    } }) : null);
-
+    qr = createStockQr({ call, show, failed, home: () => home(), issue, receive, unitOf, artOf });
+    const { scanBtn, fromCode } = qr;
     let zones = [];
     const zoneName = () => zones.find((z) => z.id === zoneNow())?.name || '';
     /** Склад: спрашиваем один раз при первом входе (если доступно несколько); дальше — только в настройках. */
@@ -460,22 +445,23 @@ export const stockMobile = {
       } }) }));
     }
 
-    /** Вход по QR-ссылке: «Принять» или «Выдать» эту позицию. */
-    const fromCode = async (text) => {
-      show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
-      let res;
-      try { res = await itemByText(text); } catch (e) { show(screen({ back: home, body: [failed(e, () => fromCode(text))] })); return; }
-      if (!res.item) { show(screen({ back: home, body: [error(res.fail.message)], foot: bigButton({ label: 'Выбрать из списка', tone: 'neutral', onClick: home }) })); return; }
-      const it = res.item;
-      show(screen({ title: it.name, back: home, body: [h('p', null, `На складе: ${fmt(it.quantity)} ${unitOf(it)}${artOf(it) ? ' · ' + artOf(it) : ''}`),
-        bigButton({ label: 'Выдать', onClick: () => issue(it) }), bigButton({ label: 'Принять', tone: 'neutral', onClick: () => receive(it) })] }));
-    };
-
-    const start = () => { if (params?.q) fromCode(params.q); else home(); };
-    show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
-    loadZones().then((zs) => { zones = zs; if (zs.length > 1 && !params?.q && !localStorage.getItem(askedKey())) pickZone(); else start(); }).catch(start);
     let lastQ = params?.q || '';
-    return { update(p) { const q = p?.q || ''; if (q && q !== lastQ) fromCode(q); lastQ = q; },
-      destroy() { alive = false; window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onErr); } };
+    let loaded = false;
+    show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
+    loadZones().then(zs => { zones = zs; }, () => {}).then(() => {
+      if (!alive) return;
+      loaded = true;
+      if (lastQ) fromCode(lastQ);
+      else if (zones.length > 1 && !localStorage.getItem(askedKey())) pickZone();
+      else home();
+    });
+    return {
+      update(p) {
+        const q = p?.q || '';
+        if (q === lastQ) return;
+        lastQ = q;
+        if (loaded) q ? fromCode(q) : home();
+      },
+      destroy() { alive = false; qr.cancel(); window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onErr); } };
   },
 };

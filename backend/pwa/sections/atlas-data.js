@@ -271,12 +271,12 @@ export const NODES = [
   { id: 'stockmobile', tpl: 'funnel', tplStatus: 'legacy', band: 'stock', col: 0, sec: 'stock-mobile', t: 'Склад · телефон', l: ['крупные кнопки, QR,', 'повтор при обрыве'],
     inside: [
       { id: 'vydat-prinyat', t: 'Выдать / Принять', l: 'две большие кнопки', out: ['stock'] },
-      { id: 'qr-nakleika', t: 'QR-наклейка', l: 'камера открывает позицию' },
+      { id: 'qr-nakleika', t: 'QR-наклейка', l: 'камера открывает только совпавшую позицию, отменённый поиск не заменяет экран' },
       { id: 'bez-svyazi', t: 'Без связи', l: 'повтор до трёх минут, пока вкладка открыта' },
     ],
     rules: ['Это те же остатки — просто другой экран. При переключении «Выдано» и «Принято» показывается результат последней выбранной загрузки.', 'Повтор неизменённой выдачи или приёмки до подтверждения сохраняет ключ в открытом разделе. После перезагрузки сначала сверьте движения.'],
     docs: ['docs/DESIGN-MOBILE.md'], tech: 'storageitems, stockmovements',
-    code: ['backend/pwa/sections/stock-mobile.js', 'backend/pwa/sections/stock-mobile-retry.js', 'backend/pwa/sections/warehouse-mobile.js'] },
+    code: ['backend/pwa/sections/stock-mobile.js', 'backend/pwa/sections/stock-mobile-qr.js', 'backend/pwa/sections/stock-mobile-retry.js', 'backend/pwa/sections/warehouse-mobile.js'] },
   STOCK,
   { id: 'movements', tpl: 'list', tplStatus: 'ok', band: 'stock', col: 3, sec: 'movements', t: 'Журнал движений', l: ['каждый приход', 'и каждая выдача'],
     seq: true, inside: [
