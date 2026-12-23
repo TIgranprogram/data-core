@@ -13,7 +13,7 @@ const invoiceHref = (id) => { const route = current(); return '#' + (route.secti
 import { stockLookup } from '../core/stock-list.js';
 import { receiptBody, receiptCommandId, receiptStockField } from './request-receipt-stock.js';
 import { badge, COST_CENTER, PRIORITY, SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
-import { requestHeading, requestPositionBody } from './request-position-card.js';
+import { requestHeading, requestPositionBody, requestQuantity } from './request-position-card.js';
 import { FACTS, requestPairs } from './request-facts.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { modal, confirmDlg } from '../ui/kit/dialog.js';
@@ -328,7 +328,7 @@ export const requests = {
       { key: 'num', label: '№', sort: 'num', cls: 'num', render: (r) => r.num ?? '' },
       { key: 'requestDate', label: 'Дата', sort: 'requestDate', cls: 'num', render: (r) => date(r.requestDate || r.createdAt) },
       { key: 'title', label: 'Название', sort: 'title', cls: 'clip', render: (r) => h('span', { title: name(r) }, name(r)) },
-      { key: 'qty', label: 'Кол.', sort: 'qty', cls: 'num right', render: (r) => `${qty(r.qty)} ${r.unit || ''}`.trim() },
+      { key: 'qty', label: 'Кол.', sort: 'qty', cls: 'num right', render: requestQuantity },
       { key: 'supplierName', label: 'Поставщик', cls: 'md-hide', render: (r) => r.supplierName || '' },
       { key: 'invoiceNo', label: 'Счёт', sort: 'invoiceNo', cls: 'nowrap md-hide', render: (r) => (r.invoiceId ? h('a', { class: 'link-btn', href: invoiceHref(r.invoiceId), onclick: (e) => e.stopPropagation() }, r.invoiceNo ? '№ ' + r.invoiceNo : r.invoiceStatus === 'draft' ? 'Черновик' : 'Без номера') : r.invoiceNo ? paintOrder(h('span', { class: 'db-chip' }, h('i', { class: 'db-dot' }), '№ ' + r.invoiceNo), 'n:' + r.invoiceNo) : '') },
       { key: 'orderTag', label: 'Заказ', cls: 'nowrap md-hide', render: (r) => (r.salesOrderId ? h('a', { href: '#salesorders?open=' + r.salesOrderId, title: r.orderLabel || '' }, orderTag(r)) : '') },
@@ -338,7 +338,7 @@ export const requests = {
     ],
     card: {
       title: heading,
-      sub: (r) => [`${qty(r.qty)} ${r.unit || ''}`.trim(), r.supplierName, r.requestedBy, date(r.requestDate)].filter(Boolean).join(' · '),
+      sub: (r) => [requestQuantity(r), r.supplierName, r.requestedBy, date(r.requestDate)].filter(Boolean).join(' · '),
       side: (r) => [badge(requestStages, supplyKey(r)), r.priceHint && session.canMoney ? h('span', { class: 'num small' }, money(r.priceHint)) : null],
     },
     footer: (resp) => (session.canMoney ? h('span', { class: 'sum-line', title: 'Сумма всех заявок в списке — с учётом вкладки, поиска и фильтров, по всем страницам' }, `Итого по списку: ${money(resp.sum || 0)} · ${qty(resp.total)} заявок`) : null),
@@ -392,7 +392,7 @@ export const requests = {
         get multi() { return k === 'requested' && session.canEdit ? requestBulk : undefined; }, // роль известна после входа
       })),
       card: (r, c, ctx) => ({
-        body: requestPositionBody(r, { order: orderTag(r) }),
+        body: requestPositionBody(r, { order: orderTag(r), quantity: requestQuantity(r) }),
         headActions: session.canEdit && c.key === 'requested' ? formationActions(r, ctx) : null,
         foot: session.canEdit && c.key !== 'requested' ? stepFoot(r, ctx) : null,
       }),

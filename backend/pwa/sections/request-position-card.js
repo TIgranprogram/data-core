@@ -6,6 +6,13 @@ import { boardCard } from '../ui/kit/screens/blocks.js';
 
 export const requestHeading = (row) => (row.num ? '№' + row.num + ' · ' : '') + (row.title || row.materialName || row.name || '—');
 
+// При частичной приёмке qty хранит остаток, после последней партии — её количество.
+export function requestQuantity(row) {
+  const received = Number(row.receivedQty);
+  const amount = row.status === 'received' && Number.isFinite(received) && received > 0 ? received : row.qty;
+  return (qty(amount) + ' ' + (row.unit || '')).trim();
+}
+
 /** Общая строка позиции в заявках и корзине. */
 export function requestPositionBody(row, { title = requestHeading(row), order = '', quantity, showSupplier = true, showInvoice = true, moneyText, details } = {}) {
   return boardCard({
