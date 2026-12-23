@@ -59,3 +59,12 @@ html table.list td.part-thumb .pic { width: 32px; height: 32px; }
 table.list td.clip.order-contracts { min-width: 7rem; width: 14%; }
 table.list td.clip.order-customer { min-width: 9rem; width: 18%; }
 .registry-body table.list.order-registry-lines .num { width: 1%; white-space: nowrap; }
+
+/* Подпись группы остаётся в видимой части широкой таблицы счетов. */
+.k-table-wrap:has(> .k-registry-groups) { container-type: inline-size; }
+.k-registry-groups .registry-group button {
+  position: sticky; left: 0; width: 100cqi; max-width: 100%; height: auto;
+  justify-content: flex-start; text-align: left; overflow-wrap: anywhere;
+}
+.k-registry-groups .registry-group:not(.registry-subgroup) button { color: var(--heading); }
+.k-registry-groups .registry-group button .muted { flex: none; }
