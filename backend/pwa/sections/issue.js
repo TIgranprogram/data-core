@@ -113,7 +113,7 @@ export function issueToFields(issuedTo = '') {
  * Окно «Выдать по брони»: lines — [{ id, name, unit, qty }] (строки брони с остатком). Одна строка — можно выдать часть
  * (поле «Сколько»), несколько — выдаются целиком. Возвращает ответ сервера или null (отмена).
  */
-export async function issueDialog(title, lines, { issuedTo = '' } = {}) {
+export async function issueDialog(title, lines, { issuedTo = '', beforeIssue } = {}) {
   const one = lines.length === 1 ? lines[0] : null;
   const n = one ? h('input', { inputmode: 'decimal', value: String(one.qty) }) : null;
   const to = issueToFields(issuedTo); // объект — из брони («под какой заказ»), можно поменять
@@ -126,6 +126,7 @@ export async function issueDialog(title, lines, { issuedTo = '' } = {}) {
       const k = one ? Number(String(n.value).replace(',', '.').replace(/\s/g, '')) : undefined;
       if (one && !(k > 0)) throw new Error('Введите, сколько выдать');
       if (one && k > one.qty) throw new Error(`В брони только ${qty(one.qty)} ${one.unit}`);
+      beforeIssue?.();
       return api('/stock/reservations/issue', { method: 'POST', body: { lines: lines.map((l) => ({ reservationId: l.id, ...(one ? { qty: k } : {}) })), ...to.value(), clientUid: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) } });
     },
   });

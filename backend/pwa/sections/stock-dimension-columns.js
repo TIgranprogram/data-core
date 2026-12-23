@@ -1,7 +1,7 @@
 import { h } from '../core/dom.js';
 import { qty } from '../core/format.js';
 import { badge } from '../ui/kit/index.js';
-import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
+import { stockPositionName } from '../core/stock-display.js';
 
 export const dimensionValue = value => Number(value) > 0 ? qty(value) : '—';
 export const washValue = item => item.washed == null ? 'Не указано' : item.washed ? 'Мытая' : 'Не мытая';
@@ -37,10 +37,9 @@ export const stockDimensions = {
   diameter: dim('diameter', 'Диаметр, мм'),
   source: column('source', 'Название / код', 'name', item => {
     const name = stockPositionName(item);
-    const code = String(stockPositionCode(item));
-    // Внутренний код API может уже включать автоартикул вместе с SKU.
-    const parts = item.supplierArticle || item.pdmCode ? [code] : code.split(' · ');
-    const codes = [...new Set([item.article, ...parts].map(value => String(value ?? '').trim()).filter(Boolean))].join(' · ');
+    // Артикул не заменяет код PDM и внутренний код, который может уже включать SKU.
+    const parts = [item.supplierArticle || item.article, item.pdmCode, ...String(item.internalCode || '').split(' · '), item.sku];
+    const codes = [...new Set(parts.map(value => String(value ?? '').trim()).filter(Boolean))].join(' · ');
     return h('div', null, h('span', { title: name }, name), codes ? h('div', { class: 'muted small' }, codes) : null);
   }, 'clip name-2'),
   surface: column('surface', 'Поверхность', null, item => /рифл/i.test(item.assortment || '') ? 'Рифлёная' : 'Не указана'),

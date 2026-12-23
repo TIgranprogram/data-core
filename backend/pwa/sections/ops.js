@@ -1,7 +1,7 @@
 import { arrivalGroups, selectedArrival } from './stock-arrivals.js';
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { parseNum, plural } from '../core/format.js';
+import { parseNum, plural, qty } from '../core/format.js';
 import { modal } from '../ui/kit/dialog.js';
 import { toast } from '../ui/kit/toast.js';
 import { row, failBlock, button } from '../ui/kit/index.js';
@@ -44,6 +44,28 @@ export function arrivalsBlock(onDone, arrival) {
   return { el: box, load };
 }
 
+// У открытой строки после частичного прихода qty уже содержит остаток.
+// Ввод в корзине не меняет ни исходный документ, ни подтверждённый приход.
+function receiptLine({ r, on, q }) {
+  const received = Number(r.receivedQty ?? 0);
+  const ordered = r.receiptOrderedQty ?? (received === 0 ? r.qty : undefined);
+  const amount = n => Number.isFinite(n) && n >= 0 ? [qty(n), r.unit].filter(Boolean).join(' ') : '—';
+  const summary = h('span');
+  const refresh = () => {
+    const current = on.checked ? parseNum(q.value) : 0;
+    summary.textContent = [
+      r.paid ? 'оплачено' : 'не оплачено', r.orderLabel,
+      'По документам ' + amount(Number(ordered)), 'В корзине ' + amount(current),
+      'Оприходовано ' + amount(received),
+    ].filter(Boolean).join(' · ');
+  };
+  on.addEventListener('change', refresh);
+  q.addEventListener('input', refresh);
+  refresh();
+  return row({ tag: 'label', lead: on, title: r.title, meta: summary,
+    side: [q, h('span', { class: 'muted small' }, r.unit || '')], below: !r.materialId && receiptReviewLink(r) });
+}
+
 /** Принять несколько заявок разом: галочка — приехало, количество правится. Возвращает ID принятых заявок. */
 export async function acceptRequestSelection(title, rs) {
     const rows = rs.map((r) => ({ r, on: h('input', { type: 'checkbox', checked: !!r.materialId, disabled: !r.materialId }), q: h('input', { inputmode: 'decimal', value: String(r.qty ?? ''), disabled: !r.materialId }) }));
@@ -52,8 +74,7 @@ export async function acceptRequestSelection(title, rs) {
       okText: 'Принять отмеченное',
       body: h('div', null,
         h('p', { class: 'hint' }, 'Снимите галочку с того, что не приехало; поправьте количество, если пришло меньше. Отмеченное поступит на склад, заявки станут «Получено».'),
-        h('div', { class: 'ops-arr-dlg' }, ...rows.map(({ r, on, q }) => row({ tag: 'label', lead: on, title: r.title, meta: [r.paid ? 'оплачено' : 'не оплачено', r.orderLabel].filter(Boolean).join(' · '),
-          side: [q, h('span', { class: 'muted small' }, r.unit || '')], below: !r.materialId && receiptReviewLink(r) })))),
+        h('div', { class: 'ops-arr-dlg' }, ...rows.map(receiptLine))),
       onOk: async () => {
         const pickd = rows.filter((x) => x.on.checked).map((x) => ({ r: x.r, n: parseNum(x.q.value) }));
         if (!pickd.length) throw new Error('Ничего не отмечено');

@@ -1,6 +1,7 @@
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, money, qty } from '../core/format.js';
+import { current, patch } from '../core/router.js';
 import { canOpen } from '../core/route-access.js';
 import { actions, button, hint, link, row, section, stack } from '../ui/kit/index.js';
 import { busyBlock, failBlock } from '../ui/kit/busy.js';
@@ -11,6 +12,26 @@ import { ordered } from './item-orders.js';
 import { productLink } from './product-link.js';
 
 const ENTRY_COUNT = 20;
+
+// Обычный переход сохраняет список и фильтры. Скопированная ссылка открывает сам документ.
+function sourceLink(material, label, id, of = 'requests') {
+  const href = (of === 'invoicecard' ? '#requests?tab=invoices&of=invoicecard&open=' : '#requests?open=') + encodeURIComponent(id);
+  return link({ label, href, onClick: event => {
+    if (event.button !== 0 || event.ctrlKey || event.shiftKey || event.altKey || event.metaKey) return;
+    const { section, params } = current();
+    if ((params.of || section) !== 'stock' || params.open !== material.id) return;
+    event.preventDefault();
+    patch({ of, open: id, new: undefined, draftLines: undefined, fill: undefined }, { kind: 'card' });
+  } });
+}
+
+function invoiceLine(item) {
+  const amount = value => [qty(value), item.unit].filter(Boolean).join(' ');
+  if (!(Number(item.receivedQty) > 0)) return amount(item.qty);
+  const received = 'Принято ' + amount(item.receivedQty);
+  return item.status === 'received' ? received : 'Осталось ' + amount(item.qty) + ' · ' + received;
+}
+
 const priceInfo = (offer) => session.canMoney && offer.priceHint != null
   ? [money(offer.priceHint) + ' ₽', offer.priceDate ? date(offer.priceDate) : null].filter(Boolean).join(' · ')
   : null;
@@ -88,10 +109,9 @@ export function materialInvoices(material) {
   let loaded = false;
   function invoiceRow({ invoice, lines }) {
     const label = invoice.invoiceNo ? 'Счёт № ' + invoice.invoiceNo : 'Счёт без номера';
-    const href = '#requests?tab=invoices&of=invoicecard&open=' + encodeURIComponent(invoice.invoiceId);
     return row({
-      title: link({ label, href }), wrap: true,
-      meta: [invoice.invoiceDate && date(invoice.invoiceDate), invoice.supplierName,
+      title: sourceLink(material, label, invoice.invoiceId, 'invoicecard'), wrap: true,
+      meta: [invoice.invoiceDate && date(invoice.invoiceDate), invoice.supplierName, invoice.companyName && 'Наша компания — ' + invoice.companyName,
         invoice.invoiceStatus === 'draft' && 'Черновик'].filter(Boolean).join(' · '),
       side: hint([...lines.values()].join(' + ')),
     });
@@ -105,7 +125,7 @@ export function materialInvoices(material) {
         if (item.materialId !== material.id || !item.invoiceId || !item.invoiceStatus ||
             item.deletedAt || item.status === 'cancelled' || item.invoiceStatus === 'cancelled') continue;
         if (!invoices.has(item.invoiceId)) invoices.set(item.invoiceId, { invoice: item, lines: new Map() });
-        invoices.get(item.invoiceId).lines.set(item.id, [qty(item.qty), item.unit].filter(Boolean).join(' '));
+        invoices.get(item.invoiceId).lines.set(item.id, invoiceLine(item));
       }
       const more = result.page * result.limit < result.total;
       const sorted = [...invoices.values()].sort((a, b) =>
@@ -133,7 +153,7 @@ export function materialRequestLinks(material) {
     render: (source) => {
       const title = source.num ? `Заявка №${source.num}` : 'Заявка без номера';
       return row({
-        title: canOpen(session, 'requests') ? link({ label: title, href: '#requests?open=' + encodeURIComponent(source.requestId) }) : title,
+        title: canOpen(session, 'requests') ? sourceLink(material, title, source.requestId) : title,
         side: hint(source.supplierName || (source.supplierId ? 'Поставщик не указан по имени' : 'Без поставщика')),
         below: h('div', null, productLink(source.productUrl)),
       });
@@ -165,7 +185,7 @@ export function materialPhotoFallback(material, ctx) {
     if (!photos?.length) return;
     const preview = gallery(photos);
     box.replaceChildren(
-      link({ label: 'Из заявки №' + request.num, href: '#requests?open=' + id }),
+      sourceLink(material, 'Из заявки №' + request.num, request.id),
       preview,
       session.canEdit && photos.every(photo => photo.id) && ctx?.setRow ? button({ label: 'Сохранить фото в товаре', size: 'S', onClick: async event => {
         const control = event.currentTarget, photoId = preview.currentPhoto().id;

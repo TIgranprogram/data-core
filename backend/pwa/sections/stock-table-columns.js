@@ -13,10 +13,16 @@ function wheelParameters({ wheelKind, outerDiameter, wheelThickness, bore, grit 
 export function stockTableColumns(kind, photo, scope, type) {
   const wheels = kind === 'main' && /^(круг|диск)$/iu.test(type);
   const name = { ...d.source, key: 'name', label: 'Наименование', cls: 'clip name-2 stock-name' };
+  // В общей выборке редкие размеры идут под категорией, как параметры кругов.
+  const details = item => {
+    if (wheels) return [];
+    if (item.wheelSpecs) return wheelParameters(item.wheelSpecs).split('\n');
+    return [item.dims?.diameter > 0 && `Ø ${d.diameter.render(item)} мм`,
+      item.dims?.depth > 0 && `Глубина ${d.depth.render(item)} мм`].filter(Boolean);
+  };
   const category = { key: 'categoryName', label: 'Категория', sort: 'categoryName', cls: 'stock-category',
-    render: item => !wheels && item.wheelSpecs ? h('div', null, item.categoryName,
-      wheelParameters(item.wheelSpecs).split('\n').map(line => h('div', { class: 'small nowrap' }, line))) : item.categoryName || '—',
-    export: item => [item.categoryName, !wheels && item.wheelSpecs && wheelParameters(item.wheelSpecs)].filter(Boolean).join('\n') || '—' };
+    render: item => h('div', null, item.categoryName || '—', details(item).map(line => h('div', { class: 'small nowrap' }, line))),
+    export: item => [item.categoryName, ...details(item)].filter(Boolean).join('\n') || '—' };
   let params = kind === 'pipe' ? [d.section, d.material, d.grade, d.wash, d.pipeLength]
     : kind === 'sheet' ? [d.material, d.grade, d.surface, d.thickness, d.width, d.length, d.offcut]
       : kind === 'wood' ? [name, category, d.width, d.height, d.thickness, d.length]
