@@ -51,7 +51,7 @@ export function registryView(section, onOpen, onVisibility = () => {}, reload = 
     try {
       const full = await section.get(row.id);
       if (active?.preview !== preview || !preview.isConnected) return;
-      const pages = spec.tabs(full);
+      const pages = spec.tabs(full, row);
       function show(index) {
         [...tabs.children].forEach((btn, i) => btn.setAttribute('aria-pressed', String(i === index)));
         body.replaceChildren(pages[index].render());
