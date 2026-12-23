@@ -43,10 +43,10 @@ export const opTitle = (op) => OPS[op]?.title || 'Действие со скла
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 
 /** Открыть панель действия: op — in | out | reserve | writeoff | count, materialId — сразу с этой позицией. */
-export function openStockOp(op, materialId, workerContext) {
+export function openStockOp(op, materialId, workerContext, arrival) {
   // из карточки / строки позиции — шагом: закрыли панель, вернулись к позиции
   patch({ of: 'stockop', new: '1', op: OPS[op] ? op : 'in', materialId: materialId || undefined, open: undefined,
-    workerZone: workerContext?.zoneId, workerKind: workerContext?.kind }, { replace: !materialId });
+    arrival, workerZone: workerContext?.zoneId, workerKind: workerContext?.kind }, { replace: !materialId });
 }
 
 async function build() {
@@ -199,7 +199,7 @@ async function build() {
   syncReserveWhy();
 
   // из строки позиции — только она: блок счетов и старый черновик здесь не нужны, иначе позиция скрыта под ними
-  const arrivals = op === 'in' && !P.materialId && !workerScope ? arrivalsBlock(() => { window.dispatchEvent(new CustomEvent('data-changed')); }) : null;
+  const arrivals = op === 'in' && !P.materialId && !workerScope ? arrivalsBlock(() => { window.dispatchEvent(new CustomEvent('data-changed')); }, P.arrival) : null;
   arrivals?.load();
   const resPanel = op === 'reserve' ? reservationsPanel({ onChange: () => {} }) : null;
   resPanel?.load();

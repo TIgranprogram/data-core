@@ -420,7 +420,7 @@ const screenKey = (section, params) => (section === 'passports' ? 'docs' : secti
 /** Параметры адреса, которые принадлежат правой панели (остальное — экрану слева). */
 const keepsWorkOrderFilter = (section, params) => !params.new && (section === 'work' && !params.of
   || section === 'design' && (!params.of || ['designorder', 'designsettings'].includes(params.of)));
-const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'draftLines', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
+const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'draftLines', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind', 'arrival'];
 /**
  * Работа в правой панели не меняет экран слева (решение владельца 2026-11-15): панель открыта, ссылка из неё ведёт
  * к записи другого раздела (#stock?open=…) — экран остаётся, запись открывается справа как of=stock. Выход — ✕ или меню слева.
@@ -626,6 +626,7 @@ function restoreCardFocus({ screen, opener }) {
 
 /** Карточка: open=<id> или new=1; of=<раздел записи>, если запись другого раздела (на «Сегодня», заявка из склада). */
 const cardKey = (ofName, want, params) => ofName + want + (ofName === 'stock' && params.new?.startsWith('copy:') ? '@' + params.new : '') + (params.fill ? '~' + params.fill : '') + (['stockop', 'resedit', 'specimport', 'compsug'].includes(ofName) ? '@' + (params.op || '') + (params.materialId || '') + (params.rid || '') + (params.orderId || '') + (params.lid || '') : '')
+  + (ofName === 'stockop' && params.arrival != null ? '@arrival:' + params.arrival : '')
   + (ofName === 'stockop' && params.workerZone ? '@' + params.workerZone + ':' + (params.workerKind || '') : '')
   + (ofName === 'invoicecard' && params.draftLines === '1' ? '@draftLines' : '');
 function syncCard(section, params) {

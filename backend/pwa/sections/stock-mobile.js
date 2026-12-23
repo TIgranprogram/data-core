@@ -1,3 +1,4 @@
+import { arrivalGroups } from './stock-arrivals.js';
 import { api, session } from '../core/api.js';
 import { createStockMove } from './stock-mobile-retry.js';
 import { newKey } from '../core/write-retry.js';
@@ -19,9 +20,6 @@ const askedKey = () => 'dc-stock-zone-asked-' + (session.user?.id || 'u');
 export const splitStd = (name) => { const m = /,?\s*((?:DIN|ГОСТ|ISO|ОСТ|ТУ)\s*[\w.\-–]+)\s*$/i.exec(name || ''); return m ? { name: name.slice(0, m.index).trim(), std: m[1] } : { name: name || '', std: '' }; };
 /** Короткое имя для мобильных списков — без ГОСТ/DIN в конце, без лишней длины. */
 const shortName = (name) => { const n = splitStd(name || '').name || name || ''; return n.length > 48 ? n.slice(0, 47) + '…' : n; };
-/** Ключ цвета счёта — как в заявках (requests.js group). */
-const invColorId = (r) => (r?.invoiceId ? String(r.invoiceId) : (r?.invoiceNo ? 'n:' + r.invoiceNo : ''));
-const invTitle = (r) => (r?.invoiceNo ? `№ ${r.invoiceNo}` : 'Без №');
 /** Артикул для рабочего: внутренний код «СКЛ-…» не показываем (это не артикул, АР.1). */
 const artOf = (it) => (it.article && !/^СКЛ-/i.test(it.article) ? it.article : '');
 const dm = (d) => { const x = new Date(d); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}`; };
@@ -97,16 +95,14 @@ export const stockMobile = {
           const t = x.receivedAt || x.updatedAt || x.requestDate;
           return t && new Date(t).getTime() >= fromMs;
         });
-        const feedRows = rows.map((x) => ({
-          _inv: x,
-          date: dm(x.receivedAt || x.updatedAt || x.requestDate),
-          text: shortName(x.title || x.materialName || x.name || 'Позиция'),
-          qty: fmt(x.receivedQty || x.qty),
-          unit: x.unit || '',
-          kind: 'in',
+        const groups = arrivalGroups(rows).map(({ title, colorId, items }) => ({
+          title, colorId, items: items.map(x => ({
+            date: dm(x.receivedAt || x.updatedAt || x.requestDate),
+            text: shortName(x.title || x.materialName || x.name || 'Позиция'),
+            qty: fmt(x.receivedQty || x.qty), unit: x.unit || '', kind: 'in',
+          })),
         }));
-        const groups = groupBy(feedRows, (row) => invColorId(row._inv) || 'none', (row) => invTitle(row._inv), (row) => invColorId(row._inv));
-        return { groups: groups.map((g) => ({ title: g.title, colorId: g.colorId, items: g.items })) };
+        return { groups };
       }
       const r = await call('/stock/movements', { fresh: true, query: { ...zoneQuery(), from, type: 'out', limit: 200, sort: '-date' } });
       const moves = (r.items || []).filter((m) => !m.cancelledAt && !m.cancelOf && m.qty);
@@ -387,7 +383,7 @@ export const stockMobile = {
           ] }));
           return;
         }
-        const groups = groupBy(rows, (r) => invColorId(r) || 'none', invTitle, invColorId);
+        const groups = arrivalGroups(rows);
         if (!openInv.size) groups.forEach((g) => openInv.add(g.key));
         const paint = () => {
           const blocks = groups.map((g) => {
@@ -404,7 +400,7 @@ export const stockMobile = {
                 label: shortName(r.title || r.name || 'Позиция'),
                 hint: `ждём ${fmt(r.qty)} ${(r.unit || '').trim()}`.trim(),
               })),
-              onPick: (o) => { S.req = o.value; stepQty(); },
+              onPick: (o) => { S.req = o.value; S.invoiceTitle = g.title; stepQty(); },
             })) : null;
             return paintOrder(h('div', { class: 'm-fg' + (open ? '' : ' is-shut') }, head, body), g.colorId || '');
           });
@@ -423,7 +419,7 @@ export const stockMobile = {
         const msg = h('div');
         const name = shortName(r.title || r.name || 'Позиция');
         show(screen({ title: name, back: r.id ? stepList : stepItem, body: [
-          r.invoiceNo ? h('p', { class: 'm-empty' }, `Счёт ${invTitle(r)}`) : null,
+          r.id ? h('p', { class: 'm-empty' }, S.invoiceTitle) : null,
           q.el, msg,
         ], foot: bigButton({ label: 'Принять', onClick: async () => {
           const n = q.value();
