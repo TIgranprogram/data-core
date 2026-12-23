@@ -1,6 +1,6 @@
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { date, dateTime, qty } from '../core/format.js';
+import { qty } from '../core/format.js';
 import { go } from '../core/router.js';
 import { zoneQuery } from '../core/zone.js';
 import { confirmDlg, modal } from '../ui/kit/dialog.js';
@@ -11,13 +11,32 @@ import { toast, toastError } from '../ui/kit/toast.js';
 const TYPE_LABEL = { in: 'Приход', out: 'Списание', adjust: 'Корректировка', transfer: 'Перемещение' };
 const TYPE_TONE = { in: 'ok', out: 'warn', adjust: 'info', transfer: 'dim' };
 
+// Группа, строки и карточка используют тот же календарь, что и фильтры журнала.
+const zone = 'Europe/Moscow';
+const calendar = new Intl.DateTimeFormat('ru-RU', { timeZone: zone, day: '2-digit', month: '2-digit', year: 'numeric' });
+const clock = new Intl.DateTimeFormat('ru-RU', { timeZone: zone, hour: '2-digit', minute: '2-digit' });
+const shortDay = new Intl.DateTimeFormat('ru-RU', { timeZone: zone, day: 'numeric', month: 'long' });
+const fullDay = new Intl.DateTimeFormat('ru-RU', { timeZone: zone, day: 'numeric', month: 'long', year: 'numeric' });
+
+function date(value, withTime = false) {
+  if (!value) return '';
+  const d = new Date(value);
+  if (!Number.isFinite(d.getTime())) return String(value);
+  return calendar.format(d) + (withTime ? ' ' + clock.format(d) : '');
+}
+
+const dateTime = value => date(value, true);
+
 /** Подпись дня: «Сегодня», «Вчера», «14 октября», в другом году — с годом. */
-export function dayLabel(d) {
-  const x = new Date(d); const now = new Date();
-  const key = (v) => v.toISOString().slice(0, 10);
-  if (key(x) === key(now)) return 'Сегодня';
-  if (key(x) === key(new Date(now.getTime() - 86400000))) return 'Вчера';
-  return x.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', ...(x.getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}) });
+export function dayLabel(value) {
+  const d = new Date(value);
+  if (!value || !Number.isFinite(d.getTime())) return '';
+  const today = calendar.format(new Date());
+  const day = calendar.format(d);
+  if (day === today) return 'Сегодня';
+  const [dd, mm, yyyy] = today.split('.').map(Number);
+  if (day === calendar.format(new Date(Date.UTC(yyyy, mm - 1, dd - 1)))) return 'Вчера';
+  return (day.slice(-4) === today.slice(-4) ? shortDay : fullDay).format(d);
 }
 
 export const moveLabel = (m) => (m.cancelOf ? 'Отмена' : TYPE_LABEL[m.type] || m.type);
@@ -64,8 +83,8 @@ export const movements = {
     emptyText: 'Движений пока нет.', emptyHint: 'Они появятся после кнопок «Принять», «Выдать» и «Списать» на складе.',
     filters: [
       { key: 'type', label: 'Операция', type: 'chips', options: () => [{ value: 'in', label: 'Приход' }, { value: 'out', label: 'Списание' }, { value: 'adjust', label: 'Корректировка' }] },
-      { key: 'from', label: 'С даты', short: 'с', type: 'date' },
-      { key: 'to', label: 'По дату', short: 'по', type: 'date' },
+      { key: 'from', label: 'С даты (МСК)', short: 'с', type: 'date' },
+      { key: 'to', label: 'По дату (МСК)', short: 'по', type: 'date' },
       { key: 'materialId', label: 'Позиция', type: 'hidden' },
     ],
     hints: {

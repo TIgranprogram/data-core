@@ -13,7 +13,7 @@ const invoiceHref = (id) => { const route = current(); return '#' + (route.secti
 import { stockLookup } from '../core/stock-list.js';
 import { receiptBody, receiptCommandId, receiptStockField } from './request-receipt-stock.js';
 import { badge, COST_CENTER, PRIORITY, SUPPLY_STATUS, supplyKey } from '../ui/kit/badges.js';
-import { requestHeading, requestPositionBody, requestQuantity } from './request-position-card.js';
+import { requestHeading, requestPositionBody, requestQuantity, requestRemovalText } from './request-position-card.js';
 import { FACTS, requestPairs } from './request-facts.js';
 import { screenCard } from '../ui/kit/screens/card.js';
 import { modal, confirmDlg } from '../ui/kit/dialog.js';
@@ -490,7 +490,7 @@ export const requests = {
   duplicate: (r) => ({ ...toInitial(r), status: 'requested', requestDate: isoDay(), requestedBy: session.name, invoiceNo: '', invoiceDate: '', num: undefined }),
 
   remove: { password: true,
-    text: (r) => `Удалить заявку ${heading(r)}?` + (r.status === 'received' ? ' Приход на склад по ней останется — при необходимости отмените его в «Движениях».' : ''),
+    text: requestRemovalText,
     get run() { return isAdmin() ? (r) => api(`/supply/requests/${r.id}`, { method: 'DELETE' }) : undefined; },
     restore: (r) => api(`/supply/requests/${r.id}/restore`, { method: 'POST' }),
   },

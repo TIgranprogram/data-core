@@ -105,7 +105,7 @@ export const stockMobile = {
       const from = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);
       const fromMs = Date.now() - 7 * 86400e3;
       if (type === 'in') {
-        const r = await call('/supply/requests', { query: { status: 'received', limit: 200, sort: '-updatedAt' } });
+        const r = await call('/supply/requests', { fresh: true, query: { status: 'received', limit: 200, sort: '-updatedAt' } });
         const rows = (r.items || []).filter((x) => {
           const t = x.receivedAt || x.updatedAt || x.requestDate;
           return t && new Date(t).getTime() >= fromMs;
@@ -121,7 +121,7 @@ export const stockMobile = {
         const groups = groupBy(feedRows, (row) => invColorId(row._inv) || 'none', (row) => invTitle(row._inv), (row) => invColorId(row._inv));
         return { groups: groups.map((g) => ({ title: g.title, colorId: g.colorId, items: g.items })) };
       }
-      const r = await call('/stock/movements', { query: { ...zoneQuery(), from, type: 'out', limit: 200, sort: '-date' } });
+      const r = await call('/stock/movements', { fresh: true, query: { ...zoneQuery(), from, type: 'out', limit: 200, sort: '-date' } });
       const moves = (r.items || []).filter((m) => !m.cancelledAt && !m.cancelOf && m.qty);
       const orders = await once('orders:all:lines', () => ordersLookup({ filter: 'all', lines: true }));
       const byOrder = new Map(orders.map((o) => [o.id, o]));
@@ -145,9 +145,11 @@ export const stockMobile = {
     };
     const paintFeed = (box, type) => {
       const empty = feedEmpty(type);
-      box.replaceChildren(feed({ loading: true, empty }));
-      loadFeed(type).then((data) => { if (alive) box.replaceChildren(feed({ ...data, empty })); })
-        .catch((e) => { if (alive) box.replaceChildren(failed(e, () => paintFeed(box, type))); });
+      const loading = feed({ loading: true, empty });
+      box.replaceChildren(loading);
+      const current = () => alive && loading.isConnected; // При А → Б → А у каждой загрузки свой индикатор.
+      loadFeed(type).then((data) => { if (current()) box.replaceChildren(feed({ ...data, empty })); })
+        .catch((e) => { if (current()) box.replaceChildren(failed(e, () => paintFeed(box, type))); });
     };
     const home = () => {
       const box = h('div');

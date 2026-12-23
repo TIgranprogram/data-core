@@ -3,7 +3,8 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException }
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import type { ClientSession, Connection, Model } from 'mongoose';
 import { Types } from 'mongoose';
-import { dateRange, oid, oids, parseList } from '../../common/list-query';
+import { movementDateRange } from './movement-date-range';
+import { oid, oids, parseList } from '../../common/list-query';
 import { scopeMatch, type StockScope } from '../../common/stock-scope';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service';
 import { Material, MaterialDocument } from '../material/material.schema';
@@ -550,7 +551,7 @@ export class StockMovementsService {
     const p = parseList(q, { sortable: ['date', 'qty', 'type', 'createdAt'], defaultSort: '-date', defaultLimit: 50, maxLimit: 500 });
     const filter: Record<string, unknown> = { deletedAt: null, materialId: { $ne: null } };
     if (q.type) filter.type = { $in: String(q.type).split(',') };
-    const range = dateRange(q.from, q.to);
+    const range = movementDateRange(q.from, q.to);
     if (range) filter.date = range;
     if (q.materialId) filter.materialId = { $in: oids(q.materialId) };
     if (scope) { // склады (WZ): журнал только по позициям доступных складов
