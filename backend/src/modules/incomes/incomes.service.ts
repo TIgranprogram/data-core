@@ -57,8 +57,6 @@ function inRange(d: Date, what: string) {
   if (d.getFullYear() < 2015 || d > max) throw new BadRequestException(`${what}: проверьте год — ${d.toLocaleDateString('ru-RU')}`);
 }
 
-type OfferConversion = { photo?: { id: Types.ObjectId; companyId: string } };
-
 @Injectable()
 export class IncomesService {
   constructor(
@@ -362,12 +360,11 @@ export class IncomesService {
     if(parent?.legal?.currency&&parent.legal.currency!=='RUB')throw new BadRequestException('Для валютного договора сначала требуется подтверждённая рублёвая учётная сумма');
   }
 
-  create(dto: IncomeDto, userId: string | undefined, actor: AuthenticatedUser, conversion: OfferConversion): Promise<void>;
+  create(dto: IncomeDto, userId: string | undefined, actor: AuthenticatedUser, conversion: 'offer'): Promise<void>;
   create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser): ReturnType<IncomesService['get']>;
-  async create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser, conversion?: OfferConversion): Promise<Awaited<ReturnType<IncomesService['get']>> | void> {
+  async create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser, conversion?: 'offer'): Promise<Awaited<ReturnType<IncomesService['get']>> | void> {
     // Конверсия КП не использует карточку строки. Не загружаем галерею после каждой вставки и повтора.
     const created = (id: unknown) => conversion ? undefined : this.get(String(id));
-    const offerPhoto = conversion?.photo;
     await this.assertAccountingCurrency(dto.orderId);
     if (dto.matchingMode === 'manual' && (dto.lineType === 'new_product' || dto.productRequestId)) {
       throw new BadRequestException('Исходная строка не создаёт новое изделие');
@@ -411,8 +408,6 @@ export class IncomesService {
     const document = {
       ...Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined)),
       amount, reportDate, clientUid: dto.clientUid,
-      // Только первая вставка из КП. Повтор и ручное редактирование не возвращают удалённое фото.
-      ...(offerPhoto && f.orderId && String(f.companyId) === offerPhoto.companyId ? { photoIds: [offerPhoto.id] } : {}),
       createdBy: userId && Types.ObjectId.isValid(userId) ? new Types.ObjectId(userId) : undefined,
     };
     const requests = f.lineType === 'new_product' ? this.productRequests() : undefined;
