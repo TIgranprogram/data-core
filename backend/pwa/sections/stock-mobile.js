@@ -7,21 +7,14 @@ import { paintOrder } from '../core/order-color.js';
 import { mobile, segmented, errText, toast, catArt } from '../ui/kit/index.js';
 import { orderLabel } from './salesorders.js';
 import { ordersLookup } from '../core/orders-lookup.js';
+import { createStockScope } from './stock-mobile-scope.js';
 import { createStockQr } from './stock-mobile-qr.js';
 import { loadZones, setZone, zoneNow, zoneQuery } from '../core/zone.js';
 
 /** «Склад (телефон)» — выдача, приёмка, лента за 7 дней и QR (#stock-mobile?q=<код>).
  * Надёжность и повтор — DESIGN-MOBILE §2–3, ключи действуют до выхода из раздела. */
 const { screen, bigButton, choice, tiles, feed, dateChoice, qty, textField, drill, error } = mobile;
-const call = (path, opts = {}) => api(path, { timeout: 15000, ...opts });
-const memo = new Map();
-/** Справочник один раз за сеанс (ключ учитывает склад); сбой кэш не запоминает. */
-const once = (key, load) => { if (!memo.has(key)) memo.set(key, load().catch((e) => { memo.delete(key); throw e; })); return memo.get(key); };
 const askedKey = () => 'dc-stock-zone-asked-' + (session.user?.id || 'u');
-/** Последний получатель выдачи в этой вкладке — чтобы не выбирать заказ снова. */
-let lastIssue = null; // { target, where }
-/** Режим ленты на главном: in = принятое, out = выданное (за сеанс вкладки). */
-let feedKind = 'out';
 /** Стандарт в конце названия («…, DIN 603», «ГОСТ 7798-70») — вниз мелко; крупно остаётся название и размер. */
 export const splitStd = (name) => { const m = /,?\s*((?:DIN|ГОСТ|ISO|ОСТ|ТУ)\s*[\w.\-–]+)\s*$/i.exec(name || ''); return m ? { name: name.slice(0, m.index).trim(), std: m[1] } : { name: name || '', std: '' }; };
 /** Короткое имя для мобильных списков — без ГОСТ/DIN в конце, без лишней длины. */
@@ -45,7 +38,7 @@ const groupBy = (rows, keyOf, titleOf, colorOf) => {
 };
 
 /** Выбор позиции без клавиатуры: категории плитками (рисунок — из справочника или по названию) → позиции с остатком. */
-const itemDrill = (onPick, scanBtn) => drill({ extra: scanBtn, empty: 'Позиций нет',
+const itemDrill = (once, call, onPick, scanBtn) => drill({ extra: scanBtn, empty: 'Позиций нет',
   levels: [
     { title: '', tiles: true, load: async () => (await once('cats:' + zoneNow(), () => call('/stock/categories', { query: zoneQuery() }))).items.filter((c) => c.id !== 'none')
       .map((c) => ({ value: c.id, label: c.name, art: catArt(c.name) /* только встроенные рисунки: разметку с сервера в страницу не вставляем */ })) },
@@ -58,9 +51,18 @@ export const stockMobile = {
   title: 'Склад',
   mount(el, { params } = {}) {
     let alive = true;
+    const scope = createStockScope();
+    const { once } = scope;
+    const active = () => alive && scope.current();
+    const call = async (path, opts = {}) => {
+      scope.check();
+      const result = await api(path, { timeout: 15000, ...opts });
+      scope.check();
+      return result;
+    };
     const move = createStockMove(call);
     let qr;
-    const show = (node) => { if (!alive) return; qr?.cancel(); el.replaceChildren(node); window.scrollTo(0, 0); };
+    const show = (node) => { if (!active()) return; qr?.cancel(); el.replaceChildren(node); window.scrollTo(0, 0); };
     const failMsg = (e) => (!e?.status ? (e?.timeout ? 'Сервер долго отвечает. Повторите.' : 'Нет связи. Ничего не потеряно — повторите, когда появится связь.') : (errText(e) || 'Не получилось. Попробуйте ещё раз.'));
     const failed = (e, retry) => error(failMsg(e), { onRetry: retry });
     const onErr = (ev) => { if (/ResizeObserver/.test(ev?.message || '')) return; show(screen({ body: [error('Что-то пошло не так.', { onRetry: () => home() })] })); };
@@ -132,7 +134,7 @@ export const stockMobile = {
       const empty = feedEmpty(type);
       const loading = feed({ loading: true, empty });
       box.replaceChildren(loading);
-      const current = () => alive && loading.isConnected; // При А → Б → А у каждой загрузки свой индикатор.
+      const current = () => active() && loading.isConnected; // При А → Б → А у каждой загрузки свой индикатор.
       loadFeed(type).then((data) => { if (current()) box.replaceChildren(feed({ ...data, empty })); })
         .catch((e) => { if (current()) box.replaceChildren(failed(e, () => paintFeed(box, type))); });
     };
@@ -141,10 +143,10 @@ export const stockMobile = {
       const seg = segmented({
         label: 'Что показать за неделю',
         items: [{ key: 'out', label: 'Выдано' }, { key: 'in', label: 'Принято' }],
-        value: feedKind,
-        onChange: (k) => { feedKind = k; paintFeed(box, k); },
+        value: scope.feedKind,
+        onChange: (k) => { scope.feedKind = k; paintFeed(box, k); },
       });
-      paintFeed(box, feedKind);
+      paintFeed(box, scope.feedKind);
       show(screen({ title: zoneName() || 'Склад', gear: settings, body: [
         toMain ? bigButton({ label: 'Основной', tone: 'neutral', size: 'sm', onClick: toMain }) : null,
         bigButton({ label: 'Выдать', onClick: () => issue() }),
@@ -156,15 +158,15 @@ export const stockMobile = {
 
     // ---------- Выдача: кому → позиции в корзину (несколько на одного получателя) → одна операция; после успеха — «ещё на того же» ----------
     function issue(preset) {
-      const S = { cart: [], ...(lastIssue ? { target: { ...lastIssue.target }, where: lastIssue.where } : {}) };
+      const S = { cart: [], ...(scope.lastIssue ? { target: { ...scope.lastIssue.target }, where: scope.lastIssue.where } : {}) };
       const inCart = (it) => S.cart.filter((c) => c.item.id === it.id).reduce((a, c) => a + c.qty, 0);
-      const setTarget = (target, where) => { S.target = target; S.where = where; lastIssue = { target: { ...target }, where }; };
+      const setTarget = (target, where) => { S.target = target; S.where = where; scope.lastIssue = { target: { ...target }, where }; };
       const afterTarget = () => { if (S.cart.length) stepCart(); else if (preset) { S.item = preset; stepQty(); } else stepItem(); };
       /** Куда выдаём — только внизу (footHint), сверху длинный текст сдвигает список. */
       const whereHint = () => (S.where || undefined);
       const stepItem = () => {
         const pick = (it) => { S.item = it; stepQty(); };
-        const d = itemDrill(pick, scanBtn(pick, stepItem));
+        const d = itemDrill(once, call, pick, scanBtn(pick, stepItem));
         show(screen({ title: 'Что выдаём?', step: { n: 2, of: 3 }, back: () => { if (!d.up()) (S.cart.length ? stepCart() : stepKind()); },
           body: [d.el], footHint: whereHint() }));
       };
@@ -191,8 +193,8 @@ export const stockMobile = {
       };
       const stepKind = () => {
         const body = [];
-        if (lastIssue?.where && !S.cart.length) {
-          body.push(bigButton({ label: `Снова: ${lastIssue.where}`, onClick: () => { setTarget({ ...lastIssue.target }, lastIssue.where); afterTarget(); } }));
+        if (scope.lastIssue?.where && !S.cart.length) {
+          body.push(bigButton({ label: `Снова: ${scope.lastIssue.where}`, onClick: () => { setTarget({ ...scope.lastIssue.target }, scope.lastIssue.where); afterTarget(); } }));
           body.push(h('p', { class: 'm-empty' }, 'Или выберите другого получателя:'));
         }
         body.push(choice({ items: [{ value: 'order', label: 'На заказ' }, { value: 'person', label: 'На производство' }], onPick: (o) => (o.value === 'order' ? stepOrder() : stepPerson()) }));
@@ -308,11 +310,11 @@ export const stockMobile = {
             msg.replaceChildren();
             try {
               await move('/stock/batch', { type: 'out', lines: S.cart.map((c) => ({ materialId: c.item.id, qty: c.qty })), ...S.target });
-              if (!alive || !msg.isConnected) return;
+              if (!active() || !msg.isConnected) return;
               const n = S.cart.length;
               const where = S.where;
               const target = { ...S.target };
-              lastIssue = { target: { ...target }, where };
+              scope.lastIssue = { target: { ...target }, where };
               S.cart = [];
               toast(n > 1 ? `Выдано позиций: ${n}` : 'Выдано', { ms: 2500 });
               const againSame = () => { S.target = { ...target }; S.where = where; stepItem(); };
@@ -331,7 +333,7 @@ export const stockMobile = {
             } catch (e) { msg.replaceChildren(failed(e)); }
           } }) }));
       };
-      if (preset && lastIssue?.where) { S.item = preset; stepQty(); }
+      if (preset && scope.lastIssue?.where) { S.item = preset; stepQty(); }
       else if (preset) stepKind();
       else stepKind();
     }
@@ -404,7 +406,7 @@ export const stockMobile = {
         };
         paint();
       };
-      const stepItem = () => { const pick = (it) => { S.req = { id: null, qty: 1, unit: unitOf(it), name: it.name, materialId: it.id, item: it }; stepQty(); }; const d = itemDrill(pick, scanBtn(pick, stepList)); show(screen({ title: 'Какая позиция?', back: () => { if (!d.up()) stepList(); }, body: [d.el] })); };
+      const stepItem = () => { const pick = (it) => { S.req = { id: null, qty: 1, unit: unitOf(it), name: it.name, materialId: it.id, item: it }; stepQty(); }; const d = itemDrill(once, call, pick, scanBtn(pick, stepList)); show(screen({ title: 'Какая позиция?', back: () => { if (!d.up()) stepList(); }, body: [d.el] })); };
       const stepQty = () => {
         const r = S.req;
         const q = qty({ value: r.qty, unit: r.unit || '' });
@@ -420,7 +422,7 @@ export const stockMobile = {
           try {
             if (r.id) await move(`/supply/requests/${r.id}/receive`, { qty: n, partial: n < r.qty });
             else await move('/stock/batch', { type: 'in', lines: [{ materialId: r.materialId, qty: n }] });
-            if (!alive || !msg.isConnected) return;
+            if (!active() || !msg.isConnected) return;
             toast(`Принято: ${name} · ${fmt(n)} ${r.unit || ''}`, { ms: 3000 }); home();
           } catch (e) { msg.replaceChildren(failed(e)); }
         } }) }));
@@ -449,7 +451,7 @@ export const stockMobile = {
     let loaded = false;
     show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
     loadZones().then(zs => { zones = zs; }, () => {}).then(() => {
-      if (!alive) return;
+      if (!active()) return;
       loaded = true;
       if (lastQ) fromCode(lastQ);
       else if (zones.length > 1 && !localStorage.getItem(askedKey())) pickZone();

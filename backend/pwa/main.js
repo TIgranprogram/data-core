@@ -735,7 +735,7 @@ async function showApp() {
 function refreshMe() {
   return api('/auth/me').then(async (me) => {
     if (!(me?.id || me?.username)) return;
-    const access = () => JSON.stringify([session.role, session.user?.role, session.user?.isOwner,
+    const access = () => JSON.stringify([session.realUser?.id, session.realUser?.organizationId, session.role, session.user?.role, session.user?.isOwner,
       session.user?.sections, session.user?.stockViews, session.user?.requestCartCreate, session.canMoney, stockView(session.user), session.user?.roleLabel]);
     const was = access();
     const face = (u) => `${u?.avatar ?? ''}|${u?.displayName ?? ''}`;
