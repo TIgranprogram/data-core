@@ -1,4 +1,6 @@
 import { api, session } from '../core/api.js';
+import { createStockMove } from './stock-mobile-retry.js';
+import { newKey } from '../core/write-retry.js';
 import { h } from '../core/dom.js';
 import { qty as fmt } from '../core/format.js';
 import { paintOrder } from '../core/order-color.js';
@@ -8,15 +10,9 @@ import { ordersLookup } from '../core/orders-lookup.js';
 import { lookupCode } from './qr.js';
 import { loadZones, setZone, zoneNow, zoneQuery } from '../core/zone.js';
 
-/*
- * «Склад (телефон)» — ассистент кладовщика: главный «Выдать» / «Принять» + лента за 7 дней с переключателем «Принято | Выдано».
- * Склад и «Выйти» — в настройках (шестерёнка). Собрана из эталонов kit «mobile» + kit.segmented для ленты.
- * Операции — те же вызовы, что у склада (POST /stock/batch, POST /supply/requests/:id/receive).
- * QR: кнопка «Сканировать QR» (mobile.scan) и вход по ссылке #stock-mobile?q=<код>.
- * Надёжность (DESIGN-MOBILE §2–3): запрос ≤ 15 с, ошибки шагов — с «Повторить», общий перехват ошибок экрана, справочники — кэш на сеанс.
- */
+/** «Склад (телефон)» — выдача, приёмка, лента за 7 дней и QR (#stock-mobile?q=<код>).
+ * Надёжность и повтор — DESIGN-MOBILE §2–3, ключи действуют до выхода из раздела. */
 const { screen, bigButton, choice, tiles, feed, dateChoice, qty, textField, drill, error, scan, scanSupported } = mobile;
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
 const call = (path, opts = {}) => api(path, { timeout: 15000, ...opts });
 const memo = new Map();
 /** Справочник один раз за сеанс (ключ учитывает склад); сбой кэш не запоминает. */
@@ -62,6 +58,7 @@ export const stockMobile = {
   title: 'Склад',
   mount(el, { params } = {}) {
     let alive = true;
+    const move = createStockMove(call);
     const show = (node) => { if (!alive) return; el.replaceChildren(node); window.scrollTo(0, 0); };
     const failMsg = (e) => (!e?.status ? (e?.timeout ? 'Сервер долго отвечает. Повторите.' : 'Нет связи. Ничего не потеряно — повторите, когда появится связь.') : (errText(e) || 'Не получилось. Попробуйте ещё раз.'));
     const failed = (e, retry) => error(failMsg(e), { onRetry: retry });
@@ -304,7 +301,6 @@ export const stockMobile = {
       };
       /** Корзина: ещё материалы на того же получателя; выдача одним запросом; после — «ещё в эту позицию?» */
       const stepCart = () => {
-        const clientUid = uid();
         const msg = h('div');
         const toOrder = !!(S.target?.salesOrderId || S.target?.salesOrderLineId);
         const drop = (i) => { S.cart.splice(i, 1); if (S.cart.length) stepCart(); else stepItem(); };
@@ -324,7 +320,8 @@ export const stockMobile = {
             if (!S.cart.length) { msg.replaceChildren(error('Добавьте хотя бы одну позицию.')); return; }
             msg.replaceChildren();
             try {
-              await call('/stock/batch', { method: 'POST', body: { type: 'out', lines: S.cart.map((c) => ({ materialId: c.item.id, qty: c.qty })), clientUid, ...S.target } });
+              await move('/stock/batch', { type: 'out', lines: S.cart.map((c) => ({ materialId: c.item.id, qty: c.qty })), ...S.target });
+              if (!alive || !msg.isConnected) return;
               const n = S.cart.length;
               const where = S.where;
               const target = { ...S.target };
@@ -363,7 +360,7 @@ export const stockMobile = {
         msg.replaceChildren();
         try {
           const day = d.value();
-          await call('/stock/batch', { method: 'POST', body: { type: 'count', lines: [{ materialId: item.id, qty: n, expected: item.quantity }], note: `Корректировка остатка на ${day.split('-').reverse().join('.')}`, clientUid: uid() } });
+          await call('/stock/batch', { method: 'POST', body: { type: 'count', lines: [{ materialId: item.id, qty: n, expected: item.quantity }], note: `Корректировка остатка на ${day.split('-').reverse().join('.')}`, clientUid: newKey() } });
           const fresh = await call(`/stock/items/${item.id}`);
           toast(`Остаток: ${fresh.name} · ${fmt(fresh.quantity)} ${unitOf(fresh)}`, { ms: 3000 });
           backTo(fresh);
@@ -434,8 +431,9 @@ export const stockMobile = {
           if (!(n > 0)) { msg.replaceChildren(error('Впишите количество больше нуля.')); return; }
           msg.replaceChildren();
           try {
-            if (r.id) await call(`/supply/requests/${r.id}/receive`, { method: 'POST', body: { qty: n, partial: n < r.qty } });
-            else await call('/stock/batch', { method: 'POST', body: { type: 'in', lines: [{ materialId: r.materialId, qty: n }], clientUid: uid() } });
+            if (r.id) await move(`/supply/requests/${r.id}/receive`, { qty: n, partial: n < r.qty });
+            else await move('/stock/batch', { type: 'in', lines: [{ materialId: r.materialId, qty: n }] });
+            if (!alive || !msg.isConnected) return;
             toast(`Принято: ${name} · ${fmt(n)} ${r.unit || ''}`, { ms: 3000 }); home();
           } catch (e) { msg.replaceChildren(failed(e)); }
         } }) }));
