@@ -226,6 +226,7 @@
             "backend/pwa/sections/order-blocks.js",
             "backend/pwa/sections/order-bulk.js",
             "backend/pwa/sections/order-product-picker.js",
+            "backend/pwa/sections/order-readiness.js",
             "backend/pwa/sections/order-shipments.js",
             "backend/pwa/sections/orders.js",
             "backend/pwa/sections/part-work.js",
