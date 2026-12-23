@@ -81,6 +81,9 @@ export function workerStockContext(api, { storage, actorId, uuid = uuidV4 } = {}
           || response.page !== page || (!items.length && (page - 1) * limit < total)) {
           throw new Error('Сервер вернул неполную страницу.');
         }
+        if (items.some(row => row.materialId != null && String(row.materialId) !== id)) {
+          throw new Error('В списке есть данные другого материала. Повторите загрузку.');
+        }
         list.items = [...new Map([...list.items, ...items].map(row => [row.id, row])).values()];
         list.page = page;
         list.more = page * limit < total;

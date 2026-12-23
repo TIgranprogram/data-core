@@ -83,7 +83,7 @@ async function fixture(t, { kind = 'pipe', readOnly = false, many = false, fail 
       }
       if (url.pathname === '/api/stock/zones') return route.fulfill({ json: { items: [{ id: 'zone', name: kind === 'pipe' ? 'Трубы' : 'Листовой материал' }] } });
       if (url.pathname === '/api/stock/items' && method === 'GET') { const limit = Number(query.limit || 100), first = (Number(query.page || 1) - 1) * limit; return route.fulfill({ json: { items: items.slice(first, first + limit), total: items.length, page: Number(query.page || 1), limit } }); }
-      if (url.pathname === '/api/stock/batch') { if (fail) return route.fulfill({ status: 409, json: { message: 'Остаток изменился' } }); const item = items.find(item => item.materialId === body.lines[0].materialId); item.quantity = body.lines[0].qty; return route.fulfill({ json: { ok: true } }); }
+      if (url.pathname === '/api/stock/batch') { if (fail) return route.fulfill({ status: 409, json: { message: 'Остаток изменился' } }); const item = items.find(item => item.materialId === body.lines[0].materialId); item.quantity = body.lines[0].qty; return route.fulfill({ json: { batchId: 'batch', type: body.type, items: [item] } }); }
       if (method === 'PATCH') { const item = items.find(item => item.materialId === url.pathname.split('/').at(-1)); Object.assign(item, body); return route.fulfill({ json: item }); }
       return route.fulfill({ json: { items: [] } });
     }

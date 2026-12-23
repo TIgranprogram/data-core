@@ -1,11 +1,12 @@
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { qty } from '../core/format.js';
+import { newKey } from '../core/write-retry.js';
+import { qty, parseNum } from '../core/format.js';
 import { go } from '../core/router.js';
 import { zoneQuery } from '../core/zone.js';
-import { confirmDlg, modal } from '../ui/kit/dialog.js';
+import { modal } from '../ui/kit/dialog.js';
 import { targetNote, targetShort } from '../ui/kit/target-picker.js';
-import { toast, toastError } from '../ui/kit/toast.js';
+import { toast } from '../ui/kit/toast.js';
 
 /** Раздел «Движения» (PRODUCT §2): журнал приходов/списаний по всем позициям, отмена ошибочного движения. */
 const TYPE_LABEL = { in: 'Приход', out: 'Списание', adjust: 'Корректировка', transfer: 'Перемещение' };
@@ -43,24 +44,50 @@ export const moveLabel = (m) => (m.cancelOf ? 'Отмена' : TYPE_LABEL[m.type
 const typeBadge = (m) => h('span', { class: 'badge ' + (m.cancelOf ? 'dim' : TYPE_TONE[m.type] || 'dim') }, moveLabel(m));
 const deltaCell = (m) => h('span', { class: 'num ' + (m.delta > 0 ? 'pos' : m.delta < 0 ? 'neg' : '') }, `${m.delta > 0 ? '+' : ''}${qty(m.delta)} ${m.unit || ''}`.trim());
 
-/** Исправить списание (СМ.5): верное количество; старое отменяется, новое проводится с теми же «кому» и «под что». */
+// Один ключ на неизменённое исправление в открытом окне. При обрыве
+// пользователь видит введённое количество и может повторить ту же команду.
 export async function correctMovement(m) {
   const input = h('input', { inputmode: 'decimal', value: String(Math.abs(m.delta ?? m.qty)) });
-  const qtyNow = () => Number(input.value.replace(',', '.'));
-  const ok = await modal({ title: 'Исправить списание', okText: 'Исправить', body: h('div', null, h('p', { class: 'hint' }, `${m.materialName || m.name || ''}. Укажите, сколько выдано на самом деле.`), h('label', { class: 'field' }, h('span', null, `Количество${m.unit ? ', ' + m.unit : ''}`), input)), onOk: () => { if (!(qtyNow() > 0)) throw new Error('Укажите количество больше нуля'); return true; } });
-  if (!ok) return null;
-  try { const item = await api(`/stock/movements/${m.id}/correct`, { method: 'POST', body: { qty: qtyNow() } }); toast('Списание исправлено'); return item; } catch (e) { toastError(e); return null; }
+  const keys = new Map();
+  const saved = await modal({
+    title: 'Исправить списание', okText: 'Исправить',
+    body: h('div', null,
+      h('p', { class: 'hint' }, `${m.materialName || m.name || ''}. Укажите, сколько выдано на самом деле.`),
+      h('label', { class: 'field' }, h('span', null, `Количество${m.unit ? ', ' + m.unit : ''}`), input)),
+    onOk: async () => {
+      const n = parseNum(input.value);
+      if (!(n > 0)) throw new Error('Укажите количество больше нуля');
+      if (!keys.has(n)) keys.set(n, newKey());
+      input.readOnly = true;
+      try {
+        const item = await api(`/stock/movements/${m.id}/correct`, { method: 'POST', body: { qty: n }, writeKey: keys.get(n) });
+        if (item?.id !== m.materialId || item?.queued) throw new Error('Исправление не подтверждено. Повторите без изменения количества.');
+        return item;
+      } finally { input.readOnly = false; }
+    },
+  });
+  if (saved) toast('Списание исправлено');
+  return saved;
 }
 
-/** Отменить движение (подтверждение → обратное движение). Возвращает позицию склада после отмены или null. */
-export async function cancelMovement(m) {
-  const what = `${moveLabel(m)} ${qty(Math.abs(m.delta))} ${m.unit || ''} «${m.materialName}» от ${date(m.date)}`;
-  if (!(await confirmDlg('Отменить движение?', `${what}. Будет проведено обратное движение, остаток вернётся как было. Запись останется в журнале с пометкой «отменено».`, { okText: 'Отменить движение', danger: true }))) return null;
-  try {
-    const item = await api(`/stock/movements/${m.id}/cancel`, { method: 'POST' });
-    toast('Движение отменено');
-    return item;
-  } catch (e) { toastError(e); return null; }
+export async function cancelMovement(m, batch = false) {
+  const what = `${moveLabel(m)} ${qty(Math.abs(m.delta))} ${m.unit || ''} «${m.materialName}» от ${dateTime(m.date)}`;
+  const label = batch ? 'Отменить всю операцию' : 'Отменить движение';
+  const warning = batch ? 'Будут отменены все позиции этой операции, в том числе не показанные текущим фильтром.'
+    : 'Будет проведено обратное движение. Запись останется в журнале с пометкой «отменено».';
+  const writeKey = newKey();
+  const saved = await modal({
+    title: label + '?', okText: label, danger: true, body: h('p', null, what + '. ' + warning),
+    onOk: async () => {
+      const path = batch ? `/stock/batch/${m.batchId}/cancel` : `/stock/movements/${m.id}/cancel`;
+      const result = await api(path, { method: 'POST', writeKey });
+      const confirmed = batch ? result?.batchId === m.batchId && result?.type === 'cancel' : result?.id === m.materialId;
+      if (!confirmed || result?.queued) throw new Error('Отмена не подтверждена. Повторите в этом окне.');
+      return result;
+    },
+  });
+  if (saved) toast(batch ? 'Операция отменена целиком' : 'Движение отменено');
+  return saved;
 }
 
 export const movements = {
@@ -93,14 +120,15 @@ export const movements = {
     },
     groupBy: (m) => dayLabel(m.date),
     groupTotal: (ms) => {
-      const plus = ms.filter((m) => m.delta > 0 && !m.cancelledAt).length, minus = ms.filter((m) => m.delta < 0 && !m.cancelledAt).length;
-      return h('span', { class: 'g-tot' }, plus ? h('span', { class: 'pos' }, `приход ${plus}`) : null, minus ? h('span', { class: 'neg' }, `расход ${minus}`) : null);
+      const plus = ms.filter((m) => m.delta > 0 && !m.cancelledAt && !m.cancelOf).length, minus = ms.filter((m) => m.delta < 0 && !m.cancelledAt && !m.cancelOf).length;
+      const reversals = ms.filter(m => m.cancelOf).length;
+      return h('span', { class: 'g-tot' }, plus ? h('span', { class: 'pos' }, `приход ${plus}`) : null, minus ? h('span', { class: 'neg' }, `расход ${minus}`) : null, reversals ? h('span', { class: 'muted' }, `отмены ${reversals}`) : null);
     },
     rowAction: (m) => (m.canCancel ? [...(m.type === 'out' && !m.reservationId ? [{ label: 'Исправить', title: 'Указать верное количество', run: (row) => correctMovement(row) }] : []), { label: 'Отменить', title: 'Провести обратное движение', run: (row) => cancelMovement(row) }] : null),
     columns: [
       { key: 'date', label: 'Дата', sort: 'date', cls: 'num md-hide', render: (m) => date(m.date) },
       { key: 'materialName', label: 'Позиция', cls: 'clip', render: (m) => h('span', { title: m.materialName }, m.materialName) },
-      { key: 'type', label: 'Операция', sort: 'type', cls: 'nowrap', render: (m) => h('span', null, typeBadge(m), m.cancelledAt ? h('span', { class: 'badge dim', style: { marginLeft: '4px' } }, 'отменено') : null) },
+      { key: 'type', label: 'Операция', sort: 'type', cls: 'nowrap', render: (m) => h('span', null, m.date && Number.isFinite(Date.parse(m.date)) ? clock.format(new Date(m.date)) + ' ' : '', typeBadge(m), m.cancelledAt ? ' ' : '', m.cancelledAt ? h('span', { class: 'badge dim' }, 'отменено') : null) },
       { key: 'delta', label: 'Кол-во', cls: 'right', render: deltaCell },
       { key: 'issuedTo', label: 'Кому / под что', cls: 'clip md-hide', render: (m) => { const tn = targetNote(m); return h('span', { title: m.issuedTo || '' }, tn, tn && m.issuedTo ? ' · ' : '', m.issuedTo || ''); } },
       { key: 'note', label: 'Примечание', cls: 'clip md-hide', render: (m) => h('span', { title: m.note || '' }, m.note || '') },
@@ -108,7 +136,7 @@ export const movements = {
     ],
     card: {
       title: (m) => m.materialName,
-      sub: (m) => [date(m.date), moveLabel(m), targetShort(m), m.issuedTo && 'кому: ' + m.issuedTo, m.note].filter(Boolean).join(' · '),
+      sub: (m) => [dateTime(m.date), moveLabel(m), targetShort(m), m.issuedTo && 'кому: ' + m.issuedTo, m.note].filter(Boolean).join(' · '),
       side: (m) => [deltaCell(m), m.cancelledAt ? h('span', { class: 'badge dim' }, 'отменено') : null],
     },
   },
@@ -119,7 +147,7 @@ export const movements = {
     view: (m) => [
       ['Операция', typeBadge(m)],
       ['Количество', deltaCell(m)],
-      ['Остаток', m.qtyBefore != null ? `${qty(m.qtyBefore)} → ${qty(m.qtyAfter)}` : ''], // ФИ.5: было → стало
+      ['Остаток', m.qtyBefore != null ? `${qty(m.qtyBefore)} → ${qty(m.qtyAfter)} ${m.unit || ''}`.trim() : ''], // ФИ.5: было → стало
       ['Позиция', h('a', { href: '#stock?open=' + m.materialId, title: 'Открыть позицию склада' }, m.materialName + ' →')],
       ['Под что', targetNote(m)],
       ['Кому выдано', m.issuedTo],
@@ -135,11 +163,11 @@ export const movements = {
     actions: (m) => [
       m.canCancel && m.type === 'out' && !m.reservationId && { label: 'Исправить списание', primary: true, run: async (row, ctx) => { if (await correctMovement(row)) { ctx.changed(); ctx.reload(); } } },
       m.canCancel && { label: 'Отменить движение', run: async (row, ctx) => { if (await cancelMovement(row)) { ctx.changed(); ctx.reload(); } } },
-      m.batchId && !m.cancelledAt && { label: 'Отменить всю операцию', run: async (row, ctx) => { await api(`/stock/batch/${row.batchId}/cancel`, { method: 'POST' }); toast('Операция отменена целиком'); ctx.changed(); ctx.reload(); } },
+      m.batchId && !m.cancelledAt && { label: 'Отменить всю операцию', run: async (row, ctx) => { if (await cancelMovement(row, true)) { ctx.changed(); ctx.reload(); } } },
       { label: 'Открыть позицию', run: (row) => go('stock', { open: row.materialId }) },
     ],
   },
 
-  searchRow: (m) => ({ title: m.materialName, sub: [date(m.date), moveLabel(m)].join(' · '), side: deltaCell(m) }),
+  searchRow: (m) => ({ title: m.materialName, sub: [dateTime(m.date), moveLabel(m)].join(' · '), side: deltaCell(m) }),
   open: (id) => go('movements', { open: id }),
 };

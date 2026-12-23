@@ -16,7 +16,7 @@ function coordinateActions(error, open) {
 }
 
 /** Компактное создание в явной зоне. Успешный create не повторяется при ошибке count. */
-export function workerCreate({ kind, getZone, host, changed, openCandidate }) {
+export function workerCreate({ kind, saveBatch, getZone, host, changed, openCandidate }) {
   let generation = 0, node = null, destroyed = false;
   const createdCells = new Map();
   const close = () => { generation++; node?.remove(); node = null; };
@@ -87,7 +87,7 @@ export function workerCreate({ kind, getZone, host, changed, openCandidate }) {
             for (const input of body.querySelectorAll('input,select')) input.disabled = true;
             if (!created) created = await api('/stock/items/from-coordinate', { method: 'POST', query: { zoneId: zone.id }, body: plan.dto });
             if (own !== generation || destroyed) return;
-            if (plan.quantity !== 0) await api('/stock/batch', { method: 'POST', body: workerCountBody({ ...plan.dto, ...created }, plan.value, kind === 'pipe' ? 'Трубы' : 'Листовой материал', kind) });
+            if (plan.quantity !== 0) await saveBatch(workerCountBody({ ...plan.dto, ...created }, plan.value, kind === 'pipe' ? 'Трубы' : 'Листовой материал', kind));
             if (own === generation && !destroyed) { close(); changed(); }
           } catch (error) {
             if (own !== generation || destroyed) return;
@@ -134,7 +134,7 @@ export function workerCreate({ kind, getZone, host, changed, openCandidate }) {
       try {
         const body = workerCountBody(entry.item, value, 'Трубы', kind);
         // После сбоя исходный ноль уже нельзя считать подтверждённым.
-        if (retry || body.lines[0].qty !== 0) await api('/stock/batch', { method: 'POST', body });
+        if (retry || body.lines[0].qty !== 0) await saveBatch(body);
       } catch (error) {
         const action = entry.item.countMode === 'single' ? 'Enter — повторить. Escape — обновить таблицу.' : 'Откройте карточку материала для пересчёта.';
         throw new Error('Материал создан, количество не сохранено. ' + action, { cause: error });

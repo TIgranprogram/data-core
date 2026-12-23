@@ -1,3 +1,4 @@
+import { availableQty, createIssueWriter } from './stock-issue-write.js';
 import { api } from '../core/api.js';
 import { zoneQuery } from '../core/zone.js';
 import { h } from '../core/dom.js';
@@ -58,6 +59,7 @@ async function build() {
   const cfg = OPS[op];
   if (op === 'fromres') return buildFromReserve(P.materialId);
   if (op === 'unreserve') return buildUnreserve(P.materialId);
+  const writeIssue = createIssueWriter();
   const clientUid = uid(); // одна на панель: повторное «Принять» после сбоя связи не задвоит движение
   let lines = []; // [{ it, qty, note }]
   let touched = false;
@@ -137,7 +139,7 @@ async function build() {
           warn.hidden = !below;
           if (below) ordersOf(it.id).then((names) => { warn.textContent = `Меньше, чем в брони (${qty(it.reservedQty)}): ${names.length ? names.join('; ') : 'бронь есть'}. Сначала снимите или выдайте бронь — иначе при сохранении будет вопрос.`; });
         } else if (op === 'reserve') {
-          const free = it.free ?? it.quantity; const ok = !(n > free);
+          const free = availableQty(it); const ok = !(n > free);
           diff.textContent = n ? (ok ? 'хватает' : `не хватает ${qty(n - free)} (свободно ${qty(free)})`) : '';
           diff.className = 'k-diff num ' + (ok ? 'pos' : 'neg');
         } else if (op === 'writeoff') {
@@ -145,7 +147,7 @@ async function build() {
           diff.textContent = n > it.quantity ? `на складе только ${qty(it.quantity)}` : n > free ? `в брони ${qty(it.reservedQty)} — спишется и забронированное` : '';
           diff.className = 'k-diff num neg';
         } else if (op === 'out') {
-          const free = it.free ?? it.quantity;
+          const free = availableQty(it);
           diff.textContent = n > free ? `свободно только ${qty(free)}` : '';
           diff.className = 'k-diff num neg';
         } else diff.textContent = '';
@@ -269,9 +271,9 @@ async function build() {
   const ready = () => lines.map((l) => ({ materialId: l.it.id, qty: parseNum(l.qty), ...(l.note ? { note: l.note } : {}), ...(op === 'count' && Number.isFinite(l.it.quantity) ? { expected: l.it.quantity } : {}) }))
     .filter((l) => l.qty !== undefined && !Number.isNaN(l.qty) && (op === 'count' ? l.qty >= 0 : l.qty > 0));
 
-  // выдача больше, чем свободно, забирает материал из чужой брони: спросить, назвав заказ-владельца (SK-5b)
+  // В списке qty — текущая бронь. Сервер дополнительно учитывает бронь своего заказа.
   async function confirmForeign(ls) {
-    const over = ls.filter((x) => { const it = lines.find((l) => l.it.id === x.materialId)?.it; return it && x.qty > (it.free ?? it.quantity); });
+    const over = ls.filter((x) => { const it = lines.find((l) => l.it.id === x.materialId)?.it; return it && x.qty > availableQty(it); });
     if (!over.length) return true;
     let groups = [];
     try { groups = (await api('/stock/reservations', { query: zoneQuery() })).items || []; } catch { return true; } // список броней не открылся — сервер сам не даст выдать лишнее
@@ -280,13 +282,14 @@ async function build() {
     for (const x of over) {
       const it = lines.find((l) => l.it.id === x.materialId).it;
       for (const g of groups) {
-        const l = g.lines.find((y) => y.materialId === x.materialId);
-        if (!l || (mine && g.salesOrderId === mine)) continue;
-        rows.push(`${it.name}: бронь «${g.name}»${g.salesOrder ? ' (заказ ' + g.salesOrder + ')' : ''} — ${qty(l.qty - (l.issued || 0))} ${it.unit || ''}`);
+        for (const l of g.lines) {
+          if (l.materialId !== x.materialId || (mine && (l.salesOrderId || g.salesOrderId) === mine)) continue;
+          rows.push(`${it.name}: бронь «${g.name}»${g.salesOrder ? ' (заказ ' + g.salesOrder + ')' : ''} — ${qty(l.qty)} ${it.unit || ''}`);
+        }
       }
     }
     if (!rows.length) return true;
-    return confirmDlg('Это материал из чужой брони', 'Выдаётся больше, чем свободно, — забирается из брони другого заказа:\n' + rows.join('\n') + '\n\nВыдать всё равно?', { okText: 'Да, выдать', danger: true });
+    return confirmDlg('Проверить свободный остаток', 'Материал в чужой брони недоступен. При выдаче сервер учтёт бронь выбранного заказа.\n' + rows.join('\n'), { okText: 'Проверить и выдать' });
   }
 
   async function save() {
@@ -320,7 +323,7 @@ async function build() {
       const groupName = resTp.orderId()
         ? (ln ? `${lineCode(ln)} ${ln.title}`.trim() : resTp.orderLabel())
         : text;
-      const r = await api('/stock/reserve-list', { method: 'POST', body: { groupName, lines: ls, clientUid, ...to } });
+      const r = await writeIssue('reserve', { groupName, lines: ls, ...to });
       toast(`Забронировано под «${groupName}»: ${r.lines.length} ${plural(r.lines.length, 'позиция', 'позиции', 'позиций')}`, { undo: async () => { await api(`/stock/reservations/group/${r.batchId}/release`, { method: 'POST' }); changed(); toast('Бронь снята'); } });
       clearDraft(); changed();
       if (r.short?.length) {
@@ -346,21 +349,22 @@ async function build() {
       rest = ls.filter((x) => !withReq.some((l) => l.it.id === x.materialId));
       if (!rest.length) { clearDraft(); return { lines: withReq.length }; }
     }
-    const body = { type: op === 'writeoff' ? 'out' : op, lines: rest, note: text || undefined, clientUid };
+    const body = { type: op === 'writeoff' ? 'out' : op, lines: rest, note: text || undefined, ...(op !== 'out' ? { clientUid } : {}) };
     if (op === 'in' && text) for (const l of lines) { try { localStorage.setItem(NOTE_KEY(l.it.id), text); } catch { /* приватный режим */ } } // «от кого» в следующий раз — подсказкой (C032)
     if (op === 'writeoff') { body.writeOff = true; body.reason = reasonSel.value; }
     if (op === 'in') body.documentRef = doc.value.trim() || undefined;
     if (isReturn) Object.assign(body, retTp.value(), { isReturn: true });
     if (op === 'out') Object.assign(body, issueTo.value());
     // пересчёт ниже брони — сервер просит подтверждения (409), «Да» — повтор с force
-    const r = await api('/stock/batch', { method: 'POST', body }).catch(async (e) => {
+    const r = op === 'out' ? await writeIssue(op, body) : await api('/stock/batch', { method: 'POST', body }).catch(async (e) => {
       if (!(op === 'count' && e.status === 409 && /брон/i.test(e.message) && (await confirmDlg('Меньше, чем в брони', errText(e), { okText: 'Да, сохранить', danger: true })))) throw e;
       return api('/stock/batch', { method: 'POST', body: { ...body, force: true } });
     });
     clearDraft();
     if (op === 'out' && body.salesOrderLineId) offerAfterIssue(body.salesOrderLineId); // изделие у позиции — предложить пополнить состав (SK-7b)
     const extra = op === 'count' ? ` · изменилось ${r.moved}` : '';
-    toast(`${cfg.done}: ${r.lines} ${plural(r.lines, 'позиция', 'позиции', 'позиций')}${extra}`, {
+    const total = r.lines ?? rest.length;
+    toast(`${cfg.done}: ${total} ${plural(total, 'позиция', 'позиции', 'позиций')}${extra}`, {
       undo: async () => { await api(`/stock/batch/${r.batchId}/cancel`, { method: 'POST' }); changed(); toast('Операция отменена'); },
     });
     return r;

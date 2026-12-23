@@ -99,7 +99,7 @@ async function fixture(t, { kind = 'pipe', readOnly = false, receive = false, ma
         const found = body.lines.map(line => items.find(item => item.id === line.materialId));
         if (state.failCount || found.some((item, index) => !item || body.type === 'count' && body.lines[index].expected !== item.quantity)) return route.fulfill({ status: 409, json: { message: 'Остаток изменился. Обновите данные.' } });
         if (body.type === 'count') body.lines.forEach((line, index) => { found[index].quantity = line.qty; });
-        return route.fulfill({ json: { lines: body.lines.length, moved: body.lines.length, batchId: 'batch' } });
+        return route.fulfill({ json: { lines: body.lines.length, moved: body.lines.length, batchId: 'batch', type: body.type, items: found } });
       }
       return route.fulfill({ json: { items: [], counts: {} } });
     }
