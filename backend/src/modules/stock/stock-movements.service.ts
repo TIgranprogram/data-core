@@ -7,6 +7,7 @@ import { dateRange, oid, oids, parseList } from '../../common/list-query';
 import { scopeMatch, type StockScope } from '../../common/stock-scope';
 import { FeatureFlagService } from '../feature-flag/feature-flag.service';
 import { Material, MaterialDocument } from '../material/material.schema';
+import { previousIncomingBatch } from './stock-batch-in-replay';
 import { offcutName } from './metal';
 import { Reservation, ReservationDocument } from './schemas/reservation.schema';
 import { StockMovement, StockMovementDocument } from './schemas/stock-movement.schema';
@@ -264,7 +265,7 @@ export class StockMovementsService {
     if (dto.type === 'in' && /^SupplyRequest:/i.test(dto.documentRef?.trim() || '')) {
       throw new BadRequestException('Приход по заявке оформите в разделе «Заявки»');
     }
-    if (dto.clientUid && dto.type !== 'out') {
+    if (dto.clientUid && dto.type === 'count') {
       const prev = await this.previousBatch(dto.clientUid);
       if (prev) return this.batchResult(String((prev as { batchId?: Types.ObjectId }).batchId), dto.type);
     }
@@ -272,12 +273,20 @@ export class StockMovementsService {
     const merged = new Map<string, number>();
     const lineNote = new Map<string, string>(); // расчёт по весу у строки (НО)
     for (const l of dto.lines) {
-      if (l.note?.trim()) lineNote.set(l.materialId, l.note.trim());
+      const materialId = dto.type === 'in' ? l.materialId.toLowerCase() : l.materialId;
+      if (l.note?.trim()) lineNote.set(materialId, l.note.trim());
       const n = Number(l.qty);
       if (!Number.isFinite(n) || n < 0 || (dto.type !== 'count' && n === 0)) throw new BadRequestException('Укажите количество больше нуля в каждой строке');
-      merged.set(l.materialId, dto.type === 'count' ? n : (merged.get(l.materialId) ?? 0) + n);
+      merged.set(materialId, dto.type === 'count' ? n : (merged.get(materialId) ?? 0) + n);
     }
     const matIds = [...merged.keys()].map((id) => oid(id, 'позиции'));
+    const incoming = dto.type === 'in' && dto.clientUid
+      ? (session?: ClientSession) => previousIncomingBatch(this.movements, this.reservations, dto, merged, lineNote, userId, session)
+      : undefined;
+    if (incoming) {
+      const previous = await incoming();
+      if (previous) return this.batchResult(previous, dto.type, matIds);
+    }
     const outgoing = dto.type === 'out' && dto.clientUid ? new Map([...merged].map(([key, n]) => [key.toLowerCase(), n])) : undefined;
     if (outgoing) {
       const prev = await this.previousOut(dto, outgoing, true);
@@ -299,8 +308,11 @@ export class StockMovementsService {
     try {
       await session.withTransaction(async () => {
         moved = 0; repeatBatch = undefined;
-        if (outgoing) {
-          await this.core.lockWarehouse(session);
+        if (incoming || outgoing) await this.core.lockWarehouse(session);
+        if (incoming) {
+          repeatBatch = await incoming(session);
+          if (repeatBatch) return;
+        } else if (outgoing) {
           const prev = await this.previousOut(dto, outgoing, true, session);
           if (prev) { repeatBatch = String(prev.batchId); return; }
         } else if (dto.clientUid) { // повтор — внутри транзакции первой строкой (HARDEN-1 п.5)
@@ -363,7 +375,7 @@ export class StockMovementsService {
     } finally {
       await session.endSession();
     }
-    if (repeatBatch) return this.batchResult(repeatBatch, dto.type);
+    if (repeatBatch) return this.batchResult(repeatBatch, dto.type, incoming ? matIds : undefined);
     await this.connection.db!.collection('materials').updateMany({ _id: { $in: matIds } }, { $set: { editedInApp: true } });
     return { ...(await this.batchResult(String(batchId), dto.type, matIds)), lines: merged.size, moved };
   }
