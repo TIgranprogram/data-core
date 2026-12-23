@@ -738,6 +738,7 @@ function refreshMe() {
     const access = () => JSON.stringify([session.realUser?.id, session.realUser?.organizationId, session.role, session.user?.role, session.user?.isOwner,
       session.user?.sections, session.user?.stockViews, session.user?.requestCartCreate, session.canMoney, stockView(session.user), session.user?.roleLabel]);
     const was = access();
+    const previous = session.realUser;
     const face = (u) => `${u?.avatar ?? ''}|${u?.displayName ?? ''}`;
     const wasFace = face(session.realUser);
     session.user = { ...session.realUser, ...me };
@@ -746,6 +747,9 @@ function refreshMe() {
     if (getViewAs() && !session.canViewAs) rebuilt = setViewAs(null) !== false && !getViewAs();
     else if (getViewAs() && session.canViewAs) {
       try { rebuilt = await syncViewAsRoles(api); } catch { /* снимок прежний, меню по нему */ }
+      if (!rebuilt && (previous?.id !== session.realUser?.id || previous?.organizationId !== session.realUser?.organizationId)) {
+        resetRequestScope(); rebuildShell(); rebuilt = true;
+      }
     } else if (access() !== was) { resetRequestScope(); rebuildShell(); rebuilt = true; }
     if (!rebuilt && face(session.realUser) !== wasFace) window.dispatchEvent(new CustomEvent('dc:profile'));
   }).catch(() => {});

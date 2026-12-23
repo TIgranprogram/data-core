@@ -158,6 +158,7 @@ export const stockMobile = {
 
     // ---------- Выдача: кому → позиции в корзину (несколько на одного получателя) → одна операция; после успеха — «ещё на того же» ----------
     function issue(preset) {
+      let cartMessage, sending = false;
       const S = { cart: [], ...(scope.lastIssue ? { target: { ...scope.lastIssue.target }, where: scope.lastIssue.where } : {}) };
       const inCart = (it) => S.cart.filter((c) => c.item.id === it.id).reduce((a, c) => a + c.qty, 0);
       const setTarget = (target, where) => { S.target = target; S.where = where; scope.lastIssue = { target: { ...target }, where }; };
@@ -202,7 +203,8 @@ export const stockMobile = {
       };
       /** Заказ → позиции. Сверху — в работе; две кнопки: «Готовые к отгрузке» (ready) и «Полностью отгруженные» (shipped). */
       const stepOrder = async () => {
-        show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
+        const loading = h('div', { class: 'm-empty' }, 'Загружаю…');
+        show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [loading] }));
         let orders = [];
         let shipped = [];
         try {
@@ -210,7 +212,8 @@ export const stockMobile = {
             ordersLookup({ filter: 'active', lines: true }),
             ordersLookup({ filter: 'shipped', lines: true }),
           ]);
-        } catch (e) { show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepOrder)] })); return; }
+        } catch (e) { if (loading.isConnected) show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepOrder)] })); return; }
+        if (!loading.isConnected) return;
         const work = orders.filter((o) => o.stage !== 'ready');
         const ready = orders.filter((o) => o.stage === 'ready');
         const pickOrder = (o, line, lineLabel) => {
@@ -270,11 +273,13 @@ export const stockMobile = {
       };
       /** Кому: отдел → сотрудники; без фамилии — выдача в отдел. */
       const stepPerson = async () => {
-        show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
+        const loading = h('div', { class: 'm-empty' }, 'Загружаю…');
+        show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [loading] }));
         let deps, wts, ppl;
         try {
           [deps, wts, ppl] = await Promise.all(['departments', 'worktypes', 'persons'].map((k) => once('dict:' + k, () => call('/dicts/' + k).then((r) => r.items || []))));
-        } catch (e) { show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepPerson)] })); return; }
+        } catch (e) { if (loading.isConnected) show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepPerson)] })); return; }
+        if (!loading.isConnected) return;
         const all = ppl.filter((p) => p.status !== 'fired').map((p) => ({ value: p.id, label: p.name, wt: [p.workTypeId, ...(p.workTypeIds || [])].filter(Boolean) }))
           .sort((x, y) => x.label.localeCompare(y.label, 'ru'));
         const peopleOf = (dep) => { const ids = new Set(wts.filter((w) => w.departmentId === dep.id).map((w) => w.id)); const own = all.filter((p) => p.wt.some((x) => ids.has(x))); return { own: own.length > 0, list: own.length ? own : all }; };
@@ -291,6 +296,7 @@ export const stockMobile = {
       /** Корзина: ещё материалы на того же получателя; выдача одним запросом; после — «ещё в эту позицию?» */
       const stepCart = () => {
         const msg = h('div');
+        cartMessage = msg;
         const toOrder = !!(S.target?.salesOrderId || S.target?.salesOrderLineId);
         const drop = (i) => { S.cart.splice(i, 1); if (S.cart.length) stepCart(); else stepItem(); };
         const cartList = S.cart.length
@@ -306,16 +312,19 @@ export const stockMobile = {
           msg],
           footHint: whereHint(),
           foot: bigButton({ label: S.cart.length > 1 ? `Выдать всё (${S.cart.length} поз.)` : 'Выдать', onClick: async () => {
+            if (sending || !msg.isConnected || !active()) return;
             if (!S.cart.length) { msg.replaceChildren(error('Добавьте хотя бы одну позицию.')); return; }
             msg.replaceChildren();
+            const sent = S.cart.slice(), { target, where } = S;
+            sending = true;
             try {
-              await move('/stock/batch', { type: 'out', lines: S.cart.map((c) => ({ materialId: c.item.id, qty: c.qty })), ...S.target });
-              if (!active() || !msg.isConnected) return;
-              const n = S.cart.length;
-              const where = S.where;
-              const target = { ...S.target };
-              scope.lastIssue = { target: { ...target }, where };
-              S.cart = [];
+              await move('/stock/batch', { type: 'out', lines: sent.map((c) => ({ materialId: c.item.id, qty: c.qty })), ...target });
+              if (!active()) return;
+              // Подтверждение относится к отправленным строкам, даже если экран уже пересобран.
+              const n = sent.length;
+              S.cart = S.cart.filter(row => !sent.includes(row));
+              if (!cartMessage.isConnected) return;
+              if (S.cart.length || S.target !== target) return S.cart.length ? stepCart() : stepItem();
               toast(n > 1 ? `Выдано позиций: ${n}` : 'Выдано', { ms: 2500 });
               const againSame = () => { S.target = { ...target }; S.where = where; stepItem(); };
               const otherPos = () => {
@@ -330,7 +339,8 @@ export const stockMobile = {
                 bigButton({ label: toOrder ? 'Нет — другая позиция / заказ' : 'Нет — другой получатель', tone: 'neutral', onClick: otherPos }),
                 bigButton({ label: 'На главный', tone: 'ghost', onClick: home }),
               ], footHint: where || undefined }));
-            } catch (e) { msg.replaceChildren(failed(e)); }
+            } catch (e) { if (active() && cartMessage.isConnected) cartMessage.replaceChildren(failed(e)); }
+            finally { sending = false; }
           } }) }));
       };
       if (preset && scope.lastIssue?.where) { S.item = preset; stepQty(); }

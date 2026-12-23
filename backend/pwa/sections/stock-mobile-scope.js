@@ -32,16 +32,14 @@ export function createStockScope() {
   function once(key, load) {
     check();
     if (!memo.has(key)) {
-      const result = load().then(value => {
-        check();
-        return value;
-      }).catch(error => {
+      const result = load().catch(error => {
         memo.delete(key);
         throw error;
       });
       memo.set(key, result);
     }
-    return memo.get(key);
+    // Сеанс может смениться и до чтения уже готового результата.
+    return memo.get(key).finally(check);
   }
 
   return { current, check, once, lastIssue: null, feedKind: 'out' };

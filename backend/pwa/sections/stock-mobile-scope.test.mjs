@@ -16,6 +16,7 @@ for (const name of ['localStorage', 'sessionStorage']) {
 }
 
 const { resetRequestScope, session } = await import('../core/api.js');
+const { loadZones, zoneNow } = await import('../core/zone.js');
 const { createStockScope } = await import('./stock-mobile-scope.js');
 const cancelled = { name: 'AbortError', sessionCancelled: true };
 
@@ -76,4 +77,35 @@ test('Склад · неудавшаяся загрузка справочник
   const scope = enter();
   await assert.rejects(scope.once('orders', async () => { throw new Error('Сеть'); }), /Сеть/);
   assert.deepEqual(await scope.once('orders', async () => ['Заказ А']), ['Заказ А']);
+});
+
+test('Склад · отменённый запрос складов не сбрасывает новый список той же учётки в другой фирме', async t => {
+  enter();
+  let resolve;
+  const waiting = new Promise(done => { resolve = done; });
+  const reply = prefix => Response.json({ items: [{ id: prefix + '1' }, { id: prefix + '2' }] });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async path => {
+    requests.push(path);
+    return requests.length === 1 ? waiting : reply('Б');
+  });
+  const first = loadZones();
+  session.user = { ...session.realUser, organizationId: 'Б' };
+  resetRequestScope();
+  const second = loadZones();
+  resolve(reply('А'));
+  await assert.rejects(first, cancelled);
+  assert.deepEqual(await second, [{ id: 'Б1' }, { id: 'Б2' }]);
+  assert.equal(zoneNow(), 'Б1');
+  assert.equal(loadZones(), second);
+  assert.deepEqual(requests, ['/api/stock/zones', '/api/stock/zones']);
+});
+
+test('Склад · смена фирмы до выдачи сохранённого результата или ошибки отменяет оба ожидания', async () => {
+  const scope = enter();
+  await scope.once('departments', async () => ['Цех А']);
+  const cached = scope.once('departments', () => assert.fail('Повтор запроса'));
+  const failed = scope.once('orders', async () => { throw new Error('Сеть'); });
+  session.user = { ...session.realUser, organizationId: 'Б' };
+  await Promise.all([assert.rejects(cached, cancelled), assert.rejects(failed, cancelled)]);
 });
