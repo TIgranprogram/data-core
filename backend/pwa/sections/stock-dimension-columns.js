@@ -38,7 +38,7 @@ export const stockDimensions = {
   source: column('source', 'Название / код', 'name', item => {
     const name = stockPositionName(item);
     // Артикул не заменяет код PDM и внутренний код, который может уже включать SKU.
-    const parts = [item.supplierArticle || item.article, item.pdmCode, ...String(item.internalCode || '').split(' · '), item.sku];
+    const parts = [item.article, item.supplierArticle, item.pdmCode, ...String(item.internalCode || '').split(' · '), item.sku];
     const codes = [...new Set(parts.map(value => String(value ?? '').trim()).filter(Boolean))].join(' · ');
     return h('div', null, h('span', { title: name }, name), codes ? h('div', { class: 'muted small' }, codes) : null);
   }, 'clip name-2'),
