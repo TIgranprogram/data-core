@@ -8,6 +8,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types, type ClientSession, type Connection, type Model } from 'mongoose';
 import type { AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { oid, parseList } from '../../common/list-query';
+import { orderPhotoIds } from './order-photos';
 import { offerPhotos } from './offer-photos';
 import { adminOverride, isAdminActor, overrideReason } from '../../common/admin-override';
 import { AuditService } from '../audit/audit.service';
@@ -92,18 +93,23 @@ export class OffersService {
   }
 
   async toOrder(id: string, user?: AuthenticatedUser) {
-    return this.orderDraft(await this.find(id, user));
+    const offer = await this.find(id, user);
+    return this.orderDraft(offer, this.orderItems(offer));
   }
 
-  private async orderDraft(o: Doc) {
+  private orderItems(o: Doc) {
     this.assertOrderFromOffer(o);
+    return (o.items as Doc[]).filter(i => i.scopeState !== 'excluded');
+  }
+
+  private async orderDraft(o: Doc, rows: Doc[]) {
     const companyName = await this.companyName(o.companyId);
     const productionNo = o.legal ? '' : (await this.salesOrders.nextProductionNo({})).value;
     const orderNo = `КП-${String(o.number).replace(/^КП-?/i, '').slice(0, 40)}`;
     return {
       offerId: String(o._id), offerNo: o.number,
       header: { orderNo, productionNo, customer: o.customer, companyId: String(o.companyId), companyName: companyName ?? '', title: `По ${o.number}`, stage: 'new' as const },
-      lines: (o.items as Doc[]).filter((i) => i.scopeState !== 'excluded').map((i) => ({
+      lines: rows.map((i) => ({
         productId: i.productId ? String(i.productId) : null, title: i.productName, qty: i.quantity, unit: i.unit || 'шт', color: i.color ?? null, size: i.size ?? null,
         // цена КП идёт в позицию заказа (решение владельца 2026-11-11, C068-3); НДС в КП — внутри цены
         unitPrice: typeof i.unitPrice === 'number' && i.unitPrice > 0 ? i.unitPrice : null,
@@ -115,7 +121,8 @@ export class OffersService {
   async createOrder(id: string, dto: OfferCreateOrderDto, user: AuthenticatedUser) {
     const o = await this.find(id, user);
     if (o.legal) return this.createSourceOrder(o, dto, user);
-    const draft = await this.orderDraft(o);
+    const rows = this.orderItems(o);
+    const draft = await this.orderDraft(o, rows);
     const orderNo = clean(dto.orderNo) || draft.header.orderNo;
     const productionNo = clean(dto.productionNo) || draft.header.productionNo;
     const uid = `offer-order-${String(o._id)}`;
@@ -125,13 +132,14 @@ export class OffersService {
       offerId: String(o._id), offerNo: String(o.number),
     }, user?.id);
     const orderId = head.id as string;
+    const photos = await orderPhotoIds(this.db(), o, o, head, user, rows);
     let n = 0;
     for (const line of draft.lines) {
       n += 1;
       await this.incomes.create({
         orderId, title: line.title, qty: line.qty, unit: line.unit, color: line.color ?? undefined, size: line.size ?? undefined,
         productId: line.productId ?? undefined, unitPrice: line.unitPrice ?? undefined, lineNo: n, clientUid: `${uid}-line-${n}`,
-      }, user?.id, user);
+      }, user?.id, user, { photo: photos.get(rows[n - 1]) });
     }
     await this.model.updateOne({ _id: o._id }, { $set: { orderId: oid(orderId, 'заказа') } }).exec();
     const h = head as Doc;
@@ -168,13 +176,14 @@ export class OffersService {
       customer: o.customer, companyId: String(o.companyId), counterpartyId: o.counterpartyId ? String(o.counterpartyId) : undefined, title: `По ${o.number}`,
       paymentForm: 'б/р', stage: 'new', requireFields: false, clientUid: uid, intakeUid: uid, initialLegal: legal, offerId: String(o._id), offerNo: o.number }, user?.id);
     const orderId = String(head.id);
+    const photos = await orderPhotoIds(this.db(), current, o, head, user, rows);
     let n = 0;
     for (const row of rows) {
       n += 1;
       await this.incomes.create({ orderId, title: row.productName, qty: row.quantity, unit: row.unit || 'шт', unitPrice: row.unitPrice,
         color: row.color, size: row.size, lineNo: n, clientUid: `${uid}-line-${row.sourceRowKey || n}`, productId: row.productId ? String(row.productId) : undefined,
         matchingMode: 'manual',
-        sourceLine: row.sourceLine || { documentUid: o.legal.documents.find((d: Doc) => d.kind === 'offer')?.uid || 'offer', rowKey: row.sourceRowKey || String(n), title: row.productName, qty: row.quantity, unit: row.unit || 'шт', unitPrice: row.unitPrice, lineAmount: row.total } }, user?.id, user);
+        sourceLine: row.sourceLine || { documentUid: o.legal.documents.find((d: Doc) => d.kind === 'offer')?.uid || 'offer', rowKey: row.sourceRowKey || String(n), title: row.productName, qty: row.quantity, unit: row.unit || 'шт', unitPrice: row.unitPrice, lineAmount: row.total } }, user?.id, user, { photo: photos.get(row) });
     }
     const result = { orderId, productionNo: String((head as Doc).productionNo || ''), orderNo: String((head as Doc).orderNo || orderNo) };
     const done = await this.model.updateOne({ _id: current._id, deletedAt: null, legalVersion: receipt.version, 'orderConversion.uid': uid, 'orderConversion.hash': hash, 'orderConversion.status': 'pending' }, { $set: { orderId: oid(orderId, 'договора'), 'orderConversion.status': 'done', 'orderConversion.result': result } }).exec();
