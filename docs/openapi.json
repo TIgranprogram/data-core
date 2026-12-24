@@ -25919,12 +25919,13 @@
               "read",
               "write",
               "full",
-              "app"
+              "app",
+              "max-invoices"
             ],
-            "description": "app — данные одного указанного приложения"
+            "description": "app — одно приложение, max-invoices — приём счетов MAX"
           },
           "apps": {
-            "description": "В режиме app обязательно одно имя приложения. Прочие режимы допускают пустой список",
+            "description": "В режиме app обязательно одно имя приложения. Для max-invoices поле не передают",
             "type": "array",
             "items": {
               "type": "string"
@@ -27744,7 +27745,7 @@
           },
           "sourceId": {
             "type": "string",
-            "description": "SHA-256 локального идентификатора группы, сообщения и вложения"
+            "description": "SHA-256 группы, сообщения и вложения. Для MAX_WEB — SHA-256 JSON-массива из MAX_WEB, группы и SHA-256 оригинала"
           },
           "group": {
             "type": "string"

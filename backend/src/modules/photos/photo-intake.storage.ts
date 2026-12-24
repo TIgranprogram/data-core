@@ -27,8 +27,8 @@ export const intakeUploadOptions: MulterOptions = {
   }),
   // multer 2.5+ трактует fileSize как максимум включительно: ровно 20 МиБ проходит, +1 байт — 413.
   limits: { fileSize: PDF_UPLOAD_MAX_BYTES, files: 1, fields: 0 },
-  fileFilter: (_req, file, cb) => {
-    if (file.mimetype !== PDF_MIME) {
+  fileFilter: (req, file, cb) => {
+    if (req.params?.uid?.startsWith('maxfile-') ? file.mimetype !== 'application/octet-stream' : file.mimetype !== PDF_MIME) {
       cb(new BadRequestException('Для загрузки источника нужен PDF'), false);
       return;
     }
@@ -42,7 +42,7 @@ export function fileErrorCode(error: unknown): string | undefined {
 }
 
 /** Читаем один дескриптор. Поток ограничен проверенным размером, ссылки и спецфайлы отклоняются. */
-export async function inspectIntakePdf(path: string, size: number): Promise<{ sha256: string; pdf: boolean } | null> {
+export async function inspectIntakePdf(path: string, size: number, archive = false): Promise<{ sha256: string; pdf: boolean; format?: string } | null> {
   try {
     const entry = await fs.lstat(path);
     if (!entry.isFile() || entry.size !== size || size > PDF_UPLOAD_MAX_BYTES || size < 5) {
@@ -51,7 +51,7 @@ export async function inspectIntakePdf(path: string, size: number): Promise<{ sh
     const file = await fs.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
     try {
       const hash = createHash('sha256');
-      const header = Buffer.alloc(5);
+      const header = Buffer.alloc(archive ? size : 5);
       let read = 0;
       for await (const chunk of file.createReadStream({ autoClose: false, end: size })) {
         const bytes = chunk as Buffer;
@@ -60,6 +60,17 @@ export async function inspectIntakePdf(path: string, size: number): Promise<{ sh
         hash.update(bytes);
       }
       if (read !== size) throw new ConflictException('Размер оригинала источника изменился');
+      if (archive) {
+        // Не исполняем и не преобразуем вложение.
+        const prefix = header.subarray(0, 1024).toString('latin1');
+        const calc = /^convert [^\r\n<>]+\.xlsx -> [^\r\n<>]+\.pdf using filter : calc_pdf_Export\r?\n%PDF-1\.[0-9]/.test(prefix)
+          && header.subarray(-1024).includes('%%EOF');
+        const book = size >= 1536 && size % 512 === 0 && header.subarray(0, 8).toString('hex') === 'd0cf11e0a1b11ae1'
+          && header.readUInt16LE(28) === 0xfffe && header.readUInt16LE(30) === 9
+          && header.includes(Buffer.from('Workbook\0','utf16le'))
+          && !['VBA','Macros','ObjectPool','EncryptedPackage'].some(k => header.includes(Buffer.from(k,'utf16le')));
+        return { sha256: hash.digest('hex'), pdf: false, format: calc ? 'pdf' : book ? 'xls' : undefined };
+      }
       return { sha256: hash.digest('hex'), pdf: header.toString('ascii') === '%PDF-' };
     } finally {
       await file.close();

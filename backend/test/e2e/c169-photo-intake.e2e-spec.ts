@@ -56,6 +56,21 @@ describe('C169 — устойчивая квитанция оригинала', 
     if (uploadDir.startsWith(join(tmpdir(), 'c169-photo-e2e-'))) await rm(uploadDir, { recursive: true, force: true });
   });
 
+  it('сохраняет неизменённый PDF с протоколом конвертера только для личного входа администратора', async () => {
+    const bytes = Buffer.concat([Buffer.from('convert tmp.xlsx -> tmp.pdf using filter : calc_pdf_Export\n'), pdf]);
+    const digest = shaOf(bytes);
+    const uid = 'maxfile-' + digest;
+    const submit = (token: string, value = bytes) => http().post(url(uid)).set(authHeader(token)).query({ sha256: digest })
+      .attach('file', value, { filename: 'original.pdf', contentType: 'application/octet-stream' });
+    await submit(manager).expect(403);
+    await submit(admin, Buffer.from('html %PDF-test')).expect(400);
+    const receipt = (await submit(admin).expect(200)).body;
+    expect(receipt.storageUrl).toMatch(/\.bin$/);
+    expect(await readFile(localPath(receipt.storageUrl))).toEqual(bytes);
+    expect((await submit(admin).expect(200)).body).toEqual(receipt);
+    await http().get(url(uid)).set(authHeader(manager)).expect(403);
+  });
+
   it('параллельная запись, переименование и потеря ответа оставляют одну запись, файл и квитанцию', async () => {
     const uid = 'c169-race';
     const concurrent = await Promise.all([upload(uid).expect(200), upload(uid).expect(200)]);

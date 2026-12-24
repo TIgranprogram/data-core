@@ -147,7 +147,7 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       lines: d.lines?.map((row, i) => ({ ...row, id: String(i + 1), kind: q.kinds?.[i] })),
     };
     // У review и duplicates общая строка с журналом. Идентификаторы добавляем только к копии.
-    views.log.push(auditMax && d.source === 'MAX' ? {
+    views.log.push(auditMax && (d.source === 'MAX' || d.source === 'MAX_WEB') ? {
       ...item,
       ...(/^[a-f0-9]{64}$/.test(d.sourceId) && { sourceId: d.sourceId }),
       ...(d.sha256 && /^[a-f0-9]{64}$/.test(d.sha256) && { sha256: d.sha256 }),

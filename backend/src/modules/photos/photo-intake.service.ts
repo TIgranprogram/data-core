@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   ServiceUnavailableException,
@@ -41,8 +42,12 @@ export class PhotoIntakeService {
     let reservation = await this.findReservation({ intakeUid: uid });
     if (reservation) this.assertBinding(reservation, account, sha256);
 
-    const uploaded = await inspectIntakePdf(file.path, file.size);
-    if (!uploaded?.pdf) throw new BadRequestException('Содержимое файла не похоже на PDF');
+    const archive = uid.startsWith('maxfile-');
+    const uploaded = await inspectIntakePdf(file.path, file.size, archive);
+    if (archive && (uid !== 'maxfile-' + sha256 || !uploaded?.format || file.originalname !== 'original.' + uploaded.format)) {
+      throw new BadRequestException('Неподтверждённый тип или идентификатор оригинала');
+    }
+    if (!uploaded || (!archive && !uploaded.pdf)) throw new BadRequestException('Содержимое файла не похоже на PDF');
     if (uploaded.sha256 !== sha256) throw new BadRequestException('Контрольная сумма загруженного PDF не совпадает');
 
     reservation ??= await this.reserve(uid, sha256, account, file);
@@ -63,8 +68,9 @@ export class PhotoIntakeService {
   }
 
   /** Снабжение принимает уже зарезервированный и физически проверенный PDF этого аккаунта. */
-  async assertOriginal(fileId: Types.ObjectId, sha256: string, account: string): Promise<number> {
+  async assertOriginal(fileId: Types.ObjectId, sha256: string, account: string, requiredUid?: string): Promise<number> {
     const reservation = await this.findReservation({ _id: fileId });
+    if (requiredUid && reservation?.intakeUid !== requiredUid) throw new ForbiddenException('Требуется оригинал этого импорта');
     if (!reservation?.intakeUid) throw new BadRequestException('Сначала загрузите оригинал через загрузчик документов');
     this.assertBinding(reservation, account, sha256);
     await this.readProvenReceipt(reservation);
@@ -114,10 +120,10 @@ export class PhotoIntakeService {
         _id: id,
         intakeUid: uid,
         intakeAccount: account,
-        storageUrl: `${PHOTO_INTAKE_URL_PREFIX}${id}.pdf`,
+        storageUrl: `${PHOTO_INTAKE_URL_PREFIX}${id}.${uid.startsWith('maxfile-') ? 'bin' : 'pdf'}`,
         originalFilename: file.originalname,
         variant: 'original',
-        mimeType: PDF_MIME,
+        mimeType: uid.startsWith('maxfile-') ? 'application/octet-stream' : PDF_MIME,
         sha256,
         sizeBytes: file.size,
         sourceProtected: true,
@@ -140,7 +146,7 @@ export class PhotoIntakeService {
   }
 
   private originalPath(reservation: Reservation): string {
-    const expected = `${PHOTO_INTAKE_URL_PREFIX}${reservation._id}.pdf`;
+    const expected = `${PHOTO_INTAKE_URL_PREFIX}${reservation._id}.${reservation.intakeUid?.startsWith('maxfile-') ? 'bin' : 'pdf'}`;
     const reviewed = '/uploads/reviewed-invoices/' + reservation._id + '.pdf';
     const path = (reservation.storageUrl === expected || reservation.storageUrl === reviewed) && safeUploadPath(reservation.storageUrl);
     if (!path) throw new ConflictException('Путь зарезервированного оригинала изменился');
@@ -155,9 +161,10 @@ export class PhotoIntakeService {
 
   private async proveReceipt(reservation: Reservation): Promise<PhotoIntakeReceipt | null> {
     const path = this.originalPath(reservation);
-    const bytes = await inspectIntakePdf(path, reservation.sizeBytes ?? 0);
+    const archive = reservation.intakeUid?.startsWith('maxfile-') === true;
+    const bytes = await inspectIntakePdf(path, reservation.sizeBytes ?? 0, archive);
     if (!bytes) return null;
-    if (!bytes.pdf || bytes.sha256 !== reservation.sha256 || !reservation.intakeUid) {
+    if ((archive ? !bytes.format : !bytes.pdf) || bytes.sha256 !== reservation.sha256 || !reservation.intakeUid) {
       throw new ConflictException('Контрольная сумма сохранённого оригинала отличается');
     }
     try {

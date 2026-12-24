@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
   UnauthorizedException,
@@ -85,6 +86,9 @@ export class DesktopPairingKeyService {
       );
     }
 
+    if (scope.access === 'max-invoices' && (user.keyScope || user.role !== 'admin' || user.organizationId)) {
+      throw new ForbiddenException('Ключ импорта MAX выдаёт администратор из личного входа');
+    }
     const active = await this.countActive(user.id);
     if (active >= MAX_ACTIVE) {
       throw new BadRequestException(
@@ -205,6 +209,9 @@ export class DesktopPairingKeyService {
       throw new UnauthorizedException('User not found or inactive');
     }
 
+    if (scope.access === 'max-invoices' && (user.role !== 'admin' || user.organizationId)) {
+      throw new ForbiddenException('Доступ к импорту MAX прекращён');
+    }
     let rolePermissions: string[] | undefined;
     if (scope.access === 'app') {
       const { role, access } = await this.roles.resolveForAuth(user.role);

@@ -32,11 +32,11 @@ import type { DesktopPairingTtl } from './desktop-pairing-key.schema';
 
 /** P2: права ключа. Не передан = full (права выдавшего). */
 class PairingKeyScopeDto {
-  @ApiProperty({ enum: [...KEY_SCOPE_ACCESS], description: 'app — данные одного указанного приложения' })
+  @ApiProperty({ enum: [...KEY_SCOPE_ACCESS], description: 'app — одно приложение, max-invoices — приём счетов MAX' })
   @IsIn(KEY_SCOPE_ACCESS as KeyScopeAccess[])
   access!: KeyScopeAccess;
 
-  @ApiPropertyOptional({ type: [String], description: 'В режиме app обязательно одно имя приложения. Прочие режимы допускают пустой список' })
+  @ApiPropertyOptional({ type: [String], description: 'В режиме app обязательно одно имя приложения. Для max-invoices поле не передают' })
   @IsOptional()
   @IsArray()
   @ArrayMaxSize(KEY_SCOPE_MAX_APPS)

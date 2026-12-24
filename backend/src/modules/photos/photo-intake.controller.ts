@@ -57,6 +57,10 @@ export class PhotoIntakeAccessGuard implements CanActivate {
     const user = getAuthenticatedUser(context);
     if (!user?.id) throw new UnauthorizedException('Войдите для загрузки оригиналов');
     if (!canSeeMoney(user)) throw new ForbiddenException('Для загрузки оригиналов нужен доступ к денежным данным');
+    const req = context.switchToHttp().getRequest<{ params?: { uid?: string } }>();
+    if (req.params?.uid?.startsWith('maxfile-') && (user.role !== 'admin' || user.keyScope || user.organizationId)) {
+      throw new ForbiddenException('Для разбора нестандартного оригинала нужен вход администратора');
+    }
     return true;
   }
 }
@@ -99,6 +103,9 @@ export class PhotoIntakeController {
     @CurrentUser() user: AuthenticatedUser,
     @UploadedFile() file?: IntakeUploadFile,
   ) {
+    if (user.keyScope?.access === 'max-invoices' && uid !== 'max-' + sha256) {
+      throw new ForbiddenException('Идентификатор MAX не совпадает с оригиналом');
+    }
     return this.intake.upload(uid, sha256, user.id, file);
   }
 

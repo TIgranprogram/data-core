@@ -50,6 +50,9 @@ export class SupplyInvoiceIntakeService {
 
   async import(dto: SupplyInvoiceIntakeDto, actor: string, scope: StockScope | null, user?: AuthenticatedUser): Promise<SupplyInvoiceIntakeReceiptDto> {
     await this.assertIndexes();
+    if (user?.keyScope?.access === 'max-invoices' && (dto.materialPlan || dto.uid !== 'max-' + dto.sourceSha256)) {
+      throw new ForbiddenException('Для MAX требуется собственный оригинал без изменения справочников');
+    }
     const data = prepareInvoiceIntake(dto);
     this.assertAccess(data.payload.payerCompanyId, !!data.payload.materialPlan, user);
     const existing = await this.byUid(data.payload.uid);
@@ -57,7 +60,8 @@ export class SupplyInvoiceIntakeService {
 
     // Без плана сохраняем прежний доступ. С планом проверяем каждую карточку в транзакции.
     if (!data.payload.materialPlan) await assertNewDocInScope(this.connection, scope, {}, 'Загрузка счёта без категорий доступна только для основного склада');
-    const size = await this.original.assertOriginal(new Types.ObjectId(dto.fileId), dto.sourceSha256, actor);
+    const size = await this.original.assertOriginal(new Types.ObjectId(dto.fileId), dto.sourceSha256, actor,
+      user?.keyScope?.access === 'max-invoices' ? dto.uid : undefined);
     const invoiceId = new Types.ObjectId();
     const requestIds = data.payload.lines.map(() => new Types.ObjectId());
     const session = await this.connection.startSession();
@@ -65,6 +69,22 @@ export class SupplyInvoiceIntakeService {
       await session.withTransaction(async () => {
         await lockInvoiceIdentity(this.connection, session);
         if (await this.invoices.exists({ intakeUid: dto.uid }).setOptions({ includeSoftDeleted: true }).session(session).exec()) return;
+        if (user?.keyScope?.access === 'max-invoices') {
+          const source = await this.connection.collection('supplyimports').findOne({
+            'input.source': { $in: ['MAX', 'MAX_WEB'] }, 'input.sha256': dto.sourceSha256, 'input.companyId': dto.payerCompanyId,
+            'input.supplierId': dto.supplierId, 'input.number': dto.no, 'input.date': dto.date,
+            'input.amount': dto.gross, 'input.currency': dto.currency, 'input.issue': { $exists: false },
+            'history.0.actor': actor, archivedOriginal: { $exists: false },
+          }, { session, projection: { input: 1 } });
+          const input = source?.input;
+          if (!input || input.vatMode !== dto.vatMode || input.vatRate !== dto.vatRate
+            || input.vatAmount !== dto.vatAmount || input.lines?.length !== dto.lines.length
+            || dto.lines.some((row, i) => {
+              const line = input.lines[i];
+              return !line || line.title !== row.title || line.unit !== row.unit || line.quantity !== row.qty
+                || line.price !== row.unitPrice || line.amount !== row.amount;
+            })) throw new ForbiddenException('Сначала подтвердите источник и реквизиты MAX');
+        }
         const supplierName = await this.assertParties(data, session);
         const legacySourceFiles = await this.legacySourceFiles(dto.fileId, dto.sourceSha256, size, session);
         await this.assertNoLegacyOrOtherIntake(data, supplierName, legacySourceFiles, session);
@@ -315,7 +335,8 @@ export class SupplyInvoiceIntakeService {
     if (current.payloadHash !== inv.intakePayloadHash || current.businessKey !== inv.intakeBusinessKey
       || storedPrices.some((price, index) => cents(price) !== cents(current.pricesRub[index]))) throw changed();
     try {
-      await this.original.assertOriginal(inv.fileIds[0], inv.intakeSourceSha256, actor);
+      await this.original.assertOriginal(inv.fileIds[0], inv.intakeSourceSha256, actor,
+        user?.keyScope?.access === 'max-invoices' ? 'max-' + inv.intakeSourceSha256 : undefined);
     } catch (error) {
       if (error instanceof NotFoundException || error instanceof BadRequestException) throw changed();
       throw error;

@@ -17,7 +17,27 @@ function queueMissing(audit, retry) {
   for (const row of audit.rows) if (recoverable.has(row.state)) retry.set(row.name,row.state);
 }
 
-export async function keepDownload(store, download, record) {
+// Отдельная локальная квитанция на вложение. Одинаковые байты могут прийти в разных сообщениях.
+async function saveOrigin(store, origin, hash) {
+  const { group, groupId, messageId, attachmentId } = origin;
+  const ids = [groupId, messageId, attachmentId];
+  const complete = ids.every(id => typeof id === 'string' && /^[\w:-]{1,160}$/.test(id));
+  const sourceId = complete ? sha256(JSON.stringify(['MAX', ...ids])) : null;
+  const folder = path.join(store.root, '.intake', 'max-origins');
+  await fs.mkdir(folder, {recursive: true, mode: 0o700});
+  const key = sourceId ?? 'hold-' + sha256(JSON.stringify([group, ...ids, hash]));
+  const file = path.join(folder, key + '.json');
+  const prior = await readJson(file);
+  const conflicts = new Set(prior?.conflicts || []);
+  if (prior && prior.sha256 !== hash) conflicts.add(hash);
+  const state = complete && !conflicts.size ? 'identified' : 'hold';
+  await jsonAtomic(file, {source:'MAX', group, groupId, messageId, attachmentId, sourceId,
+    sha256: prior?.sha256 || hash, conflicts: [...conflicts], state});
+  if (!complete) throw Error('Нет подтверждённых идентификаторов MAX. Оригинал сохранён для сверки.');
+  if (conflicts.size) throw Error('Одному вложению MAX соответствуют разные оригиналы. Требуется сверка.');
+}
+
+export async function keepDownload(store, download, record, origin) {
   const name = path.win32.basename(download.suggestedFilename());
   if (!formats.test(name)) throw Error('Получен файл с неожиданным расширением.');
   const source = await download.path();
@@ -32,7 +52,11 @@ export async function keepDownload(store, download, record) {
   const hash = sha256(bytes);
   const ledger = path.join(store.root, '.max-invoices');
   await fs.mkdir(ledger, { recursive: true });
-  record?.(hash);
+  async function done(saved) {
+    record?.(hash);
+    if (origin) await saveOrigin(store, origin, hash);
+    return saved;
+  }
   const receipt = path.join(ledger, hash + '.json');
   const release = await lock(store.root);
   try {
@@ -43,15 +67,15 @@ export async function keepDownload(store, download, record) {
     if (await exists(target)) {
       if (sha256(await fs.readFile(target)) !== hash) throw Error('Сохранённый оригинал изменён. Требуется сверка.');
       if (!prior) await jsonAtomic(receipt, {name,size});
-      return false;
+      return await done(false);
     }
     if (prior) {
       const prefix = 'MAX-' + hash.slice(0,16) + '-';
       const alternate = (await fs.readdir(store.folders.inbox)).find(file => file.startsWith(prefix));
-      if (alternate && sha256(await fs.readFile(path.join(store.folders.inbox,alternate))) === hash) return false;
+      if (alternate && sha256(await fs.readFile(path.join(store.folders.inbox,alternate))) === hash) return await done(false);
       for (const arrival of await arrivalsOf(store)) {
         if (arrival.hash !== hash && !arrival.name.startsWith(prefix)) continue;
-        if (sha256(await readOriginal(store,arrival)) === hash) return false;
+        if (sha256(await readOriginal(store,arrival)) === hash) return await done(false);
       }
     }
     {
@@ -60,7 +84,7 @@ export async function keepDownload(store, download, record) {
       await fs.rename(temp, target);
     }
     await jsonAtomic(receipt, prior || { name, size });
-    return true;
+    return await done(true);
   } finally { await release(); }
 }
 
@@ -149,17 +173,41 @@ export function matchingDownload(expected, actual) {
   return clean(expected) === clean(actual);
 }
 
-async function takeDownload(page, element, name) {
+// Выполняется в браузере. Виртуальная строка MAX могла сменить содержимое до клика.
+function attachmentIds(el, expected) {
+  const attr = name => el.closest('[' + name + ']')?.getAttribute(name) || '';
+  const groupId = attr('data-group-id'), chatId = attr('data-chat-id');
+  const ids = {
+    groupId: groupId && chatId && groupId !== chatId ? '' : groupId || chatId,
+    messageId: attr('data-message-id'),
+    attachmentId: attr('data-attachment-id'),
+  };
+  if (expected) {
+    const title = el.closest('.attaches button')?.querySelector('.title')?.textContent.trim();
+    if (!el.isConnected || (title && title !== expected.name)
+      || Object.keys(ids).some(k => ids[k] !== expected.ids[k])) throw Error('Вложение MAX изменилось до скачивания.');
+    el.click();
+  }
+  return ids;
+}
+
+// Событие download не несёт ID сообщения. После сбоя запоздалый файл может
+// совпасть по имени со следующим, даже при переходе к другой группе.
+const unsafeDownloads = new WeakSet();
+const restartRequired = 'Загрузка MAX не подтверждена. Повторите обход в новом сеансе.';
+
+async function takeDownload(page, element, name, ids) {
   const wait = page.waitForEvent('download', {
     timeout: 20000,
     predicate: file => matchingDownload(name, file.suggestedFilename()),
   });
-  const [download] = await Promise.all([wait, element.evaluate(el => el.click())]);
+  const [download] = await Promise.all([wait, element.evaluate(attachmentIds, { name, ids })]);
   return download;
 }
 
 // Историю читаем только через видимые карточки и штатную кнопку скачивания MAX.
 export async function scanGroup(page, group, save, collect = () => {}, failure = () => {}, options = {}) {
+  if (unsafeDownloads.has(page)) throw Error(restartRequired);
   const title = page.getByText(group, { exact: true }).last();
   await title.waitFor({ timeout: 12000 });
   await page.locator('.message').first().waitFor({ state: 'attached', timeout: 8000 }).catch(() => {});
@@ -217,10 +265,8 @@ export async function scanGroup(page, group, save, collect = () => {}, failure =
         const attachment = el.closest('.attaches button');
         if (attachment) {
           const filename = attachment.querySelector('.title')?.textContent.trim();
-          if (!filename || !/\.(pdf|xlsx?)$/i.test(filename) || el.dataset.dcMaxDone === filename) return null;
-          const row = el.closest('[data-index]');
-          const time = el.closest('.bubbleContent')?.querySelector('.meta')?.textContent;
-          return { key: filename, id: row && [row.dataset.index,time,filename].join('/') };
+          if (!filename || !/\.(pdf|xlsx?)$/i.test(filename)) return null;
+          return { key: filename, done: el.dataset.dcMaxDone };
         }
         let box = el, filename;
         while (box && box.innerText.length < 1000) {
@@ -230,33 +276,22 @@ export async function scanGroup(page, group, save, collect = () => {}, failure =
           box = box.parentElement;
         }
         if (!filename) return null;
-        const id = el.closest('[data-message-id]')?.getAttribute('data-message-id');
-        const key = filename;
-        if (el.dataset.dcMaxDone === key) return null;
-        return { key, id: id && id + '/' + filename };
+        return { key: filename, done: el.dataset.dcMaxDone };
       });
-      if (!info || (options.only && !options.only.has(info.key)) || (info.id && stable.has(info.id))) continue;
+      if (!info || (options.only && !options.only.has(info.key))) continue;
+      const ids = await button.evaluate(attachmentIds);
+      const mark = sha256(JSON.stringify([ids, info.key]));
+      const id = Object.values(ids).every(Boolean) && JSON.stringify(ids);
+      if (info.done === mark || (id && stable.has(id))) continue;
       let download;
       try {
-        download = await takeDownload(page, button, info.key);
-      } catch (error) {
-        if (page.isClosed()) throw error;
-        const status = await button.$('.info').catch(() => null);
-        const label = status && await status.textContent().catch(() => '');
-        const canRetry = /^скачать(?:\s|·|$)/iu.test(label || '');
-        if (canRetry) download = await takeDownload(page, status, info.key).catch(() => null);
-        if (!download) {
-          // Текст произвольного элемента чата или ссылка не попадают в журнал ошибок.
-          const state = (label || '').match(/(?:скачать|отменить|повторить|открыть|загрузка|недоступен)/iu)?.[0];
-          const reason = 'MAX не передал файл с ожидаемым именем' + (state ? ' (кнопка «' + state + '»)' : '');
-          await failure(info.key, reason);
-          console.log('Вложение требует повтора: ' + info.key);
-          if (info.id) stable.add(info.id);
-          failed++;
-          continue;
-        }
+        download = await takeDownload(page, button, info.key, ids);
+      } catch {
+        unsafeDownloads.add(page);
+        await failure(info.key, restartRequired);
+        throw Error(restartRequired);
       }
-      try { if (await save(download, info.key)) saved++; }
+      try { if (await save(download, info.key, {group, ...ids})) saved++; }
       catch (error) {
         await failure(info.key, error.message);
         console.log('Проверьте файл «' + info.key + '»: ' + error.message);
@@ -264,8 +299,8 @@ export async function scanGroup(page, group, save, collect = () => {}, failure =
       }
       finally { await download.delete().catch(() => {}); }
       found++;
-      if (info.id) stable.add(info.id);
-      await button.evaluate((el,key) => { el.dataset.dcMaxDone = key; }, info.key).catch(() => {});
+      if (id) stable.add(id);
+      await button.evaluate((el,key) => { el.dataset.dcMaxDone = key; }, mark).catch(() => {});
     }
     await Promise.all(handles.map(handle => handle.dispose()));
     if (reached) {
@@ -424,13 +459,13 @@ async function main() {
         changed.clear();
       }
       try {
-        const summary = await scanGroup(page, group, async (download, name) => {
+        const summary = await scanGroup(page, group, async (download, name, origin) => {
           const saved = await keepDownload(store, download, hash => {
             const files = hashes.get(name) || new Set();
             files.add(hash);
             hashes.set(name, files);
             changed.add(name);
-          });
+          }, origin);
           if (!failedThisRun.has(name) && retry.delete(name)) await checkpoint();
           return saved;
         }, async rows => { observe(rows); await flush(); }, async (name, reason) => {
@@ -468,7 +503,7 @@ async function main() {
         const previous = await readJson(journal) || {};
         await jsonAtomic(journal, {...previous, group, interruptedAt:new Date().toISOString()});
         console.log(group + ': обход прерван. ' + error.message);
-        if (page.isClosed()) break;
+        if (page.isClosed() || unsafeDownloads.has(page)) break;
       }
     }
     if (filesOnly) {

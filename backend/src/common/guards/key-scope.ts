@@ -6,13 +6,13 @@
  * Ключ без scope в БД (старые ключи) = `{ access: 'full' }` — права выдавшего.
  * JWT-сессии keyScope не получают и здесь не ограничиваются.
  */
-export type KeyScopeAccess = 'read' | 'write' | 'full' | 'app';
+export type KeyScopeAccess = 'read' | 'write' | 'full' | 'app' | 'max-invoices';
 
 export type KeyScope =
   | { access: Exclude<KeyScopeAccess, 'app'>; apps?: string[] }
   | { access: 'app'; apps: [string] };
 
-export const KEY_SCOPE_ACCESS: readonly KeyScopeAccess[] = ['read', 'write', 'full', 'app'];
+export const KEY_SCOPE_ACCESS: readonly KeyScopeAccess[] = ['read', 'write', 'full', 'app', 'max-invoices'];
 /** Без «_»: иначе имя коллекции app_<app>_<collection> было бы неоднозначным. */
 export const KEY_SCOPE_APP_RE = /^[a-z][a-z0-9]{0,39}$/;
 export const KEY_SCOPE_MAX_APPS = 50;
@@ -34,6 +34,7 @@ export function normalizeKeyScope(raw: unknown): KeyScope | null {
 
   const { access, apps } = raw as { access: KeyScopeAccess; apps?: unknown };
   if (!KEY_SCOPE_ACCESS.includes(access)) return null;
+  if (access === 'max-invoices') return apps === undefined ? { access } : null;
   if (access === 'app') {
     if (!Array.isArray(apps) || apps.length !== 1 || !isAppDataSlug(apps[0])) return null;
     return { access, apps: [apps[0]] };
@@ -89,6 +90,14 @@ export function keyScopeViolation(
 ): string | null {
   if (!scope || scope.access === 'full') return null;
   const m = (method || '').toUpperCase();
+  if (scope.access === 'max-invoices') {
+    // Только точные маршруты. Не расширять права через псевдонимы или декодирование пути.
+    const path = url.split('?')[0];
+    const allowed = m === 'GET'
+      ? /^\/api\/(?:auth\/me|organizations|supply\/imports|supply\/invoices(?:\/[a-f0-9]{24})?|(?:photos|supply\/invoices)\/intake\/max-[a-f0-9]{64})$/.test(path)
+      : m === 'POST' && /^\/api\/(?:supply\/imports\/register|supply\/invoices\/intake|photos\/intake\/max-[a-f0-9]{64})$/.test(path);
+    return allowed ? null : 'Ключ предназначен только для импорта счетов MAX';
+  }
   if (scope.access === 'app') {
     return appKeyRoute && APP_KEY_METHODS.has(m) && under(normalizePath(url), '/api/apps')
       ? null

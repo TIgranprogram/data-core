@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { chromium } from '../design-checks/node_modules/playwright-core/index.mjs';
-import { openRoot } from './store.mjs';
+import { openRoot, sha256 } from './store.mjs';
 import { keepDownload, scanGroup, openInvoiceGroup, maxMode } from './max-invoices.mjs';
 
 test('MAX: полный обход и повтор исключают друг друга до открытия профиля', () => {
@@ -41,6 +41,85 @@ test('Загрузка через карточку, повтор после ра
   assert.equal((await fs.readdir(store.folders.inbox)).length, 1);
 });
 import { collectNotes } from './max-context.mjs';
+
+test('MAX: после таймаута A запоздалый файл не связывается с одноимённым B', async t => {
+  const browser = await chromium.launch({channel:'msedge', headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<main style="margin-left:200px"><header>Группа</header>
+    <div class="history" data-chat-id="-77"><div class="scrollable" style="height:150px;overflow:auto">
+    <div class="message" data-message-id="m1"><div class="bubbleContent"><div class="attaches">
+    <button data-attachment-id="A" onclick="window.clicked+='A'"><span class="title">Счёт.pdf</span><span class="info">Скачать</span></button>
+    <button data-attachment-id="B" onclick="window.clicked+='B'"><span class="title">Счёт.pdf</span></button>
+    </div></div></div></div></div></main><script>window.clicked=''</script>`);
+  const wait = page.waitForEvent.bind(page);
+  page.waitForEvent = (event, options) => wait(event, {...options, timeout:300});
+  const saved = [], failed = [];
+  const run = () => scanGroup(page, 'Группа', (_, name, origin) => saved.push(origin), undefined,
+    name => failed.push(name));
+  await assert.rejects(run(), /новом сеансе/);
+  const late = wait('download', {timeout: 5000});
+  await page.evaluate(() => {
+    const a = document.createElement('a');
+    a.download = 'Счёт.pdf';
+    a.href = 'data:application/pdf,%25PDF-A';
+    a.click();
+  });
+  const download = await late;
+  assert.equal(download.suggestedFilename(), 'Счёт.pdf');
+  await download.delete();
+  await assert.rejects(run(), /новом сеансе/);
+  assert.equal(await page.evaluate(() => window.clicked), 'A');
+  assert.deepEqual(failed, ['Счёт.pdf']);
+  assert.deepEqual(saved, []);
+});
+
+test('MAX: одно имя и время не склеивают вложения, нет ID — оригинал остаётся на сверке', async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'dc-max-origin-'));
+  t.after(() => fs.rm(root, {recursive:true, force:true}));
+  const store = await openRoot(root, {localized:true});
+  const browser = await chromium.launch({channel:'msedge', headless:true});
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const dir = path.join(root, '.intake', 'max-origins');
+  const read = async () => Promise.all((await fs.readdir(dir)).map(async file =>
+    JSON.parse(await fs.readFile(path.join(dir, file), 'utf8'))));
+  await page.setContent(`<main style="margin-left:200px"><header>Группа</header>
+    <div class="history" data-chat-id="-77"><div class="scrollable" style="height:150px;overflow:auto">
+    <div class="message" data-message-id="m1" data-index="11"><div class="bubbleContent">
+    <div class="attaches">${['a1','a2',''].map(id =>
+      `<button data-attachment-id="${id}" onclick="const a=document.createElement('a');a.download='Счёт.pdf';a.href='data:application/pdf,%25PDF-${id}';a.click()">
+        <span class="title">Счёт.pdf</span></button>`).join('')}</div>
+    </div></div></div></div></main>`);
+  const errors = [];
+  const summary = await scanGroup(page, 'Группа', (download, name, origin) =>
+    keepDownload(store, download, undefined, origin), undefined, (_, reason) => errors.push(reason));
+  assert.deepEqual(summary, {found:3, saved:2, failed:1});
+  assert.match(errors[0], /идентификаторов MAX/);
+  assert.equal((await fs.readdir(store.folders.inbox)).length, 3);
+  const rows = await read();
+  assert.equal(rows.length, 3);
+  for (const id of ['a1','a2','']) {
+    const row = rows.find(item => item.attachmentId === id);
+    assert.equal(row.groupId, '-77');
+    assert.equal(row.messageId, 'm1');
+    assert.equal(row.sha256, sha256('%PDF-' + id));
+    assert.equal(row.sourceId, id ? sha256(JSON.stringify(['MAX','-77','m1',id])) : null);
+    assert.equal(row.state, id ? 'identified' : 'hold');
+  }
+  const first = rows.find(item => item.attachmentId === 'a1');
+  const temp = path.join(root,'original.pdf');
+  const again = () => keepDownload(store, {suggestedFilename: () => 'Счёт.pdf', path: () => temp}, undefined, first);
+  await fs.writeFile(temp, '%PDF-a1');
+  assert.equal(await again(), false);
+  assert.deepEqual(await read(), rows);
+  await fs.writeFile(temp, '%PDF-изменён');
+  await assert.rejects(again(), /разные оригиналы/);
+  const conflict = (await read()).find(item => item.attachmentId === 'a1');
+  assert.equal(conflict.state, 'hold');
+  assert.equal(conflict.sha256, first.sha256);
+  assert.deepEqual(conflict.conflicts, [sha256('%PDF-изменён')]);
+});
 
 test('Подпись, ответ на файл и соседнее пояснение различаются', async t => {
   const browser = await chromium.launch({channel:'msedge', headless:true});

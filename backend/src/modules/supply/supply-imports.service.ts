@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, type OnModuleInit, Optional } from '@nestjs/common';
 import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { Types, type ClientSession, type Connection, type Model } from 'mongoose';
@@ -30,6 +31,11 @@ const kindNames: Record<string, string> = {
 
 function canReadRegistry(user: AuthenticatedUser) {
   return canSeeMoney(user) && effectiveRoles(user.role).includes('manager') && !user.keyScope;
+}
+
+function maxCollector(user: AuthenticatedUser, scope: StockScope | null) {
+  return user.keyScope?.access === 'max-invoices' && !user.keyScope.apps
+    && user.role === 'admin' && !user.organizationId && !scope && canSeeMoney(user);
 }
 
 function access(user: AuthenticatedUser) {
@@ -68,7 +74,10 @@ export class SupplyImportsService implements OnModuleInit {
   }
 
   async list(query: SupplyImportQueryDto, user: AuthenticatedUser, scope: StockScope | null) {
-    access(user);
+    const collector = maxCollector(user, scope);
+    if (!collector) access(user);
+    if (collector && (query.badge || query.selection || (query.view && query.view !== 'log')
+      || (query.source && query.source !== 'MAX' && query.source !== 'MAX_WEB'))) throw new ForbiddenException('Доступен только журнал MAX');
     checkDates(query.from, query.to);
     if (query.badge) {
       if (Object.values(query).filter(v => v !== undefined).length !== 1) {
@@ -78,6 +87,18 @@ export class SupplyImportsService implements OnModuleInit {
       return { counts };
     }
     const views = await readImports(this.models, user, scope);
+    if (collector) {
+      // Ограничиваем и сводки, и справочники фильтров до формирования ответа.
+      const log = views.log.filter(row => row.source === 'MAX' || row.source === 'MAX_WEB').map(row => ({
+        id: row.id, version: row.version, source: row.source, sourceId: row.sourceId, sha256: row.sha256,
+        group: row.group, importedAt: row.importedAt, periodFrom: row.periodFrom, periodTo: row.periodTo,
+        supplierId: row.supplierId, supplierName: row.supplierName, companyId: row.companyId,
+        number: row.number, date: row.date, amount: row.amount, currency: row.currency,
+        result: row.result, history: [],
+      }));
+      return importPage({ all: [], review: [], duplicates: [], log, maxSources: new Map() },
+        { ...query, view: 'log', source: 'MAX' });
+    }
     const page = importPage(views, query);
     if (!query.selection && page.items.length) {
       await visibleImportHistory(this.db, page.items.filter((item): item is Entry => 'history' in item), user.organizationId);
@@ -229,9 +250,16 @@ export class SupplyImportsService implements OnModuleInit {
   }
 
   async register(dto: SupplyImportRegisterDto, user: AuthenticatedUser, scope: StockScope | null) {
-    access(user);
+    if (!maxCollector(user, scope)) access(user);
+    else if ((dto.source !== 'MAX' && dto.source !== 'MAX_WEB') || !dto.sha256 || dto.version !== undefined) {
+      throw new ForbiddenException('Разрешена только первичная регистрация MAX с SHA-256');
+    }
     if (user.role !== 'admin' || scope || (user.organizationId && user.organizationId !== dto.companyId)) {
       throw new ForbiddenException('Регистрация доступна администратору своей компании');
+    }
+    if (dto.source === 'MAX_WEB' && (!dto.sha256
+      || dto.sourceId !== createHash('sha256').update(JSON.stringify(['MAX_WEB', dto.group, dto.sha256])).digest('hex'))) {
+      throw new BadRequestException('Не совпадает идентификатор оригинала MAX WEB');
     }
     checkDates(dto.date, dto.periodFrom, dto.periodTo);
     if (dto.periodFrom && dto.periodTo && dto.periodFrom > dto.periodTo) throw new BadRequestException('Неверные границы истории');

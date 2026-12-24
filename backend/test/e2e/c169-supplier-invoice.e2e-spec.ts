@@ -68,6 +68,32 @@ describe('C169 — атомарный импорт нового счёта по�
     if (folder.startsWith(join(tmpdir(), 'c169-supplier-e2e-'))) await rm(folder, { recursive: true, force: true });
   });
 
+  it('ключ MAX требует собственный оригинал, запись источника и совпадение строк', async () => {
+    const key = (await http().post('/api/desktop/pairing-keys').set(authHeader(admin))
+      .send({ label: 'MAX', scope: { access: 'max-invoices' }, ttl: '7d', apiBaseUrl: 'http://localhost:3001' }).expect(201)).body.apiKey;
+    const { data, pdf } = await payloadOf('qa-max-367');
+    data.uid = 'max-' + data.sourceSha256;
+    const saved = (await http().post('/api/photos/intake/' + data.uid).set(authHeader(key))
+      .query({ sha256: data.sourceSha256 }).attach('file', pdf, { filename: 'invoice.pdf', contentType: 'application/pdf' }).expect(200)).body;
+    await http().get('/api/photos/' + saved.fileId).set(authHeader(key)).expect(403);
+    data.fileId = saved.fileId;
+    await post(data, key).expect(403);
+    const input = {
+      kind: 'incoming-invoice', source: 'MAX_WEB', group: 'Группа',
+      sourceId: createHash('sha256').update(JSON.stringify(['MAX_WEB', 'Группа', data.sourceSha256])).digest('hex'),
+      sha256: data.sourceSha256, supplierId, companyId: payerCompanyId, number: data.no, date,
+      amount: data.gross, currency: data.currency, vatMode: data.vatMode, vatRate: data.vatRate, vatAmount: data.vatAmount,
+      lines: data.lines.map(l => ({ title: l.title, unit: l.unit, price: l.unitPrice, amount: l.amount, quantity: l.qty })),
+    };
+    await http().post('/api/supply/imports/register').set(authHeader(key)).send({ ...input, group: 'Другая' }).expect(400);
+    await http().post('/api/supply/imports/register').set(authHeader(key)).send(input).expect(200);
+    await post({ ...data, lines: data.lines.map(l => ({ ...l, title: 'подмена' })) }, key).expect(403);
+    const first = (await post(data, key).expect(200)).body;
+    expect((await post(data, key).expect(200)).body).toEqual(first);
+    await http().post(invoicePath + first.invoiceId + '/pay').set(authHeader(key)).send({}).expect(403);
+    expect((await read(data.uid, key).expect(200)).body).toEqual(first);
+  });
+
   it('параллельный POST и GET дают одну квитанцию, исходные цены и суммы видны в действующей карточке', async () => {
     const { data } = await payloadOf('qa-atomic');
     const { data: unrelated } = await payloadOf('qa-atomic-unrelated');

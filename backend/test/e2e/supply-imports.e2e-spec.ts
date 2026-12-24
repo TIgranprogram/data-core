@@ -40,6 +40,35 @@ describe('C284 — реестр и подтверждение происхожд
   });
   afterAll(async () => { await ctx?.cleanup(); });
 
+  it('только назначенный ключ читает журнал MAX и регистрирует источник без правок', async () => {
+    const issue = async (access: string) => (await http().post('/api/desktop/pairing-keys').set(authHeader(admin))
+      .send({ label: 'ERP', scope: { access }, ttl: '7d', apiBaseUrl: 'http://localhost:3001' }).expect(201)).body;
+    const key = await issue('max-invoices'), other = await issue('full');
+    const input = { ...data, number: 'QA-MAX', sourceId: '4'.repeat(64), sha256: '5'.repeat(64) };
+    try {
+      await http().get('/api/desktop/pairing-keys').set(authHeader(key.apiKey)).expect(403);
+      await http().post('/api/desktop/pairing-keys').set(authHeader(other.apiKey))
+        .send({ scope: { access: 'max-invoices' }, apiBaseUrl: 'http://localhost:3001' }).expect(403);
+      await http().get('/api/supply/invoices?limit=1').set(authHeader(key.apiKey)).expect(200);
+      await get('log', other.apiKey).expect(403);
+      await post('register', input, other.apiKey).expect(403);
+      await get('all', key.apiKey).expect(403);
+      await post('register', { ...input, source: 'MAIL' }, key.apiKey).expect(403);
+      await post('register', { ...input, sha256: undefined }, key.apiKey).expect(403);
+      const first = (await post('register', input, key.apiKey).expect(200)).body;
+      expect(first.repeated).toBe(false);
+      expect((await post('register', input, key.apiKey).expect(200)).body).toMatchObject({ id: first.id, repeated: true });
+      await post('register', { ...input, number: 'изменён' }, key.apiKey).expect(409);
+      const log = (await get('log', key.apiKey).expect(200)).body;
+      expect(log.items).toHaveLength(1);
+      expect(log.items[0]).toMatchObject({ sourceId: input.sourceId, sha256: input.sha256, history: [] });
+      for (const field of ['existing', 'payment', 'lines', 'paidAmount']) expect(log.items[0]).not.toHaveProperty(field);
+      await post('register', { ...input, version: log.items[0].version }, key.apiKey).expect(403);
+    } finally {
+      await db().collection('supplyimports').deleteOne({ 'input.sourceId': input.sourceId });
+    }
+  });
+
   it('отвергает чужой источник, закрытые ссылки, переписку и подмену стороны', async () => {
     await post('register', data, manager).expect(403);
     for (const fields of [{ kind: 'outgoing' }, { message: 'Закрыто' }, { group: 'https://private.test' },

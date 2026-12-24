@@ -137,7 +137,12 @@ async function bootstrap() {
     dotfiles: 'ignore',
     setHeaders: (res: { setHeader(name: string, value: string): void }, path: string) => {
       const p = path.split(String.fromCharCode(92)).join('/').toLowerCase();
-      if (p.includes('/drawing/') || p.includes('/pdm/')) {
+      if (p.includes('/document-intake/') && p.endsWith('.bin')) {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Content-Type', 'application/octet-stream');
+        res.setHeader('Content-Disposition', 'attachment');
+        res.setHeader('Cache-Control', 'private, no-store');
+      } else if (p.includes('/drawing/') || p.includes('/pdm/')) {
         // чертежи (и файлы из PDM) — только скачивание (XSS: PDF/DXF не открываются в окне сайта)
         res.setHeader('X-Content-Type-Options', 'nosniff');
         res.setHeader('Content-Type', 'application/octet-stream');

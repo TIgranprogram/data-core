@@ -24,7 +24,7 @@ export class SupplyImportLineDto {
 export class SupplyImportRegisterDto {
   @ApiProperty({ enum: ['incoming-invoice'] }) @IsIn(['incoming-invoice']) kind!: 'incoming-invoice';
   @ApiProperty() @Matches(/^[A-Z][A-Z0-9_-]{1,39}$/) source!: string;
-  @ApiProperty({ description: 'SHA-256 локального идентификатора группы, сообщения и вложения' })
+  @ApiProperty({ description: 'SHA-256 группы, сообщения и вложения. Для MAX_WEB — SHA-256 JSON-массива из MAX_WEB, группы и SHA-256 оригинала' })
   @Matches(digest) sourceId!: string;
   @ApiProperty() @Matches(/^[\p{L}\d][\p{L}\d _«»()\-]{0,119}$/u) group!: string;
   @ApiPropertyOptional() @optional() @Matches(digest) sha256?: string;

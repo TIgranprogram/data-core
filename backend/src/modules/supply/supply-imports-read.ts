@@ -181,7 +181,8 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
       }
     }
   }
-  const auditMax = allowUnknown && !user.keyScope && !session && !ids && !sourceId && !summaryOnly;
+  const auditMax = allowUnknown && (!user.keyScope || user.keyScope.access === 'max-invoices')
+    && !session && !ids && !sourceId && !summaryOnly;
   addQueue(views, entries, relevant, visible, companies, names, !scope, hashes, !scope && user.role === 'admin',
     unavailable, unavailableKeys, auditMax);
   if (!sourceId && !summaryOnly && views.maxSources.size) await prepareMaxHistory(db, views, historyCandidates, session);
