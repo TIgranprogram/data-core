@@ -389,10 +389,10 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   }
 
   return {
-    el,
-    update,
+    el, update,
     // после записи (dc:changed): строки, числа плиток и шаги «Уточнить» обновляются на месте, без мигания
     reload: (row) => { if (tilesBox) loadTiles(true); extra?.update(P, st()); if (st().gantt && gantt) return gantt.reload(); return st().board && board ? (row && board.reloadFor ? board.reloadFor(row) : board.reload()) : load({ keep: true }); },
+    registryButton: id => registry && tbody.querySelector('tr[data-i="' + rows.findIndex(row => row.id === id) + '"] > .registry-control > .registry-toggle'),
     focusSearch: () => sb.focus(),
     destroy: () => { destroyed = true; downloads?.reset(); seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); stopMore(); },
   };

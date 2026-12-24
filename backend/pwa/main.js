@@ -610,13 +610,15 @@ async function guardRoute(next) {
 setGuard(async (next) => { const ok = await guardRoute(next); if (ok) approvedRoute = routeKey(next); return ok; });
 
 /** Возвращаем фокус после перерисовки адреса на прежнем экране. */
-function restoreCardFocus({ screen, opener }) {
+function restoreCardFocus({ screen, opener, offerId }) {
   const route = location.hash, generation = routeSeq;
   requestAnimationFrame(() => {
     if (card || mounted !== screen || routeSeq !== generation || location.hash !== route || document.activeElement !== document.body
         || document.querySelector('.modal-back, aside.drawer[role="dialog"]:not([hidden])')) return;
     if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true });
     if (opener && !opener.isConnected) screen?.list?.focusAfterRemoval?.(opener);
+    // Если таблица перерисована, ищем кнопку по ID КП, а не по номеру строки.
+    if (offerId && document.activeElement === document.body) screen.list.registryButton?.(offerId)?.focus({ preventScroll: true });
     if (document.activeElement === document.body) {
       ui.main.tabIndex = -1;
       ui.main.focus({ preventScroll: true });
@@ -652,14 +654,15 @@ function syncCard(section, params) {
   }
   const opener = document.activeElement;
   const returnFocus = previousFocus?.screen === mounted ? previousFocus
-    : { screen: mounted, opener: mounted?.list.el.contains(opener) ? opener : null };
+    : { screen: mounted, opener: mounted?.list.el.contains(opener) ? opener : null,
+      offerId: section === 'offers' && ofName === section ? params.open : null };
   trailStep(key);
   closeCard();
   const clear = Object.fromEntries(CARD_PARAMS.map((k) => [k, undefined]));
   if (keepsWorkOrderFilter(section, params)) delete clear.orderId;
   const ctx = {
     close: ({ removed = false } = {}) => {
-      closedCardFocus = removed ? { ...returnFocus, opener: null } : returnFocus;
+      closedCardFocus = removed ? { ...returnFocus, opener: null, offerId: null } : returnFocus;
       card = null;
       closeStep(clear); // открыта шагом — «назад», иначе убрать open= без нового шага (НВ.2)
     },

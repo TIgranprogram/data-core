@@ -54,6 +54,8 @@ async function fixture(t, secondPage) {
 
 test('C357 · возврат к строке КП после поиска', async t => {
   const { page, number, search, errors } = await fixture(t);
+  await page.locator('th.sortable').filter({ hasText: '№ КП' }).click();
+  await page.waitForURL(/sort=number/);
   await search.fill('КП-');
   await number(0).waitFor({ state: 'hidden' });
   assert.equal(await number(46).count(), 0);
@@ -87,6 +89,8 @@ test('C357 · возврат к строке КП после поиска', asyn
     assert.equal(await search.inputValue(), 'КП-');
     assert.equal(await number(0).count(), 0);
     await page.waitForFunction(label => document.activeElement?.getAttribute('aria-label') === label, 'Сведения · ' + rows[46].number);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), label);
     const after = await page.evaluate(() => document.activeElement.closest('tr').getBoundingClientRect().toJSON());
     assert.ok(after.height > 0 && Math.abs(after.y - before.y) < before.height, action + ' · позиция строки');
   }
