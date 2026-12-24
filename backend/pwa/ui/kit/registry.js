@@ -70,9 +70,44 @@ export function registryView(section, onOpen, onVisibility = () => {}, reload = 
       if (active?.preview !== preview) return;
       tabs.replaceChildren();
       body.replaceChildren('Не удалось открыть сведения. ', h('button', { type: 'button', class: 'btn', onclick: () => {
-        close(true); expand(tr, toggle, row, colspan);
+        const current = active;
+        close(true); expand(current.tr, current.toggle, row, colspan);
       } }, 'Повторить'));
     }
+  }
+
+  function beginRetry(foot) {
+    if (section.id !== 'offers' || !active) return false;
+    if (foot.contains(document.activeElement)) active.toggle.focus({ preventScroll: true });
+    return true;
+  }
+
+  // Снимаем состояние при ответе, а не при запросе: за это время можно сменить фокус или свернуть КП.
+  function keepRetry(wrap, rows) {
+    const focused = document.activeElement;
+    const opened = active;
+    const button = wrap.contains(focused) && focused.matches('.registry-toggle') ? focused : null;
+    const anchor = opened?.tr || button?.closest('tr');
+    if (!anchor) return;
+    const id = rows[Number(anchor.dataset.i)]?.id;
+    const top = anchor.getBoundingClientRect().top;
+    const focusId = button && rows[Number(button.closest('tr').dataset.i)]?.id;
+    return (tbody, next) => {
+      const find = key => tbody.querySelector('tr[data-i="' + next.findIndex(row => row.id === key) + '"]:not([hidden])');
+      const tr = find(id);
+      if (!tr) return;
+      if (opened) {
+        const toggle = tr.querySelector('.registry-toggle');
+        active = { tr, toggle, preview: opened.preview };
+        tr.classList.add('registry-active');
+        toggle.setAttribute('aria-expanded', 'true');
+        tr.after(opened.preview);
+      }
+      // При группировке вторая страница может добавить строки выше текущего КП.
+      wrap.scrollTop += tr.getBoundingClientRect().top - top;
+      const target = button ? find(focusId)?.querySelector('.registry-toggle') : opened?.preview.contains(focused) && focused;
+      if (target && document.activeElement === document.body) target.focus({ preventScroll: true });
+    };
   }
 
   function paint(tbody, rows, total, opened) {
@@ -176,5 +211,5 @@ export function registryView(section, onOpen, onVisibility = () => {}, reload = 
     toggle.focus({ preventScroll: true });
     toggle.click();
   }
-  return { mode, collapseAll, paint, reset, visible, hint, toggleRow };
+  return { mode, collapseAll, paint, reset, visible, hint, toggleRow, beginRetry, keepRetry };
 }
