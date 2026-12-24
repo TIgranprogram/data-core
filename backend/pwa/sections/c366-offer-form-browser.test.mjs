@@ -14,6 +14,18 @@ async function openRegistry(t, success = false) {
   const user = { id: 'test', role: 'manager', sections: ['offers'], canMoney: true };
   const id = '111111111111111111111111';
   const calls = [], errors = [];
+  const templates = new Map(['По согласованию', 'При получении', 'Аванс'].map((term, i) =>
+    ['/api/offers/projects/templates/' + String(i + 1).repeat(24), term]));
+  const requests = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (path.startsWith('/api/offers/projects/templates/')) requests.push([request.method(), path]);
+  });
+  const checkTemplates = (retry = false) => {
+    const keys = [...templates.keys()];
+    if (retry) keys.push(keys[1]);
+    assert.deepEqual(requests.map(([method, path]) => method + ' ' + path).sort(), keys.map(path => 'GET ' + path).sort());
+  };
   page.on('pageerror', e => errors.push(e.message));
   await page.addInitScript(u => {
     localStorage.setItem('dca_user', JSON.stringify(u));
@@ -30,8 +42,8 @@ async function openRegistry(t, success = false) {
     }
     if (p === '/uploads/test.png') return r.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') });
     if (p === '/api/auth/me') return r.fulfill({ json: user });
-    if (p.startsWith('/api/offers/projects/templates/')) {
-      return r.fulfill({ json: { template: { layout: 'photo', payment: p.endsWith(id) ? 'По согласованию' : 'При получении' } } });
+    if (templates.has(p) && r.request().method() === 'GET') {
+      return r.fulfill({ json: { template: { layout: 'photo', payment: templates.get(p) } } });
     }
     if (p === '/api/offers/companies') return r.fulfill({ json: { items: ['Север', 'Юг', 'Запад'].map((name, i) => ({
       id: String(i + 1).repeat(24), name, hasBlank: true,
@@ -48,7 +60,7 @@ async function openRegistry(t, success = false) {
   });
   const click = name => page.getByRole('button', { name, exact: true }).last().click();
   await page.goto(base + '/app/#offers');
-  return { page, click, errors, calls, id, user };
+  return { page, click, errors, calls, id, user, checkTemplates };
 }
 
 test('КП · после создания пакета открывается первый документ', async t => {
@@ -66,7 +78,7 @@ test('КП · после создания пакета открывается п
 });
 
 test('КП · основной экран, расчёт по фирмам и возврат из шаблонов', async t => {
-  const { page, click, errors, calls } = await openRegistry(t);
+  const { page, click, errors, calls, checkTemplates } = await openRegistry(t);
   await click('+ КП');
   await page.locator('[name=customer]').fill('Строительная компания');
   await page.locator('[name=title]').fill('Мебель для ресторана');
@@ -85,8 +97,16 @@ test('КП · основной экран, расчёт по фирмам и в�
   assert.match(await page.locator('[data-offer-new-firms]').innerText(), /116\s524,00/);
   await page.getByText('Шаблоны фирм', { exact: true }).click();
   await page.getByText('По согласованию', { exact: true }).waitFor();
-  await page.getByText('При получении', { exact: true }).nth(1).waitFor();
+  await page.getByText('При получении', { exact: true }).waitFor();
+  await page.getByText('Аванс', { exact: true }).waitFor();
+  checkTemplates();
   if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/templates.png', animations: 'disabled' });
+  const cards = page.locator('[data-offer-new-templates] > *');
+  for (const name of ['Север', 'Юг', 'Запад']) {
+    const firm = cards.filter({ hasText: name });
+    assert.equal(await firm.count(), 1);
+    assert.match(await firm.innerText(), ({ Север: /По согласованию/, Юг: /При получении/, Запад: /Аванс/ })[name]);
+  }
   assert.equal(await page.getByText('Фотолист', { exact: true }).count(), 3);
   assert.equal(calls.length, 0);
   await page.getByText('Состав КП', { exact: true }).first().click();
@@ -197,4 +217,30 @@ test('КП · расширенная форма, состав, отказ зап
   });
   assert.match(totals, /Итого: 100,00\s*₽ · без исключённых: 40,00\s*₽/);
   assert.deepEqual(errors, []);
+});
+
+test('КП · сбой одной фирмы, повтор, пустые условия и длинный текст', async t => {
+  const { page, click, calls, checkTemplates } = await openRegistry(t);
+  let attempts = 0;
+  await page.route('**/api/offers/projects/templates/*', route => {
+    const url = route.request().url();
+    if (url.endsWith('2'.repeat(24)) && !attempts++) return route.fulfill({ status: 400, json: { message: 'Не удалось получить шаблон' } });
+    return route.fulfill({ json: { template: { layout: 'classic', payment: url.endsWith('1'.repeat(24)) ? 'А'.repeat(400) : '' } } });
+  });
+  await click('+ КП');
+  await page.getByText('Шаблоны фирм', { exact: true }).click();
+  const cards = page.locator('[data-offer-new-templates] > *');
+  const south = cards.filter({ hasText: 'Юг' });
+  await cards.filter({ hasText: 'Запад' }).getByText('Условия не указаны').waitFor();
+  await south.getByRole('button', { name: 'Повторить' }).click();
+  await south.getByText('Условия не указаны').waitFor();
+  for (const theme of ['light', 'soft', 'dark']) {
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    await cards.filter({ hasText: 'Север' }).getByText('А'.repeat(400)).waitFor();
+    assert.ok(await cards.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+    if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/templates-' + theme + '.png', animations: 'disabled' });
+  }
+  checkTemplates(true);
+  assert.equal(attempts, 2);
+  assert.equal(calls.length, 0);
 });
