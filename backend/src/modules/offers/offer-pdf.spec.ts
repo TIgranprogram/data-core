@@ -120,6 +120,49 @@ describe('КП: PDF', () => {
     }
   });
 
+  describe('граница печатного абзаца', () => {
+    const symbol = String.fromCodePoint(0x1df12);
+    const render = async (notes: string) => renderOfferPdf({
+      pdfStyle: 'classic', number: 'TEST', date: '2026-12-22', customer: 'Клиент', notes,
+      items: [item(1)], total: 3001, vatMode: 'without', vatRate: 0, bg1: null, bg2: null, photos: new Map(),
+      layout: { blocks: ['notes'] }, zones: { first: { textTop: 0.1, textBottom: 0.3 }, next: { textTop: 0.15, textBottom: 0.55 } },
+    });
+
+    it('в длинном слове не разрывает пару ни при измерении, ни при печати', async () => {
+      const word = 'W'.repeat(454) + 'i'.repeat(6) + symbol + 'W'.repeat(50);
+      const text = jest.spyOn(PDFKit.prototype, 'text');
+      const height = jest.spyOn(PDFKit.prototype, 'heightOfString');
+      try {
+        await render(word);
+        const parts = text.mock.calls.map(([s]) => String(s)).filter(s => /[Wi\uD800-\uDFFF]/.test(s));
+        expect(parts.join('')).toBe(word);
+        for (const piece of [...parts, ...height.mock.calls.map(([s]) => String(s))]) {
+          expect(piece).not.toMatch(/[\uD800-\uDFFF]/u);
+        }
+      } finally { height.mockRestore(); text.mockRestore(); }
+    });
+
+    it.each([
+      { notes: symbol + 'ЖЖ', limit: 2, expected: [symbol, 'ЖЖ'] },
+      { notes: 'ЖЖ ЖЖЖ', limit: 4, expected: ['ЖЖ', 'ЖЖЖ'] },
+      { notes: 'ЖЖ' + symbol + 'Ж', limit: 3, expected: ['ЖЖ', symbol + 'Ж'] },
+      { notes: symbol + 'Ж', limit: 1, expected: [] },
+    ])('перенос при вместимости $limit единиц UTF-16', async ({ notes, limit, expected }) => {
+      // Задаём границу независимо от установленного шрифта, печать оставляем настоящей.
+      const original = PDFKit.prototype.heightOfString;
+      const sample = (s: string) => /^[Ж \uD800-\uDFFF]+$/.test(s);
+      const height = jest.spyOn(PDFKit.prototype, 'heightOfString').mockImplementation(function (this: PDFKit.PDFDocument, s, options) {
+        return sample(String(s)) ? (String(s).length <= limit ? 10 : 1000) : original.call(this, s, options);
+      });
+      const text = jest.spyOn(PDFKit.prototype, 'text');
+      try {
+        if (expected.length) await render(notes);
+        else await expect(render(notes)).rejects.toThrow('Недостаточно места для текста на бланке');
+        expect(text.mock.calls.map(([s]) => String(s)).filter(sample)).toEqual(expected);
+      } finally { text.mockRestore(); height.mockRestore(); }
+    });
+  });
+
   it('продолжает свободный текст на нескольких листах и сохраняет порядок других блоков', async () => {
     const geometry = new OfferGeometry(), pageMap = newOfferPageMap();
     await renderOfferPdf({ geometry, pageMap, number: 'КП-1', date: '2026-11-06', customer: 'Школа',
