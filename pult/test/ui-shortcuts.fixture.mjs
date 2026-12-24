@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { chromium } from '../../tools/design-checks/node_modules/playwright-core/index.mjs';
+import * as catalog from '../catalog.mjs';
+import { readFile } from 'node:fs/promises';
+
+test('Изолированный главный экран', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROME });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: {width: 1440, height: 900} });
+  page.setDefaultTimeout(2300);
+  const errors = [], posts = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.addInitScript(() => { window.EventSource = class {}; });
+  const commands = catalog.COMMANDS.map(({run, ...c}) => ({...c, blocked: [], kind:'job', params:c.params || []}));
+  let fail = false;
+  await page.route('**/*', async route => {
+    const req = route.request(), {origin, pathname:p} = new URL(req.url());
+    if (origin !== 'http://fixture.invalid') { errors.push(origin); return route.abort(); }
+    if (req.method() !== 'GET') {
+      posts.push(p);
+      if (posts.length === 3) return route.fulfill({json:{opened:true}});
+      return route.fulfill({ json: {job:{id:'demo'+posts.length, startedAt:Date.now(), title:'Учебный запуск', state:'running', risk:'read'}} });
+    }
+    if (p === '/api/catalog') return route.fulfill({json:{commands, groups:catalog.GROUPS, sections:catalog.SECTIONS, switches:[], risks:catalog.RISKS, levels:[], problems:[]}});
+    if (p === '/api/status') return route.fulfill(fail ? {status:500,json:{error:'Учебный сбой'}} : {json:{gateFiles:[], branch:'учебная', advice:{items:[]}, runs:{}, activeJobs:1, restarting:true}});
+    if (p.startsWith('/api/')) return route.fulfill({json:{items:[],models:[]}});
+    const file = p === '/' ? 'index.html' : p.slice(1);
+    if (!/^[\w-]+\.(html|css|m?js|svg)$/.test(file)) return route.abort();
+    return route.fulfill({body:await readFile(new URL('../ui/'+file,import.meta.url)), contentType: file.endsWith('js')?'text/javascript':file.endsWith('svg')?'image/svg+xml':'text/'+file.split('.').pop()});
+  });
+  await page.goto('http://fixture.invalid');
+  await page.waitForSelector('#nav .nav-item');
+  assert.deepEqual(errors, []);
+  assert.equal(await page.locator('#quick summary').count(), 1);
+  const click = selector => page.locator(selector).click();
+  const demo = '[data-id="local-checks"]';
+  await click('#quick summary');
+  await click(`${demo} .pin`);
+  assert.deepEqual(posts, []);
+  await page.reload();
+  await page.waitForSelector(`#quick ${demo}`);
+  await click('#quick summary');
+  await click('[data-id="deploy-release"] .run');
+  await page.waitForSelector('#confirm[open]');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(posts, []);
+  await click('#quick summary');
+  await click(`${demo} .run`);
+  await page.waitForFunction(() => JSON.parse(localStorage['pult.quick.v1']).counts['local-checks'] === 1);
+  await click(`${demo} .pin`);
+  assert.equal(await page.locator('#quick .frequent .card').count(), 0);
+  await click('#quick summary');
+  await click(`${demo} .run`);
+  await page.waitForSelector(`#quick .frequent ${demo}`);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage['pult.quick.v1'])), {pins:[], counts:{'local-checks':2}, classic:false});
+  assert.deepEqual(posts, ['/api/run','/api/run']);
+  await click('#quick summary');
+  await click('[data-id="local-checks"] .pin');
+  await click('#quick summary');
+  await click('[data-id="local-checks-ready"] .pin');
+  await click('#quick summary');
+  await click(`${demo} .pin`);
+  await page.screenshot({path:'quick.png'});
+  fail = true;
+  await click('#refresh');
+  await page.waitForSelector('#pultVer:has-text("нет связи")');
+  fail = false;
+  await click('#refresh');
+  await page.waitForSelector('#pultVer:not(:has-text("нет связи"))');
+  assert.equal(await page.locator('#quick .frequent .card').count(),1);
+  await page.setViewportSize({width:1024,height:768});
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.screenshot({path:'narrow.png'});
+  await page.waitForTimeout(2700); // больше задержки queueReload(2500)
+  assert.equal(await page.locator('#stopBtn:visible').count(),1);
+  assert.equal(await page.locator('#quick .pinned .card').count(),1);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await click(`${demo} .run`);
+  await page.waitForFunction(() => JSON.parse(localStorage['pult.quick.v1']).counts['local-checks'] === 3);
+
+  await click('#quickMode');
+  assert.equal(await page.locator('#quick summary').count(),0);
+  await page.reload();
+  await page.waitForSelector('#quickMode');
+  assert.equal(await page.locator('#quick summary').count(),0);
+  await click('#quickMode');
+  await page.waitForSelector(`#quick .frequent ${demo}`);
+  await click('#nav .nav-all:not(#quickMode)');
+  await click('#quick summary');
+  await page.waitForSelector('#quick details article');
+  assert.equal(await page.locator('#quick article').count(), commands.filter(c => !c.hidden && c.id !== 'sz-off').length);
+  assert.equal(await page.locator('#quick .run2').count(),1);
+  assert.deepEqual(posts, Array(3).fill('/api/run'));
+  assert.deepEqual(errors, []);
+});

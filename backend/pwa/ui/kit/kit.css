@@ -632,6 +632,16 @@ table.k-stack-always td.num { justify-content: flex-start; }
 .iw-meta.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s3); margin-bottom: var(--s3); }
 .iw-meta .field.wide { grid-column: 1 / -1; }
 .iw-files { margin-top: var(--s2); }
+/* Счёт: при сверке сумм оставляем выбор приёмки на экране. */
+@media (max-width: 720px) {
+  .k-pos-table[aria-label="Позиции счёта"]:has(td:first-child > .k-table-check) :is(th, td):first-child:not([colspan]) {
+    position: sticky; left: 0; z-index: 1; background: var(--surface); padding-inline: 3px;
+  }
+  .k-pos-table[aria-label="Позиции счёта"] td.num a[href*="of=reqreceive"] {
+    display: inline-flex; align-items: center; max-width: 62px; white-space: normal; min-height: 44px;
+  }
+  .k-pos-table[aria-label="Позиции счёта"]:has(td:first-child > .k-table-check) thead th:first-child { z-index: 3; }
+}
 .iw-inline { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .iw-inline-btn { border: 0; background: transparent; padding: 2px 6px; margin: -2px -6px; border-radius: var(--radius-sm); font: inherit; color: var(--text); cursor: pointer; text-align: right; min-height: 32px; }
 .iw-inline-btn:hover, .iw-inline-btn:focus-visible { background: var(--hint-bg); outline: none; box-shadow: inset 0 0 0 1px var(--border-strong); }
