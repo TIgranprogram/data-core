@@ -42,9 +42,9 @@ function costBody(c) {
       label: 'Работы в себестоимости',
       columns: [{ label: 'Вид работ' }, { label: 'Часть', wrap: true }, { label: 'Часы', num: true }, { label: 'Ставка', num: true }, { label: 'Сумма', num: true }],
       rows: w.lines.map((l) => ({ cells: [l.workTypeName || 'работа', l.partName || wholeProduct, hrs(l.hours), l.rate != null ? money(l.rate) : 'нет', money(l.sum)] })),
-      foot: [h('tr', null, h('td', { colspan: '2' }, 'Итого работ'), h('td', { class: 'num right' }, hrs(w.hours)), h('td'), h('td', { class: 'num right' }, money(w.total)))],
+      foot: [h('tr', null, h('td', { colspan: '2' }, 'Итого по учтённым работам'), h('td', { class: 'num right' }, hrs(w.hours)), h('td'), h('td', { class: 'num right' }, money(w.total)))],
     }));
-  } else body.push(hint('Работ нет — в себестоимость входят только материалы.'));
+  } else body.push(hint('Стоимость работ не учтена.'));
   // ставка: человека, нет — вида работ (DECISIONS Q4); без обеих час в сумму не вошёл
   if (w?.missingRate) body.push(hint(`нет ставки: ${w.missingRate} — часы без ставки в сумму не вошли.`, 'warn'));
   body.push(readonlyGroup({ rows: [['Всего', money(c.total) || '—']] }));
@@ -75,13 +75,15 @@ export function costBlock({ incomeId, productId } = {}) {
 /** Тело секции «Работы: фактически»: таблица по шагам, итог, «Принять как норму». */
 function factsBody(d, reload, onApplied) {
   const total = d.total || {};
+  const partial = Number.isFinite(d.normTotalHours) && d.steps?.some(s => !Number.isFinite(s.normHours));
+  const normLabel = hrs(d.normTotalHours) + (partial ? ' · неполная норма' : '');
   const body = [hint(`Фактические часы — медиана по ${d.orders} ${plural(d.orders, 'заказу', 'заказам', 'заказам')} с отметками работ.`)];
   body.push(table({
     label: 'Факт работ по изделию',
     columns: [{ label: 'Вид работ' }, { label: 'Часть', wrap: true }, { label: 'Норма, ч', num: true }, { label: 'Фактически, ч', num: true }, { label: 'По заказам', num: true }],
     empty: { title: 'Работ с фактом нет', hint: 'Часы появятся, когда в заказах отметят начало и конец работ.' },
     rows: (d.steps || []).map((s) => ({ cells: [s.workTypeName || 'работа', s.partName || wholeProduct, hrs(s.normHours), hrs(s.hoursPerUnit), s.sample ? String(s.sample) : '—'] })),
-    foot: [h('tr', null, h('td', { colspan: '2' }, 'Итого'), h('td', { class: 'num right' }, hrs(d.normTotalHours)), h('td', { class: 'num right' }, hrs(total.hoursPerUnit)), h('td', { class: 'num right' }, total.sample ? String(total.sample) : '—'))],
+    foot: [h('tr', null, h('td', { colspan: '2' }, 'Итого'), h('td', { class: 'num right' }, normLabel), h('td', { class: 'num right' }, hrs(total.hoursPerUnit)), h('td', { class: 'num right' }, total.sample ? String(total.sample) : '—'))],
   }));
   if (total.daysPerUnit != null) body.push(hint(`Срок по факту: ${qty(total.daysPerUnit)} дн.`));
   if (session.canEdit) body.push(actions(button({

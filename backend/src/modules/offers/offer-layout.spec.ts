@@ -29,6 +29,20 @@ describe('КП: раскладка таблицы по страницам', () =
     expect(r.pages).toEqual([[0], [1]]);
   });
 
+  it('узкое продолжение не вытесняет с первого листа строку, которая туда уже поместилась', () => {
+    const first = { textTop: 0.1, textBottom: 0.8 };
+    const next = { textTop: 0.3, textBottom: 0.5 };
+    const zones = { first, next };
+    const narrow = paginateRows([60, 170], 410, 22, 46, zones);
+    expect(narrow.pages).toEqual([[0, 1], []]);
+    expect(narrow.endY).toBeCloseTo(next.textTop * PAGE_H);
+    expect(placeBlock(1, narrow.endY, 46, zones).page).toBe(1);
+
+    const wide = paginateRows([60, 170], 410, 22, 46, { first, next: { ...next, textBottom: 0.6 } });
+    expect(wide.pages).toEqual([[0], [1]]);
+    expect(wide.endY + 46).toBeLessThanOrEqual(0.6 * PAGE_H);
+  });
+
   it('принудительный разрыв и продолжение после текстовых блоков сохраняют порядок строк', () => {
     const r = paginateRows([30, 30, 30], zoneOf(1).top + 20, 22, 46, undefined, 1, new Set([1]));
     expect(r.pages).toEqual([[0], [1, 2]]);

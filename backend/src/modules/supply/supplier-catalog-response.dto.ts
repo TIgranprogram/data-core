@@ -13,7 +13,7 @@ class SupplierCatalogPriceDto {
   @ApiPropertyOptional() source?: string;
 }
 
-class SupplierCatalogRowDto {
+export class SupplierCatalogRowDto {
   @ApiProperty({ description: 'ID предложения или m:<materialId> для материала без предложения.' }) id!: string;
   @ApiPropertyOptional({ enum: ['offer', 'material'], description: 'Возвращается при объединённой выдаче view=all.' })
   kind?: string;
@@ -33,6 +33,8 @@ class SupplierCatalogRowDto {
   @ApiProperty({ type: String, nullable: true }) materialId!: string | null;
   @ApiProperty() materialName!: string;
   @ApiProperty() materialArticle!: string;
+  @ApiPropertyOptional({ description: 'Размер из сортамента доступного материала. Только для внутренней сессии с доступом к складу. При отсутствии размера или доступа поле опущено.' })
+  materialSize?: string;
   @ApiProperty({ type: Number, nullable: true }) stockQty!: number | null;
   @ApiProperty({ type: String, nullable: true }) categoryId!: string | null;
   @ApiProperty({ type: Boolean, nullable: true }) inStock!: boolean | null;

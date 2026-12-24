@@ -1,9 +1,9 @@
-import { sourceMoney, foreignInvoice, paymentStateLabel, needsPaymentDate } from './invoice-workspace-state.js';
+import { invoicePaymentDisplay, invoicePaymentGroups } from './invoice-payment-groups.js';
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { current, patch } from '../core/router.js';
 import { date, money } from '../core/format.js';
-import { INVOICE_STATUS, badge, enhanceSelect, empty, table, link, autoMore, button, field, searchBox } from '../ui/kit/index.js';
+import { INVOICE_STATUS, badge, enhanceSelect, empty, table, link, autoMore, button, field, searchBox, actions, segmented } from '../ui/kit/index.js';
 import { filterPanel } from '../ui/kit/filter-panel.js';
 import { lookups } from './lookups.js';
 import { articleTree, articleFilterOptions } from './expense-article-options.js';
@@ -16,6 +16,72 @@ const invoiceHref = (id) => {
   const params = { ...route.params, tab: 'invoices', of: 'invoicecard', open: id, new: undefined, fill: undefined };
   return '#' + (route.section || 'requests') + '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== '')).toString();
 };
+// Группы относятся только к уже загруженным счетам. Общая сумма приходит с сервера.
+function invoiceTable(items, total, grouped, folded, invoiceLink, foldAll) {
+  const canMoney = session.canMoney;
+  const showCompany = items.some(r => r.payerName);
+  const columns = [{ label: 'Счёт' }, { label: 'Дата' }, { label: 'Поставщик', cls: 'clip' },
+    ...(showCompany ? [{ label: 'Наша компания', cls: 'clip' }] : []),
+    ...(canMoney ? [{ label: 'Валюта' }, { label: 'Сумма счёта', num: true }, { label: 'Оплачено, ₽', num: true }, { label: 'Остаток к оплате', num: true }] : []),
+    { label: 'Статус' }, { label: 'Договор' }, { label: 'Позиций', num: true }];
+  const record = invoice => {
+    const payment = invoicePaymentDisplay(invoice, canMoney);
+    const ambiguous = canMoney && invoice.status === 'paid' && payment.key !== 'paid';
+    const showPayment = canMoney && !grouped && !ambiguous && invoice.status !== 'paid';
+    return { data: invoice.id, cells: [invoiceLink(invoice), date(invoice.date) || '—', invoice.supplierName || '—',
+      ...(showCompany ? [invoice.payerName || '—'] : []),
+      ...(canMoney ? [payment.currency, payment.amount, payment.paid, payment.balance] : []),
+      h('span', null, ambiguous ? badge(payment.label, 'warn') : badge(INVOICE_STATUS, invoice.status),
+        showPayment
+          ? h('span', { title: invoice.reconciliationReason || '' }, ' · ' + payment.label) : null,
+        invoice.partial ? badge('Часть строк скрыта', 'warn') : null),
+      invoice.contractNo ? '№ ' + invoice.contractNo : 'Без договора', invoice.requestsCount ?? 0] };
+  };
+  const display = rows => table({ label: 'Счета поставщиков', cls: grouped ? 'k-registry-groups' : '', columns, rows });
+  if (!grouped) return display(items.map(record));
+  const rows = [], controls = [];
+  const heading = (path, label, count) => {
+    const key = JSON.stringify(path);
+    const toggle = button({ label, kind: 'ghost', size: 'S', onClick: () => {
+      if (folded.has(key)) folded.delete(key); else folded.add(key);
+      update();
+    } });
+    toggle.append(h('span', { class: 'muted' }, count + (total > items.length ? ' из загруженных' : '')));
+    const tr = h('tr', { class: 'group-row registry-group' + (path.length > 1 ? ' registry-subgroup' : '') },
+      h('td', { colspan: columns.length }, toggle));
+    rows.push(tr);
+    controls.push({ key, toggle, tr });
+  };
+  for (const supplier of invoicePaymentGroups(items, canMoney)) {
+    heading([supplier.key], supplier.label, supplier.groups.reduce((n, g) => n + g.items.length, 0));
+    for (const group of supplier.groups) {
+      if (canMoney) heading([supplier.key, group.key], group.label, group.items.length);
+      rows.push(...group.items.map(record));
+    }
+  }
+  const el = display(rows);
+  const anyOpen = () => controls.some(c => !folded.has(c.key) && !c.tr.hidden);
+  function update() {
+    let parentClosed = false, childClosed = false, index = 0;
+    for (const tr of el.querySelectorAll('tbody > tr')) {
+      if (tr === controls[index]?.tr) {
+        const { key, toggle } = controls[index++];
+        const closed = folded.has(key);
+        toggle.setAttribute('aria-expanded', String(!closed));
+        if (tr.classList.contains('registry-subgroup')) { tr.hidden = parentClosed; childClosed = closed; }
+        else { parentClosed = closed; childClosed = false; }
+      } else tr.hidden = parentClosed || childClosed;
+    }
+    foldAll.textContent = anyOpen() ? 'Свернуть группы' : 'Раскрыть группы';
+  }
+  foldAll.onclick = () => {
+    if (anyOpen()) controls.forEach(c => folded.add(c.key)); else folded.clear();
+    update();
+  };
+  update();
+  return el;
+}
+
 export function mountInvoicesTab(params = {}) {
   const F = { status: '', supplierId: '', q: params.q || '', from: '', to: '', contract: '', articleId: params.articleId || '', needsPaymentDate: params.needsPaymentDate === '1' ? '1' : '' };
   const sel = (opts, key, title) => {
@@ -68,22 +134,30 @@ export function mountInvoicesTab(params = {}) {
     return opener;
   };
   const F_ = () => Object.fromEntries(Object.entries(F).filter(([, value]) => value));
+  let grouped = true;
+  const folded = new Set();
+  const foldAll = button({ label: 'Свернуть группы', size: 'S' });
+  foldAll.hidden = true;
+  const mode = segmented({ label: 'Группировка таблицы', fit: true, value: 'groups',
+    items: [{ key: 'list', label: 'Список' }, { key: 'groups', label: session.canMoney ? 'По поставщику и оплате' : 'По поставщику' }],
+    onChange: key => { grouped = key === 'groups'; more.repaint(); },
+  });
   // ПГ-1c: порции при прокрутке вниз — kit.autoMore; «Итого» — из ответа сервера
   const more = autoMore({
     root: rows, cls: 'invl-foot', limit: LIMIT, text: { fail: 'Счета не загрузились', moreFail: 'Не удалось подгрузить счета' },
     load: (p, { limit }) => api('/supply/invoices', { query: { page: p, limit, ...F_() } }),
-    summary: (shown, total, r) => h('div', { class: 'invl-sum' }, `Показано ${shown} из ${total}`, session.canMoney ? [F.articleId ? ' · Сумма целых отобранных счетов: ' : ' · Итого: ', h('b', null, money(r?.sum ?? 0))] : null),
-    render: (items) => {
+    summary: (shown, total, r) => h('div', { class: 'invl-sum' }, 'Показано ' + shown + ' из ' + total,
+      session.canMoney && Number.isFinite(r?.sum) ? [F.articleId ? ' · Сумма целых отобранных счетов: ' : ' · Учётная сумма по фильтру: ', h('b', null, money(r.sum))] : null),
+    render: (items, response) => {
+      foldAll.hidden = !grouped || !items.length;
+      foldAll.onclick = null;
       const focused = rows.querySelector('a:focus');
       if (!items.length) {
         rows.replaceChildren(empty({ title: Object.values(F).some(Boolean) ? 'По этим условиям счетов нет' : 'Счетов пока нет', hint: 'Измените фильтры или создайте счёт на вкладке «Заявки».' }));
         restoreLink(focused);
         return;
       }
-      rows.replaceChildren(table({ label: 'Счета поставщиков',
-        columns: [{ label: 'Счёт' }, { label: 'Дата' }, { label: 'Поставщик', cls: 'clip' }, ...(session.canMoney ? [{ label: 'Сумма счёта', num: true }, { label: 'Оплачено, ₽', num: true }, { label: 'Остаток', num: true }] : []), { label: 'Статус' }, { label: 'Договор' }, { label: 'Позиций', num: true }],
-        rows: items.map((invoice) => ({ data: invoice.id, cells: [invoiceLink(invoice), date(invoice.date) || '—', invoice.supplierName || '—', ...(session.canMoney ? [invoice.accountingState === 'unresolved' ? sourceMoney(invoice.sourceAmount, invoice) + ' · Нужен пересчёт' : money(invoice.amount), needsPaymentDate(invoice) ? 'Подтверждено без даты' : invoice.paidAmount == null ? 'Не указано' : money(invoice.paidAmount), needsPaymentDate(invoice) ? 'Дата не заполнена' : invoice.reconciliationRequired ? 'Требует сверки' : foreignInvoice(invoice) ? sourceMoney(invoice.sourceBalance, invoice) : invoice.balanceDue == null ? 'Не указано' : money(invoice.balanceDue)] : []),
-          h('span', null, invoice.maxHistory ? paymentStateLabel(invoice) : needsPaymentDate(invoice) ? badge(paymentStateLabel(invoice), 'warn') : invoice.reconciliationRequired || invoice.paymentState === 'reconciliation' ? h('span', { title: invoice.reconciliationReason || '' }, paymentStateLabel(invoice)) : invoice.paymentState === 'partial' ? 'Частично оплачен' : badge(INVOICE_STATUS, invoice.status), invoice.partial ? badge('Часть строк скрыта', 'warn') : null), invoice.contractNo ? `№ ${invoice.contractNo}` : 'Без договора', invoice.requestsCount ?? 0] })) }));
+      rows.replaceChildren(invoiceTable(items, response.total, grouped, folded, invoiceLink, foldAll));
       restoreLink(focused);
     },
   });
@@ -100,7 +174,7 @@ export function mountInvoicesTab(params = {}) {
   } });
   const filters = filterPanel({
     key: 'requests-invoices',
-    search: q.el,
+    search: q.el, quickApplied: actions(mode.el, foldAll),
     reset,
     fields: [field('Статус', statusSel), field('Поставщик', supSel), field('Статья расходов', articleSel),
       field('Договор поставщика', ctrSel), field('Дата оплаты', dateSel), field('С даты', from), field('По дату', to)],
@@ -108,6 +182,8 @@ export function mountInvoicesTab(params = {}) {
   });
   const el = h('div', { class: 'invl-tab' }, filters.el);
   function reload() {
+    folded.clear();
+    foldAll.hidden = true;
     const count = Object.entries(F).filter(([key, value]) => key !== 'q' && value).length;
     filters.setCount(count);
     reset.hidden = !count && !F.q;

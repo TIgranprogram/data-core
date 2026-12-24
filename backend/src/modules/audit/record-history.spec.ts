@@ -79,4 +79,28 @@ describe('record-history (И.1): «было → стало» из соседни
     expect(withChanges(events, true)[0].changes).toEqual([{ field: 'notes', from: 'Сверить', to: 'Всё сверено' }]);
     expect(withChanges([edit], true)[0].first).toBe(false);
   });
+
+  it('C366 · 88 · корзина заявки не стирает текст, реальные правки до и после сохраняются', () => {
+    const initial = { notes: 'До полудня', deliveryNote: 'Связаться с водителем', qty: 10 };
+    const edited = { ...initial, notes: 'После полудня' };
+    const restored = { ...edited, qty: 6, receivedQty: 4 };
+    const items = [
+      { action: 'supply.request.updated', details: { after: { ...restored, notes: '' } } },
+      { action: 'supply.request.restored', details: { after: restored } },
+      { action: 'supply.request.deleted', details: { after: { id: '88', deleted: true } } },
+      { action: 'supply.request.received', details: { partial: true, after: { qty: 6, receivedQty: 4 } } },
+      { action: 'supply.request.updated', details: { after: edited } },
+      { action: 'supply.request.created', details: { after: initial } },
+    ];
+    const history = withChanges(items, false);
+    expect(history[0].changes).toEqual([{ field: 'notes', from: 'После полудня', to: null }]);
+    expect(history[1].changes).toEqual([]);
+    expect(history[2].changes).toEqual([]);
+    expect(history[3].changes).toContainEqual({ field: 'receivedQty', from: null, to: 4 });
+    expect(history[4].changes).toEqual([{ field: 'notes', from: 'До полудня', to: 'После полудня' }]);
+    // Журнал мог быть обрезан на событии удаления.
+    const short = withChanges(items.slice(0, 3), true);
+    expect(short[1].changes).toEqual([]);
+    expect(short[0].changes).toEqual(history[0].changes);
+  });
 });

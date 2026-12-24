@@ -1,6 +1,6 @@
 import { api, apiFile, session } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { date, isoDay, newUid, parseNum, qty } from '../core/format.js';
+import { isoDay, newUid, parseNum, qty } from '../core/format.js';
 import { current, patch } from '../core/router.js';
 import { confirmDlg } from '../ui/kit/dialog.js';
 import { toast, toastError } from '../ui/kit/toast.js';
@@ -8,7 +8,7 @@ import { failBlock } from '../ui/kit/busy.js';
 import { emptyState } from '../ui/kit/empty.js';
 import { posPic } from '../ui/pos-pic.js';
 
-import { table, button, clamp, segmented, section } from '../ui/kit/index.js';
+import { table, button, clamp, openPopMenu, section, stack } from '../ui/kit/index.js';
 /**
  * Отгрузки заказа и история (ТЗ ОТГ/ИСТ). Блоки в карточке заказа + правая панель «Отгрузить» (`of=shipdo&open=<orderId>`).
  * Сервер: GET/POST /salesorders/:id/shipments, DELETE /shipments/:id, GET /shipments/:id/pdf, GET /salesorders/:id/history.
@@ -17,55 +17,74 @@ export const canShip = () => ['admin', 'manager'].includes(session.role) || sess
 const changed = () => window.dispatchEvent(new CustomEvent('data-changed'));
 const pdf = (s) => apiFile(`/shipments/${s.id}/pdf`, { fallback: `${s.number || 'otgruzka'}.pdf` }).catch((e) => toastError(e, 'открыть накладную'));
 
+// В API дата отгрузки — календарный день, записанный как полночь UTC.
+const shipmentMonth = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC', month: 'long', year: 'numeric' });
+const shipmentDay = new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC' });
+
+function shipmentRow(s, onChange) {
+  const lines = s.lines || [];
+  const totals = new Map();
+  for (const { unit = '', qty: value } of lines) totals.set(unit, (totals.get(unit) || 0) + Number(value));
+  const amount = [...totals].map(([unit, n]) => [qty(n), unit].filter(Boolean).join(' ')).join(' · ');
+  const side = amount.length <= 18 ? amount || qty(s.qtyTotal) : null;
+  const info = [s.who?.name, s.reason && 'Причина: ' + s.reason, s.note].filter(Boolean).join(' · ');
+  const cancel = async () => {
+    if (!(await confirmDlg(`Отменить ${s.number || 'отгрузку'}?`, 'Остаток по позициям вернётся, этап заказа пересчитается.', { okText: 'Да, отменить', danger: true }))) return;
+    more.classList.add('is-busy'); more.disabled = true;
+    try { await api(`/shipments/${s.id}`, { method: 'DELETE' }); toast('Отгрузка отменена'); changed(); onChange?.(); }
+    catch (er) { toastError(er, 'отменить отгрузку'); more.classList.remove('is-busy'); more.disabled = false; }
+  };
+  const more = canShip() ? button({ label: 'Ещё', size: 'S', onClick: () => openPopMenu({ anchor: more,
+    groups: [{ items: [{ label: 'Отменить', danger: true, onSelect: cancel }] }] }) }) : null;
+  const day = Number.isFinite(Date.parse(s.date)) ? shipmentDay.format(new Date(s.date)) : 'Без даты';
+  return section({ plain: true, title: [day, s.number].filter(Boolean).join(' · '),
+    sub: [s.docNo && '№ ' + s.docNo, s.receiver && 'Получатель: ' + s.receiver, !side && amount].filter(Boolean).join(' · '),
+    side,
+    body: [
+      table({ label: 'Состав ' + (s.number || 'отгрузки'), columns: [{ label: '', pic: true }, { label: 'Позиция', wrap: true }, { label: 'Количество', num: true }],
+        rows: lines.map(l => ({ cells: [posPic(l.photo, 'sm'),
+          h('div', null, clamp(l.title), l.unfinishedWork ? clamp('До завершения изготовления', { cls: 'muted' }) : null),
+          [qty(l.qty), l.unit].filter(Boolean).join(' ')] })) }),
+      info ? h('div', { class: 'muted' }, info) : null,
+      h('div', { class: 'actions' }, button({ label: 'Накладная', size: 'S', onClick: () => pdf(s) }), more),
+    ] });
+}
+
+function shipmentGroups(items, onChange) {
+  const months = new Map();
+  for (const s of items) {
+    const month = Number.isFinite(Date.parse(s.date)) ? shipmentMonth.format(new Date(s.date)) : 'Без даты';
+    if (!months.has(month)) months.set(month, new Map());
+    const groups = months.get(month);
+    // Вся отгрузка относится к одной группе, даже если работа не завершена лишь по одной позиции.
+    const group = s.lines?.some(l => l.unfinishedWork) ? 'Есть незавершённые работы' : 'Без незавершённых работ';
+    if (!groups.has(group)) groups.set(group, []);
+    groups.get(group).push(shipmentRow(s, onChange));
+  }
+  return stack(...[...months].map(([title, groups]) => section({ title, open: true, tone: 'neutral',
+    body: [...groups].map(([name, rows]) => section({ title: name, plain: true, open: true, count: rows.length, body: rows })) })));
+}
+
 /** Блок «Отгрузки» в карточке заказа. */
 export function shipmentsBlock(order, onChange, { bare = false } = {}) {
   const body = h('div', null, h('div', { class: 'muted' }, 'Загрузка…'));
   const load = () => api(`/salesorders/${order.id}/shipments`).then((d) => {
     const items = d.items || [];
     // C136: этап «Отгружен» без записей (до учёта) — кнопку не показывать, иначе POST даёт 400
-    const open = canShip() && !d.legacyShipped && !['closed', 'cancelled', 'shipped'].includes(order.stage);
-    body.replaceChildren(
+    const open = canShip() && !d.legacyShipped && ![order.stage, d.stage].some(stage => ['closed', 'cancelled', 'shipped'].includes(stage));
+    body.replaceChildren(...[
       d.legacyShipped ? h('p', { class: 'hint' }, 'Отгружено до учёта отгрузок — новая отгрузка недоступна. Чтобы оформить снова, смените этап вручную (⋯ → Вернуть на прежний этап).') : null,
-      items.length ? h('ul', { class: 'timeline' }, ...items.map((s) => h('li', null,
-        h('span', { class: 'when' }, date(s.date)), h('b', null, s.number || ''),
-        h('span', { class: 'shp-pics' }, ...(s.lines || []).slice(0, 3).map((l) => posPic(l.photo, 'sm'))),
-        h('span', null, `${qty(s.qtyTotal)} шт. · ${(s.lines || []).map((l) => `${l.title} ×${qty(l.qty)}${l.unfinishedWork ? ' (до завершения изготовления)' : ''}`).join(', ')}`),
-        h('span', { class: 'muted' }, [s.who?.name, s.receiver && 'принял: ' + s.receiver, s.docNo && '№ ' + s.docNo, s.reason && 'причина: ' + s.reason, s.note].filter(Boolean).join(' · ')),
-        button({ label: 'Накладная', size: 'S', onClick: () => pdf(s) }),
-        canShip() ? button({ label: 'Отменить', kind: 'danger', size: 'S', onClick: async (e) => {
-          if (!(await confirmDlg(`Отменить ${s.number || 'отгрузку'}?`, 'Остаток по позициям вернётся, этап заказа пересчитается.', { okText: 'Да, отменить', danger: true }))) return;
-          const b = e.currentTarget; b.classList.add('is-busy'); b.disabled = true;
-          try { await api(`/shipments/${s.id}`, { method: 'DELETE' }); toast('Отгрузка отменена'); changed(); onChange?.(); } catch (er) { toastError(er, 'отменить отгрузку'); b.classList.remove('is-busy'); b.disabled = false; }
-        } }) : null)))
+      items.length ? shipmentGroups(items, onChange)
         : (d.legacyShipped ? null : emptyState({ title: 'Отгрузок пока нет', hint: open ? 'Нажмите «Отгрузить» — выберите позиции и количество.' : '' })),
-      open ? h('div', { class: 'actions' }, button({ label: typeof d.shippable === 'number' ? `Отгрузить (${d.shippable} готово)` : 'Отгрузить', kind: 'primary', onClick: () => patch({ of: 'shipdo', open: order.id, pick: undefined }, { replace: false }) })) : null);
+      open ? h('div', { class: 'actions' }, button({ label: typeof d.shippable === 'number' ? `Отгрузить (${d.shippable} готово)` : 'Отгрузить', kind: 'primary', onClick: () => patch({ of: 'shipdo', open: order.id, pick: undefined }, { replace: false }) })) : null,
+    ].filter(Boolean));
   }).catch((e) => body.replaceChildren(failBlock(e)));
   load();
   if (bare) return h('div', null, ...[].concat(body)); // внутри раскрывашки «Отгрузки» — без второго такого же заголовка
   return section({ title: 'Отгрузки', tone: 'gold', open: true, body });
 }
 
-const TYPES = [['', 'Все'], ['change', 'Изменения'], ['line', 'Позиции'], ['design', 'Проектирование'], ['passport', 'Паспорта'], ['shipment', 'Отгрузки'], ['stock', 'Склад'], ['payment', 'Оплаты']];
-
-/** Блок «История» заказа: лента с фильтром по типу и поиском. Грузится по раскрытию. */
-export function historyBlock(order) {
-  let type = '', search = '', t = null, loaded = false;
-  const list = h('div', null);
-  const chips = segmented({ items: TYPES.map(([key, label]) => ({ key, label })), value: type, label: 'Тип событий', onChange: (k) => { type = k; load(); } }).el;
-  const q = h('input', { type: 'search', placeholder: 'Поиск по истории…', 'aria-label': 'Поиск по истории', oninput: (e) => { search = e.target.value.trim(); clearTimeout(t); t = setTimeout(load, 300); } });
-  function load() {
-    list.replaceChildren(h('div', { class: 'muted' }, 'Загрузка…'));
-    api(`/salesorders/${order.id}/history`, { query: { type, search } }).then((d) => {
-      const items = d.items || [];
-      list.replaceChildren(items.length ? h('ul', { class: 'timeline' }, ...items.map((x) => h('li', null,
-        h('span', { class: 'when' }, date(x.at)), h('b', null, x.title || ''), x.text ? h('span', null, x.text) : null, h('span', { class: 'muted' }, x.who || '')))) :
-        emptyState({ title: 'Событий нет', hint: type || search ? 'Смените тип или очистите поиск.' : 'Здесь появятся изменения, отгрузки, паспорта и выдачи со склада.' }));
-    }).catch((e) => list.replaceChildren(failBlock(e)));
-  }
-  const det = section({ title: 'История заказа', tone: 'neutral', body: [chips, h('div', { class: 'field' }, q), list] });
-  det.addEventListener('toggle', () => { if (det.open && !loaded) { loaded = true; load(); } });
-  return det;
-}
+export { historyBlock } from './order-history.js';
 
 /** Правая панель «Отгрузить». */
 function form(order, ctx) {

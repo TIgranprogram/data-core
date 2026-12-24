@@ -51,12 +51,13 @@ test('3 минуты вышли: бросаем исходную ошибку, �
 test('обычная ошибка (400) — сразу, без ожидания', async () => {
   const c = clock(), err = Object.assign(new Error('bad'), { status: 400 });
   await assert.rejects(withWriteRetry(async () => { throw err; }, c), (e) => e === err);
+  assert.equal(err.writeRetried, undefined);
   assert.equal(c.now(), 0);
 });
 
 test('ошибка после ожидания (400) — полоса снята без «восстановлено»', async () => {
   const ev = [];
-  await assert.rejects(withWriteRetry(async (i) => { throw i === 0 ? down() : Object.assign(new Error('bad'), { status: 400 }); }, { ...clock(), onStart: () => ev.push('s'), onEnd: (ok) => ev.push(ok) }));
+  await assert.rejects(withWriteRetry(async (i) => { throw i === 0 ? down() : Object.assign(new Error('bad'), { status: 400 }); }, { ...clock(), onStart: () => ev.push('s'), onEnd: (ok) => ev.push(ok) }), { status: 400, writeRetried: true });
   assert.deepEqual(ev, ['s', false]);
 });
 

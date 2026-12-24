@@ -234,9 +234,10 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     // галерея («Продукция», «Паспорта»): таблица скрыта — то же состояние («ничего не найдено», загрузка, ошибка) здесь
     galleryBox.replaceChildren(make());
   }
-  function loadFailed(e, append) {
+  function loadFailed(e, opt, append = opt.append) {
     loadingMore = false;
-    if (append) { moreNote.textContent = ''; foot.replaceChildren(failBlock(e, () => load({ append: true }))); return; }
+    const retry = () => load({ append: true, retry: (opt.automatic || opt.retry) && registry?.beginRetry(foot) });
+    if (append) { moreNote.textContent = ''; foot.replaceChildren(failBlock(e, retry)); return; }
     panel.classList.remove('loading');
     lastResp = null; countEl.textContent = ''; renderChips();
     extra?.receive?.({ catalogFacets: {} });
@@ -261,7 +262,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     let query;
     try { query = await currentQuery(isBoard); } catch (e) {
       if (my !== seq || destroyed) return;
-      return loadFailed(e, opt.append);
+      return loadFailed(e, opt);
     }
     if (my !== seq || destroyed) return;
     // query может загрузить контекст зоны. Его чистые колонки/default нужны до запроса и заголовка.
@@ -315,7 +316,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       } else resp = await pull(page);
     } catch (e) {
       if (my !== seq) return;
-      return loadFailed(e, append);
+      return loadFailed(e, opt, append);
     }
     if (my !== seq) return;
     loaded = true; loadingMore = false;
@@ -327,6 +328,7 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
     tableSnapshot = snapshot;
     countEl.textContent = qty(resp.total);
     renderChips();
+    const restore = append && opt.retry ? registry.keepRetry(tableWrap, rows) : null;
     rows = L.map ? resp.items.map(L.map) : resp.items; // L.map — привести строку ответа к виду { id, … } (список «Заказов»: key → id)
     if (L.bulk?.actions && picked.size) selection.retain(rows);
     if (bulkOn) queueMicrotask(paintBulk); // «все на странице» — по новой странице
@@ -350,19 +352,17 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
       rows.length < resp.total ? moreNote : null,
       rows.length < resp.total ? button({ label: 'Показать ещё', size: 'S', onClick: () => load({ append: true }) }) : null,
       sentinel].filter(Boolean));
+    restore?.(tbody, rows);
     rewatch();
   }
   const openOrPick = onOpen;
   const rowClick = (row, e) => { if (bulkOn && (e.ctrlKey || e.metaKey)) { enterBulkMode(row.id); return; } if (registry) registry.toggleRow(e.currentTarget); else onOpen(row); };
   function renderGallery() { paintGallery({ galleryBox, rows, L, P, bindLong, bulkOn, pickBox, openOrPick }); }
-
   const pstate = periodState(section.id, () => renderPeriods(L.periods(P)));
   function renderPeriods(per) {
     paintPeriods({ per, rows, P, L, canAct: !!L.rowAction && canEditSection(section), onOpen, actionButton, tbody, cards, state: pstate, markSelected });
   }
-
   const actionButton = rowActions(L, (o) => load(o), onChanged);
-
   const onKey = listKeys({ side: () => filters?.side, closeSheet: () => filters?.close(), rows: visibleRows, P: () => P, st, onOpen, canCreate, onCreate });
   document.addEventListener('keydown', onKey);
 
@@ -389,10 +389,10 @@ export function mountList(section, params, { onOpen, onCreate, quick, onChanged,
   }
 
   return {
-    el,
-    update,
+    el, update,
     // после записи (dc:changed): строки, числа плиток и шаги «Уточнить» обновляются на месте, без мигания
     reload: (row) => { if (tilesBox) loadTiles(true); extra?.update(P, st()); if (st().gantt && gantt) return gantt.reload(); return st().board && board ? (row && board.reloadFor ? board.reloadFor(row) : board.reload()) : load({ keep: true }); },
+    registryButton: id => registry && tbody.querySelector('tr[data-i="' + rows.findIndex(row => row.id === id) + '"] > .registry-control > .registry-toggle'),
     focusSearch: () => sb.focus(),
     destroy: () => { destroyed = true; downloads?.reset(); seq++; firstDrawn(); sb.destroy(); gantt?.destroy?.(); board?.destroy?.(); document.removeEventListener('keydown', onKey); stopMore(); },
   };

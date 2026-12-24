@@ -31,9 +31,14 @@ export const partTypes = () => {
 };
 
 const partOf = (p) => ({ id: String(p.id || p._id || uid()), partId: p.partId ? String(p.partId) : '', lineId: p.lineId ? String(p.lineId) : '', name: p.name || '', qty: p.qty ?? 1, checked: !!p.checked, by: p.checkedByName || '', saved: !!(p.id || p._id) });
-const stepOf = (s) => ({ id: String(s.id || s._id || uid()), workTypeId: String(s.workTypeId || ''), partRowId: s.partRowId ? String(s.partRowId) : '', hours: s.hours ?? '', checked: !!s.checked, by: s.checkedByName || '', saved: !!(s.id || s._id), startedAt: s.startedAt || null, finishedAt: s.finishedAt || null, factHours: s.factHours ?? null });
+const stepOf = (s) => ({ id: String(s.id || s._id || uid()), workTypeId: String(s.workTypeId || ''), partRowId: s.partRowId ? String(s.partRowId) : '', hours: s.hours ?? '', note: s.note, lineId: s.lineId, checked: !!s.checked, by: s.checkedByName || '', saved: !!(s.id || s._id), startedAt: s.startedAt || null, finishedAt: s.finishedAt || null, factHours: s.factHours ?? null });
 const outPart = (p) => ({ id: p.id, ...(p.partId ? { partId: p.partId } : {}), ...(p.lineId ? { lineId: p.lineId } : {}), name: p.name, qty: num(p.qty) ?? 1, checked: p.checked });
-const outStep = (s) => ({ id: s.id, workTypeId: s.workTypeId, partRowId: s.partRowId || null, hours: num(s.hours), checked: s.checked });
+const outStep = (s, productRoute) => ({
+  id: s.id, workTypeId: s.workTypeId, partRowId: s.partRowId || null, hours: num(s.hours), checked: s.checked,
+  ...(s.note ? { note: s.note } : {}),
+  // В плане заказа сервер сохраняет связь сам, DTO шага не принимает lineId.
+  ...(productRoute && s.lineId ? { lineId: s.lineId } : {}),
+});
 
 /**
  * compositionEditor({ parts, steps, types, partsDict, canEdit, check?(kind,rowId,checked) → данные, suggested?, partWork? (C122: детали состава с видами работ),
@@ -41,7 +46,7 @@ const outStep = (s) => ({ id: s.id, workTypeId: s.workTypeId, partRowId: s.partR
  * → { el, get value() (JSON { parts, steps }), get dirty(), setData({ parts, steps, fact?, leadDays? }) }; при правке шлёт `change`.
  * check не задан — «Проверено» ставится на месте и уходит вместе с сохранением.
  */
-export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], partsDict = [], canEdit = true, canEditHours = canEdit, showUnits = false, check, suggested = [], partWork = [], onMark, fact: fact0 = null, leadDays: lead0 = null } = {}) {
+export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], partsDict = [], canEdit = true, canEditHours = canEdit, productRoute = false, showUnits = false, check, suggested = [], partWork = [], onMark, fact: fact0 = null, leadDays: lead0 = null } = {}) {
   let parts = p0.map(partOf), steps = s0.map(stepOf), curPart = '', dirty = false, adding = false, fact = fact0, leadDays = lead0;
   const root = stack();
   const typeName = (id) => types.find((t) => t.value === id)?.label || 'вид работ удалён';
@@ -74,9 +79,11 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
 
   const totalText = () => {
     const t = steps.reduce((a, s) => a + (num(s.hours) || 0) * (s.partRowId ? (num(parts.find((p) => p.id === s.partRowId)?.qty) ?? 1) : 1), 0);
-    return t ? `Часов на одно изделие: ${Math.round(t * 100) / 100}` : 'Часы не заданы';
+    const known = steps.filter(s => num(s.hours) !== null).length;
+    if (!known) return 'Часы не заданы';
+    return 'Часов на одно изделие: ' + qty(Math.round(t * 100) / 100) + (known < steps.length ? ' · неполная норма' : '');
   };
-  const totalEl = h('span', { class: 'muted' }, totalText());
+  const totalEl = h('span', { class: 'muted' });
 
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= steps.length) return; edit(() => { [steps[i], steps[j]] = [steps[j], steps[i]]; }); };
 
@@ -182,6 +189,7 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
   }
 
   function paint() {
+    totalEl.textContent = totalText();
     const all = parts.length + steps.length, ok = parts.filter((p) => p.checked).length + steps.filter((s) => s.checked).length;
     const pending = [...parts, ...steps].filter((r) => !r.checked && (!check || r.saved));
     const factText = fact && Number(fact.hours) > 0 ? `Факт: ${qty(fact.hours)} ч` : ''; // план позиции: сколько реально работали
@@ -206,7 +214,7 @@ export function compositionEditor({ parts: p0 = [], steps: s0 = [], types = [], 
 
   function setData(d) { parts = (d.parts || []).map(partOf); steps = (d.steps || []).map(stepOf); fact = d.fact ?? fact; leadDays = d.leadDays ?? leadDays; dirty = false; curPart = ''; adding = false; paint(); }
   paint();
-  return { el: root, get value() { return JSON.stringify({ parts: parts.map(outPart), steps: steps.map(outStep) }); }, get dirty() { return dirty; }, setData };
+  return { el: root, get value() { return JSON.stringify({ parts: parts.map(outPart), steps: steps.map(s => outStep(s, productRoute)) }); }, get dirty() { return dirty; }, setData };
 }
 
 /* ---------------------------------------------------------------- панель «Позиция заказа» */
@@ -312,7 +320,7 @@ export function productRoute(product) {
     try { [data, types, partsDict] = await Promise.all([api('/work-routes/' + product.id), workTypes(), partTypes()]); }
     catch (e) { box.replaceChildren(failBlock(e, load)); return; }
     const parts = (data.parts || []).filter((p) => p.partId || p.qty != null); // старый ответ: части состава без partId — не части работ
-    const ed = compositionEditor({ parts, steps: data.steps || [], types, partsDict, canEdit: !!can, suggested: data.suggested || [], partWork: data.partWork || [] });
+    const ed = compositionEditor({ productRoute: true, parts, steps: data.steps || [], types, partsDict, canEdit: !!can, suggested: data.suggested || [], partWork: data.partWork || [] });
     const saveBtn = button({ label: 'Сохранить в изделие', kind: 'primary', size: 'S', disabled: true, onClick: async (e) => {
       const b = JSON.parse(ed.value);
       if (b.steps.some((s) => !s.workTypeId)) { toast('У работы не выбран вид — выберите или уберите'); return; }

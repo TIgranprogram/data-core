@@ -6,6 +6,7 @@ import { openCard } from '../ui/kit/card.js';
 import { materialCardLink } from './material-card-link.js';
 import { stock } from './stock.js';
 import { lookupRequestCatalog, opensMetalList, syncCatalogPhotos } from './request-cart-catalog.js';
+import { catalogSizeLabel } from './basket-line-facts.js';
 import { cartPosition, cartToolbar } from './request-cart-layout.js';
 
 function openCatalogPosition(event, { id, copy = false, category, refreshed, closed, useExisting }) {
@@ -56,10 +57,11 @@ export function catalogPositionActions(row, { alternatives, useExisting, cardEve
 export function regularCatalogLine(row, { openPosition, focusTarget, signals, input, actionCell, quick, columns, toggle, focus }) {
   const position = row.catalogKey || row.materialId;
   const expanded = openPosition === position;
-  const trigger = button({ label: row.name, kind: 'ghost', size: 'S', cls: 'k-catalog-disclosure',
+  const name = catalogSizeLabel(row);
+  const trigger = button({ label: name, kind: 'ghost', size: 'S', cls: 'k-catalog-disclosure',
     onClick: () => toggle(expanded ? null : position) });
-  trigger.replaceChildren(h('strong', null, row.name));
-  trigger.setAttribute('aria-label', row.name);
+  trigger.replaceChildren(h('strong', null, row.name), name.slice(row.name.length));
+  trigger.setAttribute('aria-label', name);
   trigger.setAttribute('data-catalog-disclosure', '');
   trigger.setAttribute('aria-expanded', String(expanded));
   if (focusTarget?.position === position) focus(trigger);

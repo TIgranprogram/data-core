@@ -32,10 +32,17 @@ export interface UpsertData {
   priceDate?: Date | null; optGroup?: string; note?: string; materialId?: Types.ObjectId | null; categoryId?: Types.ObjectId | null; productUrl?: string; source: Source;
 }
 
+// Из складской записи в прайс передаём только текст размера. Старые нетекстовые значения пропускаем.
+function materialSize(m: Doc | undefined, showSize: boolean) {
+  if (!showSize || !m || m.deletedAt != null || m.materialKind === 'part' || m.isProfile === true) return {};
+  const size = typeof m.assortment === 'string' ? m.assortment.trim() : '';
+  return size ? { materialSize: size } : {};
+}
+
 /** Строка каталога для материала без предложения (view=all): те же поля, что у предложения, поставщика нет. */
-export function materialRow(m: Doc, stockQty: number | null) {
+export function materialRow(m: Doc, stockQty: number | null, showSize = false) {
   return {
-    id: 'm:' + String(m._id), kind: 'material', materialId: String(m._id), materialName: String(m.name ?? ''), materialArticle: String(m.article ?? ''),
+    ...materialSize(m, showSize), id: 'm:' + String(m._id), kind: 'material', materialId: String(m._id), materialName: String(m.name ?? ''), materialArticle: String(m.article ?? ''),
     name: String(m.name ?? ''), article: String(m.article ?? ''), unit: m.unit ? String(m.unit) : '', categoryId: m.categoryId ? String(m.categoryId) : null,
     stockQty, supplierId: null, supplierName: '', supplierInn: '', color: '', priceHint: null, priceDate: null, optGroup: '', note: '', productUrl: null, source: 'material',
     inStock: null, photoUrl: '', photos: [], thumb: '', priceHistory: [], updatedAt: null,
@@ -189,12 +196,14 @@ export class SupplierCatalogService {
     return f;
   }
 
-  private async present(docs: Doc[], scope?: StockScope | null) {
+  private async present(docs: Doc[], scope?: StockScope | null, showSize = false) {
     const orgIds = [...new Set(docs.map((d) => String(d.supplierId)))].filter((s) => Types.ObjectId.isValid(s)).map((s) => new Types.ObjectId(s));
     const matIds = [...new Set(docs.map((d) => d.materialId && String(d.materialId)).filter(Boolean))].map((s) => new Types.ObjectId(s as string));
     const [orgs, mats, stock] = await Promise.all([
       orgIds.length ? this.coll('organizations').find({ _id: { $in: orgIds } }, { projection: { name: 1, shortName: 1, inn: 1 } }).toArray() : [],
-      matIds.length ? this.coll('materials').find({ $and: [{ _id: { $in: matIds } }, scopeMatch(scope)] }, { projection: { name: 1, article: 1, stockQty: 1 } }).toArray() : [],
+      matIds.length ? this.coll('materials').find({ $and: [{ _id: { $in: matIds } }, scopeMatch(scope)] }, { projection: { name: 1, article: 1, stockQty: 1,
+        ...(showSize ? { assortment: 1, deletedAt: 1, materialKind: 1, isProfile: 1 } : {}),
+      } }).toArray() : [],
       // остаток — из storageitems (ДМ.5); materials.stockQty — запасной, если записей нет
       matIds.length ? this.coll('storageitems').aggregate([{ $match: { materialId: { $in: matIds }, deletedAt: null } }, { $group: { _id: '$materialId', qty: { $sum: '$quantity' } } }]).toArray() : [],
     ]);
@@ -218,6 +227,7 @@ export class SupplierCatalogService {
         priceHint: typeof d.priceHint === 'number' && Number.isFinite(d.priceHint) ? d.priceHint : null,
         priceDate: priceDate instanceof Date ? priceDate.toISOString() : null,
         optGroup: d.optGroup ? String(d.optGroup) : '', note: d.note ? String(d.note) : '', productUrl: typeof d.productUrl === 'string' ? d.productUrl : null, source: d.source ?? 'excel',
+        ...materialSize(m, showSize),
         materialId: d.materialId ? String(d.materialId) : null, materialName: m ? String(m.name) : '', materialArticle: m ? String(m.article ?? '') : '',
         stockQty: d.materialId && sq.has(String(d.materialId)) ? sq.get(String(d.materialId))! : m && typeof m.stockQty === 'number' ? m.stockQty : null,
         categoryId: d.categoryId ? String(d.categoryId) : null, inStock: d.inStock ?? null, photoUrl: d.photoUrl ?? '',
@@ -239,18 +249,20 @@ export class SupplierCatalogService {
     if (d) await assertDocInScope(this.conn, scope, d, 'Эта позиция каталога не из вашего склада');
   }
 
-  async get(id: string, scope?: StockScope | null) {
+  async get(id: string, scope?: StockScope | null, showSize = false) {
     // строка «позиция склада без предложения» (view=all) имеет id `m:<materialId>` — открыть её по прямой ссылке (ИИ-тестировщик 2026-11-10: «Некорректный id записи»)
     if (id.startsWith('m:')) {
       const m = await this.coll('materials').findOne({ _id: oid(id.slice(2)), deletedAt: null });
       if (!m) throw new NotFoundException('Позиция склада не найдена — возможно, удалена');
       await assertDocInScope(this.conn, scope, { materialId: m._id, categoryId: m.categoryId }, 'Эта позиция не из вашего склада');
-      return (await this.presentMaterials([m]))[0];
+      return (await this.presentMaterials([m], showSize && inScope(scope, { _id: m._id, categoryId: m.categoryId })))[0];
     }
     const d = await this.items.findOne({ _id: oid(id), deletedAt: null });
     if (!d) throw new NotFoundException('Позиция каталога не найдена — возможно, удалена');
     await assertDocInScope(this.conn, scope, d, 'Эта позиция каталога не из вашего склада');
-    return (await this.present([d]))[0];
+    const [row] = await this.present([d], scope, showSize);
+    if (!row) throw new ForbiddenException('Эта позиция каталога не из вашего склада');
+    return row;
   }
 
   async addPhoto(id: string, photoId: string) {
@@ -336,7 +348,7 @@ export class SupplierCatalogService {
   }
 
   /** Строка каталога для материала без предложения (view=all). */
-  private async presentMaterials(mats: Doc[]) {
+  private async presentMaterials(mats: Doc[], showSize = false) {
     const ids = mats.map((m) => m._id);
     const stock = ids.length ? await this.coll('storageitems').aggregate([{ $match: { materialId: { $in: ids }, deletedAt: null } }, { $group: { _id: '$materialId', qty: { $sum: '$quantity' } } }]).toArray() : [];
     const sq = new Map(stock.map((x) => [String(x._id), Number(x.qty) || 0]));
@@ -347,7 +359,7 @@ export class SupplierCatalogService {
         const photo = pu.get(String(p));
         return photo ? [{ id: photo.id, url: photo.url, thumb: photo.thumb }] : [];
       });
-      return { ...materialRow(m, sq.get(String(m._id)) ?? (typeof m.stockQty === 'number' ? m.stockQty : null)), photos, thumb: photos[0]?.thumb ?? '' };
+      return { ...materialRow(m, sq.get(String(m._id)) ?? (typeof m.stockQty === 'number' ? m.stockQty : null), showSize), photos, thumb: photos[0]?.thumb ?? '' };
     });
   }
 
@@ -407,14 +419,14 @@ export class SupplierCatalogService {
   }
 
   /** Список «вся номенклатура»: предложения + материалы без предложений, сортировка и страницы на сервере. */
-  private async listAll(q: Record<string, string | undefined>, scope: StockScope | null | undefined, page: number, limit: number) {
+  private async listAll(q: Record<string, string | undefined>, scope: StockScope | null | undefined, page: number, limit: number, showSize: boolean) {
     const group = q.categoryId?.startsWith('pipe:') ? (await this.pipeIndex(scope)).groups.get(q.categoryId) : undefined;
     const mf = await this.materialFilter(q, scope, group?.materials ?? []);
     const noOffers = q.supplierId === 'none'; // «Без поставщика» — предложений нет совсем
     const offers = noOffers ? {} : await this.filter(q, scope, group?.offers ?? []);
     if (!mf && !noOffers) { // материалы не нужны — как раньше, но с kind
       const [docs, total] = await Promise.all([this.offerPage(offers, q, page, limit), this.items.countDocuments(offers)]);
-      return { items: (await this.present(docs, scope)).map((r) => ({ kind: 'offer', ...r })), total, page, limit };
+      return { items: (await this.present(docs, scope, showSize)).map((r) => ({ kind: 'offer', ...r })), total, page, limit };
     }
     if (noOffers) {
       const f = mf ?? { _id: { $in: [] } };
@@ -423,7 +435,7 @@ export class SupplierCatalogService {
         this.coll('materials').find(f).sort(sort).skip((page - 1) * limit).limit(limit).toArray(),
         this.coll('materials').countDocuments(f),
       ]);
-      return { items: await this.presentMaterials(docs), total, page, limit };
+      return { items: await this.presentMaterials(docs, showSize), total, page, limit };
     }
     const value = this.sortValue(q);
     const pipe: Doc[] = [
@@ -440,11 +452,11 @@ export class SupplierCatalogService {
     const [res] = await this.items.aggregate(pipe, { allowDiskUse: true }).toArray();
     const rows = (res?.rows ?? []) as Doc[];
     const total = Number(res?.total?.[0]?.n ?? 0);
-    const items = await this.hydrateCataloguePage(rows, offers, mf, scope, true);
+    const items = await this.hydrateCataloguePage(rows, offers, mf, scope, true, showSize);
     return { items, total, page, limit };
   }
 
-  private async hydrateCataloguePage(rows: Doc[], offers: Doc | null, materials: Doc | null, scope: StockScope | null | undefined, combined: boolean) {
+  private async hydrateCataloguePage(rows: Doc[], offers: Doc | null, materials: Doc | null, scope: StockScope | null | undefined, combined: boolean, showSize = false) {
     const offerIds = rows.filter((r) => r.k === 'o').map((r) => r._id), matIds = rows.filter((r) => r.k === 'm').map((r) => r._id);
     const [od, md] = await Promise.all([
       offerIds.length && offers ? this.items.find({ $and: [offers, { _id: { $in: offerIds } }] }).toArray() : [],
@@ -452,27 +464,27 @@ export class SupplierCatalogService {
     ]);
     const linked = md.length ? await this.items.distinct('materialId', { deletedAt: null, materialId: { $in: matIds } }) : [];
     const linkedIds = new Set(linked.map(String));
-    const shown = new Map<string, Doc>([...(await this.present(od, scope)).map((r) => ['o' + r.id, combined ? { kind: 'offer', ...r } : r] as [string, Doc]),
-      ...(await this.presentMaterials(md.filter((m) => !linkedIds.has(String(m._id))))).map((r) => ['m' + r.materialId, r] as [string, Doc])]);
+    const shown = new Map<string, Doc>([...(await this.present(od, scope, showSize)).map((r) => ['o' + r.id, combined ? { kind: 'offer', ...r } : r] as [string, Doc]),
+      ...(await this.presentMaterials(md.filter((m) => !linkedIds.has(String(m._id))), showSize)).map((r) => ['m' + r.materialId, r] as [string, Doc])]);
     return rows.map((r) => shown.get(r.k + String(r._id))).filter((x): x is Doc => !!x);
   }
 
-  async list(q: Record<string, string | undefined>, scope?: StockScope | null) {
+  async list(q: Record<string, string | undefined>, scope?: StockScope | null, showSize = false) {
     const page = Math.max(1, parseInt(String(q.page ?? '1'), 10) || 1);
     const limit = Math.min(500, Math.max(1, parseInt(String(q.limit ?? '100'), 10) || 100));
     const request = stockCatalogRequest(q);
     if (request.includeCounts || Object.keys(request.selection).length) {
       const { rows, offers, materials, combined, total, catalogFacets } = await this.catalogFacetKeys(q, scope, page, limit, request);
-      const items = await this.hydrateCataloguePage(rows, offers, materials, scope, combined);
+      const items = await this.hydrateCataloguePage(rows, offers, materials, scope, combined, showSize);
       return { items, total, page, limit, ...(catalogFacets ? { catalogFacets } : {}) };
     }
-    if (q.view === 'all') return this.listAll(q, scope, page, limit);
+    if (q.view === 'all') return this.listAll(q, scope, page, limit, showSize);
     const f = await this.filter(q, scope);
     const [docs, total] = await Promise.all([
       this.offerPage(f, q, page, limit),
       this.items.countDocuments(f),
     ]);
-    return { items: await this.present(docs, scope), total, page, limit };
+    return { items: await this.present(docs, scope, showSize), total, page, limit };
   }
 
   /** Левая панель: «Все», поставщики с числом, категории с числом, «Не сопоставлено», «Без цены / старая цена». */

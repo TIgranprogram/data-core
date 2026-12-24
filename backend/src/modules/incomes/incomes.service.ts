@@ -360,7 +360,11 @@ export class IncomesService {
     if(parent?.legal?.currency&&parent.legal.currency!=='RUB')throw new BadRequestException('Для валютного договора сначала требуется подтверждённая рублёвая учётная сумма');
   }
 
-  async create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser) {
+  create(dto: IncomeDto, userId: string | undefined, actor: AuthenticatedUser, conversion: 'offer'): Promise<void>;
+  create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser): ReturnType<IncomesService['get']>;
+  async create(dto: IncomeDto, userId?: string, actor?: AuthenticatedUser, conversion?: 'offer'): Promise<Awaited<ReturnType<IncomesService['get']>> | void> {
+    // Конверсия КП не использует карточку строки. Не загружаем галерею после каждой вставки и повтора.
+    const created = (id: unknown) => conversion ? undefined : this.get(String(id));
     await this.assertAccountingCurrency(dto.orderId);
     if (dto.matchingMode === 'manual' && (dto.lineType === 'new_product' || dto.productRequestId)) {
       throw new BadRequestException('Исходная строка не создаёт новое изделие');
@@ -372,7 +376,7 @@ export class IncomesService {
       const sourceIntakeHash=intakeContentHash(dto);
       const filter={orderId:oid(dto.orderId,'договора'),'sourceLine.documentUid':dto.sourceLine.documentUid,'sourceLine.rowKey':dto.sourceLine.rowKey};
       const duplicate=await this.model.findOne({$or:[filter,{sourceUid:dto.clientUid}]}).setOptions({includeSoftDeleted:true}).lean().exec();
-      if(duplicate){if(duplicate.deletedAt||duplicate.sourceIntakeHash!==sourceIntakeHash)throw new ConflictException('Строка источника уже существует с другими данными');return this.get(String(duplicate._id));}
+      if(duplicate){if(duplicate.deletedAt||duplicate.sourceIntakeHash!==sourceIntakeHash)throw new ConflictException('Строка источника уже существует с другими данными');return created(duplicate._id);}
       if(dto.title!==dto.sourceLine.title||Number(dto.qty)!==dto.sourceLine.qty)throw new BadRequestException('Название и количество должны совпадать с исходной строкой');
       const entered=dto.amountManual??(Number(dto.qty)*Number(dto.unitPrice));
       if(dto.sourceLine.lineAmount!==undefined&&(!Number.isFinite(entered)||Math.abs(Math.round(entered*100)-Math.round(dto.sourceLine.lineAmount*100))>1))throw new BadRequestException('Сумма строки отличается от источника');
@@ -383,7 +387,7 @@ export class IncomesService {
     }
     if (dto.clientUid&&!dto.sourceLine) {
       const dup = await this.model.findOne({ clientUid: dto.clientUid }).lean().exec();
-      if (dup) return this.get(String(dup._id));
+      if (dup) return created(dup._id);
     }
     const f = {...await this.toFields(dto),...source};
     if(dto.matchingMode)f.matchingMode=dto.matchingMode;
@@ -434,13 +438,13 @@ export class IncomesService {
         { sourceUid: dto.clientUid },
       ] }).setOptions({ includeSoftDeleted: true }).lean().exec();
       if (!duplicate || duplicate.deletedAt || duplicate.sourceIntakeHash !== source.sourceIntakeHash) throw new ConflictException('Строка источника уже существует с другими данными');
-      return this.get(String(duplicate._id));
+      return created(duplicate._id);
     }
     const { doc, attached } = result;
-    if ('duplicate' in result && result.duplicate) return this.get(String(doc._id));
+    if ('duplicate' in result && result.duplicate) return created(doc._id);
     if (attached) await requests!.notifyCreated(attached, userId);
     if(dto.matchingMode!=='manual')await this.maybeAutoDesign((doc as { orderId?: unknown }).orderId ?? f.orderId, userId);
-    return this.get(String(doc._id));
+    return created(doc._id);
   }
 
   async update(id: string, dto: IncomeDto, actor?: AuthenticatedUser, opts: { guard?: Record<string, unknown>; push?: Record<string, unknown>; allowRemovedPaymentId?: string } = {}) {

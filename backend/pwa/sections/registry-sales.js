@@ -4,7 +4,7 @@ import { posPic } from '../ui/kit/pos-pic.js';
 import { table } from '../ui/kit/table.js';
 import { session } from '../core/api.js';
 import { date, money, qty } from '../core/format.js';
-import { isService, needsChoice, waitingDesign } from './salesorders-next.js';
+import { isService, needsChoice, nextStep, waitingDesign } from './salesorders-next.js';
 
 // API возвращает total = 0 и для позиций без цены. Учитываем явно заданный ноль.
 const priced = x => x.unitPrice != null || x.sourceLine?.lineAmount != null || (x.total != null && x.total !== 0);
@@ -68,19 +68,32 @@ function lineProgress(l) {
   if (isService(l)) return 'Услуга';
   const work = { waiting: 'Ожидает запуска', work: 'В изготовлении',
     done: 'Задачи изделия выполнены', cancelled: 'Задачи изделия отменены' }[l.workState];
-  if (work) return work;
   const state = ({ queue: 'В очереди на проектирование', work: 'Проектирование', paused: 'Проектирование приостановлено',
     done: 'Спроектировано', cancelled: 'Проектирование отменено' })[l.designState];
+  if (l.workState === 'cancelled' && ['queue', 'work', 'paused'].includes(l.designState)) return state + ' · ' + work;
+  if (work) return work;
   if (state) return state;
   if (waitingDesign(l)) return 'Требуется проектирование';
   if (needsChoice(l)) return 'Требуется подбор изделия';
   return l.designState === 'pending' ? 'Ожидает проектирования' : '—';
 }
 
+// Счётчики есть в строке списка, но отсутствуют в деталях. Не переносим их на другой состав заказа.
+function registryStep(r, row) {
+  if (r.stage === 'closed') return 'Заказ закрыт';
+  if (r.stage === 'cancelled') return 'Заказ отменён';
+  const contracts = new Set((r.orders || []).map(o => o.id));
+  if (!r.key || r.key !== row?.key || r.stage !== row.stage || r.lineCount !== row.lineCount ||
+      row.orderIds?.length !== contracts.size || !row.orderIds.every(id => contracts.has(id))) {
+    return 'Обновите список заказов';
+  }
+  return nextStep({ ...row, ...r }).text || 'Проверьте этап заказа';
+}
+
 export const orderRegistry = (names) => ({
   openLabel: 'Открыть заказ',
   label: 'По заказчикам', group: (r) => names(r.customers) || 'Без заказчика',
-  tabs: (r) => [
+  tabs: (r, row) => [
     { label: 'Позиции', render: () => table({
       label: 'Состав заказа', cls: 'order-registry-lines', empty: { title: 'В заказе пока нет позиций' },
       columns: [
@@ -94,9 +107,13 @@ export const orderRegistry = (names) => ({
         posPic(l.photo, 'sm', { fallback: [] }), ...(r.orders.length > 1 ? [o.orderNo || '—'] : []), l.title, [qty(l.qty), l.unit].filter(Boolean).join(' '), remaining(l, o), registryLineState(l, o),
       ] }))),
     }) },
-    { label: 'Основное', render: () => infoCard({ facts: [
+    { label: 'Основное', render: () => infoCard({ max: 9, facts: [
       ['№ заказа', r.productionNo || '—'], ['Заказчик', names(r.customers)], ['Договоры', names(r.orderNos)],
+      ['Срок', date(r.deadline) || '—'], ['Этап', r.stageLabel || '—'],
+      ['Предмет договора', names([...new Set((r.orders || []).map(o => o.title).filter(Boolean))])],
+      ['Ответственный', names([...new Set((r.orders || []).map(o => o.responsible).filter(v => typeof v === 'string' && v))])],
       ['Наша фирма', names(r.companyNames)], ['Сумма', session.canMoney && r.amount != null ? money(r.amount) : null],
     ] }) },
+    { label: 'Следующий шаг', render: () => infoCard({ facts: [['Следующий шаг', registryStep(r, row)]] }) },
   ],
 });

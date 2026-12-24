@@ -1,3 +1,4 @@
+import { createStockMove } from './stock-mobile-retry.js';
 import { api } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { current, go } from '../core/router.js';
@@ -23,7 +24,10 @@ export function mountStockWorktable(kind, { readOnly = false } = {}) {
   const entryHost = h('div');
   const details = workerDetails();
   const selectMaterial = id => { selectedMaterial = id; load({ reveal: Boolean(id) }); };
-  const create = workerCreate({ kind, getZone: () => zone, host: entryHost, openCandidate: selectMaterial, changed: () => {
+  // Пересчёт и повтор после создания координаты используют ключи открытой сетки.
+  const move = createStockMove(api);
+  const saveBatch = body => move('/stock/batch', body);
+  const create = workerCreate({ kind, saveBatch, getZone: () => zone, host: entryHost, openCandidate: selectMaterial, changed: () => {
     if (kind === 'sheet') return load({ keep: true });
     reloadPending = true; resumeReload();
   } });
@@ -66,7 +70,7 @@ export function mountStockWorktable(kind, { readOnly = false } = {}) {
   const gridOptions = { readOnly, details, confirmation, create,
     async saveCount(item, text) {
       const count = workerCountBody(item, text, cfg.title, kind);
-      try { await api('/stock/batch', { method: 'POST', body: count }); }
+      try { await saveBatch(count); }
       catch (error) {
         if (kind === 'pipe' && error.status === 409) { reloadPending = true; resumeReload(); }
         throw error;

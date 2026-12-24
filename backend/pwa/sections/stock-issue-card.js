@@ -1,3 +1,4 @@
+import { availableQty } from './stock-issue-write.js';
 import { api } from '../core/api.js';
 import { heldStockQuery } from '../core/stock-list.js';
 import { stockPositionCode, stockPositionName } from '../core/stock-display.js';
@@ -39,9 +40,9 @@ export function warehouseCard({ zone, cart, onChange, onRemove }) {
   input?.addEventListener('input', (e) => { clearTimeout(timer); timer = setTimeout(() => { const v = e.target.value.trim(); if (v !== text) { text = v; load(); } }, 300); });
 
   function qtyCell(it) {
-    const free = it.free ?? it.quantity;
+    const free = availableQty(it);
     const cell = qtyInput({ value: cart.get(it.id)?.qty ?? '', label: `Сколько: ${it.name}`, plusLabel: `Добавить: ${it.name}`, max: free, maxText: (f) => `Свободно только ${qty(f)}`,
-      onInput: (n, text) => { if (n > 0) cart.set(it.id, { it, qty: text }); else cart.delete(it.id); onChange(); } });
+      onInput: (n, text) => { if (n > 0) cart.set(it.id, { it, qty: text }); else cart.delete(it.id); onChange(cell.input); } });
     inputs.set(it.id, cell.input);
     return cell;
   }
@@ -50,7 +51,7 @@ export function warehouseCard({ zone, cart, onChange, onRemove }) {
     inputs.clear();
     const rows = items.map((it) => ({
       data: it.id,
-      cells: [[stockPositionName(it), stockPositionCode(it)].filter(Boolean).join(' · '), qty(it.quantity), qty(it.free ?? it.quantity), it.unit || '', qtyCell(it)],
+      cells: [[stockPositionName(it), stockPositionCode(it)].filter(Boolean).join(' · '), qty(it.quantity), qty(availableQty(it)), it.unit || '', qtyCell(it)],
     }));
     const tbl = table({
       label: `Позиции склада «${zone.name}»`,
@@ -95,6 +96,11 @@ export function warehouseCard({ zone, cart, onChange, onRemove }) {
     body: [fun.el, filters.el, box],
   });
   /** Корзина изменилась не здесь (убрали позицию справа) — перечитать числа в полях. */
-  const sync = () => inputs.forEach((inp, id) => { inp.value = cart.get(id)?.qty ?? ''; });
+  const sync = source => inputs.forEach((inp, id) => {
+    // Пока набирают «0,5», начальные «0,» ещё не образуют строку корзины.
+    if (inp === source) return;
+    const value = cart.get(id)?.qty ?? '';
+    if (inp.value !== value) { inp.value = value; inp.title = ''; }
+  });
   return { el, reload: () => { catItems = []; return init(); }, sync };
 }

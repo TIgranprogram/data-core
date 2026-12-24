@@ -1,3 +1,4 @@
+import { arrivalGroups, arrivalRef } from './stock-arrivals.js';
 import { api, PREFIX } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { plural, qty } from '../core/format.js';
@@ -60,20 +61,11 @@ async function loadArrivals(box) {
       } catch { /* фото не критично */ }
     }
 
-    // группируем по счёту + поставщику (как в ops.js)
-    const groups = new Map();
-    for (const req of items) {
-      const inv = String(req.invoiceNo || '').replace(/^\s*сч[её]т\s*№?\s*/i, '').trim();
-      const key = inv ? `Счёт ${inv}` : 'Без счёта';
-      const gKey = key + '|' + (req.supplierName || '');
-      if (!groups.has(gKey)) groups.set(gKey, { label: key, supplier: req.supplierName || '', items: [] });
-      groups.get(gKey).items.push(req);
-    }
-
+    const groups = arrivalGroups(items);
     box.replaceChildren(
       h('div', { class: 'mob-section-title' }, `Ждём поставку (${items.length})`),
       h('div', { class: 'mob-arr-groups' },
-        ...[...groups.values()].map((g) =>
+        ...groups.map((g) =>
           h('div', { class: 'mob-arr-group' },
             h('div', { class: 'mob-arr-head' },
               h('b', null, g.label),
@@ -81,7 +73,7 @@ async function loadArrivals(box) {
             h('div', { class: 'mob-arr-items' },
               ...g.items.map((req) => {
                 const photo = photoMap.get(req.materialId);
-                return h('div', { class: 'mob-arr-item', onclick: () => openStockOp('in', req.materialId || undefined) },
+                return h('div', { class: 'mob-arr-item', onclick: () => openStockOp('in', undefined, undefined, arrivalRef(g, req)) },
                   thumb(photo) || h('span', { class: 'mob-arr-no-pic' }, '▢'),
                   h('div', { class: 'mob-arr-info' },
                     h('div', { class: 'mob-arr-name clip' }, req.title),
@@ -90,7 +82,7 @@ async function loadArrivals(box) {
                       req.paid ? h('span', { class: 'mob-arr-paid' }, 'оплачено') : null,
                       req.deliveryNote ? h('span', { class: 'muted' }, req.deliveryNote) : null)));
               })),
-            button({ label: `Принять ${g.items.length} ${plural(g.items.length, 'позицию', 'позиции', 'позиций')}`, size: 'S', cls: 'mob-arr-accept', onClick: () => openStockOp('in') })))));
+            button({ label: `Принять ${g.items.length} ${plural(g.items.length, 'позицию', 'позиции', 'позиций')}`, size: 'S', cls: 'mob-arr-accept', onClick: () => openStockOp('in', undefined, undefined, arrivalRef(g)) })))));
   } catch { box.replaceChildren(); }
 }
 

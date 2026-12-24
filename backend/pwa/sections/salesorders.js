@@ -1,3 +1,4 @@
+import { readinessTable } from './order-readiness.js';
 import { orderRegistry } from './registry-sales.js';
 import { heading } from './order-options.js';
 export { prodNo, activeOrders, orderLabel, orderOptions, joinRef, splitRef } from './order-options.js';
@@ -17,7 +18,7 @@ import { toast, toastError } from '../ui/kit/toast.js';
 import { confirmDlg, modal } from '../ui/kit/dialog.js';
 import { withConfirm } from '../ui/confirm-password.js';
 import { incomeLookups } from './orders.js';
-import { lineMore } from './order-line-more.js';
+import { lineMore, shippedText } from './order-line-more.js';
 import { attachLinePassports } from './order-line-passports.js';
 import { customerLink, companyLink } from '../ui/links.js';
 import { responsibleField, handoffLine } from '../ui/responsible.js';
@@ -73,17 +74,13 @@ function readinessBlock(r, after) {
     const bad = checks.filter((c) => !c.ok);
     const can = editableOrder(r) && distribution(r).ready && ['new', 'production'].includes(r.stage);
     const mark = async (btn) => {
-      if (bad.length && !(await confirmDlg('Не выполнено: ' + bad.map((c) => c.label).join('; ') + '. Всё равно отметить?', 'Заказ перейдёт в «Готово к отгрузке».', { okText: 'Да, отметить' }))) return;
+      if (bad.length && !(await confirmDlg('Не выполнено: ' + bad.map((c) => [c.label, c.hint].filter(Boolean).join(' — ')).join('; ') + '. Всё равно отметить?', 'Заказ перейдёт в «Готово к отгрузке».', { okText: 'Да, отметить' }))) return;
       btn.disabled = true; btn.classList.add('is-busy');
       try { await setStage(r, 'ready'); window.dispatchEvent(new CustomEvent('data-changed')); after?.(); } catch (e) { toastError(e); } finally { btn.disabled = false; btn.classList.remove('is-busy'); }
     };
     const btn = can ? button({ label: 'Отметить: готов к отгрузке', kind: bad.length ? 'ghost' : 'primary', cls: bad.length ? '' : 'btn-warm', onClick: (e) => mark(e.currentTarget) }) : null;
     box.replaceChildren(section({ title: 'Готовность к отгрузке', tone: 'main', open: true, cls: 'rdy', body: [
-      ...checks.map((c) => kitRow({ tone: c.ok && c.state !== 'unknown' ? 'ok' : 'neutral',
-        title: (c.state === 'unknown' ? '? ' : c.ok ? '✓ ' : '○ ') + c.label,
-        below: [(!c.ok || c.state === 'unknown') && c.hint ? h('span', { class: 'muted small' }, ' — ' + c.hint) : null,
-          !c.ok && c.key === 'lines' ? linesLink(r) : null,
-          !c.ok && c.key !== 'lines' && c.href ? h('a', { href: c.href.startsWith('#') ? c.href : '#' + c.href.replace(/^\//, ''), class: 'small' }, ' Открыть') : null] })), btn] }));
+      readinessTable(checks, () => linesLink(r)), btn] }));
   };
   const load = () => api(`/production-orders/${encodeURIComponent(r.key)}/readiness`).then(paint)
     .catch((e) => box.replaceChildren(failBlock(e, load, { cls: 'so-state', text: 'Готовность к отгрузке не загрузилась' })));
@@ -220,11 +217,11 @@ function positionsPane(d, ctx, pick = null) {
   const groups = orders.map((o) => {
     const order = (o.lines || []).map((l, i) => [l, i]).sort((a, b) => !!a[0].cancelledAt - !!b[0].cancelledAt);
     const rows = order.map(([l, i]) => (l.cancelledAt ? cancelledRow(l, i, span, openLine(l)) : { key: l.id, line: l, expand: () => lineMore(l, o, d, { reload, editable: editableOrder(o), closed: closedStage(o), passports }), cells: [
-      { v: seq(l, i), cls: 'muted' }, posPic(hasPic(l) ? l.photo : null, hasPic(l) ? 'lg' : 'sm'),
+      { v: seq(l, i), cls: 'muted' }, posPic(hasPic(l) ? l.photo : null, hasPic(l) ? 'lg' : 'sm', { fallback: [] }),
       h('div', null, l.title, ourLine(l), l.color || l.notes ? h('div', { class: 'muted small' }, [l.color && 'Цвет: ' + l.color, l.notes].filter(Boolean).join(' · ')) : null,
         distributionRow(l, canAdd(o), reload)),
       { v: markOf(l.id), cls: 'num nowrap' },
-      { v: `${qty(l.qty)} ${l.unit || ''}`, cls: 'num nowrap' }, ...(showShip ? [{ v: l.shipped ? `${qty(l.shipped)} из ${qty(l.qty)}` : '', cls: 'num nowrap muted' }] : []), ...(showColor ? [{ v: l.color || '', cls: 'muted' }] : []),
+      { v: `${qty(l.qty)} ${l.unit || ''}`, cls: 'num nowrap' }, ...(showShip ? [{ v: l.shipped ? shippedText(l) : '', cls: 'num nowrap muted' }] : []), ...(showColor ? [{ v: l.color || '', cls: 'muted' }] : []),
 ] }));
     return { head: many ? contractHead(o, many) : null, rows, foot: contractFoot(o, many) }; // один договор — без строки-заголовка: чистая таблица (владелец 15.11)
   });
@@ -298,7 +295,7 @@ function runPane(d, ctx) {
     if (!secs.length) return null;
     return orders.length > 1 ? sec('Договор ' + (o.orderNo || '—') + (o.customer ? ' · ' + o.customer : ''), 'neutral', null, ...secs) : stack(...secs);
   });
-  box.append(...[!['closed', 'cancelled', 'shipped', 'ready', 'partly'].includes(d.stage) && readinessBlock(d, reload), ...perContract].filter(Boolean));
+  box.append(...[!['closed', 'cancelled', 'shipped', 'ready'].includes(d.stage) && readinessBlock(d, reload), ...perContract].filter(Boolean));
   if (!box.children.length) box.append(h('p', { class: 'muted' }, 'Здесь пока ничего нет.'));
   if (want) setTimeout(() => box.querySelector(`[data-sub="${want}"]`)?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }), 150);
   return box;

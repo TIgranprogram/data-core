@@ -6,7 +6,7 @@ import { actions, button, card, confirmDlg, iconButton, link, section, stack, to
 import { busyBtn } from '../ui/kit/busy.js';
 import { bindBasketRequestDrag, canMoveBasketRequests, chooseRequestBasket } from './request-basket-moves.js';
 import { basketDetailsBody, basketLineTitle } from './basket-line-details.js';
-import { basketLineFacts, basketLineLabel } from './basket-line-facts.js';
+import { basketLineFacts, basketLineIdentity, basketLineLabel, catalogSizeLabel } from './basket-line-facts.js';
 import { requestPositionBody } from './request-position-card.js';
 import { pipeOrder } from './request-cart-pipe-input.js';
 import { basketGroups } from './request-supplier-groups.js';
@@ -107,11 +107,33 @@ export function compactBasketLine(row, { showInvoice, lineMoney, rowFoot, bindDr
   return card({ size: 'M', variant: 'table', body: line, actions: rowFoot?.(row) });
 }
 
+// В просмотре уточняем лишь одноимённые строки. Запрос не задерживает открытие корзины.
+function basketSizes(entries) {
+  if (!session.sees('stock')) return;
+  const groups = new Map();
+  for (const row of entries) {
+    if (row.linked || row.pipe || row.variantOnly || !row.name || !/^[a-f0-9]{24}$/i.test(row.materialId)) continue;
+    const key = row.name.trim().toLowerCase();
+    if (!groups.has(key)) groups.set(key, new Set());
+    groups.get(key).add(row.materialId);
+  }
+  const ids = [...new Set([...groups.values()].filter(group => group.size > 1).flatMap(group => [...group]))];
+  const pending = new Map();
+  for (let i = 0; i < ids.length; i += 100) {
+    const batch = ids.slice(i, i + 100);
+    const lookup = api('/stock/items', { query: { ids: batch.join(','), limit: batch.length } })
+      .then(({ items }) => new Map(items.map(item => [item.materialId, item]))).catch(() => new Map());
+    for (const id of batch) pending.set(id, lookup);
+  }
+  return pending;
+}
+
 export function renderBasketLines(basket, {
   limit = Infinity, onOrder, onRefresh, movable = true, details = false,
   supplierMenu = details, suppliers, canChangeSupplier = movable, entries = basketEntries(basket), groupInvoice, rowFoot, stageDrag, showInvoice = true, lineMoney, compactBoard = false, onInvoiceDrop, foldGroups,
-  showGroupCount = false,
+  showGroupCount = false, showSizes = false,
 } = {}) {
+  const sizes = showSizes && basketSizes(entries);
   const groups = basketGroups(entries);
   const source = { id: basket.id, revision: basket.revision };
   const canMove = rows => movable && canMoveBasketRequests(rows);
@@ -146,7 +168,7 @@ export function renderBasketLines(basket, {
       });
       const pair = pipeOrder(row, row.qty);
       const quantity = pair ? `${pair.pieces} шт · ${pair.metres} м` : undefined;
-      const name = basketLineLabel(row);
+      const name = catalogSizeLabel(row, basketLineLabel(row));
       const canChange = supplierMenu && canChangeSupplier && canMoveBasketRequests([row]);
       const facts = basketLineFacts(row);
       const body = title => stack(...requestPositionBody(row, {
@@ -178,8 +200,17 @@ export function renderBasketLines(basket, {
       if (row.linked && supplierMenu) toggle.setAttribute('aria-label', name);
       toggle.setAttribute('aria-expanded', 'false');
       toggle.setAttribute('aria-controls', detail.id);
+      const label = row.linked ? null : h('strong', null, name);
+      if (label && sizes) sizes.get(row.materialId)?.then(items => {
+        if (!label.isConnected) return;
+        const { size } = basketLineIdentity(row, items.get(row.materialId));
+        const title = catalogSizeLabel(row, name, size);
+        label.textContent = title;
+        toggle.setAttribute('aria-label', 'Подробности: ' + title);
+        detail.setAttribute('aria-label', 'Подробности: ' + title);
+      });
       const title = row.linked && supplierMenu ? toggle
-        : actions(row.linked ? link({ label: basketLineTitle(facts), href: requestHref(row) }) : h('strong', null, name), toggle);
+        : actions(label || link({ label: basketLineTitle(facts), href: requestHref(row) }), toggle);
       const foot = details && row.linked && canMove([row]) ? [
         move([row], name),
         onOrder ? control('В «Заказать»', 'В «Заказать»: ' + name, () => onOrder({ linked: [row] })) : null,

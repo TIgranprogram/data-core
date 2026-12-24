@@ -283,7 +283,8 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
     paintBar();
     let submitted = false;
     try {
-      const saved = await saveCatalogBasket(draft, serializeBasket(draft.rows, numberOf), persist);
+      const saved = await saveCatalogBasket(draft, serializeBasket(draft.rows, numberOf), key);
+      if (saved === 'review') { sharing = false; toFormation(); return; }
       if (saved === undefined) { sharing = false; paintBar(); return; }
       if (!saved?.id) throw new Error('Сервер не подтвердил сохранение корзины');
       submitted = saved.state === 'submitted';
@@ -293,8 +294,7 @@ function makeForm(standalone, items, key, draft, catalogError, demo = false, bas
       toastError(e, 'сохранить корзину');
       return;
     } finally { sharing = false; controls.forEach(el => { el.disabled = false; }); }
-    // Маршрутизатор не закрывает занятую панель. После подтверждения
-    // сразу очищаем ещё и форму, а не только локальное хранилище.
+    // После подтверждения очищаем и форму, пока маршрутизатор ждёт освобождения панели.
     draft = { rows: [], pending: null };
     if (catalogEntry) activeDraft = draft;
     storeCart(key, draft);

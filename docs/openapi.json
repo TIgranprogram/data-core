@@ -7186,7 +7186,14 @@
         ],
         "responses": {
           "200": {
-            "description": ""
+            "description": "Позиция прайса или склада в пределах доступной области.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupplierCatalogRowDto"
+                }
+              }
+            }
           }
         },
         "tags": [
@@ -30124,6 +30131,10 @@
           },
           "materialArticle": {
             "type": "string"
+          },
+          "materialSize": {
+            "type": "string",
+            "description": "Размер из сортамента доступного материала. Только для внутренней сессии с доступом к складу. При отсутствии размера или доступа поле опущено."
           },
           "stockQty": {
             "type": "number",

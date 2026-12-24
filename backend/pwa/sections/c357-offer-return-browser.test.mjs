@@ -13,7 +13,7 @@ const rows = Array.from({ length: 60 }, (_, i) => ({
   total: 480000 + i, status: 'draft', items: [],
 }));
 
-test('C357 · возврат к строке КП после поиска', async t => {
+async function fixture(t, secondPage) {
   const browser = await chromium.launch({ executablePath: findBrowser() });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 800 }, serviceWorkers: 'block' });
@@ -44,10 +44,18 @@ test('C357 · возврат к строке КП после поиска', asyn
     const row = rows.find(r => path === '/api/offers/' + r.id);
     return route.fulfill({ json: row || { items: [], total: 0, page: 1, limit: 25 } });
   });
+  if (secondPage) await page.route(url => url.pathname === '/api/offers' && url.searchParams.get('page') === '2', secondPage);
   await page.goto(base + '/app/#offers');
   const number = i => page.getByText(rows[i].number, { exact: true }).first();
   await number(0).waitFor();
   const search = page.getByPlaceholder('КП, заказчик, объект, позиция…');
+  return { page, number, search, errors };
+}
+
+test('C357 · возврат к строке КП после поиска', async t => {
+  const { page, number, search, errors } = await fixture(t);
+  await page.locator('th.sortable').filter({ hasText: '№ КП' }).click();
+  await page.waitForURL(/sort=number/);
   await search.fill('КП-');
   await number(0).waitFor({ state: 'hidden' });
   assert.equal(await number(46).count(), 0);
@@ -81,6 +89,8 @@ test('C357 · возврат к строке КП после поиска', asyn
     assert.equal(await search.inputValue(), 'КП-');
     assert.equal(await number(0).count(), 0);
     await page.waitForFunction(label => document.activeElement?.getAttribute('aria-label') === label, 'Сведения · ' + rows[46].number);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), label);
     const after = await page.evaluate(() => document.activeElement.closest('tr').getBoundingClientRect().toJSON());
     assert.ok(after.height > 0 && Math.abs(after.y - before.y) < before.height, action + ' · позиция строки');
   }
@@ -89,3 +99,59 @@ test('C357 · возврат к строке КП после поиска', asyn
   assert.equal(await search.inputValue(), 'КП-');
   assert.deepEqual(errors, []);
 });
+
+for (const choice of ['Повторить', 'Сведения', 'Открыть карточку', 'Поиск', 'Свернуть']) {
+  test('C357 · повтор второй страницы КП · ' + choice, async t => {
+    const fail = Promise.withResolvers(), resume = Promise.withResolvers();
+    let manual = false;
+    const second = req => {
+      const url = new URL(req.url());
+      return url.pathname === '/api/offers' && url.searchParams.get('page') === '2';
+    };
+    const { page, search, errors } = await fixture(t, async route => {
+      if (!manual) {
+        await fail.promise;
+        return route.fulfill({ status: 503, json: { message: 'Вторая страница недоступна' } });
+      }
+      await resume.promise;
+      return route.fallback();
+    });
+    const wrap = page.locator('.table-wrap:visible').first();
+    const button = name => page.getByRole('button', { name, exact: true });
+    const toggle = button('Сведения · ' + rows[22].number);
+    const open = button('Открыть карточку');
+    const labels = () => wrap.locator('.registry-toggle').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+    const expected = rows.map(r => 'Сведения · ' + r.number);
+    const position = () => toggle.evaluate(el => [el.closest('.table-wrap').scrollTop, el.getBoundingClientRect().y]);
+    const automatic = page.waitForRequest(second);
+    await wrap.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    await automatic;
+    await toggle.click();
+    await open.waitFor();
+    fail.resolve();
+    await button('Повторить').waitFor();
+    assert.deepEqual(await labels(), expected.slice(0, 25));
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+
+    // Задерживаем ответ повтора, чтобы успеть изменить выбор пользователя.
+    manual = true;
+    const retry = page.waitForRequest(second);
+    await button('Повторить').press('Enter');
+    await retry;
+    if (choice === 'Свернуть') await button(choice).click();
+    if (choice === 'Сведения') await toggle.focus();
+    if (choice === 'Открыть карточку') await open.focus();
+    if (choice === 'Поиск') await search.focus();
+    const focused = choice === 'Поиск' ? search : choice === 'Открыть карточку' ? open : toggle;
+    const before = await position();
+    resume.resolve();
+    await button(expected[49]).waitFor();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    assert.deepEqual(await labels(), expected.slice(0, 50));
+    assert.equal(await toggle.getAttribute('aria-expanded'), String(choice !== 'Свернуть'));
+    assert.equal(await wrap.locator('.registry-preview').count(), choice === 'Свернуть' ? 0 : 1);
+    assert.equal(await focused.evaluate(el => el === document.activeElement), true);
+    assert.ok((await position()).every((v, i) => Math.abs(v - before[i]) < 2));
+    assert.deepEqual(errors, []);
+  });
+}

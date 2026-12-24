@@ -81,16 +81,23 @@ export function newTemplates(companies) {
   const cards = companies.map(c => {
     const details = stack();
     async function show() {
+      if (!allowed()) return;
+      details.replaceChildren(hint('Загружаем шаблон…'));
       try {
         const { template: t } = await api(templateEndpoint(c.id));
         const layout = { classic: 'Таблица', compact: 'Письмо', photo: 'Фотолист' }[t.layout];
+        const terms = [['Оплата', t.payment], ['Поставка', t.delivery], ['Гарантия', t.warranty], ['Реквизиты', t.details]]
+          .filter(([, value]) => value?.trim());
         details.replaceChildren(h('strong', null, layout || 'Макет фирмы'),
-          ...[['Оплата', t.payment], ['Поставка', t.delivery], ['Гарантия', t.warranty], ['Реквизиты', t.details]]
-            .filter(([, value]) => value).map(([label, value]) => hint(label + ' · ' + value)));
-      } catch (e) { details.replaceChildren(hint(errText(e), 'danger')); }
+          ...terms.map(([label, value]) => h('div', null, h('b', null, label), h('div', null, value))),
+          ...(terms.length ? [] : [hint('Условия не указаны')]));
+      } catch (e) {
+        details.replaceChildren(hint(errText(e), 'danger'), button({ label: 'Повторить', size: 'S', onClick: show }));
+      }
     }
-    return stack(h('strong', null, c.name), hint(c.hasBlank ? 'Бланк загружен' : 'Нет бланка для пакета'),
-      ...(allowed() ? [button({ label: 'Посмотреть шаблон', size: 'S', onClick: show })] : []), details);
+    if (allowed()) show();
+    return card({ variant: 'table', body: stack(h('strong', null, c.name),
+      hint(c.hasBlank ? 'Бланк загружен' : 'Нет бланка для пакета'), details) });
   });
   return h('div', { 'data-offer-new-templates': '' }, cards);
 }

@@ -209,3 +209,52 @@ test('C318 · привязка предложения · запоздавший 
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
 });
+
+test('C366 · связь со складом сохраняет выбранную длину после запоздалого ответа', { timeout: 30000 }, async t => {
+  const { page, open, writes, errors } = await fixture(t, 'soft', 1366);
+  const materials = [30, 40].map(length => ({
+    ...item('bolt-' + length, 'Болт М10', null), assortment: 'М10×' + length, dims: { length },
+  }));
+  const control = [
+    { ...item('full', 'Болт М10x50', null), assortment: 'М10×50', dims: { length: 50 } },
+    { ...item('dims', 'Болт М10', null), dims: { length: 60 } },
+  ];
+  const started = race(), release = race();
+  await page.route('**/api/stock/items?*', async route => {
+    const size = new URL(route.request().url()).searchParams.get('catalogLength');
+    if (size === '30') { started.resolve(); await release.promise; }
+    const rows = [...materials, ...control].filter(it => !size || String(it.dims.length) === size);
+    const length = ['30', '40', '50', '60'].map(id => ({ id, label: id, count: 1 }));
+    await route.fulfill({ json: { ...list(rows), catalogFacets: {
+      family: [{ id: 'bolt', label: 'Болты', count: 4 }], length, thread: [], type: [], pitch: [], standard: [],
+    } } });
+  });
+  const dialog = await open();
+  const search = dialog.getByLabel('Поиск по складу', { exact: true });
+  const options = btn(dialog, /^Выбрать: Болт/);
+  await search.fill('Болт');
+  await options.nth(3).waitFor();
+  const labels = await options.evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+  assert.deepEqual(labels, ['Выбрать: Болт М10×30', 'Выбрать: Болт М10×40',
+    'Выбрать: Болт М10x50', 'Выбрать: Болт М10 · длина 60 мм']);
+  await dialog.locator('[data-fk="v:length:30"]').click();
+  await started.promise;
+  assert.equal(await options.count(), 0);
+  await search.fill('Бол');
+  await options.nth(3).waitFor();
+  await dialog.locator('[data-fk="v:length:40"]').click();
+  await options.first().waitFor();
+  const late = page.waitForResponse(r => new URL(r.url()).searchParams.get('catalogLength') === '30');
+  release.resolve();
+  await (await late).finished();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await options.count(), 1);
+  await btn(dialog, labels[1]).click();
+  await dialog.getByText('Выбрано: Болт М10×40', { exact: true }).waitFor();
+  const saved = page.waitForResponse(r => r.request().method() === 'PATCH');
+  await btn(dialog, 'Сохранить').click();
+  await saved;
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].materialId, 'bolt-40');
+  assert.deepEqual(errors, []);
+});

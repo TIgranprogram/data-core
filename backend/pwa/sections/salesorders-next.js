@@ -1,5 +1,7 @@
 // «Что дальше» по заказу для карточки доски (ORDERS-BOARD). Чистая функция, без DOM.
 // Возвращает { text, tone, btn?: { label, href | stage } }; stage — смена этапа (кнопка только при праве правки).
+import { plural } from '../core/format.js';
+
 const q = encodeURIComponent;
 
 export const liveLines = (o) => (o.lines || []).filter(l => !l.cancelledAt);
@@ -52,10 +54,10 @@ export function nextStep(r) {
   if (r.stage === 'new' && (!r.lineCount || r.emptyContractCount > 0)) s = { text: 'Добавьте позиции', tone: 'neg', btn: { ...open, label: '+ Позиция', href: open.href + '&tab=add' } };
   else if (n.unassigned > 0 && ['new', 'production'].includes(r.stage)) s = { text: `Распределите ${n.unassigned} поз.: выберите изделие или услугу`, tone: 'neg', btn: { label: 'Распределить', href: `#salesorders?open=${k}&tab=distribute` } };
   else if (n.waiting > 0 && ['new', 'production'].includes(r.stage)) s = { text: `Ждут проектировщика: ${n.waiting}`, tone: 'muted', btn: open };
-  else if (r.stage === 'new' && n.design > 0 && r.orderIds?.length === 1) s = { text: `Проектирование: ${n.design} задач в работе`, tone: 'muted', btn: { label: 'В проектирование', href: `#design?orderId=${q(r.orderIds[0])}` } };
+  else if (r.stage === 'new' && n.design > 0 && r.orderIds?.length === 1) s = { text: `Проектирование: ${n.design} ${plural(n.design, 'задача', 'задачи', 'задач')} в работе`, tone: 'muted', btn: { label: 'В проектирование', href: `#design?orderId=${q(r.orderIds[0])}` } };
   else if (r.stage === 'new') s = { text: 'Проверьте позиции и задачи проектирования', tone: 'muted', btn: open };
-  else if (r.stage === 'production' && n.requests > 0) s = { text: `Ждём материалы: ${n.requests} заявок`, tone: 'muted', btn: { label: 'Заявки', href: `#requests?q=${k}` } };
-  else if (r.stage === 'production' && n.work > 0) s = { text: `Изготовление: ${n.work} заданий в работе`, tone: 'muted', btn: r.orderIds?.length === 1 ? { label: 'Работа', href: `#work?orderId=${q(r.orderIds[0])}` } : r.orderIds?.length ? open : { label: 'Работа', href: `#work?q=${k}` } };
+  else if (r.stage === 'production' && n.requests > 0) s = { text: `Ждём материалы: ${n.requests} ${plural(n.requests, 'заявка', 'заявки', 'заявок')}`, tone: 'muted', btn: { label: 'Заявки', href: `#requests?q=${k}` } };
+  else if (r.stage === 'production' && n.work > 0) s = { text: `Изготовление: ${n.work} ${plural(n.work, 'задание', 'задания', 'заданий')} в работе`, tone: 'muted', btn: r.orderIds?.length === 1 ? { label: 'Работа', href: `#work?orderId=${q(r.orderIds[0])}` } : r.orderIds?.length ? open : { label: 'Работа', href: `#work?q=${k}` } };
   else if (r.stage === 'production' && r.readiness?.ready) s = { text: 'Всё готово — отметьте готовность к отгрузке', tone: 'ok', btn: { label: 'Готов к отгрузке', stage: 'ready' } };
   else if (r.stage === 'production') s = { text: 'Не готово: см. «Готовность» в заказе', tone: 'muted', btn: open };
   else if (r.stage === 'ready') s = passportsStep(r, k);

@@ -273,7 +273,7 @@ function createSchedule(el, p0, set, extra0 = {}, host = {}) {
       window.dispatchEvent(new Event('data-changed'));
       await load();
     } catch (e) {
-      if (e.status === 409) toast('План изменил другой человек — Гант обновлён');
+      if (e.status === 409) toast('План изменился. Перенос не сохранён', { tone: 'warn' });
       else toastError(e, resizeEnd ? 'изменить срок' : 'переставить шаг');
       await load();
       throw e;

@@ -14,10 +14,11 @@ export function readCart(key) {
 export function storeCart(key, draft) {
   retained.set(key, draft);
   try {
-    if (draft.rows.length || draft.pending) localStorage.setItem(key, JSON.stringify(draft));
+    if (draft.rows.length || draft.pending || draft.shareAttempt) localStorage.setItem(key, JSON.stringify(draft));
     else localStorage.removeItem(key);
     retained.delete(key);
-  } catch { /* Память сеанса доступна при блокировке хранилища. */ }
+    return true;
+  } catch { return false; } // В памяти сеанса черновик остаётся доступен.
 }
 
 export const storageUnavailable = 'Не удалось сохранить отправку в браузере. Освободите место в хранилище сайта или разрешите запись и попробуйте снова.';

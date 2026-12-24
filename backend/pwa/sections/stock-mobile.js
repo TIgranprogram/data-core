@@ -1,38 +1,25 @@
+import { arrivalGroups } from './stock-arrivals.js';
 import { api, session } from '../core/api.js';
+import { createStockMove } from './stock-mobile-retry.js';
+import { newKey } from '../core/write-retry.js';
 import { h } from '../core/dom.js';
 import { qty as fmt } from '../core/format.js';
 import { paintOrder } from '../core/order-color.js';
 import { mobile, segmented, errText, toast, catArt } from '../ui/kit/index.js';
 import { orderLabel } from './salesorders.js';
 import { ordersLookup } from '../core/orders-lookup.js';
-import { lookupCode } from './qr.js';
+import { createStockScope } from './stock-mobile-scope.js';
+import { createStockQr } from './stock-mobile-qr.js';
 import { loadZones, setZone, zoneNow, zoneQuery } from '../core/zone.js';
 
-/*
- * «Склад (телефон)» — ассистент кладовщика: главный «Выдать» / «Принять» + лента за 7 дней с переключателем «Принято | Выдано».
- * Склад и «Выйти» — в настройках (шестерёнка). Собрана из эталонов kit «mobile» + kit.segmented для ленты.
- * Операции — те же вызовы, что у склада (POST /stock/batch, POST /supply/requests/:id/receive).
- * QR: кнопка «Сканировать QR» (mobile.scan) и вход по ссылке #stock-mobile?q=<код>.
- * Надёжность (DESIGN-MOBILE §2–3): запрос ≤ 15 с, ошибки шагов — с «Повторить», общий перехват ошибок экрана, справочники — кэш на сеанс.
- */
-const { screen, bigButton, choice, tiles, feed, dateChoice, qty, textField, drill, error, scan, scanSupported } = mobile;
-const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
-const call = (path, opts = {}) => api(path, { timeout: 15000, ...opts });
-const memo = new Map();
-/** Справочник один раз за сеанс (ключ учитывает склад); сбой кэш не запоминает. */
-const once = (key, load) => { if (!memo.has(key)) memo.set(key, load().catch((e) => { memo.delete(key); throw e; })); return memo.get(key); };
+/** «Склад (телефон)» — выдача, приёмка, лента за 7 дней и QR (#stock-mobile?q=<код>).
+ * Надёжность и повтор — DESIGN-MOBILE §2–3, ключи действуют до выхода из раздела. */
+const { screen, bigButton, choice, tiles, feed, dateChoice, qty, textField, drill, error } = mobile;
 const askedKey = () => 'dc-stock-zone-asked-' + (session.user?.id || 'u');
-/** Последний получатель выдачи в этой вкладке — чтобы не выбирать заказ снова. */
-let lastIssue = null; // { target, where }
-/** Режим ленты на главном: in = принятое, out = выданное (за сеанс вкладки). */
-let feedKind = 'out';
 /** Стандарт в конце названия («…, DIN 603», «ГОСТ 7798-70») — вниз мелко; крупно остаётся название и размер. */
 export const splitStd = (name) => { const m = /,?\s*((?:DIN|ГОСТ|ISO|ОСТ|ТУ)\s*[\w.\-–]+)\s*$/i.exec(name || ''); return m ? { name: name.slice(0, m.index).trim(), std: m[1] } : { name: name || '', std: '' }; };
 /** Короткое имя для мобильных списков — без ГОСТ/DIN в конце, без лишней длины. */
 const shortName = (name) => { const n = splitStd(name || '').name || name || ''; return n.length > 48 ? n.slice(0, 47) + '…' : n; };
-/** Ключ цвета счёта — как в заявках (requests.js group). */
-const invColorId = (r) => (r?.invoiceId ? String(r.invoiceId) : (r?.invoiceNo ? 'n:' + r.invoiceNo : ''));
-const invTitle = (r) => (r?.invoiceNo ? `№ ${r.invoiceNo}` : 'Без №');
 /** Артикул для рабочего: внутренний код «СКЛ-…» не показываем (это не артикул, АР.1). */
 const artOf = (it) => (it.article && !/^СКЛ-/i.test(it.article) ? it.article : '');
 const dm = (d) => { const x = new Date(d); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}`; };
@@ -49,7 +36,7 @@ const groupBy = (rows, keyOf, titleOf, colorOf) => {
 };
 
 /** Выбор позиции без клавиатуры: категории плитками (рисунок — из справочника или по названию) → позиции с остатком. */
-const itemDrill = (onPick, scanBtn) => drill({ extra: scanBtn, empty: 'Позиций нет',
+const itemDrill = (once, call, onPick, scanBtn) => drill({ extra: scanBtn, empty: 'Позиций нет',
   levels: [
     { title: '', tiles: true, load: async () => (await once('cats:' + zoneNow(), () => call('/stock/categories', { query: zoneQuery() }))).items.filter((c) => c.id !== 'none')
       .map((c) => ({ value: c.id, label: c.name, art: catArt(c.name) /* только встроенные рисунки: разметку с сервера в страницу не вставляем */ })) },
@@ -62,30 +49,25 @@ export const stockMobile = {
   title: 'Склад',
   mount(el, { params } = {}) {
     let alive = true;
-    const show = (node) => { if (!alive) return; el.replaceChildren(node); window.scrollTo(0, 0); };
+    const scope = createStockScope();
+    const { once } = scope;
+    const active = () => alive && scope.current();
+    const call = async (path, opts = {}) => {
+      scope.check();
+      const result = await api(path, { timeout: 15000, ...opts });
+      scope.check();
+      return result;
+    };
+    const move = createStockMove(call);
+    let qr;
+    const show = (node) => { if (!active()) return; qr?.cancel(); el.replaceChildren(node); window.scrollTo(0, 0); };
     const failMsg = (e) => (!e?.status ? (e?.timeout ? 'Сервер долго отвечает. Повторите.' : 'Нет связи. Ничего не потеряно — повторите, когда появится связь.') : (errText(e) || 'Не получилось. Попробуйте ещё раз.'));
     const failed = (e, retry) => error(failMsg(e), { onRetry: retry });
     const onErr = (ev) => { if (/ResizeObserver/.test(ev?.message || '')) return; show(screen({ body: [error('Что-то пошло не так.', { onRetry: () => home() })] })); };
     window.addEventListener('error', onErr); window.addEventListener('unhandledrejection', onErr);
 
-    /** Считанный код → позиция склада (с остатком) или понятное сообщение. */
-    const itemByText = async (text) => {
-      const r = await lookupCode(text);
-      if (!r.ok) return { fail: r };
-      if (r.data.entityType !== 'S') return { fail: { message: 'Этот код не для склада. Наведите на наклейку позиции склада.' } };
-      return { item: await call(`/stock/items/${r.data.id}`) };
-    };
-    /** Кнопка «Сканировать QR» над категориями: камера → позиция → onItem; отмена/сбой — назад к выбору. */
-    const scanBtn = (onItem, back) => (scanSupported() ? bigButton({ label: 'Сканировать QR', tone: 'neutral', onClick: () => {
-      const s = scan({ onCancel: back, onCode: async (text) => {
-        let res;
-        try { res = await itemByText(text); } catch (e) { show(screen({ back, body: [failed(e, back)] })); return; }
-        if (res.item) onItem(res.item);
-        else show(screen({ back, body: [error(res.fail.message)], foot: bigButton({ label: 'Найти вручную', tone: 'neutral', onClick: back }) }));
-      } });
-      show(screen({ title: 'Наведите на QR-код', back: () => { s.stop(); back(); }, body: [s.el] }));
-    } }) : null);
-
+    qr = createStockQr({ call, show, failed, home: () => home(), issue, receive, unitOf, artOf });
+    const { scanBtn, fromCode } = qr;
     let zones = [];
     const zoneName = () => zones.find((z) => z.id === zoneNow())?.name || '';
     /** Склад: спрашиваем один раз при первом входе (если доступно несколько); дальше — только в настройках. */
@@ -108,23 +90,21 @@ export const stockMobile = {
       const from = new Date(Date.now() - 7 * 86400e3).toISOString().slice(0, 10);
       const fromMs = Date.now() - 7 * 86400e3;
       if (type === 'in') {
-        const r = await call('/supply/requests', { query: { status: 'received', limit: 200, sort: '-updatedAt' } });
+        const r = await call('/supply/requests', { fresh: true, query: { status: 'received', limit: 200, sort: '-updatedAt' } });
         const rows = (r.items || []).filter((x) => {
           const t = x.receivedAt || x.updatedAt || x.requestDate;
           return t && new Date(t).getTime() >= fromMs;
         });
-        const feedRows = rows.map((x) => ({
-          _inv: x,
-          date: dm(x.receivedAt || x.updatedAt || x.requestDate),
-          text: shortName(x.title || x.materialName || x.name || 'Позиция'),
-          qty: fmt(x.receivedQty || x.qty),
-          unit: x.unit || '',
-          kind: 'in',
+        const groups = arrivalGroups(rows).map(({ title, colorId, items }) => ({
+          title, colorId, items: items.map(x => ({
+            date: dm(x.receivedAt || x.updatedAt || x.requestDate),
+            text: shortName(x.title || x.materialName || x.name || 'Позиция'),
+            qty: fmt(x.receivedQty || x.qty), unit: x.unit || '', kind: 'in',
+          })),
         }));
-        const groups = groupBy(feedRows, (row) => invColorId(row._inv) || 'none', (row) => invTitle(row._inv), (row) => invColorId(row._inv));
-        return { groups: groups.map((g) => ({ title: g.title, colorId: g.colorId, items: g.items })) };
+        return { groups };
       }
-      const r = await call('/stock/movements', { query: { ...zoneQuery(), from, type: 'out', limit: 200, sort: '-date' } });
+      const r = await call('/stock/movements', { fresh: true, query: { ...zoneQuery(), from, type: 'out', limit: 200, sort: '-date' } });
       const moves = (r.items || []).filter((m) => !m.cancelledAt && !m.cancelOf && m.qty);
       const orders = await once('orders:all:lines', () => ordersLookup({ filter: 'all', lines: true }));
       const byOrder = new Map(orders.map((o) => [o.id, o]));
@@ -148,19 +128,21 @@ export const stockMobile = {
     };
     const paintFeed = (box, type) => {
       const empty = feedEmpty(type);
-      box.replaceChildren(feed({ loading: true, empty }));
-      loadFeed(type).then((data) => { if (alive) box.replaceChildren(feed({ ...data, empty })); })
-        .catch((e) => { if (alive) box.replaceChildren(failed(e, () => paintFeed(box, type))); });
+      const loading = feed({ loading: true, empty });
+      box.replaceChildren(loading);
+      const current = () => active() && loading.isConnected; // При А → Б → А у каждой загрузки свой индикатор.
+      loadFeed(type).then((data) => { if (current()) box.replaceChildren(feed({ ...data, empty })); })
+        .catch((e) => { if (current()) box.replaceChildren(failed(e, () => paintFeed(box, type))); });
     };
     const home = () => {
       const box = h('div');
       const seg = segmented({
         label: 'Что показать за неделю',
         items: [{ key: 'out', label: 'Выдано' }, { key: 'in', label: 'Принято' }],
-        value: feedKind,
-        onChange: (k) => { feedKind = k; paintFeed(box, k); },
+        value: scope.feedKind,
+        onChange: (k) => { scope.feedKind = k; paintFeed(box, k); },
       });
-      paintFeed(box, feedKind);
+      paintFeed(box, scope.feedKind);
       show(screen({ title: zoneName() || 'Склад', gear: settings, body: [
         toMain ? bigButton({ label: 'Основной', tone: 'neutral', size: 'sm', onClick: toMain }) : null,
         bigButton({ label: 'Выдать', onClick: () => issue() }),
@@ -172,15 +154,16 @@ export const stockMobile = {
 
     // ---------- Выдача: кому → позиции в корзину (несколько на одного получателя) → одна операция; после успеха — «ещё на того же» ----------
     function issue(preset) {
-      const S = { cart: [], ...(lastIssue ? { target: { ...lastIssue.target }, where: lastIssue.where } : {}) };
+      let cartMessage, sending = false;
+      const S = { cart: [], ...(scope.lastIssue ? { target: { ...scope.lastIssue.target }, where: scope.lastIssue.where } : {}) };
       const inCart = (it) => S.cart.filter((c) => c.item.id === it.id).reduce((a, c) => a + c.qty, 0);
-      const setTarget = (target, where) => { S.target = target; S.where = where; lastIssue = { target: { ...target }, where }; };
+      const setTarget = (target, where) => { S.target = target; S.where = where; scope.lastIssue = { target: { ...target }, where }; };
       const afterTarget = () => { if (S.cart.length) stepCart(); else if (preset) { S.item = preset; stepQty(); } else stepItem(); };
       /** Куда выдаём — только внизу (footHint), сверху длинный текст сдвигает список. */
       const whereHint = () => (S.where || undefined);
       const stepItem = () => {
         const pick = (it) => { S.item = it; stepQty(); };
-        const d = itemDrill(pick, scanBtn(pick, stepItem));
+        const d = itemDrill(once, call, pick, scanBtn(pick, stepItem));
         show(screen({ title: 'Что выдаём?', step: { n: 2, of: 3 }, back: () => { if (!d.up()) (S.cart.length ? stepCart() : stepKind()); },
           body: [d.el], footHint: whereHint() }));
       };
@@ -207,8 +190,8 @@ export const stockMobile = {
       };
       const stepKind = () => {
         const body = [];
-        if (lastIssue?.where && !S.cart.length) {
-          body.push(bigButton({ label: `Снова: ${lastIssue.where}`, onClick: () => { setTarget({ ...lastIssue.target }, lastIssue.where); afterTarget(); } }));
+        if (scope.lastIssue?.where && !S.cart.length) {
+          body.push(bigButton({ label: `Снова: ${scope.lastIssue.where}`, onClick: () => { setTarget({ ...scope.lastIssue.target }, scope.lastIssue.where); afterTarget(); } }));
           body.push(h('p', { class: 'm-empty' }, 'Или выберите другого получателя:'));
         }
         body.push(choice({ items: [{ value: 'order', label: 'На заказ' }, { value: 'person', label: 'На производство' }], onPick: (o) => (o.value === 'order' ? stepOrder() : stepPerson()) }));
@@ -216,7 +199,8 @@ export const stockMobile = {
       };
       /** Заказ → позиции. Сверху — в работе; две кнопки: «Готовые к отгрузке» (ready) и «Полностью отгруженные» (shipped). */
       const stepOrder = async () => {
-        show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
+        const loading = h('div', { class: 'm-empty' }, 'Загружаю…');
+        show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [loading] }));
         let orders = [];
         let shipped = [];
         try {
@@ -224,7 +208,8 @@ export const stockMobile = {
             ordersLookup({ filter: 'active', lines: true }),
             ordersLookup({ filter: 'shipped', lines: true }),
           ]);
-        } catch (e) { show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepOrder)] })); return; }
+        } catch (e) { if (loading.isConnected) show(screen({ title: 'Заказ и позиция', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepOrder)] })); return; }
+        if (!loading.isConnected) return;
         const work = orders.filter((o) => o.stage !== 'ready');
         const ready = orders.filter((o) => o.stage === 'ready');
         const pickOrder = (o, line, lineLabel) => {
@@ -284,11 +269,13 @@ export const stockMobile = {
       };
       /** Кому: отдел → сотрудники; без фамилии — выдача в отдел. */
       const stepPerson = async () => {
-        show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
+        const loading = h('div', { class: 'm-empty' }, 'Загружаю…');
+        show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [loading] }));
         let deps, wts, ppl;
         try {
           [deps, wts, ppl] = await Promise.all(['departments', 'worktypes', 'persons'].map((k) => once('dict:' + k, () => call('/dicts/' + k).then((r) => r.items || []))));
-        } catch (e) { show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepPerson)] })); return; }
+        } catch (e) { if (loading.isConnected) show(screen({ title: 'Кому: отдел', step: { n: 1, of: 3 }, back: stepKind, body: [failed(e, stepPerson)] })); return; }
+        if (!loading.isConnected) return;
         const all = ppl.filter((p) => p.status !== 'fired').map((p) => ({ value: p.id, label: p.name, wt: [p.workTypeId, ...(p.workTypeIds || [])].filter(Boolean) }))
           .sort((x, y) => x.label.localeCompare(y.label, 'ru'));
         const peopleOf = (dep) => { const ids = new Set(wts.filter((w) => w.departmentId === dep.id).map((w) => w.id)); const own = all.filter((p) => p.wt.some((x) => ids.has(x))); return { own: own.length > 0, list: own.length ? own : all }; };
@@ -304,8 +291,8 @@ export const stockMobile = {
       };
       /** Корзина: ещё материалы на того же получателя; выдача одним запросом; после — «ещё в эту позицию?» */
       const stepCart = () => {
-        const clientUid = uid();
         const msg = h('div');
+        cartMessage = msg;
         const toOrder = !!(S.target?.salesOrderId || S.target?.salesOrderLineId);
         const drop = (i) => { S.cart.splice(i, 1); if (S.cart.length) stepCart(); else stepItem(); };
         const cartList = S.cart.length
@@ -321,15 +308,19 @@ export const stockMobile = {
           msg],
           footHint: whereHint(),
           foot: bigButton({ label: S.cart.length > 1 ? `Выдать всё (${S.cart.length} поз.)` : 'Выдать', onClick: async () => {
+            if (sending || !msg.isConnected || !active()) return;
             if (!S.cart.length) { msg.replaceChildren(error('Добавьте хотя бы одну позицию.')); return; }
             msg.replaceChildren();
+            const sent = S.cart.slice(), { target, where } = S;
+            sending = true;
             try {
-              await call('/stock/batch', { method: 'POST', body: { type: 'out', lines: S.cart.map((c) => ({ materialId: c.item.id, qty: c.qty })), clientUid, ...S.target } });
-              const n = S.cart.length;
-              const where = S.where;
-              const target = { ...S.target };
-              lastIssue = { target: { ...target }, where };
-              S.cart = [];
+              await move('/stock/batch', { type: 'out', lines: sent.map((c) => ({ materialId: c.item.id, qty: c.qty })), ...target });
+              if (!active()) return;
+              // Подтверждение относится к отправленным строкам, даже если экран уже пересобран.
+              const n = sent.length;
+              S.cart = S.cart.filter(row => !sent.includes(row));
+              if (!cartMessage.isConnected) return;
+              if (S.cart.length || S.target !== target) return S.cart.length ? stepCart() : stepItem();
               toast(n > 1 ? `Выдано позиций: ${n}` : 'Выдано', { ms: 2500 });
               const againSame = () => { S.target = { ...target }; S.where = where; stepItem(); };
               const otherPos = () => {
@@ -344,10 +335,11 @@ export const stockMobile = {
                 bigButton({ label: toOrder ? 'Нет — другая позиция / заказ' : 'Нет — другой получатель', tone: 'neutral', onClick: otherPos }),
                 bigButton({ label: 'На главный', tone: 'ghost', onClick: home }),
               ], footHint: where || undefined }));
-            } catch (e) { msg.replaceChildren(failed(e)); }
+            } catch (e) { if (active() && cartMessage.isConnected) cartMessage.replaceChildren(failed(e)); }
+            finally { sending = false; }
           } }) }));
       };
-      if (preset && lastIssue?.where) { S.item = preset; stepQty(); }
+      if (preset && scope.lastIssue?.where) { S.item = preset; stepQty(); }
       else if (preset) stepKind();
       else stepKind();
     }
@@ -363,7 +355,7 @@ export const stockMobile = {
         msg.replaceChildren();
         try {
           const day = d.value();
-          await call('/stock/batch', { method: 'POST', body: { type: 'count', lines: [{ materialId: item.id, qty: n, expected: item.quantity }], note: `Корректировка остатка на ${day.split('-').reverse().join('.')}`, clientUid: uid() } });
+          await call('/stock/batch', { method: 'POST', body: { type: 'count', lines: [{ materialId: item.id, qty: n, expected: item.quantity }], note: `Корректировка остатка на ${day.split('-').reverse().join('.')}`, clientUid: newKey() } });
           const fresh = await call(`/stock/items/${item.id}`);
           toast(`Остаток: ${fresh.name} · ${fmt(fresh.quantity)} ${unitOf(fresh)}`, { ms: 3000 });
           backTo(fresh);
@@ -391,7 +383,7 @@ export const stockMobile = {
           ] }));
           return;
         }
-        const groups = groupBy(rows, (r) => invColorId(r) || 'none', invTitle, invColorId);
+        const groups = arrivalGroups(rows);
         if (!openInv.size) groups.forEach((g) => openInv.add(g.key));
         const paint = () => {
           const blocks = groups.map((g) => {
@@ -408,7 +400,7 @@ export const stockMobile = {
                 label: shortName(r.title || r.name || 'Позиция'),
                 hint: `ждём ${fmt(r.qty)} ${(r.unit || '').trim()}`.trim(),
               })),
-              onPick: (o) => { S.req = o.value; stepQty(); },
+              onPick: (o) => { S.req = o.value; S.invoiceTitle = g.title; stepQty(); },
             })) : null;
             return paintOrder(h('div', { class: 'm-fg' + (open ? '' : ' is-shut') }, head, body), g.colorId || '');
           });
@@ -420,22 +412,23 @@ export const stockMobile = {
         };
         paint();
       };
-      const stepItem = () => { const pick = (it) => { S.req = { id: null, qty: 1, unit: unitOf(it), name: it.name, materialId: it.id, item: it }; stepQty(); }; const d = itemDrill(pick, scanBtn(pick, stepList)); show(screen({ title: 'Какая позиция?', back: () => { if (!d.up()) stepList(); }, body: [d.el] })); };
+      const stepItem = () => { const pick = (it) => { S.req = { id: null, qty: 1, unit: unitOf(it), name: it.name, materialId: it.id, item: it }; stepQty(); }; const d = itemDrill(once, call, pick, scanBtn(pick, stepList)); show(screen({ title: 'Какая позиция?', back: () => { if (!d.up()) stepList(); }, body: [d.el] })); };
       const stepQty = () => {
         const r = S.req;
         const q = qty({ value: r.qty, unit: r.unit || '' });
         const msg = h('div');
         const name = shortName(r.title || r.name || 'Позиция');
         show(screen({ title: name, back: r.id ? stepList : stepItem, body: [
-          r.invoiceNo ? h('p', { class: 'm-empty' }, `Счёт ${invTitle(r)}`) : null,
+          r.id ? h('p', { class: 'm-empty' }, S.invoiceTitle) : null,
           q.el, msg,
         ], foot: bigButton({ label: 'Принять', onClick: async () => {
           const n = q.value();
           if (!(n > 0)) { msg.replaceChildren(error('Впишите количество больше нуля.')); return; }
           msg.replaceChildren();
           try {
-            if (r.id) await call(`/supply/requests/${r.id}/receive`, { method: 'POST', body: { qty: n, partial: n < r.qty } });
-            else await call('/stock/batch', { method: 'POST', body: { type: 'in', lines: [{ materialId: r.materialId, qty: n }], clientUid: uid() } });
+            if (r.id) await move(`/supply/requests/${r.id}/receive`, { qty: n, partial: n < r.qty });
+            else await move('/stock/batch', { type: 'in', lines: [{ materialId: r.materialId, qty: n }] });
+            if (!active() || !msg.isConnected) return;
             toast(`Принято: ${name} · ${fmt(n)} ${r.unit || ''}`, { ms: 3000 }); home();
           } catch (e) { msg.replaceChildren(failed(e)); }
         } }) }));
@@ -460,22 +453,23 @@ export const stockMobile = {
       } }) }));
     }
 
-    /** Вход по QR-ссылке: «Принять» или «Выдать» эту позицию. */
-    const fromCode = async (text) => {
-      show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
-      let res;
-      try { res = await itemByText(text); } catch (e) { show(screen({ back: home, body: [failed(e, () => fromCode(text))] })); return; }
-      if (!res.item) { show(screen({ back: home, body: [error(res.fail.message)], foot: bigButton({ label: 'Выбрать из списка', tone: 'neutral', onClick: home }) })); return; }
-      const it = res.item;
-      show(screen({ title: it.name, back: home, body: [h('p', null, `На складе: ${fmt(it.quantity)} ${unitOf(it)}${artOf(it) ? ' · ' + artOf(it) : ''}`),
-        bigButton({ label: 'Выдать', onClick: () => issue(it) }), bigButton({ label: 'Принять', tone: 'neutral', onClick: () => receive(it) })] }));
-    };
-
-    const start = () => { if (params?.q) fromCode(params.q); else home(); };
-    show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
-    loadZones().then((zs) => { zones = zs; if (zs.length > 1 && !params?.q && !localStorage.getItem(askedKey())) pickZone(); else start(); }).catch(start);
     let lastQ = params?.q || '';
-    return { update(p) { const q = p?.q || ''; if (q && q !== lastQ) fromCode(q); lastQ = q; },
-      destroy() { alive = false; window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onErr); } };
+    let loaded = false;
+    show(screen({ body: [h('div', { class: 'm-empty' }, 'Загружаю…')] }));
+    loadZones().then(zs => { zones = zs; }, () => {}).then(() => {
+      if (!active()) return;
+      loaded = true;
+      if (lastQ) fromCode(lastQ);
+      else if (zones.length > 1 && !localStorage.getItem(askedKey())) pickZone();
+      else home();
+    });
+    return {
+      update(p) {
+        const q = p?.q || '';
+        if (q === lastQ) return;
+        lastQ = q;
+        if (loaded) q ? fromCode(q) : home();
+      },
+      destroy() { alive = false; qr.cancel(); window.removeEventListener('error', onErr); window.removeEventListener('unhandledrejection', onErr); } };
   },
 };

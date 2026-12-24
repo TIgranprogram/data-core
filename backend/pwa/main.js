@@ -420,7 +420,7 @@ const screenKey = (section, params) => (section === 'passports' ? 'docs' : secti
 /** Параметры адреса, которые принадлежат правой панели (остальное — экрану слева). */
 const keepsWorkOrderFilter = (section, params) => !params.new && (section === 'work' && !params.of
   || section === 'design' && (!params.of || ['designorder', 'designsettings'].includes(params.of)));
-const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'draftLines', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind'];
+const CARD_PARAMS = ['productTab', 'open', 'new', 'of', 'fill', 'title', 'unit', 'categoryName', 'op', 'materialId', 'rid', 'orderId', 'productionNo', 'lid', 'dstatus', 'lineId', 'draftLines', 'article', 'supplierName', 'supplierId', 'priceHint', 'productUrl', 'workerZone', 'workerKind', 'arrival'];
 /**
  * Работа в правой панели не меняет экран слева (решение владельца 2026-11-15): панель открыта, ссылка из неё ведёт
  * к записи другого раздела (#stock?open=…) — экран остаётся, запись открывается справа как of=stock. Выход — ✕ или меню слева.
@@ -610,13 +610,15 @@ async function guardRoute(next) {
 setGuard(async (next) => { const ok = await guardRoute(next); if (ok) approvedRoute = routeKey(next); return ok; });
 
 /** Возвращаем фокус после перерисовки адреса на прежнем экране. */
-function restoreCardFocus({ screen, opener }) {
+function restoreCardFocus({ screen, opener, offerId }) {
   const route = location.hash, generation = routeSeq;
   requestAnimationFrame(() => {
     if (card || mounted !== screen || routeSeq !== generation || location.hash !== route || document.activeElement !== document.body
         || document.querySelector('.modal-back, aside.drawer[role="dialog"]:not([hidden])')) return;
     if (opener?.isConnected && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true });
     if (opener && !opener.isConnected) screen?.list?.focusAfterRemoval?.(opener);
+    // Если таблица перерисована, ищем кнопку по ID КП, а не по номеру строки.
+    if (offerId && document.activeElement === document.body) screen.list.registryButton?.(offerId)?.focus({ preventScroll: true });
     if (document.activeElement === document.body) {
       ui.main.tabIndex = -1;
       ui.main.focus({ preventScroll: true });
@@ -626,6 +628,7 @@ function restoreCardFocus({ screen, opener }) {
 
 /** Карточка: open=<id> или new=1; of=<раздел записи>, если запись другого раздела (на «Сегодня», заявка из склада). */
 const cardKey = (ofName, want, params) => ofName + want + (ofName === 'stock' && params.new?.startsWith('copy:') ? '@' + params.new : '') + (params.fill ? '~' + params.fill : '') + (['stockop', 'resedit', 'specimport', 'compsug'].includes(ofName) ? '@' + (params.op || '') + (params.materialId || '') + (params.rid || '') + (params.orderId || '') + (params.lid || '') : '')
+  + (ofName === 'stockop' && params.arrival != null ? '@arrival:' + params.arrival : '')
   + (ofName === 'stockop' && params.workerZone ? '@' + params.workerZone + ':' + (params.workerKind || '') : '')
   + (ofName === 'invoicecard' && params.draftLines === '1' ? '@draftLines' : '');
 function syncCard(section, params) {
@@ -651,14 +654,15 @@ function syncCard(section, params) {
   }
   const opener = document.activeElement;
   const returnFocus = previousFocus?.screen === mounted ? previousFocus
-    : { screen: mounted, opener: mounted?.list.el.contains(opener) ? opener : null };
+    : { screen: mounted, opener: mounted?.list.el.contains(opener) ? opener : null,
+      offerId: section === 'offers' && ofName === section ? params.open : null };
   trailStep(key);
   closeCard();
   const clear = Object.fromEntries(CARD_PARAMS.map((k) => [k, undefined]));
   if (keepsWorkOrderFilter(section, params)) delete clear.orderId;
   const ctx = {
     close: ({ removed = false } = {}) => {
-      closedCardFocus = removed ? { ...returnFocus, opener: null } : returnFocus;
+      closedCardFocus = removed ? { ...returnFocus, opener: null, offerId: null } : returnFocus;
       card = null;
       closeStep(clear); // открыта шагом — «назад», иначе убрать open= без нового шага (НВ.2)
     },
@@ -735,9 +739,10 @@ async function showApp() {
 function refreshMe() {
   return api('/auth/me').then(async (me) => {
     if (!(me?.id || me?.username)) return;
-    const access = () => JSON.stringify([session.role, session.user?.role, session.user?.isOwner,
+    const access = () => JSON.stringify([session.realUser?.id, session.realUser?.organizationId, session.role, session.user?.role, session.user?.isOwner,
       session.user?.sections, session.user?.stockViews, session.user?.requestCartCreate, session.canMoney, stockView(session.user), session.user?.roleLabel]);
     const was = access();
+    const previous = session.realUser;
     const face = (u) => `${u?.avatar ?? ''}|${u?.displayName ?? ''}`;
     const wasFace = face(session.realUser);
     session.user = { ...session.realUser, ...me };
@@ -746,6 +751,9 @@ function refreshMe() {
     if (getViewAs() && !session.canViewAs) rebuilt = setViewAs(null) !== false && !getViewAs();
     else if (getViewAs() && session.canViewAs) {
       try { rebuilt = await syncViewAsRoles(api); } catch { /* снимок прежний, меню по нему */ }
+      if (!rebuilt && (previous?.id !== session.realUser?.id || previous?.organizationId !== session.realUser?.organizationId)) {
+        resetRequestScope(); rebuildShell(); rebuilt = true;
+      }
     } else if (access() !== was) { resetRequestScope(); rebuildShell(); rebuilt = true; }
     if (!rebuilt && face(session.realUser) !== wasFace) window.dispatchEvent(new CustomEvent('dc:profile'));
   }).catch(() => {});

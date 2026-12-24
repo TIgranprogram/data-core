@@ -1,6 +1,6 @@
 import { api, session } from '../core/api.js';
 import { h } from '../core/dom.js';
-import { plural } from '../core/format.js';
+import { plural, qty } from '../core/format.js';
 import { actions, button, sideForm, sideNote, stack, toast, toastError } from '../ui/kit/index.js';
 import { applyNorm, markStep } from './work-facts.js';
 import { readonlyStepHistory, stepHistoryField } from './work-step-history.js';
@@ -63,6 +63,8 @@ function assigneeMount(fapi) {
   if (sel?.options[0]) sel.options[0].textContent = 'Не назначен';
 }
 
+const normHours = bar => Number.isFinite(bar.hoursPerUnit) ? qty(bar.hoursPerUnit) : '—';
+
 export const wsStep = sideForm({
   id: 'wsstep', title: 'Шаг плана', noun: 'шаг плана',
   canEdit: () => !!session.canEdit,
@@ -85,14 +87,14 @@ export const wsStep = sideForm({
     const b = r.bar;
     return [
       { section: 'Исполнитель и сроки', tone: 'main', fixed: true },
-      { key: '_info', type: 'widget', label: '', wide: true, widget: () => ({ el: sideNote(`Часов по плану: ${round(b.hours)}. Работа: ${b.workTypeName || '—'}. Часть: ${partOf(b)}.`), value: '' }) },
+      { key: '_info', type: 'widget', label: '', wide: true, widget: () => ({ el: sideNote(`Часов по плану: ${qty(round(b.hours))}. Работа: ${b.workTypeName || '—'}. Часть: ${partOf(b)}.`), value: '' }) },
       { key: '_fact', type: 'widget', label: 'Факт', wide: true, widget: () => factWidget(r) },
       { key: 'assigneeId', label: 'Исполнитель', type: 'select', wide: true, options: assigneeOptions(r), mount: assigneeMount, hint: r.assigneeHint },
       { key: 'start', label: 'Начало', type: 'date', span: 1, required: true },
       { key: 'end', label: 'Конец', type: 'date', span: 1, required: true },
       stepHistoryField(r),
       { key: '_norm', type: 'widget', label: 'Норма', wide: true, widget: () => ({
-        el: stack(sideNote(`Часов на 1 шт.: ${round(b.hoursPerUnit)}. Правка нормы — только в изделии («Части и работы»).`),
+        el: stack(sideNote(`Часов на 1 шт.: ${normHours(b)}. Правка нормы — только в изделии («Части и работы»).`),
           session.canEdit ? actions(button({ label: 'Принять как норму', size: 'S', title: 'Записать фактические часы в норму изделия', onClick: async () => {
             try {
               const plan = await api(`/orderline-plans/by-income/${b.incomeId}`);
@@ -123,7 +125,8 @@ export const wsStep = sideForm({
 
 wsStep.card.view = ({ bar, people }) => [
   ['Исполнитель', bar.assigneeId ? people.find((p) => String(p.id) === String(bar.assigneeId))?.name || 'Назначен' : 'Не назначен'],
-  ['Начало по плану', dmy(bar.start)], ['Конец по плану', dmy(bar.end)], ['Часов по плану', round(bar.hours)],
+  ['Начало по плану', dmy(bar.start)], ['Конец по плану', dmy(bar.end)], ['Часов по плану', qty(round(bar.hours))],
+  ['Часов на 1 шт.', normHours(bar)],
   ['Начат', stamp(bar.startedAt) || 'Не отмечено'], ['Закончен', stamp(bar.finishedAt) || 'Не отмечено'],
 ];
 wsStep.card.editSub = wsStep.card.subheading;

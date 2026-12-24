@@ -440,7 +440,7 @@ export function trackLoad(p) {
   Promise.resolve(p).then(end, end);
   return p;
 }
-async function call(path, { method = 'GET', body, query, noWait, fresh, timeout, signal }, scope) {
+async function call(path, { method = 'GET', body, query, noWait, fresh, timeout, signal, writeKey }, scope) {
   assertScope(scope);
   signal?.throwIfAborted();
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '')).toString() : '';
@@ -448,7 +448,7 @@ async function call(path, { method = 'GET', body, query, noWait, fresh, timeout,
   // разбор — у каждого свой, чтобы правка ответа одним местом не задела другое
   const url = path + qs;
   if (method !== 'GET') {
-    const text = await writeSend(url, method, body, noWait, scope, { timeout, signal });
+    const text = await writeSend(url, method, body, noWait, scope, { timeout, signal, writeKey });
     assertScope(scope);
     signal?.throwIfAborted();
     let out;
@@ -486,8 +486,9 @@ function waitInScope(ms, scope, callerSignal) {
   });
 }
 /** SW-6: запись шлёт Idempotency-Key (один на все повторы) и, если сервер на паузе или нет связи, ждёт до 3 минут (core/write-retry.js). Фон — noWait или служебный путь. */
-function writeSend(url, method, body, noWait, scope, { timeout, signal }) {
-  const key = newKey();
+function writeSend(url, method, body, noWait, scope, { timeout, signal, writeKey }) {
+  // Только для повторной отправки той же команды. Остальные записи получают новый ключ.
+  const key = writeKey || newKey();
   const confirmation = method === 'DELETE' || /\/restore(?:\?|$)/.test(url) ? confirmToken?.token : null;
   const once = () => send(url, { method, body, timeout, signal, key, confirmation }, scope);
   if (noWait || isBackgroundPath(url)) return once();

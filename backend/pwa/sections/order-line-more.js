@@ -48,9 +48,16 @@ function executionCard(l, d, rows, acts) {
   return card({ size: 'M', title: 'Выполнение', variant: 'fields', body: stack(design, rows.length ? readonlyGroup({ rows }) : null), actions: acts.filter(Boolean) });
 }
 
+/** Без положительного количества заказа показываем только факт отгрузки. */
+export function shippedText({ shipped, qty: ordered }) {
+  if (!Number.isFinite(shipped)) return '';
+  return qty(shipped) + (Number.isFinite(ordered) && ordered > 0 ? ' из ' + qty(ordered) : '');
+}
+
 /** lineMore(l, o — договор, d — заказ, { reload, editable, closed, passports }) → сетка карточек. passports — pack вкладки (C138). */
 export function lineMore(l, o, d, { reload, editable, passports }) {
   const qtyN = Number(l.qty) || 0, shipped = Number(l.shipped) || 0;
+  const fact = shippedText(l);
   const ownDate = l.shipDate && d.deadline && String(l.shipDate).slice(0, 10) !== String(d.deadline).slice(0, 10);
   const done = (r) => { if (r) reload(); };
   const fail = (e) => toastError(e);
@@ -59,7 +66,7 @@ export function lineMore(l, o, d, { reload, editable, passports }) {
     // заготовки C121 (владелец 15.11: «накидай куски, потом дорабатываем») — порядок: из чего состоит → работы → вложения → документы
     compositionCard(l),
     executionCard(l, d, [
-      ['Отгружено', `${qty(shipped)} из ${qty(qtyN)} ${l.unit || ''}`.trim()],
+      ['Отгружено', fact ? `${fact} ${l.unit || ''}`.trim() : '—'],
       ownDate ? ['Отгрузка', date(l.shipDate)] : null,
     ].filter(Boolean), [
       editable && shipped < qtyN && !l.shipDate && button({ label: 'Отгрузить сегодня', size: 'S', onClick: () => markToday(l, 'shipDate').then(done).catch(fail) }),

@@ -9,6 +9,7 @@ import { dimensionValue, stockAvailability, stockZero, inlineCountAllowed, stock
 import { toast } from '../ui/kit/toast.js';
 import { lookups, unitList } from './lookups.js';
 import { gridField } from './sheet-grid.js';
+import { createStockMove } from './stock-mobile-retry.js';
 
 const PAGE_SIZE = 100;
 const zoneName = 'Деревообработка';
@@ -75,6 +76,8 @@ export const woodItem = {
 
 /** GET /stock/zones задаёт область роли. Без совпадения запрос остатков не выполняется. */
 export function mountWoodGrid() {
+  // До подтверждения неизменённого пересчёта повтор сохраняет оба ключа и исходный expected.
+  const countStock = createStockMove(api);
   let search = '', page = 1, request = 0, destroyed = false, sort = current().params.sort || 'woodSize', availability;
   const body = h('div');
   const searchControl = searchBox({ label: 'Найти материал', placeholder: 'Название или артикул', onSearch(value) {
@@ -110,8 +113,8 @@ export function mountWoodGrid() {
     const count = gridField('pg-in', 'Фактически, ' + name, String(quantity).replace('.', ','), async value => {
       const next = Number(value.replace(',', '.'));
       if (!value || !Number.isFinite(next) || next < 0) throw new Error('Введите неотрицательное количество.');
-      await api('/stock/batch', { method: 'POST', body: { type: 'count', note: zoneName,
-        lines: [{ materialId: id, qty: next, expected: quantity }] } });
+      await countStock('/stock/batch', { type: 'count', note: zoneName,
+        lines: [{ materialId: id, qty: next, expected: quantity }] });
       await load();
     }, !editable || !inlineCountAllowed(item));
     const note = editable ? gridField('pg-note', 'Примечание, ' + name, item.notes || '', async value => {

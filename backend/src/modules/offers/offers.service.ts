@@ -131,7 +131,7 @@ export class OffersService {
       await this.incomes.create({
         orderId, title: line.title, qty: line.qty, unit: line.unit, color: line.color ?? undefined, size: line.size ?? undefined,
         productId: line.productId ?? undefined, unitPrice: line.unitPrice ?? undefined, lineNo: n, clientUid: `${uid}-line-${n}`,
-      }, user?.id, user);
+      }, user?.id, user, 'offer');
     }
     await this.model.updateOne({ _id: o._id }, { $set: { orderId: oid(orderId, 'заказа') } }).exec();
     const h = head as Doc;
@@ -174,7 +174,7 @@ export class OffersService {
       await this.incomes.create({ orderId, title: row.productName, qty: row.quantity, unit: row.unit || 'шт', unitPrice: row.unitPrice,
         color: row.color, size: row.size, lineNo: n, clientUid: `${uid}-line-${row.sourceRowKey || n}`, productId: row.productId ? String(row.productId) : undefined,
         matchingMode: 'manual',
-        sourceLine: row.sourceLine || { documentUid: o.legal.documents.find((d: Doc) => d.kind === 'offer')?.uid || 'offer', rowKey: row.sourceRowKey || String(n), title: row.productName, qty: row.quantity, unit: row.unit || 'шт', unitPrice: row.unitPrice, lineAmount: row.total } }, user?.id, user);
+        sourceLine: row.sourceLine || { documentUid: o.legal.documents.find((d: Doc) => d.kind === 'offer')?.uid || 'offer', rowKey: row.sourceRowKey || String(n), title: row.productName, qty: row.quantity, unit: row.unit || 'шт', unitPrice: row.unitPrice, lineAmount: row.total } }, user?.id, user, 'offer');
     }
     const result = { orderId, productionNo: String((head as Doc).productionNo || ''), orderNo: String((head as Doc).orderNo || orderNo) };
     const done = await this.model.updateOne({ _id: current._id, deletedAt: null, legalVersion: receipt.version, 'orderConversion.uid': uid, 'orderConversion.hash': hash, 'orderConversion.status': 'pending' }, { $set: { orderId: oid(orderId, 'договора'), 'orderConversion.status': 'done', 'orderConversion.result': result } }).exec();

@@ -102,7 +102,7 @@ async function fixture({ pending = true, commit, solo = false, viewed, popout, i
     '../icons.js': { icon: noop },
   };
   const sources = new Map(Object.entries({
-    './card.js': './card.js', './form.js': './form.js', './form-errors.js': './form-errors.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
+    './card.js': './card.js', './card-view.js': './card-view.js', './form.js': './form.js', './form-errors.js': './form-errors.js', '../history.js': '../history.js', './card-menu.js': './card-menu.js', './card-parent.js': './card-parent.js', './toast.js': './toast.js', '../../core/dom.js': '../../core/dom.js',
   }).map(([key, url]) => [key, new SourceTextModule(readFileSync(new URL(url, import.meta.url), 'utf8'), { context })]));
   sources.set('../core/dom.js', sources.get('../../core/dom.js'));
   sources.set('./pop-menu.js', new SourceTextModule(readFileSync(new URL('./pop-menu.js', import.meta.url), 'utf8'), { context }));

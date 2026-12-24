@@ -33,7 +33,20 @@ function unitMode(unit) {
 
 function purchaseName(item) {
   const section = item.assortment?.trim().replace(/^труб[аы]\s*(?=[ø⌀ф\d])/iu, '');
-  if (section) return section;
+  if (section) {
+    // Оба ключа (остатки и выбор длины) используют имя сортамента.
+    // Дополним только сокращённое сечение, сохранив полные подписи и уточнения вроде ВГП.
+    const short = normSearch(section).replace(/^труба (?:круглая |профильная )?/u, '').replace(/\s*мм$/u, '');
+    const round = /^[ø⌀ф]\s*\d+(?:\.\d+)?$/u.test(short);
+    const rect = /^\d+(?:\.\d+)?х\d+(?:\.\d+)?$/u.test(short) && !item.dims?.diameter;
+    if (!round && !rect) return section;
+    const profile = item.sectionProfile;
+    if (profile?.state === 'complete' && profile.label) return profile.label;
+    const wall = positive(item.dims?.thickness);
+    if (!wall || profile?.state === 'conflict') return section;
+    const size = short.replace(/^[ø⌀ф]\s*/u, 'Ø').replace('х', '×').replaceAll('.', ',');
+    return size + '×' + String(wall).replace('.', ',');
+  }
   const { diameter, width, height, thickness } = item.dims || {};
   const dim = value => String(value).replace('.', ',');
   if (thickness > 0 && diameter > 0) return 'Ø' + [diameter, thickness].map(dim).join('×');

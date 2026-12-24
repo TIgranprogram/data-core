@@ -12,16 +12,19 @@ let list = null; let cur = ''; let promise = null; let owner = ''; let at = 0;
 const TTL = 60000; // склады переименовали или поменяли категории — через минуту новый список без «Обновить страницу»
 
 export function loadZones() {
-  const me = String(session.user?.id || '');
+  const me = JSON.stringify([session.user?.id, session.realUser?.organizationId]);
   if (owner !== me) { owner = me; list = null; cur = ''; promise = null; }
   if (promise && Date.now() - at > TTL) promise = null;
-  if (!promise) at = Date.now();
-  promise ??= api('/stock/zones').then((r) => {
+  if (promise) return promise;
+  at = Date.now();
+  const pending = api('/stock/zones').then((r) => {
+    if (promise !== pending || owner !== me) return [];
     list = r.items || [];
     if (list.length < 2) cur = '';
     else { const saved = read(); cur = (list.find((z) => z.id === saved) || list.find((z) => z.isDefault) || list[0]).id; }
     return list;
-  }).catch((e) => { promise = null; throw e; });
+  }).catch((e) => { if (promise === pending) promise = null; throw e; });
+  promise = pending;
   return promise;
 }
 

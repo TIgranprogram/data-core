@@ -61,6 +61,7 @@ async function fixture(t, { width = 1920, user = role, zone = true, items = samp
       }
       if (pathname === '/api/stock/batch') {
         const line = body.lines[0]; records.find(r => r.id === line.materialId).quantity = line.qty;
+        return route.fulfill({ status: 201, json: { batchId: 'wood-count', type: body.type, items: records } });
       }
       return route.fulfill({ json: { items: [], counts: {}, metrics: {}, feed: [], week: [] } });
     }

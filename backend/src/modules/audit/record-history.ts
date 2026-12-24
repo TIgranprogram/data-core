@@ -57,6 +57,12 @@ export function withChanges<T extends { action?: unknown; details?: unknown }>(i
     const det = it.details as { after?: Record<string, unknown>; before?: Record<string, unknown>; partial?: boolean; meta?: { via?: string; rule?: string } } | undefined;
     const after = det?.after;
     const snap = after && typeof after === 'object' && !Array.isArray(after) ? after : null;
+    // Перенос заявки в корзину возвращает лишь { id, deleted }. Эти события не правят поля.
+    // Снимок после восстановления нужен как основа для следующей настоящей правки.
+    if (it.action === 'supply.request.deleted' || it.action === 'supply.request.restored') {
+      if (it.action === 'supply.request.restored' && snap) prev = snap;
+      return { ...it, changes: [] as Change[], first: i === 0 };
+    }
     // Правки CRM могут не иметь снимка. У возврата поля и правки суммы или количества есть собственная пара значений.
     const supplyEdit = it.action === 'admin.override' && ['supply.invoiced_line', 'supply.price_after_receipt'].includes(det?.meta?.rule ?? '');
     const exact = !!(snap && det?.before && (supplyEdit || (det.partial && det.meta?.via === 'supply.request.restore-text')));

@@ -22,7 +22,7 @@ export const zoneOf = (page: number, zones?: Zones): Zone => {
 /**
  * Разбивка строк таблицы по страницам. `startY` — где на стр. 1 начинается таблица (после шапки КП),
  * `headH` — высота заголовка таблицы (повторяется на каждой странице), `tailH` — высота блока «Итого».
- * Строка не разрывается; «Итого» не остаётся один: не влез — на новую страницу уходит и последняя строка.
+ * Строки не разрываются. По возможности переносим последнюю строку вместе с итогом.
  * Возвращает индексы строк по страницам (`pages.length` ≥ 1) и y конца таблицы на последней странице.
  */
 export function paginateRows(heights: number[], startY: number, headH: number, tailH: number, zones?: Zones, startPage = 0, breaks: ReadonlySet<number> = new Set()): { pages: number[][]; endY: number } {
@@ -38,17 +38,19 @@ export function paginateRows(heights: number[], startY: number, headH: number, t
     pages[pages.length - 1].push(i);
     y += h;
   });
-  let p = pages.length - 1;
-  if (y + tailH > bottom(p) && pages[p].length > 1) {
-    const last = pages[p].pop()!;
-    pages.push([last]);
-    p += 1;
-    y = zoneOf(startPage + p, zones).top + headH + heights[last];
-  } else if (y + tailH > bottom(p)) {
-    // одна строка на странице и «Итого» не влезает: «Итого» переносится вместе с началом блока условий на следующую
-    p = pages.length;
-    pages.push([]);
-    y = zoneOf(startPage + p, zones).top;
+  const p = pages.length - 1;
+  if (y + tailH > bottom(p)) {
+    const next = zoneOf(startPage + p + 1, zones);
+    const last = pages[p][pages[p].length - 1];
+    // Бланк продолжения может иметь меньшую рабочую высоту. Явные разрывы уже учтены выше.
+    if (pages[p].length > 1 && next.top + headH + heights[last] <= next.bottom) {
+      pages[p].pop();
+      pages.push([last]);
+      y = next.top + headH + heights[last];
+    } else {
+      pages.push([]);
+      y = next.top;
+    }
   }
   return { pages, endY: y };
 }
