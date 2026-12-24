@@ -8,6 +8,7 @@
   }
 }
 [data-offer-new-firms], [data-offer-new-templates] { display: grid; gap: var(--s2); grid-template-columns: repeat(3, minmax(0, 1fr)); }
+[data-offer-new-templates] { align-items: start; overflow-wrap: anywhere; white-space: pre-line; }
 [data-offer-new-firm] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 [data-offer-new-firm] input:not([type=checkbox]) { width: 5rem; }
 @media (max-width: 1100px) {

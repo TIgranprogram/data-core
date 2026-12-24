@@ -30,8 +30,8 @@ async function openRegistry(t, success = false) {
     }
     if (p === '/uploads/test.png') return r.fulfill({ contentType: 'image/png', body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64') });
     if (p === '/api/auth/me') return r.fulfill({ json: user });
-    if (p === '/api/offers/projects/templates/' + id) {
-      return r.fulfill({ json: { template: { layout: 'photo', payment: 'По согласованию' } } });
+    if (p.startsWith('/api/offers/projects/templates/')) {
+      return r.fulfill({ json: { template: { layout: 'photo', payment: p.endsWith(id) ? 'По согласованию' : 'При получении' } } });
     }
     if (p === '/api/offers/companies') return r.fulfill({ json: { items: ['Север', 'Юг', 'Запад'].map((name, i) => ({
       id: String(i + 1).repeat(24), name, hasBlank: true,
@@ -84,8 +84,11 @@ test('КП · основной экран, расчёт по фирмам и в�
   await page.getByLabel('Наценка для Юг, %').fill('10');
   assert.match(await page.locator('[data-offer-new-firms]').innerText(), /116\s524,00/);
   await page.getByText('Шаблоны фирм', { exact: true }).click();
-  await page.getByRole('button', { name: 'Посмотреть шаблон' }).first().click();
-  await page.getByText('Оплата · По согласованию', { exact: true }).waitFor();
+  await page.getByText('По согласованию', { exact: true }).waitFor();
+  await page.getByText('При получении', { exact: true }).nth(1).waitFor();
+  if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/templates.png', animations: 'disabled' });
+  assert.equal(await page.getByText('Фотолист', { exact: true }).count(), 3);
+  assert.equal(calls.length, 0);
   await page.getByText('Состав КП', { exact: true }).first().click();
   assert.equal(await page.locator('[name=title]').inputValue(), 'Мебель для ресторана');
   for (const theme of ['light', 'soft', 'dark']) {

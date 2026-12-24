@@ -242,11 +242,15 @@ describe('Stock & supply on shared CRM collections', () => {
     expect((await http().get('/api/stock/items').query({ search: 'М10' }).set(auth()).expect(200)).body.total).toBe(2);
 
     // приход двух позиций одной операцией
-    const inc = (await http().post('/api/stock/batch').set(auth()).send({ type: 'in', note: 'принесли без заявки', lines: [{ materialId: nut.id, qty: 100 }, { materialId: bolt.id, qty: 50 }], clientUid: 'batch-in-1' }).expect(201)).body;
+    const receipt = { type: 'in', note: 'принесли без заявки', lines: [{ materialId: nut.id, qty: 100 }, { materialId: bolt.id, qty: 50 }], clientUid: 'batch-in-1' };
+    const receive = (body: typeof receipt) => http().post('/api/stock/batch').set(auth()).send(body);
+    const inc = (await receive(receipt).expect(201)).body;
     expect(inc).toMatchObject({ lines: 2, moved: 2 });
-    // повтор с тем же ключом ничего не меняет
-    await http().post('/api/stock/batch').set(auth()).send({ type: 'in', lines: [{ materialId: nut.id, qty: 100 }], clientUid: 'batch-in-1' }).expect(201);
-    expect((await http().get(`/api/stock/items/${nut.id}`).set(auth())).body.quantity).toBe(100);
+    // Точный повтор возвращает первый приход, неполный пакет с тем же ключом отклоняется.
+    expect((await receive(receipt).expect(201)).body).toMatchObject({ batchId: inc.batchId, type: 'in', items: inc.items });
+    await receive({ ...receipt, lines: receipt.lines.slice(0, 1) }).expect(409);
+    expect((await http().get('/api/stock/items/' + nut.id).set(auth())).body.quantity).toBe(100);
+    expect((await http().get('/api/stock/items/' + bolt.id).set(auth())).body.quantity).toBe(50);
 
     // списание: не хватает одной — ничего не списано, обе названы
     const bad = await http().post('/api/stock/batch').set(auth()).send({ type: 'out', lines: [{ materialId: nut.id, qty: 10 }, { materialId: bolt.id, qty: 999 }] }).expect(400);
