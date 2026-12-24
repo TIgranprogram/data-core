@@ -68,9 +68,10 @@ function lineProgress(l) {
   if (isService(l)) return 'Услуга';
   const work = { waiting: 'Ожидает запуска', work: 'В изготовлении',
     done: 'Задачи изделия выполнены', cancelled: 'Задачи изделия отменены' }[l.workState];
-  if (work) return work;
   const state = ({ queue: 'В очереди на проектирование', work: 'Проектирование', paused: 'Проектирование приостановлено',
     done: 'Спроектировано', cancelled: 'Проектирование отменено' })[l.designState];
+  if (l.workState === 'cancelled' && ['queue', 'work', 'paused'].includes(l.designState)) return state + ' · ' + work;
+  if (work) return work;
   if (state) return state;
   if (waitingDesign(l)) return 'Требуется проектирование';
   if (needsChoice(l)) return 'Требуется подбор изделия';
