@@ -635,7 +635,7 @@ table.k-stack-always td.num { justify-content: flex-start; }
 /* Счёт: при сверке сумм оставляем выбор приёмки на экране. */
 @media (max-width: 720px) {
   .k-pos-table[aria-label="Позиции счёта"]:has(td:first-child > .k-table-check) :is(th, td):first-child:not([colspan]) {
-    position: sticky; left: 0; z-index: 1; background: var(--surface); padding-inline: 3px;
+    position: sticky; left: 0; z-index: 1; background: var(--surface); padding-inline: var(--s1);
   }
   .k-pos-table[aria-label="Позиции счёта"] td.num a[href*="of=reqreceive"] {
     display: inline-flex; align-items: center; max-width: 62px; white-space: normal; min-height: 44px;
@@ -2200,3 +2200,8 @@ table.list td.stock-name span { -webkit-line-clamp: 4; }
 table.list td.stock-category { min-width: 6rem; width: 10%; white-space: pre-line; overflow-wrap: anywhere; }
 table.list td.stock-wheel { white-space: pre; font-variant-numeric: tabular-nums; }
 table.list:has(th.stock-name) .row-acts { flex-direction: column; gap: var(--s1); }
+
+@media (max-width: 720px) {
+  .invl-tab .sb-x { width: 44px; height: 44px; }
+  .invl-tab .sb input { padding-right: calc(var(--s6) + var(--s5)); }
+}

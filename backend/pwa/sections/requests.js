@@ -70,8 +70,7 @@ export const reqReceive = sideForm({
   subheading: (r) => (r.num ? '№' + r.num : ''),
   saveLabel: 'Принять на склад',
   fields: (r) => [
-    { key: 'qty', label: `Количество${r.unit ? ', ' + r.unit : ''}`, type: 'number', min: 0, required: true, wide: true,
-      hint: r.qty == null ? '' : `К приёмке: ${r.qty} ${r.unit || ''}`.trim() },
+    { key: 'qty', label: `Количество${r.unit ? ', ' + r.unit : ''}`, type: 'number', min: 0, required: true, wide: true, hint: r.qty == null ? '' : `К приёмке: ${r.qty} ${r.unit || ''}`.trim() },
     { key: 'clientUid', type: 'hidden' },
     { key: 'costCenter', label: 'Куда пошло', type: 'segment', wide: true, options: Object.entries(COST_CENTER).map(([value, label]) => ({ value, label })),
       mount: (fapi) => {
