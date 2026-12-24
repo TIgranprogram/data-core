@@ -1,3 +1,4 @@
+import { cardViewLoader } from './card-view.js';
 import { api, canEditSection, captureRequestSession, PREFIX, session } from '../../core/api.js';
 import { reportError } from '../../core/errors.js';
 import { mark } from './mark.js';
@@ -94,17 +95,8 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     }
     returnToPanel(sid);
   }
-  async function showView(fresh, { openHistory = false } = {}) {
-    // панель-форма без карточки просмотра (состав, «изменить выбранные», бронь…): после «Сохранить»/«Отмена» — закрыть
-    if (typeof section.card?.view !== 'function') { destroy(); ctx.close(); return; }
-    form = null;
-    clearMenu();
-    foot.replaceChildren();
-    if (!fresh && !row) { body.replaceChildren(h('div', { class: 'skel', style: { width: '60%' } }), h('p', { class: 'muted' }, 'Загрузка…')); }
-    if (!fresh && row) drawer.classList.add('loading'); // соседняя запись: старое содержимое видно, пока грузится новое
-    try { row = fresh || (await section.get(id)); }
-    catch (e) { drawer.classList.remove('loading'); body.replaceChildren(failBlock(e, () => showView(), { text: 'Запись не открылась' })); titleEl.textContent = section.title; return; }
-    drawer.classList.remove('loading');
+  function renderView(next, { openHistory = false } = {}) {
+    row = next;
     titleEl.replaceChildren(...parts(section.card.heading(row)));
     kindEl.textContent = kindOf(row); kindEl.hidden = !kindEl.textContent;
     subEl.replaceChildren(...parts(section.card.subheading ? section.card.subheading(row) : ''));
@@ -372,11 +364,15 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
       foot.replaceChildren(...[].concat(form.foot || []).filter(Boolean), cancel); // C112 Ф1: form.foot — закреплённая полоса «Осталось N … → Выпустить» слева от «Закрыть»
     } else foot.replaceChildren(save, cancel);
   }
+  const { showView, openView } = cardViewLoader({
+    section, drawer, body, titleEl,
+    state: { get id() { return id; }, get row() { return row; }, get disposed() { return disposed; } },
+    prepare() { form = null; clearMenu(); foot.replaceChildren(); },
+    render: renderView, close() { destroy(); ctx.close(); }, edit: () => showForm('edit'),
+    markFill(key) { if (form) formErrors.markFill(body, key); },
+  });
   if (mode === 'create') showForm('create', initial);
-  else if (fill && section.form && canEditSection(section)) showView().then(() => (row ? showForm('edit') : null)).then(() => { if (form && fill !== 'edit') formErrors.markFill(body, fill); });
-  // card.startEdit(row) — открыть сразу правкой (текст пункта паспорта: панель = поле ввода)
-  else if (section.card.startEdit && section.form && canEditSection(section)) showView().then(() => (row && section.card.startEdit(row) ? showForm('edit') : null));
-  else showView();
+  else openView(fill);
   const handle = {
     close: destroy,
     canLeave,
@@ -384,10 +380,9 @@ export function openCard(section, { id, mode = 'view', initial, fill, parent, ho
     /** Другая запись в той же панели. false — если в форме несохранённые правки и пользователь остался. */
     async load(nextId) {
       if (!(await canLeave())) return false;
-      id = nextId; clearMenu();
-      await showView();
-      // панель-правка (справочники): другая запись открывается сразу правкой, как первая
-      if (section.card.startEdit && section.form && canEditSection(section) && row && section.card.startEdit(row)) showForm('edit');
+      if (disposed) return false;
+      id = nextId;
+      if (!(await openView())) return false;
       body.scrollTop = 0;
       return true;
     },
