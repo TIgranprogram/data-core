@@ -24,6 +24,8 @@ export async function previousIncomingBatch(
   if (!head.batchId || head.type !== 'in' || head.deletedAt || head.cancelledAt || id(head.createdBy) !== id(userId)) throw conflict;
   const rows = await movements.find({ batchId: head.batchId }, null, { includeSoftDeleted: true, limit: quantities.size + 1 })
     .session(session ?? null).lean().exec();
+  // prepareTarget сохраняет назначение прихода только при возврате.
+  const target = dto.isReturn ? dto : undefined;
   const remaining = new Map(quantities);
   if (rows.length !== remaining.size || rows.filter(row => row.clientUid === dto.clientUid).length !== 1) throw conflict;
   for (const row of rows) {
@@ -33,9 +35,9 @@ export async function previousIncomingBatch(
         (row.clientUid && row.clientUid !== dto.clientUid) || id(row.createdBy) !== id(userId) ||
         !remaining.has(key) || remaining.get(key) !== row.qty || (row.notes ?? '') !== notes ||
         (row.documentRef ?? '') !== (dto.documentRef ?? '') || !!row.isReturn !== !!dto.isReturn ||
-        id(row.salesOrderLineId) !== id(dto.salesOrderLineId) ||
-        ((!dto.salesOrderLineId || dto.salesOrderId) && id(row.salesOrderId) !== id(dto.salesOrderId)) ||
-        id(row.issuedToPersonId) !== id(dto.personId) || (row.issuedTo ?? '') !== (dto.issuedTo?.trim() ?? '') ||
+        id(row.salesOrderLineId) !== id(target?.salesOrderLineId) ||
+        ((!target?.salesOrderLineId || target?.salesOrderId) && id(row.salesOrderId) !== id(target?.salesOrderId)) ||
+        id(row.issuedToPersonId) !== id(target?.personId) || (row.issuedTo ?? '') !== (target?.issuedTo?.trim().slice(0, 200) ?? '') ||
         dto.reason?.trim() || dto.writeOff) throw conflict;
     remaining.delete(key);
   }

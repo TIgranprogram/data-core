@@ -242,7 +242,7 @@ describe('Stock & supply on shared CRM collections', () => {
     expect((await http().get('/api/stock/items').query({ search: 'М10' }).set(auth()).expect(200)).body.total).toBe(2);
 
     // приход двух позиций одной операцией
-    const receipt = { type: 'in', note: 'принесли без заявки', lines: [{ materialId: nut.id, qty: 100 }, { materialId: bolt.id, qty: 50 }], clientUid: 'batch-in-1' };
+    const receipt = { type: 'in', issuedTo: 'Цех', note: 'принесли без заявки', lines: [{ materialId: nut.id, qty: 100 }, { materialId: bolt.id, qty: 50 }], clientUid: 'batch-in-1' };
     const receive = (body: typeof receipt) => http().post('/api/stock/batch').set(auth()).send(body);
     const inc = (await receive(receipt).expect(201)).body;
     expect(inc).toMatchObject({ lines: 2, moved: 2 });

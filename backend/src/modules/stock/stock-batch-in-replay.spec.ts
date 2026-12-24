@@ -67,6 +67,12 @@ describe('C366 · 89 · повтор пакетного прихода без HT
     unchanged();
   });
 
+  it('обычный приход не сохраняет получателя и при повторе тоже его игнорирует', async () => {
+    const { receive, unchanged, result } = setup([first]);
+    await expect(receive([first], { issuedTo: 'Цех' })).resolves.toMatchObject(result);
+    unchanged();
+  });
+
   it.each([
     ['количество', line(a, 3)], ['материал', line(c, 2)],
   ] as const)('возвращает 409, если изменено поле «%s»', async (_, changed) => {
