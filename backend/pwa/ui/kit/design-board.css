@@ -187,6 +187,8 @@ body.dragging [data-drag-frame-target] {
 .design-status-rail:has(.import-tab) { min-height: 0; overflow-y: auto; }
 .design-status-rail .import-tab.btn { height: auto; min-height: max-content; flex-shrink: 0; padding-inline: var(--s3); }
 .design-status-panel.import-panel { width: calc(100% - var(--control-height)); height: 100%; background: var(--surface); }
+/* Пока раскрыт справочник, боковые вкладки не должны закрывать ИНН. */
+.design-status-panel.import-panel:has(.sel-input[aria-expanded=true]) { z-index: 4; }
 .import-view { padding: var(--s3); display: grid; gap: var(--s3); min-width: 0; }
 .import-view[hidden] { display: none; }
 .im-action-bar { display: contents; }
