@@ -28,7 +28,7 @@ import { requestBody, requestPatch, toInitial } from './request-form-payload.js'
 import { categoryMaterial, wireCategory, wireFill } from './request-fill.js';
 import { adminAction, isAdmin, withReason } from './admin-override.js';
 import { ordersLookup } from '../core/orders-lookup.js';
-import { needsRequestSupplier, pickRequestSupplier } from './request-supplier-pick.js';
+import { needsRequestSupplier, pickRequestSupplier, supplierFacets } from './request-supplier-pick.js';
 import { advance, linkedInvoiceNext, missingFor, nextStep } from './request-step.js';
 import { requestBulk } from './request-bulk.js';
 import { supplierGroup } from './request-supplier-groups.js';
@@ -304,7 +304,7 @@ export const requests = {
         load: async (P) => {
           const keys = ['status', 'supplierId', 'categoryId', 'requestedBy', 'from', 'to', 'needsFill', 'salesOrderId', 'articleId'];
           const r = await api('/supply/requests', { query: { facets: 1, limit: 1, ...(P.q ? { search: P.q } : {}), ...Object.fromEntries(keys.filter((k) => P[k]).map((k) => [k, P[k]])) } });
-          return r.facets || {};
+          return supplierFacets(r.facets || {}, P.supplierId);
         },
       });
       return { el: funnel.el, update: (params, view) => funnel.update(view.board ? { ...params, status: undefined } : params) };

@@ -12,8 +12,8 @@ let browser;
 before(async () => { browser = await chromium.launch({ executablePath: findBrowser(), headless: true }); });
 after(async () => { await browser?.close(); });
 
-async function fixture(t, theme, role = 'manager', sampleOrders = false) {
-  const width = 1450, height = 900, id = 905;
+async function fixture(t, theme, role = 'manager', sampleOrders = false, width = 1450) {
+  const height = 900, id = 905;
   const page = await browser.newPage({ viewport: { width, height }, serviceWorkers: 'block', reducedMotion: 'reduce' });
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -38,6 +38,9 @@ async function fixture(t, theme, role = 'manager', sampleOrders = false) {
     }
     if (path === '/api/supply/requests') {
       reads.push(url.searchParams);
+      if (sampleOrders === 'suppliers' && url.searchParams.has('facets')) return route.fulfill({ json: {
+        items: [], total: 0, facets: { supplierId: [1,3].map(n => ({ value: oid(n), label: 'СТИЛМАН ' + n, n })) },
+      } });
       if (sampleOrders && url.searchParams.get('status') === 'ordered') {
         const items = [1,2,3].map(n => ({
           id: oid(500+n), num: 1600+n, title: 'Позиция ' + n, qty: 1, unit: 'шт', status: 'ordered',
@@ -588,4 +591,121 @@ for (const theme of ['soft','dark','light']) test('C284 — подтвержде
   if (process.env.C284_EVIDENCE) await page.screenshot({path:join(process.env.C284_EVIDENCE, 'max-result-' + theme + '.png')});
   assert.deepEqual(writes, [{path:'/api/supply/imports/' + oid(1) + '/confirm-history', body:{version:'b'.repeat(64),confirmHistory:true,basis}}]);
   assert.deepEqual(errors, []);
+});
+
+for (const [width, theme] of [[1024, 'dark'], [1450, 'soft'], [1920, 'light']])
+test('C371 — воронка и импорт синхронно выбирают поставщика по ID, поиск по ИНН и имени · ' + width, async t => {
+  const { page, errors, writes } = await fixture(t, theme, 'manager', 'suppliers', width);
+  const log = [];
+  await page.route(/\/api\/partners\?/, async route => {
+    const query = new URL(route.request().url()).searchParams;
+    assert.equal(query.get('type'), 'supplier');
+    const n = Number(query.get('page'));
+    return route.fulfill({ json: { total: 2, items: [{ id: oid(n), name: 'ООО «СТИЛМАН»', inn: '230000000' + n }] } });
+  });
+  await page.route(/\/api\/supply\/imports\?/, async route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('badge')) return route.fallback();
+    const id = params.get('supplierId');
+    log.push(id);
+    const items = [1,2].filter(n => !id || oid(n) === id).map(n => ({
+      id: oid(n), number: 'ТЕСТ-' + n, supplierName: 'ООО «СТИЛМАН»', companyName: 'Компания', supplierId: oid(n),
+      invoiceId: oid(n), date: '2026-12-25', amount: 100, currency: 'RUB', lines: [],
+    }));
+    return route.fulfill({ json: { items, total: items.length, counts: { all: items.length, review: 0, duplicates: 0, log: 0 } } });
+  });
+  const panel = page.locator('.import-view');
+  const tab = page.locator('#requests-status-tab-imports');
+  const left = page.locator('.ff-check').filter({ hasText: 'СТИЛМАН 1' });
+  if (!await left.isVisible()) await page.getByRole('button',{name:'Фильтры'}).first().click();
+  await left.click();
+  await tab.click();
+  const pick = panel.getByRole('combobox', { name: 'Поставщик', exact: true });
+  const rows = panel.getByText(/^№ ТЕСТ-/);
+  await panel.getByText('№ ТЕСТ-1', { exact: true }).waitFor();
+  assert.equal(await panel.getByText('№ ТЕСТ-2').count(), 0);
+  await pick.fill('ООО "СТИЛМАН"');
+  const options = panel.getByRole('listbox').getByRole('option');
+  await options.nth(1).waitFor();
+  assert.equal(await options.count(), 2);
+  await pick.press('Enter');
+  assert.equal(await options.count(), 2);
+  for (const option of await options.all()) {
+    assert.ok(await option.evaluate(el => {
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let text;
+      while ((text = walker.nextNode())) {
+        const digits = text.data.match(/\d{10}/);
+        if (!digits) continue;
+        const range = document.createRange();
+        range.setStart(text, digits.index + 9);
+        range.setEnd(text, digits.index + 10);
+        const box = range.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      }
+      return false;
+    }), 'Последняя цифра ИНН доступна для выбора');
+  }
+  if (process.env.C371_EVIDENCE) {
+    await mkdir(process.env.C371_EVIDENCE,{recursive:true});
+    await page.screenshot({path:join(process.env.C371_EVIDENCE,'supplier-' + width + '.png')});
+  }
+  await pick.fill('2300000002');
+  const delay = Promise.withResolvers();
+  await page.route(/imports\?.*supplierId=0+2/, async route => {
+    await delay.promise;
+    await route.fallback();
+  }, { times: 1 });
+  await panel.getByRole('option', {name:/2300000002/}).click();
+  await panel.getByText('Загрузка…').waitFor();
+  assert.equal(await rows.count(), 0);
+  delay.resolve();
+  await panel.getByText('№ ТЕСТ-2', { exact: true }).waitFor();
+  assert.equal(await panel.getByText('№ ТЕСТ-1').count(), 0);
+  assert.equal(log.at(-1),oid(2));
+  assert.ok(page.url().includes('supplierId=' + oid(2)));
+  await tab.click();
+  await tab.click();
+  await panel.getByText('№ ТЕСТ-2', { exact: true }).waitFor();
+  assert.ok((await pick.inputValue()).includes('2300000002'));
+  await page.locator('.ff-step').filter({hasText:'ООО «СТИЛМАН»'}).click();
+  await panel.getByText('№ ТЕСТ-1', { exact: true }).waitFor();
+  assert.equal(await rows.count(),2);
+  await left.click();
+  await panel.getByText(/всего 1$/).waitFor();
+  await panel.locator('[name=number]').fill('123');
+  await panel.getByRole('button', {name:'Сбросить',exact:true}).click();
+  await panel.getByText('№ ТЕСТ-2', { exact: true }).waitFor();
+  assert.ok(!page.url().includes('supplierId='));
+  assert.equal(await panel.locator('[name=number]').inputValue(), '');
+  assert.equal(log.at(-1),null);
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(writes,[]);
+});
+
+test('C371 — отказ справочника и реестра, повтор сохраняет номер и поставщика', async t => {
+  const { page, errors, writes } = await fixture(t, 'dark', 'manager', 'suppliers');
+  const panel = page.locator('.import-view');
+  await page.route(/\/api\/partners\?/, route => route.fulfill({ json: { total: 1, items: [
+    { id: oid(2), name: 'ООО «СТИЛМАН»', inn: '2300000002' },
+  ] } }));
+  const reject = route => route.fulfill({ status: 400, json: { message: 'Учебный отказ' } });
+  await page.route(/\/api\/partners\?/, reject, { times: 1 });
+  await page.locator('#requests-status-tab-imports').click();
+  await panel.locator('[name=number]').fill('30');
+  await panel.getByRole('button', { name: 'Повторить загрузку поставщиков' }).click();
+  const pick = panel.getByRole('combobox', { name: 'Поставщик', exact: true });
+  await pick.click();
+  await page.route(/imports\?.*number=30/, reject, { times: 1 });
+  await panel.getByRole('listbox').getByRole('option', {name:/2300000002/}).click();
+  await panel.getByText('Учебный отказ').waitFor();
+  assert.equal(await panel.locator('[name=number]').inputValue(), '30');
+  assert.ok((await pick.inputValue()).includes('2300000002'));
+  const retried = page.waitForRequest(/imports\?.*number=30/);
+  await panel.getByRole('button', {name:'Повторить загрузку', exact:true}).click();
+  const params = new URL((await retried).url()).searchParams;
+  assert.equal(params.get('number'), '30');
+  assert.equal(params.get('supplierId'), oid(2));
+  assert.deepEqual(errors,[]);
+  assert.deepEqual(writes,[]);
 });

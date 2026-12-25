@@ -4655,6 +4655,14 @@
             }
           },
           {
+            "name": "supplierId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "supplier",
             "required": false,
             "in": "query",
@@ -27805,6 +27813,14 @@
           },
           "supplierId": {
             "type": "string"
+          },
+          "supplierInn": {
+            "type": "string",
+            "description": "ИНН продавца из первичного документа для сверки со справочником"
+          },
+          "supplierName": {
+            "type": "string",
+            "description": "Название продавца из первичного документа. Одного названия для привязки недостаточно"
           },
           "number": {
             "type": "string"

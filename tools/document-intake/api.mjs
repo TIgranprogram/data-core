@@ -218,8 +218,71 @@ export async function resolveSalesParties(api, proposal, { allowMissingCustomer 
   return { companyId, counterpartyId };
 }
 
+function supplierFacts(p) {
+  const name = typeof p.seller?.name === 'string' ? p.seller.name.trim().replace(/\s+/gu, ' ') : '';
+  const title = supplierKey(name).replace(/^(?:ООО|АО|ПАО|ИП)(?:\s+|$)/u, '').trim();
+  if (p.kind !== 'supplier_invoice' || !validInn(p.seller?.inn) || !validInn(p.buyer?.inn)
+    || p.seller.inn === p.buyer.inn || !name || name.length > 256 || !/\p{L}{2}/u.test(title)
+    || ['ПОСТАВЩИК', 'ПРОДАВЕЦ', 'НЕ УКАЗАН', 'НЕИЗВЕСТНО'].includes(title)
+    || /[\\@]|https?:|www\./iu.test(name) || p.revision || !p.lines?.length || !p.date || !p.number
+    || !p.vat || p.doubts?.length || !Number.isFinite(p.gross) || p.gross <= 0
+    || p.lines.some(row => !row.title || !row.unit || ![row.qty, row.unitPrice, row.amount].every(Number.isFinite))
+    || supplierTotals(p.lines, p.vat).gross !== cents(p.gross)) {
+    throw question('Новый поставщик не подтверждён оригиналом.', 'Сверьте ИНН, название и реквизиты счёта.');
+  }
+  return { name, inn: p.seller.inn };
+}
+
+const supplierKey = value => nameKey(value).replace(/["«»„“”‟]/gu, '').replace(/\s+/gu, ' ').trim();
+const sameSupplierName = (party, name) =>
+  !!supplierKey(name) && [party.name, party.shortName, party.fullName].some(value => supplierKey(value) === supplierKey(name));
+
+export async function bindInvoiceSupplier(api, doc, { registered = false } = {}) {
+  const p = doc.proposal;
+  const facts = supplierFacts(p);
+  const payerCompanyId = await resolveParty(api, p.buyer, true);
+  if (doc.parties?.payerCompanyId !== payerCompanyId
+    || (doc.parties.pendingSupplier && !isDeepStrictEqual(facts, doc.parties.pendingSupplier))) {
+    throw question('Стороны счёта изменились.', INVOICE_RESOLVE);
+  }
+  let match = await findParty(api, facts, 'Поставщик');
+  if (!match && !registered && doc.parties.pendingSupplier && !doc.parties.supplierId) {
+    // Проверяем одноимённые старые карточки без ИНН. Одно название не доказывает тождество.
+    // Штатный текстовый поиск не учитывает fullName и различия в кавычках.
+    const similar = await all(api, '/organizations');
+    if (similar.some(org => sameSupplierName(org, facts.name) && (org.isOurCompany || !validInn(org.inn)))) {
+      throw question('Есть одноимённая наша фирма или карточка без подтверждённого ИНН.', INVOICE_RESOLVE);
+    }
+    // Квитанция относится к байтам оригинала, даже если его повторно разобрали с другим ИНН.
+    if (!/^[a-f0-9]{64}$/.test(doc.hash) || await api.get(invoiceIntake + '/c169-' + doc.hash, undefined, true) !== null) {
+      throw question('Не подтверждено отсутствие ранее загруженного оригинала.', INVOICE_RESOLVE);
+    }
+    let failure;
+    try {
+      await api.post('/organizations', { ...facts, type: ['supplier'], isOurCompany: false });
+    } catch (error) {
+      if (['AUTH','ABORTED'].includes(error?.code)) throw error;
+      failure = error;
+    }
+    // Уникальный индекс ИНН разрешает гонку. При обрыве не повторяем POST вслепую.
+    match = await findParty(api, facts, 'Поставщик');
+    if (!match && failure) throw failure;
+  }
+  if (!match || match.isOurCompany || match.isActive === false || !supplierRole(match)
+    || !sameSupplierName(match, facts.name) || (doc.parties.supplierId && idOf(match) !== doc.parties.supplierId)) {
+    throw question('Не подтверждена привязка поставщика по ИНН и названию.', INVOICE_RESOLVE);
+  }
+  return { payerCompanyId, supplierId: idOf(match) };
+}
+
 export async function decideInvoice(api, proposal) {
-  const seller = await lookupParty(api, proposal.seller, 'Поставщик');
+  const seller = await findParty(api, proposal.seller, 'Поставщик');
+  if (!seller) {
+    // Только полностью проверенный входящий документ. При анализе записи в справочник нет.
+    const facts = supplierFacts(proposal);
+    const payerCompanyId = await resolveParty(api, proposal.buyer, true);
+    return { kind: 'supplier_invoice', parties: { payerCompanyId, pendingSupplier: facts } };
+  }
   // Направление счёта определяется нашей стороной, даже если покупатель ещё не заведён.
   if (seller.isOurCompany) {
     const buyer = await findParty(api, proposal.buyer, 'Плательщик');
@@ -230,7 +293,10 @@ export async function decideInvoice(api, proposal) {
   if (Boolean(seller.isOurCompany) === Boolean(buyer.isOurCompany)) {
     throw question('По ИНН найдены обе стороны счёта, но не определено, какая из них наша компания.', 'Сверьте отметку «Наша компания» в «Контрагентах».');
   }
-  if (!supplierRole(seller)) throw question('Поставщик найден по ИНН, но у его карточки нет роли поставщика.', 'Проверьте роль в «Контрагентах».');
+  if (seller.isActive === false || !supplierRole(seller)) throw question('Поставщик найден по ИНН, но у его карточки нет роли поставщика.', 'Проверьте роль в «Контрагентах».');
+  if (proposal.seller.name && !sameSupplierName(seller, proposal.seller.name)) {
+    throw question('ИНН поставщика найден, но название в счёте отличается от карточки.', INVOICE_RESOLVE);
+  }
   return { kind: 'supplier_invoice', parties: { supplierId: idOf(seller), payerCompanyId: idOf(buyer) } };
 }
 
@@ -568,14 +634,17 @@ export function invoiceSourceRecord(doc, origin) {
   }
   const compact = obj => Object.fromEntries(Object.entries(obj).filter(([,v]) => v != null && v !== ''));
   const sourceId = sha256(JSON.stringify([source, groupId, messageId, attachmentId]));
+
   // Только подтверждённая подпись оригинала, без путей и адресов сообщений.
   const fileName = typeof origin.fileName === 'string' &&
     /^[\p{L}\d №«»()_.+-]{1,190}\.(?:pdf|xlsx?)$/iu.test(origin.fileName) ? origin.fileName : undefined;
   const lines = p.lines?.map(row => compact({ title: row.title, unit: row.unit, article: row.article,
     quantity: row.qty, price: row.unitPrice, amount: row.amount, vat: row.vatAmount }));
   const partial = lines?.some(row => !row.title || !row.unit || ![row.quantity,row.price,row.amount].every(Number.isFinite));
+  const supplier = p.seller && !issue && !partial && doc.bytes && objectId(doc.parties?.payerCompanyId) ? supplierFacts(p) : null;
   return compact({ kind: 'incoming-invoice', source, group, sourceId, fileName, sha256: doc.hash,
     companyId: doc.parties?.payerCompanyId, supplierId: doc.parties?.supplierId, number: p.number,
+    supplierInn: supplier?.inn, supplierName: supplier?.name,
     date: p.date, currency: p.currency, amount: p.gross, vatMode: p.vat?.mode, vatRate: p.vat?.rate,
     vatAmount: p.vat?.amount, lines: partial ? undefined : lines, issue: issue || (partial ? 'lines' : undefined),
     periodFrom, periodTo, version });

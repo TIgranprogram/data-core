@@ -799,3 +799,50 @@ test('историческая квитанция и ручная версия �
   assert.deepEqual(reopened.receipt, receipt);
   assert.deepEqual(JSON.parse(await fs.readFile(original, 'utf8')), old);
 });
+
+test('C371 · первичный импорт из MAX только после отправки, hold не допускает регистрацию', async t => {
+  const box = await setup(t);
+  const bytes = pdf('MAX'), hash = sha256(bytes);
+  const origin = { source:'MAX', group:'Учебная группа', groupId:'g1', messageId:'m1', attachmentId:'a1', sha256:hash, conflicts:[] };
+  origin.sourceId = sha256(JSON.stringify(['MAX','g1','m1','a1']));
+  const folder = path.join(box.root,'.intake','max-origins');
+  await fs.mkdir(folder,{recursive:true});
+  const file = path.join(folder, origin.sourceId+'.json');
+  await fs.writeFile(file,JSON.stringify({...origin,state:'identified'}));
+  await box.drop('MAX-'+hash.slice(0,16)+'-test.pdf',bytes);
+  const calls = [], parties = [payer];
+  const api = {
+    async get(endpoint, query) {
+      if (endpoint === '/auth/me') return { id:'synthetic-admin', role:'admin', canMoney:true };
+      assert.equal(endpoint,'/organizations');
+      const items = parties.filter(org => org.inn===query.search);
+      return {items,total:items.length};
+    },
+    async post(endpoint, data) {
+      calls.push({endpoint,data});
+      if (endpoint === '/supply/imports/register') {
+        parties.push(supplier);
+        return {id:'c'.repeat(24)};
+      }
+      throw new IntakeError('QUESTION','Контрольная остановка перед выдачей разрешения на запись');
+    },
+  };
+  const fake = runtime({connect:()=>api});
+  const {prepareBatch,sendBatch} = await import('./delivery.mjs');
+  const analyzed = await analyze(box.options,fake.dependencies);
+  assert.equal(analyzed.counts.checked,1);
+  const prepared = await prepareBatch(box.options,fake.dependencies);
+  assert.equal(prepared.items.length,1);
+  assert.deepEqual(calls,[]);
+  await fs.writeFile(file,JSON.stringify({...origin,state:'hold'}));
+  const options = {...box.options,confirmationId:prepared.id};
+  assert.equal((await sendBatch(options,fake.dependencies)).uploaded,0);
+  assert.deepEqual(calls,[]);
+  await fs.writeFile(file,JSON.stringify({...origin,state:'identified'}));
+  assert.equal((await sendBatch(options,fake.dependencies)).uploaded,0);
+  assert.deepEqual(calls.map(c=>c.endpoint),['/supply/imports/register','/supply/invoices/intake/review']);
+  assert.equal(calls[0].data.supplierInn,supplier.inn);
+  assert.equal(calls[0].data.sourceId,origin.sourceId);
+  assert.equal(calls[1].data.facts.supplierId,supplier.id);
+  assert.equal(calls[1].data.facts.pendingSupplier,undefined);
+});

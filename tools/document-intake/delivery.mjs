@@ -1,3 +1,4 @@
+import { invoiceOrigins, confirmInvoiceParties } from './invoice-supplier.mjs';
 import path from 'node:path';
 import { apiAddress, authorize, checkAutomaticDuplicate, checkOrderAttachment, checkSalesCandidates, connectApi, ensureSalesCustomer, executeIntake, executeOrderAttachment, makeInvoicePayload, proveReviewedInvoice, resolveSalesParties } from './api.mjs';
 import { checkBinding, findReview, reviewStatus, saveDraft as save } from './analysis.mjs';
@@ -135,6 +136,17 @@ async function lockedBatch(options, dependencies, work) {
   } finally { await release(); }
 }
 
+async function prepareInvoice(store, api, draft, found) {
+  const version = await reviewed(store, api, draft, found.entry, found.bytes);
+  if (await recover(store, api, draft, found.bytes, version)) return null;
+  const prepared = await api.post(endpoint + '/prepare', version);
+  if (prepared.draftId !== version.draftId || prepared.revision !== version.revision || prepared.payloadHash !== version.payloadHash
+    || !/^[a-f0-9]{64}$/.test(prepared.ticket) || !(Date.parse(prepared.expiresAt) > Date.now())) throw stale();
+  return prepared;
+}
+
+const invoiceProof = (draft, origins) => sha256(JSON.stringify([salesProof(draft), origins.map(o => [o.group, o.sourceId])]));
+
 export function prepareBatch(options, dependencies = {}) {
   return lockedBatch(options, dependencies, async (store, api, actor, target) => {
     const confirmation = { id: uid(), target, owner: actor.id, items: [] };
@@ -152,6 +164,16 @@ export function prepareBatch(options, dependencies = {}) {
         checkBinding(draft, target, actor);
         if (options.automatic && !draft.autoDispatch) continue;
         const kind = draft.proposal?.kind;
+        if (kind === 'supplier_invoice' && !draft.submission) {
+          const origins = await invoiceOrigins(store, found.entry, draft.hash);
+          if (draft.parties?.pendingSupplier || origins.length) {
+            // До подтверждения отправки не создаём поставщика и не регистрируем источник.
+            if (found.bytes.length > 15 * 1024 * 1024 || draft.proposal.revision) throw stale();
+            confirmation.items.push({ arrivalId: row.arrivalId, name: row.name, hash: row.hash, localVersion: draft.version,
+              kind, invoiceProof: invoiceProof(draft, origins), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
+            continue;
+          }
+        }
         if (options.automatic && !draft.submission && !draft.sendStarted && await checkAutomaticDuplicate(api, { ...draft, bytes: found.bytes })) {
           draft.state = 'existing';
           draft.issues = [];
@@ -165,12 +187,10 @@ export function prepareBatch(options, dependencies = {}) {
             kind, reference: draft.orderReference, payloadHash: salesProof(draft), expiresAt: new Date(Date.now() + 15 * 60_000).toISOString() });
           continue;
         }
-        const version = await reviewed(store, api, draft, found.entry, found.bytes);
-        if (await recover(store, api, draft, found.bytes, version)) continue;
-        const prepared = await api.post(endpoint + '/prepare', version);
-        if (prepared.draftId !== version.draftId || prepared.revision !== version.revision || prepared.payloadHash !== version.payloadHash
-          || !/^[a-f0-9]{64}$/.test(prepared.ticket) || !(Date.parse(prepared.expiresAt) > Date.now())) throw stale();
-        confirmation.items.push({ arrivalId: row.arrivalId, name: row.name, hash: row.hash, localVersion: draft.version, kind, ...prepared });
+        if (!draft.submission) await confirmInvoiceParties(api, draft, found.bytes, []);
+        const prepared = await prepareInvoice(store, api, draft, found);
+        if (prepared) confirmation.items.push({ arrivalId: row.arrivalId, name: row.name, hash: row.hash,
+          localVersion: draft.version, kind, ...prepared });
       } catch (error) {
         checkInterruption(error, options.signal);
         const issue = publicIssue(error);
@@ -193,7 +213,7 @@ export function sendBatch(options, dependencies = {}) {
     if (!confirmation?.items.length || confirmation.id !== options.confirmationId || confirmation.owner !== actor.id || confirmation.target !== target) throw stale();
     const problems = [];
     let uploaded = 0;
-    for (const item of confirmation.items) {
+    for (let item of confirmation.items) {
       checkInterruption(null, options.signal);
       let draft;
       try {
@@ -201,6 +221,19 @@ export function sendBatch(options, dependencies = {}) {
         draft = found.draft;
         checkBinding(draft, target, actor);
         if (sales(item.kind)) { await sendSales(store, api, draft, item, found); uploaded++; continue; }
+        if (item.invoiceProof) {
+          const origins = await invoiceOrigins(store, found.entry, draft.hash);
+          if (draft.hash !== item.hash || draft.version !== item.localVersion || draft.proposal?.kind !== 'supplier_invoice'
+            || draft.submission || item.invoiceProof !== invoiceProof(draft, origins) || !(Date.parse(item.expiresAt) > Date.now())) throw stale();
+          draft.parties = await confirmInvoiceParties(api, draft, found.bytes, origins);
+          await save(store, draft);
+          if (draft.autoDispatch && await checkAutomaticDuplicate(api, { ...draft, bytes: found.bytes })) {
+            draft.state = 'existing'; draft.issues = []; await save(store, draft); continue;
+          }
+          const prepared = await prepareInvoice(store, api, draft, found);
+          if (!prepared) { uploaded++; continue; }
+          item = { ...item, ...prepared };
+        }
         if (draft.hash !== item.hash || draft.version !== item.localVersion || draft.submission?.result?.payloadHash !== item.payloadHash
           || draft.submission.withdrawId) throw stale();
         if (await recover(store, api, draft, found.bytes, item)) { uploaded++; continue; }

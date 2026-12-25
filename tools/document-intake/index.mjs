@@ -1,3 +1,4 @@
+import { invoiceOrigins, confirmInvoiceParties } from './invoice-supplier.mjs';
 import path from 'node:path';
 import {
   IntakeError, MAX_BYTES, arrivalsOf, claim, documentFile, exists, finishArrival, inboxFiles, isRunning,
@@ -137,6 +138,11 @@ async function processEntry({ store, entry, options, runtime, getApi }) {
   abort(signal);
   if (sha256(await readOriginal(store, entry, MAX_BYTES)) !== hash) {
     throw new IntakeError('ORIGINAL', 'Перед записью обнаружено изменение оригинала.', 'Верните неизменённый оригинал в «Разбираются».');
+  }
+  if (doc.proposal.kind === 'supplier_invoice' && !doc.complete && !doc.invoiceReceipt) {
+    const origins = await invoiceOrigins(store, entry, hash);
+    doc.parties = await confirmInvoiceParties(api, doc, bytes, origins);
+    await save();
   }
   const outcome = await executeIntake({ api, doc, bytes, name: entry.name, save });
   if (sha256(await readOriginal(store, entry, MAX_BYTES)) !== hash) {

@@ -9,6 +9,9 @@ export class SupplyImport {
   createdAt!: Date;
   @Prop({ type: Object, required: true }) input!: SupplyImportRegisterDto;
   @Prop({ required: true }) sourceKey!: string;
+  /** Отпечаток запроса до сопоставления поставщика. Повтор не меняет уже принятое решение. */
+  @Prop() registrationDigest?: string;
+  @Prop() correctionDigest?: string;
   @Prop() businessKey?: string;
   @Prop({ type: Types.ObjectId, index: true }) invoiceId?: Types.ObjectId;
   /** Налоговые реквизиты остаются в неизменяемом input этого источника. */

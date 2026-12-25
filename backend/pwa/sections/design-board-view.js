@@ -16,7 +16,7 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
   const design = id === 'design';
   let query = initialQuery;
   const sideColumns = statuses.map((key) => board.columns.find((col) => col.key === key));
-  const imports = design ? null : importRail();
+  const imports = design ? null : importRail(initialQuery);
   if (imports) sideColumns.push(imports);
   const views = new Map();
   const panel = h('section', { class: 'design-status-panel', id: id + '-status-panel', hidden: true });
@@ -61,7 +61,7 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
     if (existing) existing.setQuery(query);
     else {
       const interactive = !design || col.key === 'paused';
-      const view = col === imports ? imports.mount(reloadColumns) : mountBoard({ ...board, cls: ['design-status-board', board.cls].filter(Boolean).join(' '), prefKey: design ? 'design-status-board' : (board.prefKey || board.cls || path) + '-' + col.key, columns: [col], headCount: false,
+      const view = col === imports ? imports.mount(reloadColumns, query) : mountBoard({ ...board, cls: ['design-status-board', board.cls].filter(Boolean).join(' '), prefKey: design ? 'design-status-board' : (board.prefKey || board.cls || path) + '-' + col.key, columns: [col], headCount: false,
         move: interactive ? board.move : undefined, add: interactive ? board.add : undefined,
         externalDrop: interactive ? (target) => target.parentElement === active.el : undefined,
       }, path, query, options);
@@ -98,6 +98,7 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
       // Открытие соседней панели не должно сбрасывать выбор и перезагружать колонки при тех же фильтрах.
       if (JSON.stringify(next) === JSON.stringify(query)) return;
       query = next;
+      if (imports && shown !== imports) imports.updateBadge(query);
       afterDrag(() => {
         active.setQuery(query);
         side?.setQuery(query);

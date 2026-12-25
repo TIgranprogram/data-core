@@ -31,6 +31,10 @@ export class SupplyImportRegisterDto {
   @ApiPropertyOptional() @optional() @Matches(/^[^\\/:?*"<>|@\u0000-\u001f]{1,200}$/u) fileName?: string;
   @ApiPropertyOptional() @optional() @IsMongoId() companyId?: string;
   @ApiPropertyOptional() @optional() @IsMongoId() supplierId?: string;
+  @ApiPropertyOptional({ description: 'ИНН продавца из первичного документа для сверки со справочником' })
+  @optional() @IsString() @MaxLength(32) supplierInn?: string;
+  @ApiPropertyOptional({ description: 'Название продавца из первичного документа. Одного названия для привязки недостаточно' })
+  @optional() @Matches(label) @MaxLength(256) supplierName?: string;
   @ApiPropertyOptional() @optional() @Matches(label) @MaxLength(200) number?: string;
   @ApiPropertyOptional() @optional() @Matches(day) date?: string;
   @ApiPropertyOptional({ enum: INVOICE_CURRENCIES }) @optional() @IsIn(INVOICE_CURRENCIES) currency?: string;
@@ -93,6 +97,7 @@ export class SupplyImportQueryDto {
   @ApiPropertyOptional() @optional() @IsString() @MaxLength(120) group?: string;
   @ApiPropertyOptional() @optional() @Matches(day) from?: string;
   @ApiPropertyOptional() @optional() @Matches(day) to?: string;
+  @ApiPropertyOptional() @optional() @IsMongoId() supplierId?: string;
   @ApiPropertyOptional() @optional() @IsString() @MaxLength(200) supplier?: string;
   @ApiPropertyOptional() @optional() @IsString() @MaxLength(200) number?: string;
   @ApiPropertyOptional() @optional() @IsIn(['paid', 'partial', 'unpaid', 'historical']) payment?: string;

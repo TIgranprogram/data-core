@@ -70,6 +70,28 @@ describe('C284 — отдельный реестр источников', () => 
     expect((await readImports(models, admin, scope)).log).toHaveLength(0);
   });
 
+  it('C371 · одноимённые поставщики разделены до счётчиков, пагинации и выбора всех строк', () => {
+    const views = newImportViews();
+    const other = String(new Types.ObjectId());
+    for (const owner of [other, supplierId]) {
+      const invoice = { ...full, _id: new Types.ObjectId(), supplierId: owner, createdAt: now };
+      nativeImport(views, invoice, invoiceSnapshot(invoice, linkedRows, cards, [], 'А', 'ООО «СТИЛМАН»'));
+    }
+    const names = new Map([[supplierId, 'ООО «СТИЛМАН»']]);
+    addQueue(views, [record()], [], new Map(), companies, names, true, new Map());
+    const page = importPage(views, { supplierId, view: 'log', limit: '1' });
+    expect(page.counts).toMatchObject({ log: 2, review: 1, all: 1 });
+    expect(page.items).toHaveLength(1);
+    expect(JSON.stringify(page)).not.toContain(supplierId);
+    expect(importPage(views, { supplierId: other, view: 'review' }).total).toBe(0);
+    expect(importPage(views, { supplierId, selection: '1' }).items).toEqual([
+      { id: views.all[1].id, version: views.all[1].version },
+    ]);
+    expect(importPage(views, { supplier: ' ооо  "стилман" ' }).total).toBe(2);
+    expect(importPage(views, { supplierId, supplier: 'Русхимсеть' }).total).toBe(0);
+    expect(importPage(views, {}).total).toBe(2);
+  });
+
   function historical(input = source, fields: Record<string, unknown> = {}, positions = linkedRows, linked = false) {
     const invoice = { ...header, ...fields };
     const current = invoiceSnapshot(invoice, positions, cards, [], 'А', 'Завод');

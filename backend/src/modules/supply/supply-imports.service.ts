@@ -17,6 +17,7 @@ import { SupplyInvoice } from './supply-invoice.schema';
 import { SupplyRequest } from './supply-request.schema';
 import { businessKey, type ImportInvoice } from './supply-imports-match';
 import { completeKinds } from './supply-imports-original';
+import { resolveImportSupplier } from './supply-import-supplier';
 import { MAX_HISTORY_LOCK } from './supply-max-history';
 import { allowedCompanies, pendingMaxOrders, readImports } from './supply-imports-read';
 import { SupplyImport } from './supply-imports.schema';
@@ -290,30 +291,52 @@ export class SupplyImportsService implements OnModuleInit {
     if (dto.periodFrom && dto.periodTo && dto.periodFrom > dto.periodTo) throw new BadRequestException('Неверные границы истории');
     if (dto.companyId && !(await allowedCompanies(this.db, user)).has(dto.companyId)) throw missing();
     if (!dto.sha256 && !dto.issue) throw new BadRequestException('Укажите контрольную сумму или причину сверки');
-    const { version, ...input } = dto;
-    const sourceKey = legalHash([input.source, input.sourceId]);
-    const digest = legalHash(input);
-    return this.transaction(async session => {
+    const { version, ...request } = dto;
+    const sourceKey = legalHash([request.source, request.sourceId]);
+    const digest = legalHash(request);
+    // Загрузчику важно решение именно этой регистрации, даже если справочник пополнился позже.
+    const receipt = (id: Types.ObjectId, repeated: boolean, saved: SupplyImportRegisterDto) => ({
+      id: String(id), repeated, ...(request.supplierInn !== undefined && !saved.supplierId && { supplierPending: true }),
+    });
+    const registered = await this.transaction(async session => {
       const existing = await this.queue.findOne({ sourceKey }).session(session).lean().exec();
       if (existing && user.organizationId && existing.input.companyId !== user.organizationId) throw missing();
-      if (existing && legalHash(existing.input) === digest) return { id: String(existing._id), repeated: true };
+      // Тот же запрос после потери ответа. Для уточнения сверяем и исходную версию.
+      const correction = version ? legalHash([version, digest]) : undefined;
+      if (existing && (correction ? existing.correctionDigest === correction
+        : legalHash(existing.input) === digest || existing.registrationDigest === digest)) {
+        return receipt(existing._id, true, existing.input);
+      }
+      // Старый загрузчик передавал только ID. Добавленные реквизиты должны указывать на ту же карточку.
+      if (existing && !version && request.supplierId && request.supplierInn && !existing.input.supplierInn) {
+        const { supplierInn, supplierName, ...legacy } = request;
+        if (legalHash(existing.input) === legalHash(legacy)
+          && (await resolveImportSupplier(this.db, session, { ...legacy, supplierInn, supplierName }, false)).supplierId) {
+          return receipt(existing._id, true, existing.input);
+        }
+      }
+      if (existing) {
+        if (existing.invoiceId || existing.archivedOriginal || !version || (existing.input.sha256 && existing.input.sha256 !== request.sha256)) throw changed();
+        const current = await this.entry(String(existing._id), user, scope, session);
+        if (current.version !== version || current.archivedOriginal) throw changed();
+      } else if (version) throw changed();
+      const input = user.organizationId && !request.supplierId ? request
+        : await resolveImportSupplier(this.db, session, request, !user.keyScope && !user.organizationId);
       const entry = { date: new Date(), actor: user.id, digest, result: existing ? 'Уточнены реквизиты' : 'Источник зарегистрирован' };
       const key = businessKey(input);
       if (existing) {
-        if (existing.invoiceId || existing.archivedOriginal || !version || (existing.input.sha256 && existing.input.sha256 !== input.sha256)) throw changed();
-        const current = await this.entry(String(existing._id), user, scope, session);
-        if (current.version !== version || current.archivedOriginal) throw changed();
         await this.queue.updateOne({ _id: existing._id }, {
-          $set: { input, ...(key ? { businessKey: key } : {}) }, $unset: { kinds: 1, ...(!key ? { businessKey: 1 } : {}) },
+          $set: { input, correctionDigest: correction, registrationDigest: digest, ...(key ? { businessKey: key } : {}) }, $unset: { kinds: 1, ...(!key ? { businessKey: 1 } : {}) },
           $push: { history: entry },
         }, { session }).exec();
-        return { id: String(existing._id), repeated: false };
+        return receipt(existing._id, false, input);
       }
-      if (version) throw changed();
       const _id = new Types.ObjectId();
-      await this.queue.create([{ _id, sourceKey, businessKey: key, input, history: [entry] }], { session });
-      return { id: String(_id), repeated: false };
+      await this.queue.create([{ _id, sourceKey, registrationDigest: digest, businessKey: key, input, history: [entry] }], { session });
+      return receipt(_id, false, input);
     });
+    if (!registered.repeated && request.supplierInn) this.versions?.invalidate(['organizations']);
+    return registered;
   }
 
   private async entry(id: string, user: AuthenticatedUser, scope: StockScope | null, session: ClientSession) {

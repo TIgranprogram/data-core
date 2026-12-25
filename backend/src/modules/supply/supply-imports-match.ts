@@ -134,6 +134,7 @@ const issueText = {
 export function inputIssue(d: SupplyImportRegisterDto) {
   if (d.issue) return issueText[d.issue];
   if (!d.companyId) return issueText.company;
+  if (!d.supplierId) return 'Проверьте ИНН и карточку поставщика. Однозначная привязка не подтверждена';
   if (!d.sha256 || !businessKey(d) || !d.currency || !d.amount) return 'Уточните оригинал, стороны, номер, дату и итог';
   if (!d.lines?.length) return issueText.lines;
   if (!d.vatMode || (d.vatMode !== 'none' && (d.vatRate == null || d.vatAmount == null))) return 'Уточните режим, ставку и сумму НДС';

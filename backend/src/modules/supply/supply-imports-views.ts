@@ -15,7 +15,14 @@ type Origin = {
   periodFrom?: string; periodTo?: string;
   originalVat?: { mode: string; rate: number; amount: number };
 };
+// При копировании строки сохраняем ключ для отбора, но не публикуем ID в обычном журнале.
+const supplierKey = Symbol('importSupplier');
+function supplierText(text?: string) {
+  return (text || '').toLowerCase().replace(/["«»„“”‟]/gu, '').replace(/\s+/gu, ' ').trim();
+}
+
 export type Entry = Origin & {
+  [supplierKey]?: string;
   reviewSources?: Entry[];
   pendingMaxOrder?: boolean; sourceId?: string; sha256?: string; supplierId?: string;
   id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean; historicalLinkable?: boolean;
@@ -25,7 +32,7 @@ export type Entry = Origin & {
   canClassify?: boolean; canArchiveOriginal?: boolean; archivedOriginal?: boolean;
   archivedOriginalId?: string; historicalReceived?: boolean;
 };
-type Confirmed = ImportInvoice & Origin & { result: string; pendingMaxOrder?: boolean };
+type Confirmed = ImportInvoice & Origin & { [supplierKey]?: string; result: string; pendingMaxOrder?: boolean };
 export function newImportViews() {
   return { all: [] as Confirmed[], review: [] as Entry[], duplicates: [] as Entry[], log: [] as Entry[],
     maxSources: new Map<string, { id: string; version: string }[]>() };
@@ -36,7 +43,7 @@ export function nativeImport(views: ImportViews, inv: FinancialRecord, current: 
   const importedAt = inv.createdAt as Date;
   const reason = current.reason;
   const result = reason ? 'На сверку' : 'Загружен по квитанции';
-  const item = { ...current, reason, importedAt, source: 'C169', result, history: [{ date: importedAt, result, actor: inv.createdBy ? String(inv.createdBy) : undefined }] };
+  const item = { ...current, [supplierKey]: String(inv.supplierId), reason, importedAt, source: 'C169', result, history: [{ date: importedAt, result, actor: inv.createdBy ? String(inv.createdBy) : undefined }] };
   views.log.push(item);
   if (reason) views.review.push({ ...item, existingInvoiceId: current.id });
   else views.all.push({ ...item });
@@ -161,7 +168,7 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       ...(archived ? { archivedOriginalId: String(archived._id), historicalReceived: !!archived.historicalReceived } : {}),
       retryable: !error && !conflict && candidates.size === 0 && !q.invoiceId && !archived,
       existingInvoiceId: current?.id, existing: current, number: d.number, date: d.date,
-      companyId: d.companyId, companyName: companies.get(d.companyId || ''), supplierName: suppliers.get(d.supplierId || ''),
+      [supplierKey]: d.supplierId, companyId: d.companyId, companyName: companies.get(d.companyId || ''), supplierName: suppliers.get(d.supplierId || ''),
       payment: current?.payment, receipt: current?.receipt, paidAmount: current?.paidAmount, balance: current?.balance,
       receivedQty: current?.receivedQty, remainingQty: current?.remainingQty,
       amount: d.amount, currency: d.currency, vatAmount: d.vatAmount, vatMode: d.vatMode, vatRate: d.vatRate,
@@ -180,7 +187,7 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       views.maxSources.set(current.id, sources);
     }
     if (archived && !reason) continue;
-    if (confirmed && current) views.all.push({ ...current, ...origin, result, reason });
+    if (confirmed && current) views.all.push({ ...current, ...origin, [supplierKey]: String(inv.supplierId), result, reason });
     else if (linkable) views.duplicates.push(item);
     else if (d.issue !== 'skipped') {
       const parent = current && receipts.get(current.id);
@@ -195,12 +202,17 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
 
 export function importPage(views: ImportViews, q: SupplyImportQueryDto) {
   if (q.from && q.to && q.from > q.to) throw new BadRequestException('Начало периода позже даты окончания');
+  const supplier = supplierText(q.supplier);
+  const supplierId = q.supplierId?.toLowerCase();
+  const matchesSupplier = (row: Entry) =>
+    (!supplierId || (row[supplierKey] || row.supplierId)?.toLowerCase() === supplierId)
+    && (!supplier || supplierText(row.supplierName).includes(supplier));
   const filter = (row: Entry) => {
     const date = row.date || row.importedAt?.toISOString().slice(0, 10);
     return (!q.companyId || q.companyId === row.companyId) && (!q.source || q.source === row.source)
       && (!q.group || row.group === q.group)
       && (!q.from || (row.periodTo || date) >= q.from) && (!q.to || (row.periodFrom || date) <= q.to)
-      && (!q.supplier || row.supplierName?.toLowerCase().includes(q.supplier.toLowerCase()))
+      && matchesSupplier(row)
       && (!q.number || row.number?.toLowerCase().includes(q.number.toLowerCase()))
       && (!q.payment || q.payment === row.payment) && (!q.receipt || q.receipt === row.receipt);
   };
@@ -211,6 +223,7 @@ export function importPage(views: ImportViews, q: SupplyImportQueryDto) {
   // другой группы и не меняем оригиналы для журнала и повторного чтения.
   const review = views.review.flatMap(row => {
     if (!row.reviewSources) return filter(row) ? [row] : [];
+    if (!matchesSupplier(row)) return [];
     const sources = sorted(row.reviewSources);
     if (!sources.length) return filter(row) && row.source === 'C169' ? [{ ...row, reviewSources: [] }] : [];
     return [{ ...row, source: sources[0].source, group: sources[0].group, reviewSources: sources }];

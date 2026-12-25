@@ -98,7 +98,7 @@ export function verifiedReceipt(inv: FinancialRecord, requests: FinancialRecord[
 }
 
 export async function readImports(models: Models, user: AuthenticatedUser, scope: StockScope | null,
-  session?: ClientSession, ids?: string[], sourceId?: string, summaryOnly = false) {
+  session?: ClientSession, ids?: string[], sourceId?: string, summaryOnly = false): Promise<ReturnType<typeof newImportViews>> {
   const { db, invoices, requests, queue } = models;
   const views = newImportViews();
   const companies = await allowedCompanies(db, user);

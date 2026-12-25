@@ -1,5 +1,7 @@
 import { boardCheckbox } from '../ui/kit/board-partition.js';
 import { api, captureRequestSession, session } from '../core/api.js';
+import { patch } from '../core/router.js';
+import { supplierFilter } from './request-supplier-pick.js';
 import { h } from '../core/dom.js';
 import { date, dateTime } from '../core/format.js';
 import { button, confirmDlg, field as kitField, select, table as kitTable, textInput, toast, toastError } from '../ui/kit/index.js';
@@ -189,13 +191,23 @@ function details(r, side, controls) {
     (r.history || []).map(x => row(x.date && dateTime(x.date), x.result, x.actorName)));
 }
 
-export function importRail() {
+export function importRail(initialQuery = {}) {
   if (!session.canEdit || !session.canMoney || !session.sees('requests')) return null;
   const key = 'dc-import-view-' + session.user?.id;
   let previous, active = 'all', tab;
   try { previous = sessionStorage.getItem(key); } catch { /* хранилище отключено */ }
   if (Object.hasOwn(views, previous)) active = previous;
-  const abort = new AbortController();
+  let abort, badgeSupplier;
+  function updateBadge({ supplierId = '' }, fromList = false) {
+    if (badgeSupplier === supplierId && !fromList) return;
+    badgeSupplier = supplierId;
+    abort?.abort();
+    badge(null);
+    if (fromList) return;
+    abort = new AbortController(); const { signal } = abort;
+    get(supplierId ? { supplierId, limit: 1 } : { badge: 1 }, signal)
+      .then(r => { if (!signal.aborted) badge(r.counts.all); }).catch(() => { if (!signal.aborted) badge(null); });
+  }
   const badge = count => { tab.textContent = 'Импортированные счета · ' + (count ?? '—'); };
   function remember(on) {
     try { if (on) sessionStorage.setItem(key, active); else sessionStorage.removeItem(key); } catch { /* без памяти вкладки */ }
@@ -205,21 +217,45 @@ export function importRail() {
     attach(button) {
       tab = button;
       tab.classList.add('import-tab');
-      get({ badge: 1 }, abort.signal).then(r => badge(r.counts.all)).catch(() => badge(null));
+      updateBadge(initialQuery);
     },
-    stop() { abort.abort(); },
-    mount(refresh) {
-      abort.abort();
-      let page = 1, filters = {}, seq = 0, pending;
+    updateBadge,
+    stop() { abort?.abort(); },
+    mount(refresh, query = {}) {
+      let page = 1, filters = query.supplierId ? { supplierId: query.supplierId } : {}, seq = 0, pending;
       let picking, visible, editing = false;
       const limit = 25, selection = new Map();
       const el = h('div', { class: 'import-view' });
       const tabs = row(), form = h('form'), controls = row(), result = h('div'), pager = row();
       const status = h('div', { role: 'status', class: 'muted small' });
+      const suppliers = supplierFilter(form, () => filters.supplierId);
       el.append(tabs, form, status, controls, result, pager);
       const error = e => { status.textContent = e.message || 'Не удалось прочитать реестр'; };
       function clear() { picking?.abort(); selection.clear(); }
       function change() { editing = false; page = 1; clear(); return load(); }
+      function invalidate() {
+        clear(); ++seq; pending?.abort();
+        result.replaceChildren(); controls.replaceChildren(); pager.replaceChildren();
+      }
+      function apply(next) {
+        if (filters.supplierId === next.supplierId) { filters = next; return change(); }
+        filters = { ...next, supplierId: filters.supplierId };
+        editing = false; invalidate();
+        // Один и тот же параметр адреса управляет воронкой заявок и реестром.
+        patch({ supplierId: next.supplierId, page: undefined });
+      }
+      function setQuery({ supplierId }) {
+        if (supplierId === filters.supplierId) return load();
+        if (editing) filters = readForm();
+        if (supplierId) filters.supplierId = supplierId;
+        else delete filters.supplierId;
+        suppliers.refresh();
+        tabs.replaceChildren();
+        updateBadge({ supplierId }, onlySupplier());
+        return change();
+      }
+      const onlySupplier = () => Object.keys(filters).every(key => key === 'supplierId');
+      const readForm = () => Object.fromEntries([...new FormData(form)].filter(([,v]) => v));
       function fields(r) {
         const choices = values => values.map(v => Array.isArray(v) ? opt(...v) : opt(v, v));
         const field = (name, title, values, type = 'text') => {
@@ -234,16 +270,15 @@ export function importRail() {
           field('companyId', 'Наша компания', (r.companies || []).map(x => [x.id, x.name])),
           field('source', 'Источник', r.sources || []), field('group', 'Группа', r.groups || []),
           field('from', 'С', null, 'date'), field('to', 'По', null, 'date'),
-          field('supplier', 'Поставщик'), field('number', 'Номер'),
+          suppliers.field(), field('number', 'Номер'),
           field('payment', 'Оплата', [['paid', 'Оплачен'], ['partial', 'Частично'], ['unpaid', 'Не оплачен'], ['historical', 'Оплачено ранее']]),
           field('receipt', 'Приёмка', [['received', 'Принято'], ['partial', 'Частично'], ['pending', 'Ожидается'], ['historical', 'Принято ранее']]),
-          row(button({ label: 'Применить', type: 'submit', size: 'S' }), actionButton('Сбросить', () => { filters = {}; return change(); }))));
-        form.oninput = () => { editing = true; ++seq; pending?.abort(); clear(); controls.replaceChildren(); result.replaceChildren(); pager.replaceChildren(); status.textContent = 'Примените фильтры'; };
-        form.onsubmit = e => {
-          e.preventDefault();
-          filters = Object.fromEntries([...new FormData(form)].filter(([,v]) => v));
-          change();
+          row(button({ label: 'Применить', type: 'submit', size: 'S' }), actionButton('Сбросить', () => apply({})))));
+        form.oninput = e => {
+          if (!e.target.name) return; // Строка поиска внутри списка не меняет выбранный ID.
+          editing = true; invalidate(); status.textContent = 'Примените фильтры';
         };
+        form.onsubmit = e => { e.preventDefault(); apply(readForm()); };
       }
       function resolveRecord(r, action, label, historical = false) {
         const prompt = historical
@@ -350,12 +385,12 @@ export function importRail() {
           if (current !== seq) return;
           tabs.replaceChildren(...Object.entries(views).map(([v, label]) => button({ label: label + ' · ' + r.counts[v],
             kind: v === active ? 'primary' : 'ghost', size: 'S', onClick: () => { active = v; remember(true); return change(); } })));
-          if (!Object.keys(filters).length) badge(r.counts.all);
+          if (onlySupplier() && (filters.supplierId || '') === badgeSupplier) { abort?.abort(); badge(r.counts.all); }
           visible = r; fields(r); status.textContent = ''; paint(r);
         } catch(e) { if (current === seq) { error(e); controls.replaceChildren(actionButton('Повторить загрузку', load)); } }
       }
       load();
-      return { el, reload: load, reloadFor: load, setQuery: load, destroy: () => { seq++; pending?.abort(); clear(); } };
+      return { el, reload: load, reloadFor: load, setQuery, destroy: () => { seq++; suppliers.destroy(); pending?.abort(); clear(); } };
     },
   };
 }
