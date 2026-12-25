@@ -8,7 +8,7 @@ import { sharedFind } from '../../common/shared-collections';
 import type { StockScope } from '../../common/stock-scope';
 import { cents, type FinancialRecord } from './invoice-financials';
 import { intakeLineUid, prepareInvoiceIntake, restoreIntakeMaterialPlan } from './supply-invoice-intake-values';
-import { invoiceKey, invoiceSnapshot, wholeInvoice, type ImportInvoice } from './supply-imports-match';
+import { eligibleForOrder, invoiceKey, invoiceSnapshot, wholeInvoice, type ImportInvoice } from './supply-imports-match';
 import { addQueue, nativeImport, newImportViews } from './supply-imports-views';
 import { historyAllowed, prepareMaxHistory } from './supply-max-history';
 import type { SupplyImport } from './supply-imports.schema';
@@ -18,6 +18,33 @@ import type { SupplyRequest } from './supply-request.schema';
 type Models = {
   db: Connection; queue: Model<SupplyImport>; invoices: Model<SupplyInvoice>; requests: Model<SupplyRequest>;
 };
+
+// Для старых квитанций C169 префикс сам по себе ничего не говорит об источнике.
+// В очередь попадают только оригиналы с тем же SHA и плательщиком.
+function maxOrigin(inv: FinancialRecord, sources: Set<string>) {
+  const sha = inv.intakeSourceSha256;
+  if (!sha || !/^[a-f0-9]{64}$/.test(sha)) return false;
+  return inv.intakeUid === 'max-' + sha || inv.intakeUid === 'maxfile-' + sha
+    || (!!inv.intakeUid && sources.has(String(inv.payerCompanyId) + ':' + sha));
+}
+
+function maxSources(entries: Pick<SupplyImport, 'input'>[]) {
+  return new Set(entries.filter(({ input }) => ['MAX', 'MAX_WEB'].includes(input.source) && input.sha256)
+    .map(({ input }) => input.companyId + ':' + input.sha256));
+}
+
+// Исключения для доски, включая читателей без доступа к финансовому реестру.
+// Снаружи возвращаем только фильтр, данные первички не передаются клиенту.
+export async function pendingMaxOrders({ invoices, queue }: Models) {
+  const headers = await invoices.find({ deletedAt: null, maxOrderConfirmedAt: null, maxHistory: { $ne: true },
+    status: { $in: ['draft', 'issued'] }, intakeUid: { $type: 'string' } })
+    .select('_id payerCompanyId +intakeUid +intakeSourceSha256').lean().exec();
+  if (!headers.length) return [];
+  const sources = maxSources(await queue.find({ 'input.source': { $in: ['MAX', 'MAX_WEB'] },
+    'input.sha256': { $in: headers.map(h => h.intakeSourceSha256).filter(Boolean) } })
+    .select('input.source input.companyId input.sha256').lean().exec());
+  return headers.filter(h => maxOrigin(h, sources)).map(h => oid(String(h._id)));
+}
 
 export async function allowedCompanies(db: Connection, user: AuthenticatedUser) {
   return new Map((await ourCompanies(db)).filter(c => !user.organizationId || String(c.id) === user.organizationId)
@@ -104,7 +131,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   if (!sourceId) alternatives.push({ intakeUid: { $type: 'string' }, ...(ids ? { _id: { $in: ids.map(id => oid(id)) } } : {}) });
   const headers = await invoices.find({ payerCompanyId: { $in: payers }, $or: alternatives })
     .setOptions({ includeSoftDeleted: true }).session(session || null)
-    .select('no date createdAt createdBy updatedAt supplierId payerCompanyId amount currency exchangeRate confirmedAmountRub vatMode vatRate declaredVatAmount financialLines deliveryAmount status version fileIds paymentAccountingVersion paymentSnapshot reconciliationRequired reconciliationReason undatedPaymentEvidence deletedAt +intakeUid +intakeSourceSha256 +intakeLines +intakePayloadHash +intakeBusinessKey maxHistory orderInWork paidAt paidAmount sourcePaidAmount receiptBoundaryAt paymentAdjustments.operation undatedPaymentCommands.action')
+    .select('no date createdAt createdBy updatedAt supplierId payerCompanyId amount currency exchangeRate confirmedAmountRub vatMode vatRate declaredVatAmount financialLines deliveryAmount status version fileIds paymentAccountingVersion paymentSnapshot reconciliationRequired reconciliationReason undatedPaymentEvidence deletedAt +maxOrderConfirmedAt +intakeUid +intakeSourceSha256 +intakeLines +intakePayloadHash +intakeBusinessKey maxHistory orderInWork paidAt paidAmount sourcePaidAmount receiptBoundaryAt paymentAdjustments.operation undatedPaymentCommands.action')
     .lean().exec();
   const wanted = new Set(keys);
   const needed = new Set(initial.map(q => String(q.invoiceId)));
@@ -140,6 +167,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   const visible = new Map<string, ImportInvoice>();
   const canReadGoods = sectionOpen(openSectionsFor(user), 'stock');
   const historyCandidates = new Set<string>();
+  const candidates = new Set<string>();
   for (const inv of live) {
     const id = String(inv._id);
     const positions = lines.get(id) || [];
@@ -154,6 +182,10 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
       if (!verifiedReceipt(inv, positions, current, originalsLive)) {
         current.reason = [current.reason, 'Изменились реквизиты или позиции подтверждённого импорта'].filter(Boolean).join('. ');
       }
+      if (!inv.maxOrderConfirmedAt && !inv.maxHistory
+        && ['draft', 'issued'].includes(inv.status) && positions.length > 0
+        && positions.every(p => p.status === 'ordered' && !p.paid && !p.receivedQty)
+        && eligibleForOrder(current)) candidates.add(id);
       if (!sourceId) nativeImport(views, inv, current);
     }
     visible.set(id, current);
@@ -184,7 +216,7 @@ export async function readImports(models: Models, user: AuthenticatedUser, scope
   const auditMax = allowUnknown && (!user.keyScope || user.keyScope.access === 'max-invoices')
     && !session && !ids && !sourceId && !summaryOnly;
   addQueue(views, entries, relevant, visible, companies, names, !scope, hashes, !scope && user.role === 'admin',
-    unavailable, unavailableKeys, auditMax);
+    unavailable, unavailableKeys, auditMax, candidates);
   if (!sourceId && !summaryOnly && views.maxSources.size) await prepareMaxHistory(db, views, historyCandidates, session);
   return views;
 }

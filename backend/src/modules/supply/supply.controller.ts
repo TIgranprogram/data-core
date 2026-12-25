@@ -562,7 +562,7 @@ export class SupplyController {
   @ApiQuery({ name: 'sort', required: false, description: 'num | requestDate | title | qty | priceHint | status | requestedBy | createdAt | updatedAt | deletedAt; «-» — по убыванию (умолч. -requestDate)' })
   @ApiQuery({ name: 'status', required: false, description: 'через запятую: in_progress, requested, ordered, paid, received, cancelled' })
   @ApiQuery({ name: 'excludeBaskets', required: false, description: '1 — для status=requested исключить заявки видимых корзин' })
-  @ApiQuery({ name: 'orderedBoard', required: false, description: '1 — в колонке «Заказать» исключить доступные подтверждённые номерные счета MAX, кроме отмеченных «В работе»' })
+  @ApiQuery({ name: 'orderedBoard', required: false, description: '1 — в колонке «Заказать» исключить импорт MAX до решения сотрудника и доступные подтверждённые номерные счета MAX, кроме отмеченных «В работе»' })
   @ApiQuery({ name: 'basketOrigins', required: false, description: '1 — добавить basketOrder для заявок из переводов корзин в «Заказать» и «Оплачено»' })
   @ApiQuery({ name: 'supplierId', required: false }) @ApiQuery({ name: 'categoryId', required: false }) @ApiQuery({ name: 'materialId', required: false })
   @ApiQuery({ name: 'requestedBy', required: false }) @ApiQuery({ name: 'priority', required: false })
@@ -575,7 +575,7 @@ export class SupplyController {
     const canReturn = canCreateRequestCart(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
     const allowAttach = canSeeMoney(user) && (user?.isOwner === true || effectiveRoles(user?.role).includes('manager'));
     const excluded = q.orderedBoard === '1' && q.status === 'ordered' && q.deleted !== '1' && user
-      ? await this.imports.orderedExclusions(user, scope) : [];
+      ? await this.imports.boardExclusions(user, scope) : [];
     return this.supply.list(q, scope, user?.organizationId, canReturn, allowAttach, canReadBasketProduct(user), excluded);
   }
 

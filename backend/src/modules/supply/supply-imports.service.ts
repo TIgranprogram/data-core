@@ -18,7 +18,7 @@ import { SupplyRequest } from './supply-request.schema';
 import { businessKey, type ImportInvoice } from './supply-imports-match';
 import { completeKinds } from './supply-imports-original';
 import { MAX_HISTORY_LOCK } from './supply-max-history';
-import { allowedCompanies, readImports } from './supply-imports-read';
+import { allowedCompanies, pendingMaxOrders, readImports } from './supply-imports-read';
 import { SupplyImport } from './supply-imports.schema';
 import { visibleImportHistory } from './supply-imports-history';
 import { importPage, type Entry } from './supply-imports-views';
@@ -118,13 +118,20 @@ export class SupplyImportsService implements OnModuleInit {
     ], key, count) : count();
   }
 
+  async boardExclusions(user: AuthenticatedUser, scope: StockScope | null) {
+    const [existing, pending] = await Promise.all([
+      this.orderedExclusions(user, scope), pendingMaxOrders(this.models),
+    ]);
+    return [...existing, ...pending];
+  }
+
   async orderedExclusions(user: AuthenticatedUser, scope: StockScope | null) {
     if (!canReadRegistry(user)) return [];
     const { maxIds } = await this.board(user, scope);
     if (!maxIds.length) return [];
     // Состояние «В работе» берём с актуальной шапки, даже при повторном чтении сводки.
     const hidden = await this.invoices.find({
-      _id: { $in: maxIds }, deletedAt: null, orderInWork: { $ne: true }, no: /\S/,
+      _id: { $in: maxIds }, deletedAt: null, maxOrderConfirmedAt: null, orderInWork: { $ne: true }, no: /\S/,
     }).select('_id').lean().exec();
     return hidden.map(row => oid(String(row._id)));
   }
@@ -207,6 +214,24 @@ export class SupplyImportsService implements OnModuleInit {
     } finally {
       await session.endSession();
     }
+  }
+
+  async confirmOrder(id: string, version: string, user: AuthenticatedUser, scope: StockScope | null) {
+    access(user);
+    const invoiceId = oid(id, 'счёта');
+    const result = await this.transaction(async session => {
+      // Не теряем непривязанные записи MAX_WEB при проверке квитанций C169.
+      const views = await readImports(this.models, user, scope, session);
+      const current = [...views.all, ...views.review].find(x => x.id === id && x.pendingMaxOrder);
+      if (!current || current.version !== version) throw changed();
+      const saved = await this.invoices.updateOne({ _id: invoiceId, deletedAt: null, maxOrderConfirmedAt: null,
+        status: { $in: ['draft', 'issued'] }, maxHistory: { $ne: true } },
+        { $set: { maxOrderConfirmedAt: new Date(), maxOrderConfirmedBy: oid(user.id, 'автора') } }, { session }).exec();
+      if (!saved.modifiedCount) throw changed();
+      return { invoiceId: id, confirmed: true };
+    });
+    this.versions?.invalidate(['supplyinvoices', 'supplyrequests']);
+    return result;
   }
 
   async confirmHistory(id: string, dto: SupplyMaxHistoryDto, user: AuthenticatedUser, scope: StockScope | null) {

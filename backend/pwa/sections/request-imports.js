@@ -1,8 +1,8 @@
 import { boardCheckbox } from '../ui/kit/board-partition.js';
-import { api, session } from '../core/api.js';
+import { api, captureRequestSession, session } from '../core/api.js';
 import { h } from '../core/dom.js';
 import { date, dateTime } from '../core/format.js';
-import { button, field as kitField, select, table as kitTable, textInput } from '../ui/kit/index.js';
+import { button, confirmDlg, field as kitField, select, table as kitTable, textInput, toast, toastError } from '../ui/kit/index.js';
 import { importActions, amountText, actionButton } from './request-import-actions.js';
 
 const views = { all: 'Все', review: 'На сверку', duplicates: 'Возможные дубли', log: 'Журнал импорта' };
@@ -21,6 +21,38 @@ function table(head, rows) {
 }
 const kinds = { goods: 'Товар', service: 'Услуга', advance: 'Аванс', rent: 'Аренда', delivery: 'Доставка' };
 const kindLabel = x => Object.hasOwn(kinds, x.kind) ? kinds[x.kind] : '';
+
+function maxOrderAction(r, view, signal, done) {
+  // Запрашиваем подтверждение только по квитанции самого счёта, а не по строке источника.
+  const invoiceId = r.invoiceId;
+  if (!['all', 'review'].includes(view) || !invoiceId || r.id !== invoiceId || !r.version ||
+      (r.existingInvoiceId && r.existingInvoiceId !== invoiceId) ||
+      r.pendingMaxOrder !== true || r.maxHistory || !session.canEdit || !session.canMoney ||
+      !session.sees('requests') || !r.number || !r.supplierName || !Number.isFinite(r.amount)) return null;
+  const send = actionButton('В «Заказать»', async () => {
+    const request = captureRequestSession('POST');
+    const message = [r.supplierName, amountText(r.amount, r.currency), r.reason,
+      'Все позиции счёта появятся в «Заказать». Оплата и приёмка не проводятся.']
+      .filter(Boolean).join('\n');
+    if (!await confirmDlg('Перенести счёт ' + num(r) + ' в «Заказать»?', message, { okText: 'Перенести', signal })) return;
+    if (!send.isConnected || signal.aborted) return;
+    try {
+      request.check();
+      const saved = await api(base + '/' + encodeURIComponent(invoiceId) + '/confirm-order', {
+        method: 'POST', noWait: true, signal: request.signal, body: { version: r.version } });
+      request.check();
+      if (saved?.confirmed !== true || saved.invoiceId !== invoiceId) {
+        toast('Сервер не подтвердил перенос. Проверьте счёт в реестре.', { error: true });
+      } else toast('Счёт ' + num(r) + ' перенесён в «Заказать»');
+      done();
+    } catch (e) {
+      if (e.sessionCancelled) return;
+      toastError(e, 'перенести счёт в «Заказать»');
+      if (e.writeOutcomeUnknown || e.status === 409) done();
+    }
+  });
+  return send;
+}
 
 function historyAction(r, done) {
   const panel = h('div', { class: 'im-stage' });
@@ -290,7 +322,8 @@ export function importRail() {
               h('td', { class: 'im-money' }, amountText(x.amount, x.currency)),
               x.maxHistory ? cell('Оплачено ранее') : h('td', { class: 'im-money' }, amountText(x.paidAmount, x.currency), h('div', null, amountText(x.balance, x.currency))),
               x.maxHistory ? cell('Принято ранее') : cell(missing(x.receivedQty), ' / ', missing(x.remainingQty)),
-              cell(x.reason || x.result, h('div', { class: 'muted' }, [x.source, x.group].filter(Boolean).join(' · ')))), extra];
+              cell(x.reason || x.result, h('div', { class: 'muted' }, [x.source, x.group].filter(Boolean).join(' · ')),
+                maxOrderAction(x, active, pending.signal, () => { clear(); refresh(); }))), extra];
           })) : h('p', { class: 'muted' }, 'Нет документов по этим условиям'));
         pager.replaceChildren();
         if (page > 1) pager.append(actionButton('Назад', () => { page--; return load(); }));

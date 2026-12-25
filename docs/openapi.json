@@ -4737,6 +4737,39 @@
         ]
       }
     },
+    "/api/supply/imports/{id}/confirm-order": {
+      "post": {
+        "operationId": "SupplyImportsController_confirmOrder",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SupplyImportVersionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Снабжение"
+        ]
+      }
+    },
     "/api/supply/imports/register": {
       "post": {
         "operationId": "SupplyImportsController_register",
@@ -7659,7 +7692,7 @@
             "name": "orderedBoard",
             "required": false,
             "in": "query",
-            "description": "1 — в колонке «Заказать» исключить доступные подтверждённые номерные счета MAX, кроме отмеченных «В работе»",
+            "description": "1 — в колонке «Заказать» исключить импорт MAX до решения сотрудника и доступные подтверждённые номерные счета MAX, кроме отмеченных «В работе»",
             "schema": {}
           },
           {
@@ -27698,6 +27731,17 @@
           "items"
         ]
       },
+      "SupplyImportVersionDto": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
       "SupplyImportLineDto": {
         "type": "object",
         "properties": {
@@ -27905,17 +27949,6 @@
         "required": [
           "version",
           "invoiceId"
-        ]
-      },
-      "SupplyImportVersionDto": {
-        "type": "object",
-        "properties": {
-          "version": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "version"
         ]
       },
       "ImportActionLineDto": {

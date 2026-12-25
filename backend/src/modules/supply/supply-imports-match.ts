@@ -107,6 +107,7 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
   };
   const reason = [missingCards, ...issues].filter(Boolean).join('. ') || undefined;
   const snapshot = { ...result, version: legalHash([result, inv.updatedAt, inv.supplierId, payments]), reason };
+  if (inv.intakeUid && !issues.size) orderCandidates.set(snapshot, reason);
   if (key && !inv.intakeUid && !inv.deliveryAmount && !missingMaterials.some(n => lines[n - 1].materialId)) {
     const declarations = new Map<string, number>();
     for (const row of f?.requests || []) if (row.declaredVatAmount != null) declarations.set(row.id, row.declaredVatAmount);
@@ -117,6 +118,12 @@ export function invoiceSnapshot(inv: FinancialRecord, requests: FinancialRecord[
 }
 
 export type ImportInvoice = ReturnType<typeof invoiceSnapshot>;
+// Отсутствие карточки товара не препятствует закупке. Остальные причины, включая
+// добавленное после расчёта расхождение квитанции, не снимаем.
+const orderCandidates = new WeakMap<ImportInvoice, string | undefined>();
+export function eligibleForOrder(row: ImportInvoice) {
+  return orderCandidates.has(row) && orderCandidates.get(row) === row.reason;
+}
 const clean = (s?: string) => (s || '').trim().toLowerCase().replace(/\s+/gu, ' ');
 const issueText = {
   company: 'Уточните нашу компанию', lines: 'Нужна расшифровка позиций',

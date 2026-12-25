@@ -68,6 +68,14 @@ describe('C169 — атомарный импорт нового счёта по�
     if (folder.startsWith(join(tmpdir(), 'c169-supplier-e2e-'))) await rm(folder, { recursive: true, force: true });
   });
 
+  const maxInput = (data: SupplyInvoiceIntakeDto) => ({
+    kind: 'incoming-invoice', source: 'MAX_WEB', group: 'Группа',
+    sourceId: createHash('sha256').update(JSON.stringify(['MAX_WEB', 'Группа', data.sourceSha256])).digest('hex'),
+    sha256: data.sourceSha256, supplierId, companyId: payerCompanyId, number: data.no, date,
+    amount: data.gross, currency: data.currency, vatMode: data.vatMode, vatRate: data.vatRate, vatAmount: data.vatAmount,
+    lines: data.lines.map(l => ({ title: l.title, unit: l.unit, price: l.unitPrice, amount: l.amount, quantity: l.qty })),
+  });
+
   it('ключ MAX требует собственный оригинал, запись источника и совпадение строк', async () => {
     const key = (await http().post('/api/desktop/pairing-keys').set(authHeader(admin))
       .send({ label: 'MAX', scope: { access: 'max-invoices' }, ttl: '7d', apiBaseUrl: 'http://localhost:3001' }).expect(201)).body.apiKey;
@@ -78,20 +86,103 @@ describe('C169 — атомарный импорт нового счёта по�
     await http().get('/api/photos/' + saved.fileId).set(authHeader(key)).expect(403);
     data.fileId = saved.fileId;
     await post(data, key).expect(403);
-    const input = {
-      kind: 'incoming-invoice', source: 'MAX_WEB', group: 'Группа',
-      sourceId: createHash('sha256').update(JSON.stringify(['MAX_WEB', 'Группа', data.sourceSha256])).digest('hex'),
-      sha256: data.sourceSha256, supplierId, companyId: payerCompanyId, number: data.no, date,
-      amount: data.gross, currency: data.currency, vatMode: data.vatMode, vatRate: data.vatRate, vatAmount: data.vatAmount,
-      lines: data.lines.map(l => ({ title: l.title, unit: l.unit, price: l.unitPrice, amount: l.amount, quantity: l.qty })),
-    };
+    const input = maxInput(data);
     await http().post('/api/supply/imports/register').set(authHeader(key)).send({ ...input, group: 'Другая' }).expect(400);
     await http().post('/api/supply/imports/register').set(authHeader(key)).send(input).expect(200);
     await post({ ...data, lines: data.lines.map(l => ({ ...l, title: 'подмена' })) }, key).expect(403);
     const first = (await post(data, key).expect(200)).body;
     expect((await post(data, key).expect(200)).body).toEqual(first);
     await http().post(invoicePath + first.invoiceId + '/pay').set(authHeader(key)).send({}).expect(403);
+    await http().patch('/api/supply/requests/order-in-work').set(authHeader(key))
+      .send({ invoiceId: first.invoiceId, orderInWork: true }).expect(403);
+    await http().post('/api/supply/imports/' + first.invoiceId + '/confirm-order').set(authHeader(key))
+      .send({ version: '0'.repeat(64) }).expect(403);
+    const board = await http().get('/api/supply/requests').set(authHeader(admin))
+      .query({ status: 'ordered', orderedBoard: '1', search: data.no }).expect(200);
+    expect(board.body.total).toBe(0);
     expect((await read(data.uid, key).expect(200)).body).toEqual(first);
+  });
+
+  it('C368 — MAX_WEB до подтверждения остаётся в импорте, при переводе не меняет оплату и приёмку', async () => {
+    const search = 'Сверкаприходамакс';
+    const board = async (token = admin, page = 1) => (await http().get('/api/supply/requests').set(authHeader(token))
+      .query({ status: 'ordered', orderedBoard: '1', basketOrigins: '1', search, limit: 1, page }).expect(200)).body;
+    const seed = async (name: string, prefix: string) => {
+      const { data } = await payloadOf(name);
+      data.uid = prefix + data.sourceSha256;
+      for (const line of data.lines) line.title = search + ' ' + line.title;
+      const receipt = (await post(data).expect(200)).body;
+      return { data, receipt };
+    };
+    // В офисе оригиналы были приняты раньше регистрации в журнале MAX_WEB.
+    const ordinary = await seed('c368-1', 'c169-');
+    const target = await seed('c368-2', 'c169-');
+    const archive = await seed('c368-3', 'maxfile-');
+    for (const doc of [target, archive]) {
+      const source = maxInput(doc.data);
+      // Артикул есть в файле поставщика, а номенклатура к строке ещё не подобрана.
+      if (doc === target) Object.assign(source.lines[0], { article: 'QA-917' });
+      await http().post('/api/supply/imports/register').set(authHeader(admin)).send(source).expect(200);
+    }
+    const profile = { username: 'reader-c368', password: 'local-reader-c368' };
+    await http().post('/api/admin/users').set(authHeader(admin)).send({ ...profile, role: 'user' }).expect(201);
+    const reader = (await http().post('/api/auth/login').send(profile).expect(200)).body.access;
+    const imports = '/api/supply/imports';
+    await http().get(imports).set(authHeader(reader)).expect(403);
+    expect(await board(reader)).toMatchObject({ total: 2, items: [{ invoiceId: ordinary.receipt.invoiceId }] });
+    type Imported = { id: string; invoiceId?: string; version: string; pendingMaxOrder?: boolean };
+    const records = async () => {
+      const entries: Imported[] = [];
+      for (const view of ['all', 'review']) {
+        const page = await http().get(imports).set(authHeader(manager)).query({ view, number: 'c368-' }).expect(200);
+        entries.push(...page.body.items);
+      }
+      return entries;
+    };
+    const pending = (entries: Imported[]) => entries.filter(row => row.pendingMaxOrder).map(row => row.id).sort();
+    const { invoiceId, requestIds } = target.receipt;
+    const before = await records();
+    expect(pending(before)).toEqual([invoiceId, archive.receipt.invoiceId].sort());
+    const selected = before.find(row => row.id === invoiceId)!;
+    expect(selected).toMatchObject({ invoiceId, version: expect.any(String) });
+    const confirm = ({ id, version }: Imported, token = manager) =>
+      http().post(imports + '/' + id + '/confirm-order').set(authHeader(token)).send({ version });
+    await confirm(selected, reader).expect(403);
+    await confirm({ ...selected, version: '0'.repeat(64) }).expect(409);
+    await confirm(before.find(row => row.id === ordinary.receipt.invoiceId)!).expect(409);
+    // Старая отметка работы не заменяет подтверждение импорта.
+    const work = (id: string, orderInWork: boolean) => http().patch('/api/supply/requests/order-in-work')
+      .set(authHeader(manager)).send({ invoiceId: id, orderInWork }).expect(200, { orderInWork });
+    await work(archive.receipt.invoiceId, true);
+    for (const page of [1, 2]) {
+      expect(await board(manager, page)).toMatchObject({ total: 2, sum: 120, counts: { ordered: 2 },
+        items: [{ invoiceId: ordinary.receipt.invoiceId }] });
+    }
+    await work(archive.receipt.invoiceId, false);
+    await confirm(selected).expect(200, { invoiceId, confirmed: true });
+    await confirm(selected).expect(409);
+    expect(pending(await records())).toEqual([archive.receipt.invoiceId]);
+    expect(await board(reader)).toMatchObject({ total: 4 });
+    const visible = await Promise.all([1, 2, 3, 4].map(page => board(admin, page)));
+    expect(visible[0]).toMatchObject({ total: 4, sum: 240, counts: { ordered: 4 } });
+    const rows = visible.flatMap(page => page.items).filter(row => row.invoiceId === invoiceId);
+    expect(rows.map(row => row.id).sort()).toEqual([...requestIds].sort());
+    expect(rows.every(row => row.orderInWork === false && !row.paid)).toBe(true);
+    await work(invoiceId, true);
+    await work(invoiceId, false);
+    expect(await board()).toMatchObject({ total: 4, sum: 240 });
+    const pendingArchive = (await records()).find(row => row.id === archive.receipt.invoiceId)!;
+    const conflict = maxInput(archive.data);
+    conflict.group = 'Вторая группа';
+    conflict.sourceId = createHash('sha256').update(JSON.stringify(['MAX_WEB', conflict.group, conflict.sha256])).digest('hex');
+    conflict.lines[0].title = 'Другая позиция';
+    await http().post(imports + '/register').set(authHeader(admin)).send(conflict).expect(200);
+    expect(pending(await records())).toEqual([]);
+    await confirm(pendingArchive).expect(409);
+    expect(await board()).toMatchObject({ total: 4, sum: 240 });
+    for (const doc of [ordinary, target, archive]) expect((await read(doc.data.uid).expect(200)).body).toEqual(doc.receipt);
+    expect(await db().collection('stockmovements').countDocuments({})).toBe(0);
+    expect(await db().collection('supplyinvoicepayments').countDocuments({})).toBe(0);
   });
 
   it('параллельный POST и GET дают одну квитанцию, исходные цены и суммы видны в действующей карточке', async () => {

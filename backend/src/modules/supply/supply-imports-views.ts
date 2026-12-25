@@ -16,7 +16,7 @@ type Origin = {
   originalVat?: { mode: string; rate: number; amount: number };
 };
 export type Entry = Origin & {
-  sourceId?: string; sha256?: string; supplierId?: string;
+  pendingMaxOrder?: boolean; sourceId?: string; sha256?: string; supplierId?: string;
   id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean; historicalLinkable?: boolean;
   invoiceId?: string; existing?: ImportInvoice; existingInvoiceId?: string; companyId?: string; companyName?: string;
   supplierName?: string; number?: string; date?: string; receipt?: string; payment?: string;
@@ -24,7 +24,7 @@ export type Entry = Origin & {
   canClassify?: boolean; canArchiveOriginal?: boolean; archivedOriginal?: boolean;
   archivedOriginalId?: string; historicalReceived?: boolean;
 };
-type Confirmed = ImportInvoice & Origin & { result: string };
+type Confirmed = ImportInvoice & Origin & { result: string; pendingMaxOrder?: boolean };
 export function newImportViews() {
   return { all: [] as Confirmed[], review: [] as Entry[], duplicates: [] as Entry[], log: [] as Entry[],
     maxSources: new Map<string, { id: string; version: string }[]>() };
@@ -38,7 +38,7 @@ export function nativeImport(views: ImportViews, inv: FinancialRecord, current: 
   const item = { ...current, reason, importedAt, source: 'C169', result, history: [{ date: importedAt, result, actor: inv.createdBy ? String(inv.createdBy) : undefined }] };
   views.log.push(item);
   if (reason) views.review.push({ ...item, existingInvoiceId: current.id });
-  else views.all.push(item);
+  else views.all.push({ ...item });
 }
 
 function indexBy<T>(items: T[], key: (row: T) => string | undefined) {
@@ -57,7 +57,8 @@ function indexBy<T>(items: T[], key: (row: T) => string | undefined) {
 export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: FinancialRecord[],
   available: Map<string, ImportInvoice>, companies: Map<string, string>, suppliers: Map<string, string>,
   allowUnmatched: boolean, photoHashes: Map<string, string>, canConfirm = false,
-  unavailableHashes = new Set<string>(), unavailableKeys = new Set<string>(), auditMax = false) {
+  unavailableHashes = new Set<string>(), unavailableKeys = new Set<string>(), auditMax = false, orderCandidates = new Set<string>()) {
+  const native = new Map([...views.all, ...views.review].filter(x => orderCandidates.has(x.id)).map(x => [x.id, x]));
   const byKey = indexBy(invoices, invoiceKey);
   const byIntakeKey = indexBy(invoices, inv => inv.intakeBusinessKey);
   const byId = new Map(invoices.map(inv => [String(inv._id), inv]));
@@ -118,6 +119,23 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
       : key !== invoiceKey(inv) || (knownHashes.size && !knownHashes.has(d.sha256!)) ? 'Реквизиты или контрольная сумма не совпадают'
       : undefined);
     const matching = !blocked && current ? compareImport(d, current) : undefined;
+    // Только точная квитанция и непротиворечивый источник. Не создаём вторую команду
+    // на строке очереди и не превращаем неподтверждённое появление в привязку.
+    const receipt = current && native.get(current.id);
+    // В ранних квитанциях C169 артикул поставщика хранится лишь в оригинале.
+    // Для переноса без создания номенклатуры разрешаем отсутствие поля, но не
+    // расхождение заполненных артикулов. Правила привязки и учёта не меняются.
+    const orderMatch = receipt && current && !blocked && matching !== current.reason
+      && current.lines.every(line => !line.materialId && !line.article)
+      ? compareImport({ ...d, lines: d.lines?.map(line => ({ ...line, article: undefined })) }, current)
+      : matching;
+    if (receipt && current && !blocked && !archived && !q.kinds && orderMatch === current.reason
+        && (d.source === 'MAX' || d.source === 'MAX_WEB') && d.sha256 && d.sha256 === inv.intakeSourceSha256
+        && d.companyId === current.companyId && current === snapshot) {
+      receipt.pendingMaxOrder = true;
+      receipt.source = d.source;
+      receipt.group = d.group;
+    }
     const historical = matching && current ? historicalVatCheck(d, current, inv) : undefined;
     const historicalLinkable = !q.invoiceId && !current?.maxHistory && !!historical?.fits;
     const stored = !!q.invoiceId && q.historicalVat === true;

@@ -53,6 +53,9 @@ export type SupplyInvoicePaymentAdjustment = {
 @Schema({ collection: 'supplyinvoices', timestamps: true })
 export class SupplyInvoice {
   @Prop({ type: Boolean }) orderInWork?: boolean;
+  // Решение о закупке по импорту независимо от отметки исполнителя и расчётов.
+  @Prop({ type: Date, select: false }) maxOrderConfirmedAt?: Date;
+  @Prop({ type: Types.ObjectId, select: false }) maxOrderConfirmedBy?: Types.ObjectId;
   /** Только историческая сверка MAX. Дата относится к проверке, не к оплате или приходу. */
   @Prop({ type: Boolean }) maxHistory?: boolean;
   @Prop({ type: Date }) maxHistoryAt?: Date;

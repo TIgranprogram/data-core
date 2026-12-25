@@ -36,6 +36,17 @@ export class SupplyImportsController {
     return this.imports.selection(dto.items, user, scope);
   }
 
+  @Post(':id/confirm-order')
+  @OwnerIdempotency()
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Roles('admin', 'manager')
+  @AuditAction({ action: 'supply.import.confirm-order', entityType: 'SupplyInvoice' })
+  confirmOrder(@Param('id') id: string, @Body() dto: SupplyImportVersionDto,
+    @CurrentUser() user: AuthenticatedUser, @StockScoped() scope: StockScope | null) {
+    return this.imports.confirmOrder(id, dto.version, user, scope);
+  }
+
   @Post('register')
   @OwnerIdempotency()
   @HttpCode(200)
