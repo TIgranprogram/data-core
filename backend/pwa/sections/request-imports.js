@@ -266,6 +266,18 @@ export function importRail() {
           }), back);
         });
       }
+      function sourceDetails(x, showLink) {
+        const summary = h('div', null, x.existing ? compare(x) : details(x, x.invoiceId ? undefined : 'original'));
+        return h('div', null, summary,
+          active === 'all' && x.canConfirmHistory && !x.maxHistory && session.user?.role === 'admin' && session.canEdit &&
+            historyAction(x, () => { clear(); refresh(); }),
+          active !== 'all' && originalActions(x, () => { clear(); return load(); }, summary),
+          row(showLink && open(x.existingInvoiceId || x.invoiceId, x.existingInvoiceId ? 'Открыть существующий счёт' : x.invoiceId ? 'Открыть счёт' : ''),
+            x.historicalLinkable === true && active === 'review' && x.existingInvoiceId && session.canEdit
+              && row(resolveRecord(x, 'link', 'Привязать оригинал', true)),
+            x.linkable && !x.historicalLinkable && session.canEdit && row(resolveRecord(x, 'link', 'Привязать')),
+            x.retryable && session.canEdit && row(resolveRecord(x, 'retry', 'Повторить'))));
+      }
       function paint(r) {
         const all = active === 'all';
         const paintSelection = () => {
@@ -305,16 +317,12 @@ export function importRail() {
             const toggle = actionButton(num(x), () => {
               extra.hidden = !extra.hidden; toggle.setAttribute('aria-expanded', String(!extra.hidden));
               if (extra.hidden || extra.childElementCount) return;
-              const summary = h('div', null, x.existing ? compare(x) : details(x, x.invoiceId ? undefined : 'original'));
-              extra.append(h('td', { colSpan: 6 }, summary,
-                all && x.canConfirmHistory && !x.maxHistory && session.user?.role === 'admin' && session.canEdit &&
-                  historyAction(x, () => { clear(); refresh(); }),
-                active !== 'all' && originalActions(x, () => { clear(); return load(); }, summary),
-                row(open(x.existingInvoiceId || x.invoiceId, x.existingInvoiceId ? 'Открыть существующий счёт' : x.invoiceId ? 'Открыть счёт' : ''),
-                  x.historicalLinkable === true && active === 'review' && x.existingInvoiceId && session.canEdit
-                    && row(resolveRecord(x, 'link', 'Привязать оригинал', true)),
-                  x.linkable && !x.historicalLinkable && session.canEdit && row(resolveRecord(x, 'link', 'Привязать')),
-                  x.retryable && session.canEdit && row(resolveRecord(x, 'retry', 'Повторить')))));
+              // Слева — источник со своим id и версией, справа — квитанция того же счёта.
+              const sources = active === 'review' && x.reviewSources?.length ? x.reviewSources : null;
+              extra.append(h('td', { colSpan: 6 },
+                sources ? sources.map((source, i) => sourceDetails({
+                  ...source, existing: { ...x, ...source.existing },
+                }, i === 0)) : sourceDetails(x, true)));
             });
             toggle.setAttribute('aria-expanded','false');
             return [h('tr', null, cell(row(check, toggle), x.date && date(x.date)),

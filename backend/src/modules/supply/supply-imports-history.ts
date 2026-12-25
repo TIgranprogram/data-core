@@ -26,7 +26,9 @@ export async function visibleImportHistory(connection: Connection, rows: Entry[]
     }
   }
 
-  const actors = new Set(rows.flatMap(r => r.history.flatMap(e => e.actor && Types.ObjectId.isValid(e.actor) ? [e.actor] : [])));
+  // События счёта показываем один раз. Имена в истории оригиналов очищаем так же, как в квитанции.
+  const visible = rows.flatMap(row => [row, ...(row.reviewSources || [])]);
+  const actors = new Set(visible.flatMap(r => r.history.flatMap(e => e.actor && Types.ObjectId.isValid(e.actor) ? [e.actor] : [])));
   // У части аккаунтов вместо имени при создании подставляли логин. Его не выводим.
   const users = actors.size ? await connection.db!.collection('users').aggregate([
     { $match: { _id: { $in: [...actors].map(id => oid(id)) }, deletedAt: null, accountType: { $ne: 'device' },
@@ -37,7 +39,7 @@ export async function visibleImportHistory(connection: Connection, rows: Entry[]
     } },
   ]).toArray() : [];
   const names = new Map(users.map(u => [String(u._id), String(u.displayName || u.fullName || '').trim()]));
-  for (const row of rows) {
+  for (const row of visible) {
     row.history = row.history.map(({ date, result, actor, kinds }) => ({
       date, result, ...(kinds ? { kinds } : {}), ...(actor ? { actorName: names.get(actor) || 'Сотрудник' } : {}),
     })).sort((a, b) => Number(a.date) - Number(b.date));

@@ -16,6 +16,7 @@ type Origin = {
   originalVat?: { mode: string; rate: number; amount: number };
 };
 export type Entry = Origin & {
+  reviewSources?: Entry[];
   pendingMaxOrder?: boolean; sourceId?: string; sha256?: string; supplierId?: string;
   id: string; version: string; result: string; reason?: string; linkable?: boolean; retryable?: boolean; historicalLinkable?: boolean;
   invoiceId?: string; existing?: ImportInvoice; existingInvoiceId?: string; companyId?: string; companyName?: string;
@@ -59,6 +60,8 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
   allowUnmatched: boolean, photoHashes: Map<string, string>, canConfirm = false,
   unavailableHashes = new Set<string>(), unavailableKeys = new Set<string>(), auditMax = false, orderCandidates = new Set<string>()) {
   const native = new Map([...views.all, ...views.review].filter(x => orderCandidates.has(x.id)).map(x => [x.id, x]));
+  // Связь с оригиналом сохраняется и после решения о закупке.
+  const receipts = new Map(views.review.filter(x => x.source === 'C169' && x.invoiceId === x.id).map(x => [x.id, x]));
   const byKey = indexBy(invoices, invoiceKey);
   const byIntakeKey = indexBy(invoices, inv => inv.intakeBusinessKey);
   const byId = new Map(invoices.map(inv => [String(inv._id), inv]));
@@ -179,7 +182,14 @@ export function addQueue(views: ImportViews, queue: SupplyImport[], invoices: Fi
     if (archived && !reason) continue;
     if (confirmed && current) views.all.push({ ...current, ...origin, result, reason });
     else if (linkable) views.duplicates.push(item);
-    else if (d.issue !== 'skipped') views.review.push(item);
+    else if (d.issue !== 'skipped') {
+      const parent = current && receipts.get(current.id);
+      if (parent && candidates.size === 1 && !conflict && !inv.deletedAt
+          && (d.source === 'MAX' || d.source === 'MAX_WEB') && d.companyId && d.companyId === parent.companyId
+          && d.sha256 && d.sha256 === inv.intakeSourceSha256) {
+        (parent.reviewSources ??= []).push(item);
+      } else views.review.push(item);
+    }
   }
 }
 
@@ -194,8 +204,17 @@ export function importPage(views: ImportViews, q: SupplyImportQueryDto) {
       && (!q.number || row.number?.toLowerCase().includes(q.number.toLowerCase()))
       && (!q.payment || q.payment === row.payment) && (!q.receipt || q.receipt === row.receipt);
   };
-  const sorted = (rows: Entry[]) => rows.filter(filter).sort((a, b) =>
-    (b.importedAt?.getTime() || 0) - (a.importedAt?.getTime() || 0) || a.id.localeCompare(b.id));
+  const recent = (a: Entry, b: Entry) =>
+    (b.importedAt?.getTime() || 0) - (a.importedAt?.getTime() || 0) || a.id.localeCompare(b.id);
+  const sorted = (rows: Entry[]) => rows.filter(filter).sort(recent);
+  // Группа и период относятся к появлению файла. Не подмешиваем действия
+  // другой группы и не меняем оригиналы для журнала и повторного чтения.
+  const review = views.review.flatMap(row => {
+    if (!row.reviewSources) return filter(row) ? [row] : [];
+    const sources = sorted(row.reviewSources);
+    if (!sources.length) return filter(row) && row.source === 'C169' ? [{ ...row, reviewSources: [] }] : [];
+    return [{ ...row, source: sources[0].source, group: sources[0].group, reviewSources: sources }];
+  }).sort(recent);
   const unique = new Map<string, Entry>();
   for (const item of sorted(views.all)) {
     const previous = unique.get(item.id);
@@ -203,7 +222,7 @@ export function importPage(views: ImportViews, q: SupplyImportQueryDto) {
     else if (item.canConfirmHistory && !previous.canConfirmHistory) unique.set(item.id, { ...item, history: [...previous.history, ...item.history] });
     else previous.history = [...previous.history, ...item.history];
   }
-  const pages = { all: [...unique.values()], review: sorted(views.review), duplicates: sorted(views.duplicates), log: sorted(views.log) };
+  const pages = { all: [...unique.values()], review, duplicates: sorted(views.duplicates), log: sorted(views.log) };
   const selected = pages[q.view || 'all'];
   const { page, limit, skip } = parseList({ page: q.page, limit: q.limit }, { sortable: ['date'], defaultSort: '-date', maxLimit: 100 });
   const selectable = q.selection === '1' ? selected.filter(row => !row.maxHistory) : selected;

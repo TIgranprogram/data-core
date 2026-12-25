@@ -139,6 +139,63 @@ for (const [view, theme] of [['all','light'], ['review','dark']]) test('C368 —
     body: { version: 'b'.repeat(64) } }));
   assert.deepEqual(errors, []);
 });
+for (const theme of ['soft','dark','light']) test('C369 — одна строка MAX, действия квитанции и источников, ' + theme, async t => {
+  const { page, errors, writes } = await fixture(t, theme, 'admin');
+  const panel = page.locator('.import-view'), detail = panel.locator('.im-detail:visible');
+  const button = name => panel.getByRole('button', { name, exact: true });
+  const invoice = { id: oid(15), invoiceId: oid(15), version: 'b'.repeat(64), number: 'УЧ-15', date: '2026-12-01',
+    companyName: 'Учебная компания', supplierName: 'Учебный поставщик', amount: 1300, currency: 'RUB',
+    paidAmount: 0, balance: 1300, receivedQty: 0, remainingQty: 2, source: 'MAX_WEB', group: 'Учебная группа',
+    lines: [{ title: 'Стойка', unit: 'шт', quantity: 2, price: 650, amount: 1300 }],
+    reason: 'Не указана номенклатура', history: [{ result: 'Квитанция зарегистрирована' }] };
+  const sources = [1,2].map(n => ({ ...invoice, invoiceId: undefined, id: oid(70+n), version: String(n).repeat(64),
+    existingInvoiceId: invoice.id, existing: { id: invoice.id, lines: [{ ...invoice.lines[0], kind:'goods', sourceLine:1 }] },
+    canClassify: true, fileName: 'Стойка-' + n + '.pdf',
+    history: [{ result: 'Файл получен ' + n }] }));
+  await page.route(/\/api\/supply\/imports[/?]/, async route => {
+    const req = route.request(), url = new URL(req.url());
+    if (req.method() === 'POST') {
+      writes.push({ path: url.pathname, body: req.postDataJSON() });
+      return route.fulfill({ json: { confirmed: true, invoiceId: invoice.id } });
+    }
+    const pendingMaxOrder = !writes.some(x => x.path.endsWith('/confirm-order'));
+    const sets = { all: [], review: [{ ...invoice, existingInvoiceId: invoice.id, pendingMaxOrder, reviewSources: sources }],
+      log: [invoice, ...sources], duplicates: [] };
+    const items = sets[url.searchParams.get('view') || 'all'];
+    return route.fulfill({ json: { items, total: items.length, counts: {all:0, review:1, log:3, duplicates:0} } });
+  });
+  await page.locator('#requests-status-tab-imports').click();
+  await button('На сверку · 1').click();
+  const toggle = button('№ УЧ-15'), send = button('В «Заказать»');
+  await toggle.click();
+  assert.equal(await send.count(), 1);
+  assert.equal(await detail.count(), 1);
+  assert.equal(await detail.locator('.im-compare').count(), 2);
+  for (const text of ['Стойка-1.pdf','Стойка-2.pdf','Файл получен 1','Файл получен 2','Квитанция зарегистрирована','Товар'])
+    assert.ok((await detail.innerText()).includes(text));
+  if (process.env.C369_EVIDENCE) {
+    await mkdir(process.env.C369_EVIDENCE, {recursive:true});
+    await page.screenshot({path:join(process.env.C369_EVIDENCE,theme+'.png')});
+  }
+  await toggle.click();
+  await toggle.click();
+  await button('Указать виды строк').nth(1).click();
+  await detail.getByLabel('Вид строки 1').selectOption('goods');
+  await button('Подтвердить виды строк').click();
+  await detail.waitFor({state:'hidden'});
+  await send.click();
+  await page.getByRole('dialog').getByText('Перенести', {exact:true}).click();
+  await send.waitFor({state:'detached'});
+  await button('Журнал импорта · 3').click();
+  await panel.getByText('Страница 1 · всего 3').waitFor();
+  assert.equal(await toggle.count(), 3);
+  assert.deepEqual(writes, [
+    { path:'/api/supply/imports/' + oid(72) + '/classify', body:{version:'2'.repeat(64), kinds:['goods']} },
+    { path:'/api/supply/imports/' + oid(15) + '/confirm-order', body:{version:'b'.repeat(64)} },
+  ]);
+  assert.deepEqual(errors, []);
+});
+
 test('C284 — отдельный фильтр MAX только для «Заказать», переход к счёту справа и обратно', async t => {
   const { page, errors, writes, reads } = await fixture(t, 'soft', 'manager', true);
   const column = page.locator('.col[data-key="ordered"]').first();

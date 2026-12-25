@@ -4,7 +4,8 @@ import type { StockScope } from '../../common/stock-scope';
 import type { SupplyImportRegisterDto } from './dto-supply-imports';
 import { businessKey, classifiedInvoice, compareImport, historicalVatCheck, inputIssue, invoiceSnapshot,
   sourceFacts, wholeInvoice } from './supply-imports-match';
-import { addQueue, importPage, newImportViews } from './supply-imports-views';
+import { addQueue, importPage, nativeImport, newImportViews } from './supply-imports-views';
+import { visibleImportHistory } from './supply-imports-history';
 import { readImports, verifiedReceipt } from './supply-imports-read';
 import { intakeLineUid, prepareInvoiceIntake } from './supply-invoice-intake-values';
 import { SupplyImportSchema } from './supply-imports.schema';
@@ -288,6 +289,32 @@ describe('C284 — отдельный реестр источников', () => 
     }
     const same = duplicates({ lines: [...source.lines!].reverse() });
     expect(importPage(same, {}).counts).toEqual({ all: 1, review: 0, duplicates: 0, log: 2 });
+  });
+
+  it('C369 связывает оригинал с квитанцией по файлу и счёту, очищает историю, не склеивает одноимённые счета', async () => {
+    const current = invoiceSnapshot(header, rows, cards, [], 'А', 'Завод');
+    const inv = { ...header, createdAt: now, intakeSourceSha256: source.sha256 };
+    const build = (sha = source.sha256, ambiguous = false) => {
+      const views = newImportViews();
+      nativeImport(views, inv, current);
+      const originals = [record({ ...source, sha256: sha })];
+      const other = { ...inv, _id: new Types.ObjectId() };
+      const available = new Map([[id, current], [String(other._id), { ...current, id: String(other._id) }]]);
+      addQueue(views, originals, ambiguous ? [inv, other] : [inv], available, companies, suppliers, true, new Map());
+      return views;
+    };
+    const views = build();
+    expect(importPage(views, { view: 'review', group: source.group }).items).toMatchObject([
+      { id, reviewSources: [{ existingInvoiceId: id, group: source.group }] },
+    ]);
+    expect(views.log).toHaveLength(2);
+    expect(views.log[0]).not.toHaveProperty('reviewSources');
+    const connection = { db: { collection: () => ({ find: () => ({ toArray: async () => [] }) }) } };
+    await visibleImportHistory(connection as unknown as Parameters<typeof visibleImportHistory>[0], views.review);
+    expect(views.review[0].reviewSources![0].history[0]).toMatchObject({ actorName: 'Сотрудник' });
+    expect(views.review[0].reviewSources![0].history[0]).not.toHaveProperty('actor');
+    expect(build('c'.repeat(64)).review).toHaveLength(2);
+    expect(build(source.sha256, true).review.every(r => !r.reviewSources)).toBe(true);
   });
 
   it('пилот 30/11-02 оплачен и принят, но без НДС и трёх materialId остаётся на сверке', () => {

@@ -185,6 +185,68 @@ describe('C169 — атомарный импорт нового счёта по�
     expect(await db().collection('supplyinvoicepayments').countDocuments({})).toBe(0);
   });
 
+  it('C369 — на сверке одна строка на счёт, все появления MAX и их версии остаются в журнале', async () => {
+    const imports = '/api/supply/imports';
+    const prefix = 'c369-';
+    const list = async (view: 'review' | 'log', filters: Record<string, string | number> = {}) =>
+      (await http().get(imports).set(authHeader(manager)).query({ view, number: prefix, ...filters }).expect(200)).body;
+    const register = (data: SupplyInvoiceIntakeDto, group: string) => {
+      const source = maxInput(data);
+      source.group = group;
+      source.sourceId = createHash('sha256').update(JSON.stringify([source.source, group, source.sha256])).digest('hex');
+      Object.assign(source.lines[0], { article: 'QA-917' });
+      return http().post(imports + '/register').set(authHeader(admin)).send(source).expect(200);
+    };
+    const ids: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const { data } = await payloadOf(prefix + i);
+      data.uid = 'c169-' + data.sourceSha256;
+      ids.push((await post(data).expect(200)).body.invoiceId);
+      await register(data, 'Основная группа');
+      if (!i) await register(data, 'Повтор файла');
+    }
+    type Source = { id: string; version: string; group: string; existingInvoiceId: string; history: unknown[] };
+    type Receipt = { id: string; version: string; reviewSources: Source[]; pendingMaxOrder?: boolean };
+    const rows: Receipt[] = [];
+    for (let page = 1; page <= 3; page++) {
+      const result = await list('review', { limit: 3, page });
+      expect(result).toMatchObject({ total: 8, counts: { review: 8, log: 17 } });
+      expect(result.items).toHaveLength(page < 3 ? 3 : 2);
+      rows.push(...result.items);
+    }
+    expect(rows.map(r => r.id).sort()).toEqual([...ids].sort());
+    const log = await list('log');
+    expect(log.items).toHaveLength(17);
+    const appearances: Source[] = log.items.filter((r: Source) => r.group);
+    expect(appearances).toHaveLength(9);
+    for (const r of rows) {
+      expect(r).toMatchObject({ invoiceId: r.id, pendingMaxOrder: true, version: expect.any(String) });
+      expect(r.reviewSources).toHaveLength(r.id === ids[0] ? 2 : 1);
+      for (const source of r.reviewSources) {
+        expect(source.id).not.toBe(r.id);
+        expect(source).toMatchObject({ existingInvoiceId: r.id, existing: { id: r.id }, version: expect.any(String),
+          lines: [expect.objectContaining({ article: 'QA-917' }), expect.anything()] });
+        expect(appearances).toContainEqual(expect.objectContaining({ id: source.id, version: source.version, history: source.history }));
+      }
+    }
+    expect(rows.flatMap(r => r.reviewSources.map(s => s.id)).sort()).toEqual(appearances.map(s => s.id).sort());
+    const filtered = await list('review', { group: 'Повтор файла' });
+    expect(filtered).toMatchObject({ total: 1, items: [{ id: ids[0] }] });
+    expect(filtered.items[0].group).toBe('Повтор файла');
+    expect(filtered.items[0].reviewSources.map((s: Source) => s.group)).toEqual(['Повтор файла']);
+    const chosen = rows.find(r => r.id === ids[0])!;
+    const confirm = (row: Source | Receipt) => http().post(imports + '/' + row.id + '/confirm-order')
+      .set(authHeader(manager)).send({ version: row.version });
+    await confirm(chosen.reviewSources[0]).expect(409);
+    await confirm(chosen).expect(200, { invoiceId: chosen.id, confirmed: true });
+    const after: Receipt[] = (await list('review')).items;
+    expect(after).toHaveLength(8);
+    expect(after.filter(r => r.pendingMaxOrder).map(r => r.id).sort()).toEqual(ids.slice(1).sort());
+    expect(after.find(r => r.id === chosen.id)!.reviewSources.map(s => s.id).sort())
+      .toEqual(chosen.reviewSources.map(s => s.id).sort());
+    expect((await list('log')).items.map((s: Source) => s.id).sort()).toEqual(log.items.map((s: Source) => s.id).sort());
+  });
+
   it('параллельный POST и GET дают одну квитанцию, исходные цены и суммы видны в действующей карточке', async () => {
     const { data } = await payloadOf('qa-atomic');
     const { data: unrelated } = await payloadOf('qa-atomic-unrelated');
