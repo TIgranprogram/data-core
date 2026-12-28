@@ -169,6 +169,7 @@ describe('C339 · комплект проектов КП', () => {
     const item = saved[0];
     Object.assign(item, { internalDraftSku: true, confirmedSku: 'КП-' + 'A'.repeat(16), article: '', confirmedName: item.name });
     const project = { ...view, _id: new Types.ObjectId(view.id), scope: '', issued: undefined, lines: saved,
+      approvedComposition: { ['product:' + item.productId]: [] },
       companies: view.companies.map(f => ({ ...f, approval: {} })) };
     const connection = { db: { collection: (name: string) => {
       if (name === 'offerprojects') return { findOne: async () => project };

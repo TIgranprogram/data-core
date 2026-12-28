@@ -12,6 +12,7 @@ import { calculateLines } from './project-export-data';
 import { createExport, createProjectZip, type ExportType } from './project-download';
 import { prepareProjectFiles, readProjectFile, readProjectFiles, type ProjectFile } from './project-files';
 import { editLine, projectCatalog, type SavedLine } from './project-match';
+import { compositionChanges, projectComposition, type ProjectComposition } from './project-composition';
 import { issuedLine, prepareIssueSnapshots, type IssuedPack, type IssueSnapshot } from './project-issue';
 import type { ProjectDraftSelection, ProjectEdit, ProjectTemplatePreview } from './project.dto';
 import { bindDrafts, draftPlan, requireDraftAccess } from './project-drafts';
@@ -23,6 +24,7 @@ type Project = {
   _id: Types.ObjectId; scope: string; createdAt: Date; createdBy: string; updatedBy: string;
   projectKey: string; revision: number; title: string; customer: string; digest: string;
   lines: SavedLine[]; documents: (ProjectFile & { name: string })[]; archive: ProjectFile;
+  approvedComposition?: ProjectComposition;
   companies: SavedCompany[]; version: number; issued?: IssuedPack; issueSnapshots?: IssueSnapshot[];
 };
 type TemplateRecord = ProjectTemplateEdit & { _id: Types.ObjectId; updatedBy: string; updatedAt: Date };
@@ -115,7 +117,7 @@ export class OfferProjectsService {
     return { ...view, repeated: false, created: true };
   }
 
-  private async describe(user: Actor, row: Project, provided?: Awaited<ReturnType<typeof projectCatalog>>) {
+  private async describe(user: Actor, row: Project, provided?: Awaited<ReturnType<typeof projectCatalog>>, current?: ProjectComposition) {
     const catalog = provided ?? await projectCatalog(this.db);
     const lines = row.lines.map(l => catalog.describe(l, !!row.issued));
     const firms = (await this.offers.companies()).items;
@@ -135,6 +137,15 @@ export class OfferProjectsService {
       return { ...f, pdfEdition, name: snapshot?.name ?? firm.name, total: total(f.markupPct), template: f.template ?? (row.issued ? undefined : defaultProjectTemplate()) };
     });
     const ready = !issues.length && lines.every(l => !l.issues.length);
+    // Готовность к согласованию сохраняется. Устаревшие подписи скрываем до нового согласования.
+    if (!row.issued && row.companies.some(c => c.approval)) {
+      const changes = compositionChanges(row.lines, row.approvedComposition, current ?? await projectComposition(this.db, row.lines),
+        row.companies.some(c => canApprove(user, c.companyId)));
+      if (changes.length) {
+        issues.push(...changes);
+        for (const firm of selected) delete firm.approval;
+      }
+    }
     const companies = selected.map(f => ({
       ...f, approved: !!f.approval, canApprove: ready && !row.issued && !f.approval && canApprove(user, f.companyId),
     }));
@@ -202,7 +213,7 @@ export class OfferProjectsService {
       ?? defaultProjectTemplate(firms.find(f => f.id === c.companyId)?.name)));
     const changes = { customer: dto.customer.trim(), companies, lines, updatedBy: user.id, version: row.version + 1 };
     const view = await this.describe(user, { ...row, ...changes }, catalog);
-    const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version: row.version, issued: { $exists: false } }, { $set: changes });
+    const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version: row.version, issued: { $exists: false } }, { $set: changes, $unset: { approvedComposition: '' } });
     if (!result.modifiedCount) throw stale();
     return view;
   }
@@ -267,15 +278,21 @@ export class OfferProjectsService {
     requireApprover(user, companyId);
     const row = await this.find(user, id);
     if (row.issued || row.version !== version) throw stale();
-    const view = await this.describe(user, row);
+    const approvedComposition = await projectComposition(this.db, row.lines);
+    const view = await this.describe(user, row, undefined, approvedComposition);
     const target = view.companies.find(c => c.companyId === companyId);
     if (!target) throw new BadRequestException('Выберите фирму для КП');
     if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
     if (target.approved) return view;
     const approval = { by: user.id, username: user.username, at: new Date() };
-    const companies = row.companies.map(c => c.companyId === companyId ? { ...c, template: target.template, pdfEdition: target.pdfEdition, approval } : c);
+    // Первое согласование нового состава не должно переносить подписи остальных фирм со старого.
+    const companies = row.companies.map((c, i) => {
+      if (c.companyId === companyId) return { ...c, template: target.template, pdfEdition: target.pdfEdition, approval };
+      if (c.approval && !view.companies[i].approved) return projectSnapshot(c, c);
+      return c;
+    });
     const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version, issued: { $exists: false } },
-      { $set: { companies, updatedBy: user.id }, $inc: { version: 1 } });
+      { $set: { companies, approvedComposition, updatedBy: user.id }, $inc: { version: 1 } });
     if (!result.modifiedCount) throw stale();
     return this.get(user, id);
   }
@@ -286,6 +303,7 @@ export class OfferProjectsService {
     if (row.version !== version) throw stale();
     const view = await this.describe(user, row);
     if (!view.ready) throw new ConflictException('Сначала заполните пропуски и проверьте все строки');
+    if (view.issues.length) throw new ConflictException(view.issues.join('\n'));
     // В представлении старого проекта возможен подставной шаблон. Выпуск требует сохранённого снимка.
     if (!row.companies.every(c => c.approval && c.template)) throw new ConflictException('Согласуйте цены каждой выбранной фирмы');
     const saveSnapshots = await prepareIssueSnapshots(this.bgs, view.companies);
@@ -302,6 +320,9 @@ export class OfferProjectsService {
         save: async (session, issued) => {
           const catalog = await projectCatalog(this.db, session);
           row.lines.forEach(catalog.save);
+          const current = await projectComposition(this.db, row.lines, session);
+          const changes = compositionChanges(row.lines, row.approvedComposition, current, row.companies.some(c => canApprove(user, c.companyId)));
+          if (changes.length) throw new ConflictException(changes.join('\n'));
           const issueSnapshots = await saveSnapshots(this.db, session, row._id, issued);
           const result = await this.projects.updateOne({ _id: row._id, scope: row.scope, version, issued: { $exists: false } },
             { $set: { issued, issueSnapshots, updatedBy: user.id }, $inc: { version: 1 } }, { session });

@@ -303,11 +303,18 @@ function positions(p, ctx, editor) {
   return { el: stack(tabs?.el, box, hint('Суммы строк показаны до дополнительной наценки фирмы.')), reveal, refresh };
 }
 
+function approvalStatus(p, ctx) {
+  if (p.issued) return issuedPack(p);
+  if (canIssue(p)) return issue(p, ctx);
+  if (!p.ready) return hint('До согласования · ' + (p.issues.join(' · ') || 'Проверьте отмеченные позиции.'), 'warn');
+  if (p.issues?.length) return stack(...p.issues.map(message => hint(message, 'warn')));
+  return hint('Согласуйте цены каждой фирмы. После этого можно присвоить номера КП.', 'warn');
+}
+
 function view(p, ctx) {
   if (p.list) return projectList(p);
   return stack(
-    p.issued ? issuedPack(p) : canIssue(p) ? issue(p, ctx) : p.ready ? hint('Согласуйте цены каждой фирмы. После этого можно присвоить номера КП.', 'warn')
-      : hint('До согласования · ' + (p.issues.join(' · ') || 'Проверьте отмеченные позиции.'), 'warn'),
+    approvalStatus(p, ctx),
     totals(p, p.lines, p.companies), p.issued ? null : previews(p, ctx), exportsFor(p),
     section({ title: 'Исходное ТЗ и документы', count: p.documents.length + 1, body: [
       row({ title: 'Исходный пакет Hermes', action: download('Скачать ZIP', path(p) + '/original', 'ТЗ.zip') }),

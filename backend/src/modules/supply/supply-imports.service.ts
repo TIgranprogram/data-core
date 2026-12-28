@@ -276,7 +276,8 @@ export class SupplyImportsService implements OnModuleInit {
   }
 
   async register(dto: SupplyImportRegisterDto, user: AuthenticatedUser, scope: StockScope | null) {
-    if (!maxCollector(user, scope)) access(user);
+    const collector = maxCollector(user, scope);
+    if (!collector) access(user);
     else if ((dto.source !== 'MAX' && dto.source !== 'MAX_WEB') || !dto.sha256 || dto.version !== undefined) {
       throw new ForbiddenException('Разрешена только первичная регистрация MAX с SHA-256');
     }
@@ -311,7 +312,7 @@ export class SupplyImportsService implements OnModuleInit {
       if (existing && !version && request.supplierId && request.supplierInn && !existing.input.supplierInn) {
         const { supplierInn, supplierName, ...legacy } = request;
         if (legalHash(existing.input) === legalHash(legacy)
-          && (await resolveImportSupplier(this.db, session, { ...legacy, supplierInn, supplierName }, false)).supplierId) {
+          && (await resolveImportSupplier(this.db, session, { ...legacy, supplierInn, supplierName }, 'match')).supplierId) {
           return receipt(existing._id, true, existing.input);
         }
       }
@@ -320,8 +321,9 @@ export class SupplyImportsService implements OnModuleInit {
         const current = await this.entry(String(existing._id), user, scope, session);
         if (current.version !== version || current.archivedOriginal) throw changed();
       } else if (version) throw changed();
+      const policy = collector ? 'max' : !user.keyScope && !user.organizationId ? 'admin' : 'match';
       const input = user.organizationId && !request.supplierId ? request
-        : await resolveImportSupplier(this.db, session, request, !user.keyScope && !user.organizationId);
+        : await resolveImportSupplier(this.db, session, request, policy);
       const entry = { date: new Date(), actor: user.id, digest, result: existing ? 'Уточнены реквизиты' : 'Источник зарегистрирован' };
       const key = businessKey(input);
       if (existing) {

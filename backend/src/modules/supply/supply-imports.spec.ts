@@ -434,6 +434,22 @@ describe('C284 — отдельный реестр источников', () => 
     await expect(service.list({}, { ...admin, keyScope: {} as never }, null)).rejects.toThrow(ForbiddenException);
   });
 
+  it('C372 · проверяет роль, область ключа и первичную регистрацию MAX до обращения к базе', async () => {
+    const service = new SupplyImportsService(null!, null!, null!, null!);
+    const collector = { id: 'a', username: 'ERP', role: 'admin', keyScope: { access: 'max-invoices' as const } };
+    const request = { ...source, supplierId: undefined, supplierInn: '7703991164', supplierName: 'ООО Сталь' };
+    for (const user of [
+      { ...collector, role: 'manager' }, { ...collector, organizationId: companyId },
+      { ...collector, keyScope: { ...collector.keyScope, apps: ['erp'] } },
+      { ...collector, keyScope: { access: 'full' as const } },
+      { ...collector, keyScope: { access: 'write' as const } },
+    ]) await expect(service.register(request, user, null)).rejects.toThrow(ForbiddenException);
+    await expect(service.register(request, collector, scope)).rejects.toThrow(ForbiddenException);
+    for (const fields of [{ version: 'a'.repeat(64) }, { sha256: undefined }, { source: 'MAIL' }]) {
+      await expect(service.register({ ...request, ...fields }, collector, null)).rejects.toThrow(ForbiddenException);
+    }
+  });
+
   it('ключ включает плательщика, конкурирующий файл и архив исключают привязку', () => {
     expect(businessKey(source)).not.toBe(businessKey({ ...source, companyId: 'other' }));
     const views = newImportViews();

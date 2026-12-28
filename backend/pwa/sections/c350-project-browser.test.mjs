@@ -160,4 +160,69 @@ test('Свободное КП · разные №9, прежние связи, �
   }
   assert.deepEqual(writes, []);
   assert.deepEqual(errors, []);
+
+  await t.test('C355 · прежняя подпись, изменение количества и повторное согласование', async () => {
+    user.role = 'admin';
+    await page.evaluate(user => localStorage.setItem('dca_user', JSON.stringify(user)), user);
+    await checkComposition(page, btn, companies[0]);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(errors, []);
+  });
 });
+
+async function checkComposition(page, btn, firm) {
+  const changed = 'Строка 11 (позиция 4) — изменилось количество элемента (2 → 4). Согласуйте состав КП заново';
+  const legacy = 'Строка 11 (позиция 4) — состав ранее не зафиксирован. Согласуйте состав КП заново';
+  const warning = page.getByText(changed, { exact: true });
+  const approve = btn('Согласовать цены');
+  const issue = btn('Создать КП с номерами');
+  const evidence = new URL('../../../tools/logs/c355/ui/', import.meta.url);
+  await mkdir(evidence, { recursive: true });
+  const project = { ...structuredClone(initial), ready: true, companies: [firm], issues: [] };
+  project.lines.forEach(line => { line.basePrice = 100; line.issues = []; });
+  const url = origin + '/api/offers/projects/' + id;
+  await page.route(url, route => route.request().method() === 'GET' ? route.fulfill({ json: project }) : route.fallback());
+  await page.reload();
+  await page.getByText(/Согласуйте цены каждой фирмы/).waitFor();
+  assert.equal(await warning.count(), 0);
+  for (const [message, state, width] of [[legacy, 'legacy', 1280], [changed, 'changed', 1440]]) {
+    await page.setViewportSize({ width, height: 900 });
+    project.issues = [message];
+    await page.reload();
+    await approve.waitFor();
+    const notice = page.getByText(message, { exact: true });
+    assert.equal(await notice.count(), 1);
+    assert.equal(await issue.count(), 0);
+    assert.equal(await btn('Скачать PDF').count(), 1);
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => { document.documentElement.dataset.theme = theme; }, theme);
+      assert.ok(await notice.evaluate(el => {
+        const r = el.getBoundingClientRect();
+        return r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth &&
+          el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight;
+      }));
+      await page.screenshot({ animations: 'disabled', path: fileURLToPath(new URL(state + '-' + theme + '.png', evidence)) });
+    }
+  }
+  const attempts = [];
+  await page.route(url + '/approve/' + firm.companyId, route => {
+    const req = route.request();
+    attempts.push([req.method(), req.postDataJSON()]);
+    if (attempts.length === 1) return route.fulfill({ status: 409, json: { message: 'Согласование отклонено' } });
+    Object.assign(project, { version: 8, issues: [], companies: [{ ...firm, approved: true, canApprove: false }] });
+    return route.fulfill({ json: project });
+  });
+  await approve.click();
+  await btn('Согласовать').click();
+  await btn('Обновить черновик').waitFor();
+  assert.equal(await warning.count(), 1);
+  assert.equal(await issue.count(), 0);
+  await approve.click();
+  await btn('Согласовать').click();
+  await issue.waitFor();
+  await page.reload();
+  await issue.waitFor();
+  assert.equal(await warning.count(), 0);
+  assert.equal(await approve.count(), 0);
+  assert.deepEqual(attempts, [['POST', { version: 7 }], ['POST', { version: 7 }]]);
+}

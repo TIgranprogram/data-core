@@ -61,6 +61,7 @@ describe('Проектное КП · версия клиентского PDF', (
 
   it('в смешанном проекте фиксирует новую вёрстку только для вновь подписанной фирмы', async () => {
     const { service, row, updateOne } = fixture([oldFirm, newFirm]);
+    Object.assign(row, { approvedComposition: { ['product:' + line.productId]: [] } });
     const before = await service.get(actor, id);
     expect(before.companies.map(f => f.pdfEdition)).toEqual([undefined, 3]);
     await service.approve(actor, id, oldId, 3);
@@ -75,8 +76,21 @@ describe('Проектное КП · версия клиентского PDF', (
     expect(updateOne).toHaveBeenCalledTimes(1);
   });
 
+  it('C355 · старую подпись без состава нельзя использовать для нового выпуска даже при пустом составе сейчас', async () => {
+    const { service, offers, updateOne, resolveForPack } = fixture([oldFirm]);
+    await expect(service.issue(actor, id, 3)).rejects.toThrow('состав ранее не зафиксирован');
+    expect(resolveForPack).not.toHaveBeenCalled();
+    expect(offers.createPack).not.toHaveBeenCalled();
+    const after = await service.approve(actor, id, oldId, 3);
+    expect(after.companies[0]).toMatchObject({ approved: true, approval: { by: actor.id } });
+    expect(after).not.toHaveProperty('approvedComposition');
+    await service.approve(actor, id, oldId, after.version);
+    expect(updateOne).toHaveBeenCalledTimes(1);
+  });
+
   it('отказывает до чтения бланков, если согласование старое и снимок шаблона отсутствует', async () => {
-    const { service, resolveForPack, offers } = fixture([{ ...oldFirm, template: undefined }]);
+    const { service, resolveForPack, offers, row } = fixture([{ ...oldFirm, template: undefined }]);
+    Object.assign(row, { approvedComposition: { ['product:' + line.productId]: [] } });
     await expect(service.issue(actor, id, 3)).rejects.toThrow(ConflictException);
     expect(resolveForPack).not.toHaveBeenCalled();
     expect(offers.createPack).not.toHaveBeenCalled();
