@@ -5,7 +5,8 @@ import { button, buildForm, segmented, hint } from '../../ui/kit/index.js';
 import { loadOfferParties, partyOptions, bindCustomer } from '../offer-memory.js';
 import { ourCompanies } from './registry-actions.js';
 import { newLines } from './new-lines.js';
-import { newFirms, newTemplates } from './new-firms.js';
+import { newFirms } from './new-firms.js';
+import { newTemplates } from './new-templates.js';
 
 // Оба режима используют штатный цикл формы карточки, включая защиту несохранённого ввода.
 export async function buildOffer(base, fields) {
@@ -43,16 +44,21 @@ export async function buildOffer(base, fields) {
   refresh();
   const content = h('div', { 'data-offer-content': '' }, header.el, conditions.el, firms.el, notice, lines);
   const templates = h('div', { hidden: true });
+  let setSave;
+  const toItems = () => { tabs.set('items'); show('items'); tabs.buttons[0].focus(); };
   const show = key => {
     content.hidden = key !== 'items';
     templates.hidden = !content.hidden;
     if (content.hidden && !templates.childElementCount) templates.append(newTemplates(companies));
+    if (content.hidden) setSave(true, 'К составу КП', toItems);
+    else setSave(true, 'Создать');
   };
   const tabs = segmented({ label: 'Новое КП', fit: true, onChange: show,
     items: [{ key: 'items', label: 'Состав КП' }, { key: 'templates', label: 'Шаблоны фирм' }] });
   const initial = JSON.stringify(firms.picked());
   return {
     ...header,
+    bindSave: bind => { setSave = bind; },
     el: h('div', { 'data-offer-new': '' }, tabs.el, content, templates),
     dirty: () => header.dirty() || conditions.dirty() || items.length > 0 || initial !== JSON.stringify(firms.picked()),
     lockWhileSaving: true,

@@ -8,11 +8,26 @@
   }
 }
 [data-offer-new-firms], [data-offer-new-templates] { display: grid; gap: var(--s2); grid-template-columns: repeat(3, minmax(0, 1fr)); }
-[data-offer-new-templates] { align-items: start; overflow-wrap: anywhere; white-space: pre-line; }
+[data-offer-new-templates] { overflow-wrap: anywhere; }
+[data-offer-template-summary] { min-height: 3lh; }
+[data-offer-template-view] { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); align-items: start; overflow-wrap: anywhere; }
+[data-offer-new-templates] > * { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+[data-offer-new-templates] > * > b { grid-column: 1 / -1; white-space: normal; }
+[data-offer-new-templates] > * > .k-actions { grid-column: 1 / -1; grid-row: 4; }
+[data-offer-new-templates] > * > :has(> [data-offer-template-summary]) { grid-column: 1 / -1; }
+[data-offer-new-templates] > * > .k-badges { grid-column: 1 / -1; }
+@media (min-width: 1120px) {
+  [data-offer-new-templates] > * > :is(b, .k-badges) { grid-column: 1; }
+  [data-offer-new-templates] > * > .k-actions { grid-column: 2; grid-row: 1 / 3; }
+}
+[data-offer-template-view] dd { white-space: pre-line; }
 [data-offer-new-firm] { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
 [data-offer-new-firm] input:not([type=checkbox]) { width: 5rem; }
 @media (max-width: 1100px) {
-  [data-offer-new-firms], [data-offer-new-templates] { grid-template-columns: minmax(0, 1fr); }
+  [data-offer-new-firms] { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  [data-offer-new-templates], [data-offer-template-view] { grid-template-columns: minmax(0, 1fr); }
 }
 .drawer:has(> .drawer-body [data-offer-new]) > .resizer { display: none; }
 [data-offer-new] > .k-seg { justify-self: start; max-width: 100%; }

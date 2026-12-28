@@ -72,6 +72,8 @@ function mountStatusBoard(board, path, initialQuery, options, id, statuses) {
   if (imports?.restore) show(imports);
   main.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape' || !shown || (!panel.contains(e.target) && !rail.contains(e.target))) return;
+    // Фокус может остаться на задаче в колонке. Первый Esc обрабатывает открытая карточка с защитой ввода.
+    if (design && (e.defaultPrevented || document.querySelector('.drawer[role="dialog"]:not([inert]), .modal-back'))) return;
     e.stopPropagation();
     tabs[sideColumns.indexOf(shown)].focus();
     show(null);

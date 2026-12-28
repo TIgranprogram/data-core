@@ -3,11 +3,11 @@ import { actions, buildForm, button, confirmDlg, errText, hint, section, stack, 
 import { templateBody } from './project-model.js';
 
 export const templateEndpoint = id => '/offers/projects/templates/' + id;
-const layouts = { classic: 'Таблица', compact: 'Письмо', photo: 'Фотолист' };
+export const layouts = { classic: 'Таблица', compact: 'Письмо', photo: 'Фотолист' };
 const examples = { classic: '26-0001', compact: 'Исх. № 00001.2026', photo: 'ПР-001 (сквозная нумерация)' };
 export const seriesExample = layout => 'Макет определяет серию номера. Пример для 2026 года — ' + examples[layout] + '.';
 const sides = { left: 'Слева', right: 'Справа' };
-const terms = { payment: 'Оплата', delivery: 'Поставка', warranty: 'Гарантия', details: 'Реквизиты' };
+export const terms = { payment: 'Оплата', delivery: 'Поставка', warranty: 'Гарантия', details: 'Реквизиты' };
 const options = choices => Object.entries(choices).map(([value, label]) => ({ value, label }));
 const fields = [
   { key: 'layout', label: 'Макет PDF', type: 'select', required: true, options: options(layouts) },
