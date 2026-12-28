@@ -17,9 +17,11 @@ const fields = [
 ];
 
 // И форма проекта, и редактор PDF изменяют только собственную копию настроек.
-export function templateFields(draft, changed, singleColumn = false) {
-  const form = buildForm(singleColumn ? fields.map(f => ({ ...f, wide: true })) : fields, draft);
-  const color = textInput({ label: 'Цвет заголовка письма или фотолиста', type: 'color', value: draft.accent });
+export function templateFields(draft, changed, layout = false) {
+  const inline = layout === 'inline';
+  const form = buildForm(layout ? fields.map(f => ({ ...f, wide: !inline })) : fields, draft);
+  const color = textInput({ label: inline ? 'Цвет заголовка' : 'Цвет заголовка письма или фотолиста', type: 'color', value: draft.accent });
+  if (inline) form.el.querySelector('[name=payment]').closest('label').before(color.el);
   const series = hint(seriesExample(draft.layout));
   series.setAttribute('aria-live', 'polite');
   const update = () => {
@@ -29,11 +31,11 @@ export function templateFields(draft, changed, singleColumn = false) {
     if (previous !== draft.layout) series.textContent = seriesExample(draft.layout);
     changed();
   };
-  for (const control of [color.el, form.el]) {
+  for (const control of inline ? [form.el] : [color.el, form.el]) {
     control.addEventListener('change', update);
     control.addEventListener('input', update);
   }
-  return [series, color.el, form.el];
+  return inline ? [form.el, series] : [series, color.el, form.el];
 }
 
 // Пока форма открыта, выбор другой фирмы и возврат не теряют локальные изменения.

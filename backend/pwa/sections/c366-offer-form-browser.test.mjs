@@ -60,7 +60,7 @@ async function openRegistry(t, success = false) {
   });
   const click = name => page.getByRole('button', { name, exact: true }).last().click();
   await page.goto(base + '/app/#offers');
-  return { page, click, errors, calls, id, user, checkTemplates };
+  return { page, click, errors, calls, id, user, checkTemplates, requests };
 }
 
 test('КП · после создания пакета открывается первый документ', async t => {
@@ -97,17 +97,13 @@ test('КП · основной экран, расчёт по фирмам и в�
   assert.match(await page.locator('[data-offer-new-firms]').innerText(), /116\s524,00/);
   await page.getByText('Шаблоны фирм', { exact: true }).click();
   await page.getByText('По согласованию', { exact: true }).waitFor();
-  await page.getByText('При получении', { exact: true }).waitFor();
-  await page.getByText('Аванс', { exact: true }).waitFor();
+  for (const [name, term] of [['Юг', 'При получении'], ['Запад', 'Аванс'], ['Север', 'По согласованию']]) {
+    await click(name);
+    await page.getByText(term, { exact: true }).waitFor();
+    assert.equal(await page.getByText('Фотолист', { exact: true }).count(), 1);
+  }
   checkTemplates();
   if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/templates.png', animations: 'disabled' });
-  const cards = page.locator('[data-offer-new-templates] > *');
-  for (const name of ['Север', 'Юг', 'Запад']) {
-    const firm = cards.filter({ hasText: name });
-    assert.equal(await firm.count(), 1);
-    assert.match(await firm.innerText(), ({ Север: /По согласованию/, Юг: /При получении/, Запад: /Аванс/ })[name]);
-  }
-  assert.equal(await page.getByText('Фотолист', { exact: true }).count(), 3);
   assert.equal(calls.length, 0);
   await page.getByText('Состав КП', { exact: true }).first().click();
   assert.equal(await page.locator('[name=title]').inputValue(), 'Мебель для ресторана');
@@ -229,15 +225,18 @@ test('КП · сбой одной фирмы, повтор, пустые усл�
   });
   await click('+ КП');
   await page.getByText('Шаблоны фирм', { exact: true }).click();
-  const cards = page.locator('[data-offer-new-templates] > *');
-  const south = cards.filter({ hasText: 'Юг' });
-  await cards.filter({ hasText: 'Запад' }).getByText('Условия не указаны').waitFor();
-  await south.getByRole('button', { name: 'Повторить' }).click();
-  await south.getByText('Условия не указаны').waitFor();
+  const view = page.locator('[data-offer-template-view]');
+  await page.getByText('А'.repeat(400)).waitFor();
+  await click('Запад');
+  await view.getByText('Условия не указаны').waitFor();
+  await click('Юг');
+  await view.getByRole('button', { name: 'Повторить' }).click();
+  await view.getByText('Условия не указаны').waitFor();
+  await click('Север');
   for (const theme of ['light', 'soft', 'dark']) {
     await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-    await cards.filter({ hasText: 'Север' }).getByText('А'.repeat(400)).waitFor();
-    assert.ok(await cards.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+    await view.getByText('А'.repeat(400)).waitFor();
+    assert.ok(await view.evaluateAll(nodes => nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
     if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/templates-' + theme + '.png', animations: 'disabled' });
   }
   checkTemplates(true);
@@ -245,13 +244,13 @@ test('КП · сбой одной фирмы, повтор, пустые усл�
   assert.equal(calls.length, 0);
 });
 
-async function openTemplates(t, canSave = false, denied = false) {
+async function openTemplates(t, { canSave = false, denied = false, onlySecond = false, delayImage, noAccess = false } = {}) {
   const registry = await openRegistry(t);
   const { page, click } = registry;
   const firms = ['СИЮ', 'ССЮ', 'ООО «Приват-деал»'].map((name, i) => ({
     id: String(i + 1).repeat(24), name, hasBlank: canSave || i < 2,
   }));
-  const records = firms.map((_, i) => ({ version: i, canSave: canSave && i === 1,
+  const records = firms.map((_, i) => ({ version: i, canSave: canSave && i !== 2,
     template: {
       layout: ['classic', 'compact', 'photo'][i], accent: '#134c81', photoSide: 'left', fontSize: 10,
       payment: ['Предоплата 50 %', 'После поставки', 'По договору'][i],
@@ -293,9 +292,10 @@ async function openTemplates(t, canSave = false, denied = false) {
     ctx.font = '16px Arial'; ctx.fillText('Учебный бланк', 28, 815);
     return sheet.toDataURL().split(',')[1];
   }), firms.map(f => f.name));
-  await page.route('**/uploads/**', route => {
+  await page.route('**/uploads/**', async route => {
     const path = new URL(route.request().url()).pathname;
     images.push(path);
+    if (delayImage && path.endsWith('firm-0.png')) await delayImage;
     const idx = own.findIndex(b => b.url === path);
     if (idx < 0) return route.abort();
     return route.fulfill({ contentType: 'image/png', body: Buffer.from(blanks[idx], 'base64') });
@@ -304,95 +304,90 @@ async function openTemplates(t, canSave = false, denied = false) {
   await page.locator('[name=customer]').fill('Дирекция парка');
   await page.getByRole('checkbox', { name: 'ССЮ' }).check();
   await page.getByLabel('Наценка для ССЮ, %').fill('12');
+  if (onlySecond) await page.getByRole('checkbox', { name: 'СИЮ' }).uncheck();
   await click('Условия');
   await page.locator('[name=terms]').fill('Срок по договору');
   await click('+ Позиция');
   await page.getByLabel('Название', { exact: true }).fill('Скамья');
   await page.getByLabel('Цена за единицу, ₽', { exact: true }).fill('12000');
   await click('Добавить в КП');
+  if (noAccess) await page.evaluate(() => {
+    const user = JSON.parse(localStorage.getItem('dca_user'));
+    localStorage.setItem('dca_user', JSON.stringify({ ...user, canMoney: false }));
+  });
+  const firstImage = delayImage && page.waitForRequest('**/uploads/firm-0.png');
   await page.getByText('Шаблоны фирм', { exact: true }).click();
-  const cards = page.locator('[data-offer-new-templates] > *');
-  await cards.getByText('После поставки', { exact: true }).waitFor();
-  const shot = async name => {
-    for (const theme of ['light', 'dark']) {
+  await firstImage;
+  const view = page.locator('[data-offer-template-view]');
+  const cards = page.getByRole('group', { name: 'Шаблон фирмы', exact: true }).getByRole('button');
+  await cards.first().waitFor();
+  const shot = async (name, check) => {
+    for (const theme of ['light', 'soft', 'dark']) {
       await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+      await check?.(theme);
       if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/' + name + '-' + theme + '.png', animations: 'disabled' });
     }
   };
-  return { ...registry, cards, firms, records, images, backgroundRequests, writes, shot, setConflict: value => { conflict = value; } };
+  return { ...registry, view, cards, firms, records, images, backgroundRequests, writes, shot, setConflict: value => { conflict = value; } };
 }
 
-test('C373 · недоступная фирма не запрашивает бланк даже при наличии бланков в кэше', async t => {
-  const { page, cards, images, backgroundRequests, errors, calls, writes, records } = await openTemplates(t, false, true);
-  await page.setViewportSize({ width: 1024, height: 768 });
-  await page.evaluate(() => { document.documentElement.dataset.theme = 'soft'; });
-  const title = cards.last().getByText('ООО «Приват-деал»', { exact: true });
-  assert.ok(await title.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight));
-  const first = cards.first();
-  await first.getByRole('button', { name: 'Повторить' }).waitFor();
-  await first.getByText('СИЮ', { exact: true }).click();
-  const view = page.locator('[data-offer-template-view]');
-  await view.getByRole('button', { name: 'Повторить' }).waitFor();
-  if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/denied-soft.png', animations: 'disabled' });
+test('C375 · нет права на шаблоны, нет запросов', async t => {
+  const { page, requests, images, backgroundRequests } = await openTemplates(t, { noAccess: true });
+  await page.getByText('Нет доступа к шаблонам').waitFor();
+  assert.deepEqual([requests, images, backgroundRequests], [[], [], []]);
+});
+
+test('C375 · недоступная фирма не запрашивает бланк даже при наличии бланков в кэше', async t => {
+  const { page, view, cards, images, backgroundRequests, errors, calls, writes, records, shot } = await openTemplates(t, { denied: true });
+  const retry = view.getByRole('button', { name: 'Повторить' });
+  await retry.waitFor();
+  await shot('denied');
   assert.deepEqual([backgroundRequests, images], [[], []]);
-  await cards.nth(1).getByText('ССЮ', { exact: true }).click();
+  await cards.nth(1).click();
   await page.getByAltText('Бланк первой страницы · ССЮ').waitFor();
-  await first.getByText('СИЮ', { exact: true }).click();
-  await view.getByRole('button', { name: 'Повторить' }).waitFor();
+  await cards.first().click();
+  await retry.waitFor();
   assert.equal(await view.locator('img').count(), 0);
   assert.deepEqual(backgroundRequests, ['GET']);
   assert.deepEqual(images, ['/uploads/firm-1.png']);
   await page.route('**/api/offers/projects/templates/' + '1'.repeat(24), route => route.fulfill({ json: records[0] }));
-  await view.getByRole('button', { name: 'Повторить' }).click();
+  await retry.click();
   await page.getByAltText('Бланк первой страницы · СИЮ').waitFor();
-  assert.ok(await first.getByRole('button').evaluate(el => el === document.activeElement));
+  assert.ok(await cards.first().evaluate(el => el === document.activeElement));
   await page.keyboard.press('Escape');
-  await view.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Создать', exact: true }).waitFor();
   assert.equal(await page.getByText('Выйти без сохранения?').count(), 0);
-  if (process.env.C366_SHOTS) await page.screenshot({ path: process.env.C366_SHOTS + '/firms-soft.png', animations: 'disabled' });
   assert.deepEqual([errors, calls, writes], [[], [], []]);
 });
 
-test('C373 · выбор бланка, запоздалый ответ, повтор и просмотр без права правки', async t => {
-  const { page, click, errors, calls, cards, images, writes, shot } = await openTemplates(t);
-  const positions = () => cards.evaluateAll(nodes => nodes.map(n => [n.offsetLeft, n.offsetTop, n.offsetHeight]));
-  const before = await positions();
-  assert.equal(new Set(before.map(row => row[1])).size, 1);
-  await shot('cards');
+test('C375 · выбор бланка, запоздалый ответ, повтор и просмотр без права правки', async t => {
   let release;
-  const delay = new Promise(resolve => { release = resolve; });
-  await page.route('**/uploads/firm-0.png', async route => { await delay; return route.fallback(); });
-  const pending = page.waitForRequest('**/uploads/firm-0.png');
-  await cards.getByText('СИЮ', { exact: true }).click();
-  await pending;
+  const delayImage = new Promise(resolve => { release = resolve; });
+  const { page, click, view, errors, calls, cards, images, writes, shot } = await openTemplates(t, { delayImage });
   await page.getByText('Загружаем бланк…').waitFor();
-  const second = cards.nth(1).getByRole('button', { name: 'Открыть шаблон' });
+  const second = cards.nth(1);
   await page.route('**/uploads/firm-1.png', route => route.abort(), { times: 1 });
   await second.press('Enter');
   await click('Повторить загрузку бланка');
   const img = page.getByAltText('Бланк первой страницы · ССЮ');
   await img.waitFor();
-  assert.ok(await cards.nth(1).getByRole('button').evaluate(el => el === document.activeElement));
-  await page.keyboard.press('Escape');
-  await page.locator('[data-offer-template-view]').waitFor({ state: 'detached' });
-  assert.equal(await page.getByText('Выйти без сохранения?').count(), 0);
-  await second.click();
-  await img.waitFor();
+  assert.ok(await second.evaluate(el => el === document.activeElement));
   const finished = page.waitForResponse('**/uploads/firm-0.png');
   release();
   await finished;
   await img.evaluate(el => el.decode());
-  assert.equal(await page.getByRole('button', { name: 'Изменить шаблон' }).count(), 0);
+  assert.equal(await view.locator('textarea,input,select').count(), 0);
   await shot('preview');
   assert.equal(await img.getAttribute('src'), '/uploads/firm-1.png');
-  assert.deepEqual(await positions(), before);
-  await cards.last().getByRole('button').press('Space');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Создать', exact: true }).waitFor();
+  assert.equal(await page.getByText('Выйти без сохранения?').count(), 0);
+  await click('Шаблоны фирм');
+  await cards.last().press('Space');
   await page.getByText('У фирмы нет бланка первой страницы.').waitFor();
   assert.equal(await img.count(), 0);
   await shot('missing');
   assert.deepEqual(images.sort(), ['/uploads/firm-0.png', '/uploads/firm-1.png']);
-  await click('К списку шаблонов');
-  assert.equal(await cards.last().getByRole('button').evaluate(el => el === document.activeElement), true);
   await second.click();
   await img.waitFor();
   await click('К составу КП');
@@ -402,48 +397,114 @@ test('C373 · выбор бланка, запоздалый ответ, повт
   assert.deepEqual([errors, calls, writes], [[], [], []]);
 });
 
-test('C373 · отмена, версия шаблона, подтверждение PUT и конфликт без потери ввода', async t => {
-  const { page, click, cards, firms, records, calls, writes, errors, shot, setConflict } = await openTemplates(t, true);
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await shot('firms');
+test('C375 · первая отмеченная фирма, ширины окна, три темы, увеличение и возврат', async t => {
+  const { page, view, cards, firms, writes, calls, errors, shot } = await openTemplates(t, { canSave: true, onlySecond: true });
+  await page.getByAltText('Бланк первой страницы · ССЮ').waitFor();
+  assert.equal(await cards.nth(1).getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('[name=payment]').inputValue(), 'После поставки');
+  await page.setViewportSize({ width: 2028, height: 1070 });
+  await shot('clean-2028');
+  await page.locator('[name=details]').fill('Длинные реквизиты '.repeat(45));
+  for (const [width, height] of [[2028, 1070], [1280, 900], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await shot('edit-' + width, async theme => {
+      const area = await view.evaluate(el => {
+        const fields = [...el.querySelectorAll('textarea')].map(n => n.getBoundingClientRect());
+        const a = el.querySelector('img').getBoundingClientRect();
+        const drawer = el.closest('.drawer-body').getBoundingClientRect();
+        const save = [...el.querySelectorAll('button')].find(b => b.textContent === 'Сохранить шаблон');
+        return [save.getBoundingClientRect().bottom <= drawer.bottom, el.getBoundingClientRect().bottom <= drawer.bottom + 1,
+          el.scrollWidth <= el.clientWidth + 1, fields.length === 4, a.right < fields[0].left,
+          fields[0].top === fields[1].top, fields[2].top === fields[3].top,
+          fields[1].left >= fields[0].right, fields[3].left >= fields[2].right];
+      });
+      assert.ok(area.every(Boolean), [width, theme, area].join(' '));
+      assert.ok(await cards.evaluateAll(nodes => nodes.length === 3 && nodes.every(n => n.scrollWidth <= n.clientWidth + 1)));
+    });
+  }
   for (const [i, firm] of firms.entries()) {
-    await cards.nth(i).getByRole('button').click();
+    await cards.nth(i).click();
     const image = page.getByAltText('Бланк первой страницы · ' + firm.name);
     await image.waitFor();
     assert.equal(await image.getAttribute('src'), '/uploads/firm-' + i + '.png');
-    assert.equal(await page.getByRole('button', { name: 'Изменить шаблон' }).count(), Number(i === 1));
+    assert.equal(await view.locator('textarea').count(), i === 2 ? 0 : 4);
     await image.click();
     await page.getByRole('dialog', { name: 'Фото', exact: true }).waitFor();
     await page.keyboard.press('Escape');
     await image.waitFor();
   }
-  await cards.nth(1).getByText('После поставки', { exact: true }).click();
-  await click('Изменить шаблон');
-  const payment = page.locator('[name=payment]');
-  await payment.fill('Правка для отмены');
-  await click('Отмена');
-  await click('Да, отменить');
-  assert.equal(writes.length, 0);
-  await click('Изменить шаблон');
+  assert.deepEqual([writes, calls, errors], [[], [], []]);
+});
+
+test('C375 · независимые черновики, защита закрытия и создания КП, отмена только шаблона', async t => {
+  const { page, click, view, cards, errors, calls, writes } = await openTemplates(t, { canSave: true });
+  const payment = view.locator('[name=payment]');
+  await payment.fill('Черновик СИЮ');
+  await payment.press('Enter');
+  await payment.pressSequentially('Вторая строка');
+  await cards.nth(1).click();
   assert.equal(await payment.inputValue(), 'После поставки');
+  await payment.fill('Черновик ССЮ');
+  await click('К составу КП');
+  await page.getByText('Перед созданием КП сохраните или отмените правки шаблонов · СИЮ, ССЮ').waitFor();
+  await click('Создать');
+  assert.equal(await payment.inputValue(), 'Черновик СИЮ\nВторая строка');
+  assert.deepEqual([writes, calls], [[], []]);
+  await click('Отмена');
+  await page.getByText('Отменить изменения?').waitFor();
+  await page.keyboard.press('Escape');
+  await click('Отменить правки');
+  await click('Отменить правки');
+  assert.equal(await payment.inputValue(), 'Предоплата 50 %');
+  await click('Состав КП');
+  await click('Создать');
+  assert.equal(await payment.inputValue(), 'Черновик ССЮ');
+  await click('Отменить правки');
+  await click('Отменить правки');
+  await click('К составу КП');
+  assert.deepEqual([errors, calls, writes], [[], [], []]);
+  await click('Создать');
+  await page.getByText('Отказ записи', { exact: false }).first().waitFor();
+  assert.equal(calls[0].terms, 'Срок по договору');
+  assert.deepEqual(calls[0].companies.map(c => c.markupPercent), [0, 12]);
+  assert.equal(calls[0].items[0].unitPrice, 12000);
+  assert.ok(!('template' in calls[0]) && !('payment' in calls[0]));
+});
+
+test('C375 · подтверждение PUT, блокировка на время записи, версия и конфликт без потери ввода', async t => {
+  const { page, click, view, cards, records, calls, writes, errors, shot, setConflict } = await openTemplates(t, { canSave: true });
+  await cards.nth(1).click();
+  const payment = view.locator('[name=payment]');
   const changed = { ...records[1].template, payment: 'Аванс 30 %' };
   await payment.fill(changed.payment);
-  await shot('edit');
   await click('Сохранить шаблон');
   await click('Отмена');
   assert.equal(writes.length, 0);
+  let release;
+  const delay = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/offers/projects/templates/' + '2'.repeat(24), async route => {
+    await delay;
+    return route.fallback();
+  }, { times: 1 });
   await click('Сохранить шаблон');
   await click('Сохранить');
-  await cards.nth(1).getByText(changed.payment, { exact: true }).waitFor();
-  assert.deepEqual(writes, [['PUT', 1, { version: 1, template: changed }]]);
+  await page.getByRole('button', { name: 'Сохраняю…' }).waitFor();
+  assert.ok(await page.getByRole('button', { name: 'К составу КП' }).isDisabled());
+  assert.ok(await cards.first().evaluate(el => !!el.closest('[inert]')));
+  await page.keyboard.press('Escape');
+  await click('Отмена');
+  assert.equal(await payment.inputValue(), changed.payment);
+  assert.equal(calls.length, 0);
+  release();
   const saved = page.getByText('Шаблон фирмы сохранён', { exact: true });
   await saved.waitFor();
+  assert.deepEqual(writes, [['PUT', 1, { version: 1, template: changed }]]);
   assert.ok(await saved.evaluate(el => !!el.closest('[role=status]')));
+  assert.equal(await payment.inputValue(), changed.payment);
   await shot('saved');
   setConflict(true);
-  await click('Изменить шаблон');
-  assert.equal(await saved.count(), 0);
   await payment.fill('Не потерять');
+  assert.equal(await saved.count(), 0);
   await click('Сохранить шаблон');
   await click('Сохранить');
   await page.getByText(/Шаблон фирмы изменился/).waitFor();
@@ -454,12 +515,57 @@ test('C373 · отмена, версия шаблона, подтвержден�
   await shot('conflict');
   await click('Загрузить свежий шаблон');
   await click('Загрузить');
-  await click('К списку шаблонов');
+  await page.getByRole('button', { name: 'Отменить правки' }).waitFor();
+  assert.equal(await payment.inputValue(), changed.payment);
   await click('К составу КП');
   assert.deepEqual([errors, calls], [[], []]);
-  await click('Создать');
-  await page.getByText('Отказ записи', { exact: false }).first().waitFor();
-  assert.equal(calls[0].terms, 'Срок по договору');
-  assert.deepEqual(calls[0].companies.map(c => c.markupPercent), [0, 12]);
-  assert.equal(calls[0].items[0].unitPrice, 12000);
+});
+
+test('C375 · отзыв доступа после конфликта и смена сеанса скрывают данные прежней фирмы', async t => {
+  const { page, click, cards, view, calls, errors, writes, setConflict } = await openTemplates(t, { canSave: true });
+  setConflict(true);
+  await page.getByAltText('Бланк первой страницы · СИЮ').waitFor();
+  await view.locator('[name=payment]').fill('Снять доступ');
+  await click('Сохранить шаблон');
+  await click('Сохранить');
+  await page.route('**/api/offers/projects/templates/' + '1'.repeat(24), r => r.fulfill({ status: 403, json: { message: 'Отказано' } }));
+  await click('Загрузить свежий шаблон');
+  await click('Загрузить');
+  await page.getByText('Шаблон фирмы больше недоступен.').waitFor();
+  await cards.nth(1).click();
+  await page.getByAltText('Бланк первой страницы · ССЮ').waitFor();
+  await cards.first().click();
+  assert.equal(await view.locator('img,textarea,input').count(), 0);
+  await click('Отменить правки');
+  await click('Отменить правки');
+  assert.equal(await page.getByText(/Не сохранено/).count(), 0);
+  await cards.nth(1).click();
+  await view.locator('[name=payment]').fill('Предыдущий сеанс');
+  await page.evaluate(async () => (await import('/app/core/api.js')).resetRequestScope());
+  await page.getByText('Сеанс изменился. Откройте КП заново.').waitFor();
+  assert.equal(await view.locator('img,textarea,input').count(), 0);
+  assert.equal(await cards.count(), 0);
+  assert.equal(writes.length, 1);
+  assert.deepEqual([errors, calls], [[], []]);
+});
+
+test('C375 · обрыв при сохранении не вызывает второй PUT и не сбрасывает правки', async t => {
+  const { page, click, view, cards, calls } = await openTemplates(t, { canSave: true });
+  const payment = view.locator('[name=payment]');
+  await payment.fill('Сверить результат');
+  let attempts = 0;
+  await page.route('**/api/offers/projects/templates/' + '1'.repeat(24), r => {
+    if (r.request().method() !== 'PUT') return r.fallback();
+    attempts++;
+    return r.abort('failed');
+  });
+  await click('Сохранить шаблон');
+  await click('Сохранить');
+  await page.getByRole('button', { name: 'Загрузить свежий шаблон' }).waitFor();
+  await cards.nth(1).click();
+  await cards.first().click();
+  assert.equal(await payment.inputValue(), 'Сверить результат');
+  assert.ok(await page.getByRole('button', { name: 'Сохранить шаблон' }).isDisabled());
+  assert.equal(attempts, 1);
+  assert.deepEqual(calls, []);
 });

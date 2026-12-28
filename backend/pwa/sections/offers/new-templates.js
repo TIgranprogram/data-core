@@ -1,80 +1,95 @@
 import { api, captureRequestSession } from '../../core/api.js';
 import { h } from '../../core/dom.js';
-import { actions, badge, button, card, carousel, clamp, confirmDlg, errText, headbar, hint, openCard, readonlyGroup, section, stack, toast } from '../../ui/kit/index.js';
+import { actions, badge, button, carousel, confirmDlg, errText, hint, readonlyGroup, section, segmented, stack } from '../../ui/kit/index.js';
+import { busyBtn } from '../../ui/kit/busy.js';
 import { allowed } from './project-entry.js';
 import { templateBody } from './project-model.js';
 import { layouts, seriesExample, templateEndpoint, templateFields, terms } from './project-template.js';
 
-const scopeText = 'В ручном КП и пакете шаблон задаёт макет и серию номера. Введённые условия сохранятся. Если условия пакета не заполнены, сначала проверим бланк фирмы, затем общий бланк. Для КП из ТЗ доступны все настройки.';
-const conditions = t => Object.entries(terms).filter(([key]) => t[key]?.trim()).map(([key, title]) => [title, t[key]]);
-const layoutName = t => layouts[t.layout] || 'Макет фирмы';
+const scopeText = 'Для ручного КП и пакета шаблон задаёт макет и серию номера. Введённые условия сохранятся. Если условия пакета не заполнены, сначала проверим бланк фирмы, затем общий бланк. Для КП из ТЗ доступны все настройки.';
+const forbidden = e => e.status === 403 || e.status === 404;
 
-function editTemplate(parent, firm, saved, update) {
-  const scope = captureRequestSession('PUT');
+// Сигнал сеанса живёт дольше карточек. Не удерживаем закрытые редакторы со всеми полями.
+function clearOnLogout(signal, el) {
+  const ref = new WeakRef(el);
+  signal.addEventListener('abort', () => ref.deref()?.dispatchEvent(new Event('session-ended')), { once: true });
+}
+
+function viewTemplate(t) {
+  const rows = Object.entries(terms).filter(([key]) => t[key]?.trim()).map(([key, title]) => [title, t[key]]);
+  return stack(badge('Только просмотр', 'dim'), readonlyGroup({ title: 'Оформление', rows: [
+    ['Макет PDF', layouts[t.layout]], ['Фотографии', t.photoSide && (t.photoSide === 'left' ? 'Слева' : 'Справа')],
+    ['Шрифт', t.fontSize && t.fontSize + ' пт'], ['Заголовок', t.accent && badge(t.accent, 'dim', { dot: t.accent })],
+  ] }), hint(seriesExample(t.layout)), readonlyGroup({ title: 'Условия и реквизиты для КП из ТЗ', rows }) || hint('Условия не указаны'));
+}
+
+function editTemplate(firm, saved, ctx, message) {
   const draft = templateBody(saved.template);
   const initial = JSON.stringify(draft);
-  const notice = h('div', { role: 'alert' });
-  let working = false, conflict = false, dirty = false, enable;
+  const status = h('div', { role: 'status' }, message && badge(message, 'ok'));
+  const save = button({ label: 'Сохранить шаблон', kind: 'primary', disabled: true, onClick: () => { void submit(); } });
+  const reset = button({ label: 'Отменить правки', disabled: true, onClick: revert });
+  let blocked = false;
   function changed() {
+    if (blocked) return;
     try {
-      dirty = JSON.stringify(templateBody(draft)) !== initial;
-      if (!conflict) notice.replaceChildren();
-      enable?.(dirty && !working && !conflict, 'Сохранить шаблон', save);
+      const dirty = JSON.stringify(templateBody(draft)) !== initial;
+      ctx.dirty(dirty);
+      save.disabled = reset.disabled = !dirty;
+      status.replaceChildren();
     } catch (e) {
-      dirty = true;
-      if (!conflict) notice.replaceChildren(hint(e.message, 'danger'));
-      enable?.(false);
+      ctx.dirty(true);
+      save.disabled = true;
+      reset.disabled = false;
+      status.replaceChildren(hint(e.message, 'danger'));
     }
   }
-  const fields = stack(...templateFields(draft, changed, true));
-  const form = {
-    el: stack(hint(scopeText), notice, fields),
-    dirty: () => dirty,
-    bindSave(fn) { enable = fn; changed(); },
-    busy: () => working,
-  };
-  const editor = openCard({
-    title: 'Шаблон фирмы', newTitle: 'Шаблон · ' + firm.name, form: { build: () => form },
-  }, { mode: 'create', parent }, { close() {} });
-  requestAnimationFrame(() => fields.querySelector('input')?.focus({ preventScroll: true }));
-
-  async function save() {
-    if (working || conflict || !saved.canSave || !allowed()) return;
-    working = true;
+  const [fields, series] = templateFields(draft, changed, 'inline');
+  const controls = actions(save, reset, status);
+  const el = stack(fields, controls, series);
+  async function submit() {
+    if (blocked || !ctx.active() || save.disabled) return;
+    const template = templateBody(draft);
+    if (!await confirmDlg('Сохранить шаблон «' + firm.name + '»?', 'Настройки станут общими для новых КП этой фирмы. Ранее созданные КП и введённые условия не изменятся.', { okText: 'Сохранить' })) return;
+    if (!ctx.active()) return;
+    const done = busyBtn(save);
+    ctx.lock(true);
     try {
-      const template = templateBody(draft);
-      if (!await confirmDlg('Сохранить шаблон «' + firm.name + '»?', 'Настройки станут общими для новых КП этой фирмы. Ранее созданные КП и введённые условия не изменятся.', { okText: 'Сохранить' })) return;
-      scope.check();
-      if (!parent.isConnected || !form.el.isConnected || !allowed()) return;
-      fields.inert = true;
-      enable(false, 'Сохраняем…', save);
-      const fresh = await api(templateEndpoint(firm.id), { method: 'PUT', body: { version: saved.version, template } });
-      if (!parent.isConnected) return;
-      editor.close();
-      update(fresh, 'Шаблон фирмы сохранён');
+      ctx.scope.check();
+      // При обрыве сверяем новую версию вручную. Не повторяем PUT по таймеру.
+      const fresh = await api(templateEndpoint(firm.id), { method: 'PUT', noWait: true, body: { version: saved.version, template } });
+      ctx.replace(fresh, 'Шаблон фирмы сохранён');
     } catch (e) {
-      conflict = e.status === 409 || e.writeOutcomeUnknown === true;
-      notice.replaceChildren(hint(errText(e), 'danger'));
-      if (conflict) notice.append(hint('Ваши правки остались в полях. Скопируйте нужный текст перед загрузкой новой версии.'),
-        actions(button({ label: 'Загрузить свежий шаблон', onClick: reload })));
-      notice.scrollIntoView({ block: 'nearest' });
+      if (forbidden(e)) return ctx.revoke();
+      blocked = e.status === 409 || e.writeOutcomeUnknown || e.status === 0 || e.status >= 500;
+      status.replaceChildren(hint(blocked && e.status !== 409 ? 'Сохранение не подтверждено. Проверьте шаблон фирмы.' : errText(e), 'danger'));
+      if (blocked) {
+        reset.textContent = 'Загрузить свежий шаблон';
+        status.append(hint('Ваши правки остались в полях. Скопируйте нужный текст перед загрузкой новой версии.'));
+      }
     } finally {
-      working = fields.inert = false;
-      if (form.el.isConnected) enable(!conflict, 'Сохранить шаблон', save);
+      done();
+      if (blocked) save.disabled = true;
+      ctx.lock(false);
     }
   }
-  async function reload() {
-    if (working || !await confirmDlg('Загрузить шаблон заново?', 'Несохранённые правки шаблона будут заменены. Состав КП сохранится.', { okText: 'Загрузить' })) return;
-    working = fields.inert = true;
+  async function revert() {
+    if (!ctx.active()) return;
+    if (!await confirmDlg(blocked ? 'Загрузить шаблон заново?' : 'Отменить правки шаблона «' + firm.name + '»?',
+      'Несохранённые правки этого шаблона исчезнут. Состав и условия КП сохранятся.', { okText: blocked ? 'Загрузить' : 'Отменить правки' })) return;
+    if (!ctx.active()) return;
+    ctx.lock(true);
     try {
-      scope.check();
-      const fresh = await api(templateEndpoint(firm.id));
-      if (!form.el.isConnected) return;
-      editor.close();
-      update(fresh);
-    } catch (e) { toast(errText(e), { error: true }); }
-    finally { working = fields.inert = false; }
+      ctx.scope.check();
+      const fresh = blocked ? await api(templateEndpoint(firm.id), { fresh: true }) : saved;
+      ctx.replace(fresh);
+    } catch (e) {
+      if (forbidden(e)) return ctx.revoke();
+      status.replaceChildren(hint(errText(e), 'danger'));
+    }
+    finally { ctx.lock(false); }
   }
+  return el;
 }
 
 // У каждого просмотра свой контейнер. Ответ для предыдущей фирмы не меняет открытый бланк.
@@ -104,107 +119,102 @@ function blankPreview(firm, load, opener) {
     }
   }
   show();
-  return section({ title: 'Бланк первой страницы · без позиций и цен', fixed: true, body: box });
+  return section({ title: 'Бланк первой страницы', fixed: true, body: stack(box, hint('Бланк без позиций и цен. Нажмите на лист для увеличения.')) });
 }
 
-export function newTemplates(companies) {
-  const list = h('div', { 'data-offer-new-templates': '' });
-  const detail = h('div', { hidden: true });
-  let current, backgrounds;
+export function newTemplates(companies, first, onChange) {
+  const entries = companies.map(firm => ({ firm, info: stack(), dirty: false }));
+  const scope = captureRequestSession('PUT');
+  const el = h('div', { 'data-offer-template-view': '' });
+  let current, backgrounds, working = false;
   const load = () => backgrounds ??= api('/offers/backgrounds').catch(e => { backgrounds = null; throw e; });
-  function close() {
-    if (!current) return;
-    detail.hidden = true;
-    detail.replaceChildren();
-    current.tile.classList.remove('active');
-    current.open.textContent = 'Открыть шаблон';
-    current.open.setAttribute('aria-expanded', 'false');
-    current.open.focus({ preventScroll: true });
-    current = null;
+  const switcher = segmented({ label: 'Шаблон фирмы', fit: true, scroll: true, value: first,
+    items: companies.map(firm => ({ key: firm.id, label: firm.name })), onChange: select });
+  const selector = actions(h('strong', null, 'Фирма'), switcher.el);
+  const pending = () => entries.filter(e => e.dirty);
+  el.addEventListener('session-ended', () => {
+    backgrounds = current = null;
+    entries.length = 0;
+    selector.replaceChildren();
+    el.replaceChildren(hint('Сеанс изменился. Откройте КП заново.', 'warn'));
+    onChange();
+  }, { once: true });
+  clearOnLogout(scope.signal, el);
+  function denied() {
+    if (scope.signal.aborted) return true;
+    if (allowed()) return false;
+    el.replaceChildren(hint('Нет доступа к шаблонам', 'warn'));
+    return true;
   }
-  function select(entry) {
-    if (!allowed()) return;
-    if (current === entry) { close(); return; }
-    close();
+  function select(id) {
+    if (denied()) return;
+    const entry = entries.find(e => e.firm.id === id) || entries[0];
     current = entry;
-    const { firm, open, tile } = entry;
-    open.focus({ preventScroll: true });
-    tile.classList.add('active');
-    open.textContent = 'Скрыть шаблон';
-    open.setAttribute('aria-expanded', 'true');
-    const back = button({ label: 'К списку шаблонов', size: 'S', onClick: close });
-    entry.info = stack();
-    entry.status = h('span', { role: 'status' });
-    entry.tools = actions(entry.status, back);
+    switcher.set(entry.firm.id);
+    entry.opener = switcher.buttons[entries.indexOf(entry)];
     entry.preview = h('div');
-    detail.hidden = false;
-    detail.replaceChildren(stack(headbar(h('h2', null, 'Шаблон · ' + firm.name), entry.tools),
-      h('div', { 'data-offer-template-view': '' }, entry.preview, entry.info)));
-    entry.render();
+    el.replaceChildren(stack(entry.preview, hint(scopeText)), section({ title: 'Общий шаблон · ' + entry.firm.name, fixed: true,
+      body: entry.info }));
+    if (entry.loaded) preview(entry);
+    else if (!entry.loading && !entry.revoked) fetchTemplate(entry);
   }
-
-  for (const firm of companies) {
-    const summary = h('div', { 'data-offer-template-summary': '' });
-    const open = button({ label: 'Открыть шаблон', title: 'Шаблон · ' + firm.name, size: 'S', onClick: () => select(entry) });
-    open.setAttribute('aria-expanded', 'false');
-    const tile = card({ size: 'S', title: firm.name, variant: 'table', body: summary,
-      badges: [badge(firm.hasBlank ? 'Бланк загружен' : 'Нет бланка для пакета', firm.hasBlank ? 'ok' : 'warn')], actions: [open] });
-    // Вся плитка вызывает одну штатную кнопку. Она же доступна с клавиатуры.
-    tile.addEventListener('click', event => { if (!event.target.closest('button')) open.click(); }, true);
-    const entry = { firm, tile, open, render };
-    list.append(tile);
-    let saved, error, loading;
-    function render() {
-      if (!saved) {
-        const status = () => error ? actions(hint(errText(error), 'danger'), button({ label: 'Повторить', onClick: fetchTemplate, size: 'S' }))
-          : hint('Загружаем шаблон…');
-        summary.replaceChildren(status());
-        if (current === entry) entry.info.replaceChildren(status());
-        return;
-      }
-      const t = saved.template;
-      const rows = conditions(t);
-      const [label, value] = rows[0] || [];
-      summary.replaceChildren(h('strong', null, layoutName(t)), rows.length
-        ? clamp(h('span', null, label + ' · ', h('span', null, value)), { lines: 2 }) : hint('Условия не указаны'));
-      if (current !== entry || !allowed()) return;
-      // Запрос доступных бланков разрешён только после успешного чтения шаблона этой фирмы.
-      if (!entry.preview.childElementCount) entry.preview.append(blankPreview(firm, load, open));
-      entry.edit?.remove();
-      if (saved.canSave === true) {
-        const edit = button({ label: 'Изменить шаблон', size: 'S', onClick: () => {
-          entry.status.replaceChildren();
-          editTemplate(edit, firm, saved, (data, message) => {
-            update(data);
-            if (message) entry.status.replaceChildren(badge(message, 'ok'));
-            (entry.edit?.isConnected ? entry.edit : open).focus({ preventScroll: true });
-          });
+  function preview(entry) {
+    if (current === entry && allowed()) entry.preview.replaceChildren(blankPreview(entry.firm, load, entry.opener));
+  }
+  function install(entry, data, message) {
+    const { firm, info } = entry;
+    const ctx = {
+      scope,
+      active: () => !working && current === entry && info.isConnected && !denied(),
+      revoke() {
+        entry.loaded = false;
+        entry.revoked = true;
+        backgrounds = null;
+        entry.preview.replaceChildren();
+        const cancel = button({ label: 'Отменить правки', onClick: async () => {
+          if (!await confirmDlg('Отменить правки шаблона «' + firm.name + '»?', 'Состав и условия КП сохранятся.', { okText: 'Отменить правки' })) return;
+          ctx.dirty(false);
+          cancel.remove();
+          entry.opener.focus();
         } });
-        entry.edit = edit;
-        entry.tools.prepend(edit);
-      }
-      entry.info.replaceChildren(readonlyGroup({ title: 'Оформление', rows: [
-        ['Макет PDF', layoutName(t)], ['Фотографии', t.photoSide === 'left' ? 'Слева' : 'Справа'],
-        ['Шрифт', t.fontSize && t.fontSize + ' пт'], ['Заголовок', t.accent && badge(t.accent, 'dim', { dot: t.accent })],
-      ] }), hint(seriesExample(t.layout)), readonlyGroup({ title: 'Условия и реквизиты для КП из ТЗ', rows }) || hint('Условия не указаны'));
-    }
-    function update(data) { saved = data; render(); }
-    async function fetchTemplate(event) {
-      if (loading || !allowed()) return;
-      if (event) open.focus({ preventScroll: true });
-      loading = true;
-      error = null;
-      render();
-      try { update(await api(templateEndpoint(firm.id))); }
-      catch (e) { error = e; render(); }
-      finally { loading = false; }
-    }
-    if (allowed()) fetchTemplate();
-    else { open.disabled = true; summary.replaceChildren(hint('Нет доступа к шаблону')); }
+        info.replaceChildren(actions(hint('Шаблон фирмы больше недоступен.', 'warn'), cancel));
+      },
+      lock(value) {
+        working = selector.inert = el.inert = value;
+        onChange();
+        if (!value) entry.opener.focus({ preventScroll: true });
+      },
+      dirty(value) { if (entry.dirty !== value) { entry.dirty = value; onChange(); } },
+      replace(fresh, text) {
+        if (!info.isConnected || scope.signal.aborted) return;
+        install(entry, fresh, text);
+      },
+    };
+    info.replaceChildren(data.canSave === true && allowed() ? editTemplate(firm, data, ctx, message) : viewTemplate(data.template));
+    entry.loaded = true;
+    ctx.dirty(false);
   }
-  const el = stack(hint(scopeText), list, detail);
-  el.addEventListener('keydown', e => {
-    if (current && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); }
-  }, true);
-  return el;
+  async function fetchTemplate(entry) {
+    if (entry.loading || denied()) return;
+    entry.loading = true;
+    entry.info.replaceChildren(hint('Загружаем шаблон…'));
+    try {
+      const data = await api(templateEndpoint(entry.firm.id));
+      if (scope.signal.aborted || denied()) return;
+      install(entry, data);
+      preview(entry);
+    } catch (e) {
+      if (scope.signal.aborted) return;
+      entry.info.replaceChildren(actions(hint(errText(e), 'danger'), button({ label: 'Повторить', onClick: () => {
+        entry.opener.focus({ preventScroll: true });
+        return fetchTemplate(entry);
+      } })));
+    } finally { entry.loading = false; }
+  }
+  select(first);
+  return { selector, el, pending: () => pending().map(e => e.firm.name), busy: () => working,
+    review() {
+      const entry = pending()[0];
+      if (entry) { select(entry.firm.id); entry.opener.focus(); }
+    } };
 }

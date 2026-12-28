@@ -1,7 +1,7 @@
 import { h } from '../../core/dom.js';
 import { current } from '../../core/router.js';
 import { session } from '../../core/api.js';
-import { button, buildForm, segmented, hint } from '../../ui/kit/index.js';
+import { actions, badge, button, buildForm, segmented, hint } from '../../ui/kit/index.js';
 import { loadOfferParties, partyOptions, bindCustomer } from '../offer-memory.js';
 import { ourCompanies } from './registry-actions.js';
 import { newLines } from './new-lines.js';
@@ -44,25 +44,54 @@ export async function buildOffer(base, fields) {
   refresh();
   const content = h('div', { 'data-offer-content': '' }, header.el, conditions.el, firms.el, notice, lines);
   const templates = h('div', { hidden: true });
-  let setSave;
+  const picker = h('div', { hidden: true });
+  const pending = h('div', { role: 'status', hidden: true });
+  let setSave, workspace;
   const toItems = () => { tabs.set('items'); show('items'); tabs.buttons[0].focus(); };
+  const review = () => {
+    tabs.set('templates');
+    show('templates');
+    workspace.review();
+  };
+  function sync() {
+    const names = workspace?.pending() || [];
+    tabs.el.inert = !!workspace?.busy();
+    pending.hidden = !names.length;
+    pending.replaceChildren(...(names.length ? [content.hidden
+      ? badge('Не сохранено · ' + names.join(', '), 'warn')
+      : hint('Перед созданием КП сохраните или отмените правки шаблонов · ' + names.join(', '), 'warn')] : []));
+    if (content.hidden) setSave(!workspace.busy(), 'К составу КП', toItems);
+    else setSave(true, 'Создать', names.length ? review : undefined);
+  }
   const show = key => {
     content.hidden = key !== 'items';
-    templates.hidden = !content.hidden;
-    if (content.hidden && !templates.childElementCount) templates.append(newTemplates(companies));
-    if (content.hidden) setSave(true, 'К составу КП', toItems);
-    else setSave(true, 'Создать');
+    picker.hidden = templates.hidden = !content.hidden;
+    if (content.hidden && !workspace) {
+      workspace = newTemplates(companies, firms.picked()[0]?.companyId, sync);
+      picker.append(workspace.selector);
+      templates.append(workspace.el);
+    }
+    sync();
   };
   const tabs = segmented({ label: 'Новое КП', fit: true, onChange: show,
     items: [{ key: 'items', label: 'Состав КП' }, { key: 'templates', label: 'Шаблоны фирм' }] });
   const initial = JSON.stringify(firms.picked());
+  const el = h('div', { 'data-offer-new': '' }, actions(tabs.el, picker, pending), content, templates);
+  el.addEventListener('keydown', e => {
+    if (content.hidden && e.key === 'Escape' && !e.defaultPrevented) {
+      e.preventDefault();
+      if (!workspace.busy()) toItems();
+    }
+  });
   return {
     ...header,
     bindSave: bind => { setSave = bind; },
-    el: h('div', { 'data-offer-new': '' }, tabs.el, content, templates),
-    dirty: () => header.dirty() || conditions.dirty() || items.length > 0 || initial !== JSON.stringify(firms.picked()),
+    el,
+    busy: () => !!workspace?.busy(),
+    dirty: () => !!workspace?.pending().length || header.dirty() || conditions.dirty() || items.length > 0 || initial !== JSON.stringify(firms.picked()),
     lockWhileSaving: true,
     read() {
+      if (workspace?.pending().length) { review(); return { errors: true }; }
       show('items');
       tabs.set('items');
       const result = header.read();
