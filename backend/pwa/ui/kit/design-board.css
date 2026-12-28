@@ -58,7 +58,12 @@ body > .drag-ghost:is(.design-side-line, .design-board-task) { --drag-rotation: 
 }
 .design-board-area > .design-board { margin-top: 0; grid-auto-columns: minmax(290px, 1fr); align-items: stretch; }
 .design-board > .col { min-height: clamp(120px, 48vh, 100vh - 220px); }
+/* В группе задач меню занимает свою строку. Перенос в вертикальном flex вытеснял фото в соседнюю колонку. */
+.design-board-layout .design-board-task.tcard.compact { flex-wrap: nowrap; }
+.design-board-layout .design-board-task.compact > :is(.t-card-tools, .t-main),
 .design-board-layout .tcard.compact .t-title { flex: none; }
+.design-board-task.tcard :is(.t-title, .t-sub) { -webkit-line-clamp: unset; }
+.design-board-task .db-stk .stk { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .design-status-rail { position: relative; z-index: 3; display: flex; flex-direction: column; gap: var(--s2); }
 .design-status-tab.btn {
   justify-content: center;
