@@ -1189,7 +1189,7 @@ export class ProductPassportService {
    * Предпросмотр PDF по изделию без выпуска: черновик в памяти (поля изделия + текст по категории), в базу ничего не пишется.
    * Нет изделия — 404, нет категории — 400.
    */
-  async previewDoc(productId: string, presentationVersion?: 1, variant?: PassportVariant): Promise<Doc> {
+  async previewDoc(productId: string, presentationVersion?: 1, variant?: PassportVariant, review = false): Promise<Doc> {
     const withShippingCheck = (p: Doc): Doc => Array.isArray(p.bom) && p.bom.length ? p : {
       ...p, bom: [{ pos: 1, code: '', name: 'Комплектность поставки требует проверки', unit: '' }],
     };
@@ -1198,7 +1198,8 @@ export class ProductPassportService {
       const modules = template.readiness.missing.filter(isModuleBlocker);
       if (modules.length) throw new BadRequestException({ message: modules[0].label, missing: modules });
       if (!template.textSnapshot) throw new BadRequestException(template.readiness.missing[0]?.label || 'У изделия не выбран тип паспорта');
-      return withShippingCheck(template.document);
+      const doc = withShippingCheck(template.document);
+      return review ? { ...doc, explicitLife: !!(template.defaults as PassportDefaults).serviceLifeYears } : doc;
     }
     if (!Types.ObjectId.isValid(productId)) throw new NotFoundException(`Изделие ${productId} не найдено`);
     const prod = await this.connection.collection('products').findOne({ _id: new Types.ObjectId(productId), deletedAt: null });

@@ -128,7 +128,7 @@ export class PassportPdfService {
         { _id: supplierOrgId, isOurCompany: true, isActive: { $ne: false }, offersOnly: { $ne: true }, deletedAt: null },
         { projection: { _id: 1 } });
       if (!org) throw new BadRequestException('Выберите действующую фирму для паспортов');
-      const raw = await this.passports.previewDoc(productId, 1, 'full');
+      const raw = await this.passports.previewDoc(productId, 1, 'full', true);
       const input = await this.input({ ...raw, supplierOrgId }, { mode: opts.mode, mono: true, variant: 'full', readOnly: true });
       const buf = await renderPassportPdfV2(await reviewInput(input));
       const title = [raw.article, raw.name].filter(Boolean).join('_').replace(/[\\/:*?"<>|«»]/g, '').slice(0, 100);
