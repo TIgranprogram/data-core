@@ -6,6 +6,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { promises as fs } from 'fs';
 import { Types, type Connection } from 'mongoose';
 import sharp from 'sharp';
+import { reviewInput } from './passport-review';
 import { prepareDimensionImage } from './passport-dimension-image';
 import { presentMaterialsSpec } from '../../common/catalog/materials-table';
 import { appendTechSheet, renderTechSheetPdf, type TechSheetInput } from '../../common/print/tech-sheet-pdf';
@@ -117,8 +118,22 @@ export class PassportPdfService {
   }
 
   /** Предпросмотр по изделию: тот же рендер, «ЧЕРНОВИК», без номера; в базу ничего не пишется и «выдан» не отмечается. pack=tech — только состав, тип паспорта не нужна. */
-  async preview(productId: string, opts: { mode?: 'pages' | 'print'; mono?: boolean; variant?: PassportVariant; pack?: PrintPack; presentationVersion?: 1 } = {}) {
+  async preview(productId: string, opts: { reviewOrgId?: string; mode?: 'pages' | 'print'; mono?: boolean; variant?: PassportVariant; pack?: PrintPack; presentationVersion?: 1 } = {}) {
     const pack = packOf(opts.pack);
+    if (opts.reviewOrgId != null) {
+      if (opts.presentationVersion !== 1 || opts.variant !== 'full' || pack !== 'passport' || !/^[a-f0-9]{24}$/i.test(opts.reviewOrgId))
+        throw new BadRequestException('Для согласования нужен полный шаблон паспорта и наша фирма');
+      const supplierOrgId = new Types.ObjectId(opts.reviewOrgId);
+      const org = await this.connection.collection('organizations').findOne(
+        { _id: supplierOrgId, isOurCompany: true, isActive: { $ne: false }, offersOnly: { $ne: true }, deletedAt: null },
+        { projection: { _id: 1 } });
+      if (!org) throw new BadRequestException('Выберите действующую фирму для паспортов');
+      const raw = await this.passports.previewDoc(productId, 1, 'full');
+      const input = await this.input({ ...raw, supplierOrgId }, { mode: opts.mode, mono: true, variant: 'full', readOnly: true });
+      const buf = await renderPassportPdfV2(await reviewInput(input));
+      const title = [raw.article, raw.name].filter(Boolean).join('_').replace(/[\\/:*?"<>|«»]/g, '').slice(0, 100);
+      return { buf, filename: 'Паспорт_' + title + '.pdf' };
+    }
     if (pack === 'tech') {
       const prod = await this.productDoc(productId);
       const tech = await this.sheetOf(prod, prod._id);

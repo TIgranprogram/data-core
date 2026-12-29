@@ -15,9 +15,10 @@ import { readSectionDimensions, type SectionDimensions } from '../../common/pass
 export const PASSPORT_CATEGORY_CODES = ['DIO', 'DSP', 'TRN', 'WRK', 'BLG'] as const;
 export const MANUAL_TEXT_KEYS = ['description', 'purpose', 'installationMethod'] as const;
 export const NUMS = ['ageFrom', 'ageTo', 'heightMin', 'heightMax', 'weightMax', 'maxUsers', 'fallHeight', 'siteLength', 'siteWidth', 'serviceLifeYears', 'warrantyMonths', 'foundationDepth'] as const; // foundationDepth — глубина Г, мм (iLogic «Схема установки», 2026-11-13)
-export const PRESENTATION_DEFAULT_KEYS = ['simpleDescription', 'manualDescription', 'manualPurpose', 'manualInstall', 'exerciseInstructions', 'sectionDimensions', 'sectionDimensionsInstallationId'] as const;
+export const PRESENTATION_DEFAULT_KEYS = ['shippingBom', 'simpleDescription', 'manualDescription', 'manualPurpose', 'manualInstall', 'exerciseInstructions', 'sectionDimensions', 'sectionDimensionsInstallationId'] as const;
 
 export interface PassportDefaults {
+  shippingBom?: ShippingRow[];
   passportCategory?: string;
   exerciseInstructions?: ExerciseInstructions;
   simpleDescription?: SimpleDescription<Types.ObjectId>;
@@ -129,4 +130,22 @@ export function mergePassportDefaults(cur: Record<string, unknown> | null | unde
     if (Object.keys(tc).length) merged.textChoices = tc; else delete merged.textChoices;
   }
   return merged;
+}
+
+export type ShippingRow = { code: string; name: string; qty: number; unit: string };
+
+/** Полный шаблон одного изделия. Номер позиции задаёт порядок в таблице. */
+export function shippingRows(raw: unknown): ShippingRow[] {
+  const fail = (): never => { throw new BadRequestException('Некорректная комплектность поставки'); };
+  if (!Array.isArray(raw) || !raw.length || raw.length > 100) return fail();
+  const text = (value: unknown, limit: number, optional = false) => {
+    if (typeof value !== 'string' || value.length > limit || /[\x00-\x1f]/.test(value)) return fail();
+    return value.trim() || (optional ? '' : fail());
+  };
+  return raw.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)
+      || Object.keys(item).some(k => !['code', 'name', 'qty', 'unit'].includes(k))
+      || !Number.isSafeInteger(item.qty) || item.qty < 1 || item.qty > 999999) return fail();
+    return { code: text(item.code, 40, true), name: text(item.name, 180), qty: item.qty as number, unit: text(item.unit, 12) };
+  });
 }

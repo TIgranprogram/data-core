@@ -37151,6 +37151,10 @@
             "type": "boolean",
             "description": "чёрно-белый"
           },
+          "reviewOrgId": {
+            "type": "string",
+            "description": "Наша фирма для чёрно-белого полного образца без выпуска"
+          },
           "pack": {
             "type": "string",
             "enum": [

@@ -35,9 +35,10 @@ export async function createBookDraft(body, isCurrent = () => true, onFirm) {
   }
 }
 
-/** Самостоятельный выпуск: сначала явное подтверждение фирмы, затем единственный запрос создания. */
-export async function chooseStandaloneFirm() {
+/** Выбор реквизитов без изменения запомненной фирмы или создания экземпляра. */
+export async function chooseStandaloneFirm({ review = false, isCurrent = () => true } = {}) {
   const firms = await ourCompanies();
+  if (!isCurrent()) return null;
   if (!firms.length) throw new Error('Добавьте действующую свою фирму в «Контрагентах».');
   const choice = select({
     label: 'Наша фирма',
@@ -45,8 +46,10 @@ export async function chooseStandaloneFirm() {
     options: [['', 'Выберите фирму'], ...firms.map((f) => [String(f.id), f.name || 'Фирма'])],
   });
   return modal({
-    title: 'Выпустить паспорт без заказа?', okText: 'Выпустить паспорт',
-    body: stack(hint('Паспорт получит номер и реквизиты выбранной фирмы.'),
+    title: review ? 'От какой фирмы подготовить PDF?' : 'Выпустить паспорт без заказа?',
+    okText: review ? 'Открыть PDF' : 'Выпустить паспорт',
+    body: stack(hint(review ? 'Чёрно-белый PDF для согласования без выпуска и номера. Пропуски в данных не выделяются.'
+      : 'Паспорт получит номер и реквизиты выбранной фирмы.'),
       field('Наша фирма', choice, { required: true })),
     onOk: () => {
       if (!firms.some((f) => String(f.id) === choice.value)) throw new Error('Выберите фирму');

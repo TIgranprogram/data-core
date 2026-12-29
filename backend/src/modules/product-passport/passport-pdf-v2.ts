@@ -37,7 +37,7 @@ export async function renderPassportPdfV2(input: PdfV2Input): Promise<Buffer> {
 export async function renderPassportsPdfV2(inputs: PdfV2Input[], title?: string, after?: (doc: PDFKit.PDFDocument) => void): Promise<Buffer> {
   const first = inputs[0];
   const dir = fontDir();
-  const doc = guardDoc(new PDFDocument({ autoFirstPage: false, size: first.mode === 'print' ? [A4L.w, A4L.h] : [A5.w, A5.h], margin: 0, info: { Title: title ?? `Паспорт № ${first.passport.passportNumber ?? ''}`, Author: first.org?.name ?? '' } }), 'Паспорт');
+  const doc = guardDoc(new PDFDocument({ autoFirstPage: false, size: first.mode === 'print' ? [A4L.w, A4L.h] : [A5.w, A5.h], margin: 0, info: { Title: title ?? (first.review ? `Паспорт изделия ${first.passport.article ?? ''}` : `Паспорт № ${first.passport.passportNumber ?? ''}`), Author: first.org?.name ?? '' } }), 'Паспорт');
   doc.registerFont('gost', join(dir, 'gost-a.ttf'));
   doc.registerFont('gost-i', join(dir, 'gost-a-slanted.ttf'));
   const chunks: Buffer[] = [];
@@ -90,7 +90,7 @@ function drawOne(doc: PDFKit.PDFDocument, input: PdfV2Input, bgCache: Map<Buffer
   const color = firmAccent(input.look, input.mono);
   const pages = layoutV2(doc, input, color);
   const total = pages.reduce((m, p) => Math.max(m, p.no ?? 0), 0);
-  const foot = `${input.org?.shortName || input.org?.name || ''}${input.org?.shortName || input.org?.name ? ' · ' : ''}${input.passport.passportNumber ? `Паспорт № ${input.passport.passportNumber}` : 'Паспорт — черновик, без номера'}`;
+  const foot = input.review ? [input.org?.fullName || input.org?.name, input.passport.article].filter(Boolean).join(' · ') : `${input.org?.shortName || input.org?.name || ''}${input.org?.shortName || input.org?.name ? ' · ' : ''}${input.passport.passportNumber ? `Паспорт № ${input.passport.passportNumber}` : 'Паспорт — черновик, без номера'}`;
   const drawPage = (p: V2Page, ox: number) => {
     doc.save();
     doc.translate(ox, 0);

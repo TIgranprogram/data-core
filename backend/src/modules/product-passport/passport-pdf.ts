@@ -15,6 +15,7 @@ export interface PdfOrg {
 }
 export interface PdfImage { buf: Buffer; caption?: string }
 export interface PdfPassport {
+  article?: string;
   passportNumber?: string; warrantyCode?: string; productCode?: string; date?: Date | string | null; name?: string;
   description?: string; height?: number | null; length?: number | null; width?: number | null; weight?: number | null;
   warrantyMonths?: number; note?: string;
@@ -82,7 +83,7 @@ export function imposition(P: number): Array<[number, number]> {
   return out;
 }
 
-export function warranty(input: Pick<PdfInput, 'passport' | 'org' | 'withStamp' | 'seal' | 'signature'>, box?: { l: number; r: number; t: number; b: number } | null): Page {
+export function warranty(input: Pick<PdfInput, 'passport' | 'org' | 'withStamp' | 'seal' | 'signature'> & { review?: boolean }, box?: { l: number; r: number; t: number; b: number } | null): Page {
   const { passport: p, org, withStamp, seal, signature } = input;
   // Без полей бланка — те же числа, что раньше. С полями текст сдвигается внутрь рамки.
   const l = box ? box.l : M.l;
@@ -96,6 +97,7 @@ export function warranty(input: Pick<PdfInput, 'passport' | 'org' | 'withStamp' 
     d.font('gost-i').fontSize(13).text(`Номер изделия: ${p.productCode ?? ''}`, l, d.y + 14, { width: cw, align: 'center' });
     // ПП: «после печати» — значение или линия; адрес — одной строкой (длинный — с многоточием)
     const ap = afterPrintLines(p);
+    if (input.review) ap[0].text = '«____» ________________ 20____ г.';
     const put = (i: number, yy: number) => d.font('gost-i').fontSize(11).fillColor('#000').text(`${ap[i].label} ${ap[i].text}`, l, yy, { width: cw, height: 14, ellipsis: true, lineBreak: false });
     put(0, 214 + dy); put(1, 236 + dy); put(2, 258 + dy); put(3, 280 + dy);
     const sy = 318 + dy;

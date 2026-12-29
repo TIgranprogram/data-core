@@ -9,6 +9,7 @@ import { openPdfPreview } from '../../ui/kit/pdf-preview.js';
 import { toggle } from '../../ui/kit/guide.js';
 import { icon } from '../../ui/icons.js';
 import { LATER_CATS, V2_CATS, heading, imgsOf, isRequired, kinds, numberOf, statusOf } from './common.js';
+import { chooseStandaloneFirm } from './create-book-draft.js';
 import { productsAll } from './models.js';
 
 /** Окна карточки паспорта: выпуск, аннулирование, номер, PDF / печать, категория, привязка к изделию. */
@@ -73,14 +74,21 @@ export const passportVariant = { value: 'short' };
 export const VARIANT_HINT = 'Полный — с зоной размещения и доп. рисунками, если заполнены';
 
 /** Книжка v1: обычные страницы при просмотре, буклет скачивается отдельным действием. */
-export function openBookSample(productId, variant) {
+export function openBookSample(productId, variant, reviewOrgId) {
   return openPdfPreview({
-    title: 'Образец паспорта без номера',
+    title: reviewOrgId ? 'Паспорт для согласования без номера' : 'Образец паспорта без номера',
     load: () => apiBlob('/passports/preview', {
-      method: 'POST', body: { productId, presentationVersion: 1, variant, mode: 'pages', pack: 'passport' },
-      fallback: 'Образец_паспорта.pdf',
+      method: 'POST', body: { productId, presentationVersion: 1, variant, mode: 'pages', pack: 'passport',
+        ...(reviewOrgId ? { reviewOrgId, bw: true } : {}) },
+      fallback: reviewOrgId ? 'Паспорт_для_согласования.pdf' : 'Образец_паспорта.pdf',
     }),
   });
+}
+
+export async function openReviewSample(productId, isCurrent) {
+  const reviewOrgId = await chooseStandaloneFirm({ review: true, isCurrent });
+  if (!reviewOrgId || !isCurrent()) return;
+  return openBookSample(productId, 'full', reviewOrgId);
 }
 
 /** Предпросмотр паспорта изделия: POST /passports/preview (PDF с «ЧЕРНОВИК», ничего не пишет). pack — C055: passport|tech|combined. */

@@ -3,7 +3,7 @@ import { confirmDlg } from '../../ui/kit/dialog.js';
 import { button, badge, iconButton, segmented } from '../../ui/kit/index.js';
 import { toast } from '../../ui/kit/toast.js';
 import { heading, statusOf } from './common.js';
-import { openBookSample, previewPassport, printDialog } from './dialogs.js';
+import { openBookSample, openReviewSample, previewPassport, printDialog } from './dialogs.js';
 import { bookVariants, variantName } from './book-template.js';
 import { forgetBookIssue, issueBookTemplate, pendingBookIssue } from './book-issue.js';
 
@@ -92,6 +92,9 @@ export function paintBookHead(head, {
       button({ label: S.fit ? '100 %' : 'По ширине', size: 'S', kind: 'ghost', onClick: () => zoom(!S.fit) }),
       tpl ? button({ label: 'Образец', size: 'S', disabled: !r.passportCategory,
         onClick: (e) => run(e.currentTarget, null, () => openBookSample(tpl.productId, tpl.variant)) }) : null,
+      tpl?.variant === 'full' ? button({ label: 'Для согласования', kind: 'ghost', size: 'S', disabled: !r.passportCategory,
+        title: 'Выбрать нашу фирму и открыть чёрно-белый PDF без выпуска и номера',
+        onClick: (e) => run(e.currentTarget, null, () => openReviewSample(tpl.productId, () => isMounted() && S.template === tpl)) }) : null,
       tpl ? button({ label: 'Буклет образца', kind: 'ghost', size: 'S', disabled: !r.passportCategory,
         onClick: (e) => run(e.currentTarget, 'Готовлю…', () => previewPassport(tpl.productId, {
           mode: 'print', pack: 'passport', variant: tpl.variant, presentationVersion: 1,

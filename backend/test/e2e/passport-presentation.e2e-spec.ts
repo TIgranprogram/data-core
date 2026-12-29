@@ -466,4 +466,37 @@ describe('C155. Шаблон и новые паспорта', () => {
     await http().post(`/api/passports/${a1.body.id}/issue`).set(auth()).send({ presentationVersion: 1, variant: 'short' }).expect(409);
     expect(await passports().countDocuments({ incomeId: a, status: 'draft' })).toBe(1);
   });
+  it('Состав поставки сохраняется только в полном шаблоне без создания экземпляра', async () => {
+    const p = await makeProduct();
+    const before = await passports().countDocuments();
+    const row = { code: '', name: 'Болт', qty: 40, unit: 'шт.' };
+    const patch = (shippingBom: unknown, variant = 'full') => http().patch(templateUrl(p) + '?variant=' + variant)
+      .set(auth()).send({ changes: { shippingBom }, expected: { shippingBom: null } });
+    const shortBefore = (await app.get(ProductPassportService).previewDoc(String(p), 1, 'short')).bom;
+    await patch([{ ...row, qty: -1 }]).expect(400);
+    await patch([row], 'short').expect(400);
+    await patch([row]).expect(200);
+    await patch([{ ...row, qty: 2 }]).expect(409);
+    const service = app.get(ProductPassportService);
+    expect((await service.previewDoc(String(p), 1, 'full')).bom).toEqual([{ ...row, pos: 1 }]);
+    expect((await service.previewDoc(String(p), 1, 'short')).bom).toEqual(shortBefore);
+    expect(await passports().countDocuments()).toBe(before);
+  });
+  it('Образец для согласования без записи только для нашей фирмы и полного варианта', async () => {
+    const p = await makeProduct();
+    const before = await passports().countDocuments();
+    const original = await products().findOne({ _id: p });
+    const body = { productId: String(p), variant: 'full', presentationVersion: 1, reviewOrgId: String(our), pack: 'passport' };
+    const download = (extra = {}) => http().post('/api/passports/preview').set(auth()).send({ ...body, ...extra });
+    await download({ reviewOrgId: String(outside) }).expect(400);
+    await download({ variant: 'short' }).expect(400);
+    await download({ pack: 'combined' }).expect(400);
+    const pdf = await download().expect(201).expect('Content-Type', /pdf/);
+    const disposition = decodeURIComponent(pdf.headers['content-disposition']);
+    expect(disposition).toContain('Паспорт_');
+    expect(disposition).not.toMatch(/черновик/i);
+    expect(pdf.body.subarray(0, 5).toString()).toBe('%PDF-');
+    expect(await passports().countDocuments()).toBe(before);
+    expect(await products().findOne({ _id: p })).toEqual(original);
+  });
 });

@@ -4,7 +4,7 @@ import { Types, type ClientSession } from 'mongoose';
 import { checkChoices, toNode } from '../../common/passport/phrase-tree';
 import { MAX_OVERRIDE_TEXT } from '../../common/passport/text-overrides';
 import { renderSelectedParts, selectedPartsIssue, type SimpleDescription } from '../../common/passport/simple-description';
-import { MANUAL_TEXT_KEYS, normalizePassportDefaults, NUMS, PRESENTATION_DEFAULT_KEYS } from './passport-defaults';
+import { shippingRows, MANUAL_TEXT_KEYS, normalizePassportDefaults, NUMS, PRESENTATION_DEFAULT_KEYS } from './passport-defaults';
 import type { Db } from './showcase-common';
 import { resolveKind } from '../../common/passport/kind';
 import { commitBulkProductRow, commitPassportTemplate } from '../../common/product-owner-port';
@@ -67,6 +67,7 @@ function simpleDescription(raw: unknown, expected: boolean): SimpleDescription<T
 
 function valueOf(key: string, v: unknown) {
   if (v === null) return null;
+  if (key === 'shippingBom') return shippingRows(v);
   if (key === 'manualDescription' || key === 'manualPurpose' || key === 'manualInstall') return nonemptyText(v, key);
   if (key === 'isKit' && typeof v !== 'boolean') throw error(key);
   if (arrays.includes(key) && !Array.isArray(v)) throw error(key);
@@ -150,7 +151,7 @@ function replaceKeys(path: string, changes: Rec) {
 
 function compareOwnValue(path: string, key: string, value: unknown) {
   const current = `${path}.${key}`;
-  if (key === 'modules' && Array.isArray(value)) {
+  if ((key === 'modules' || key === 'shippingBom') && Array.isArray(value)) {
     // У исторических строк BSON мог записать ключи в другом порядке. Сами строки,
     // их поля и порядок остаются частью атомарного сравнения.
     const equalRows = { $map: {

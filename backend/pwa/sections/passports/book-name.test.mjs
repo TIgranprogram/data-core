@@ -38,6 +38,10 @@ async function book(t, { pos, existing, role = 'manager', variant = 'short', the
     if (url.pathname.startsWith('/api/')) {
       const method = route.request().method();
       if (method !== 'GET') writes.push({ path: url.pathname, method, body: route.request().postDataJSON() });
+      if (url.pathname === '/api/incomes/lookups') return route.fulfill({ json: { companies: [
+        { id: 'firm-a', name: 'Фирма А' }, { id: 'firm-b', name: 'Фирма Б' },
+      ] } });
+      if (url.pathname === '/api/passports/preview') return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4' });
       if (url.pathname === '/api/passports' && method === 'POST') {
         instance ??= { id: 'one', status: 'draft', name: writes.at(-1).body.name, manualText: ['name'] };
         return route.fulfill({ json: response() });
@@ -144,4 +148,35 @@ test('прикреплённый PDF позиции с открытой обло
   assert.equal(await rename.count(), 0);
   await cover.click();
   assert.equal(await input.count(), 0); assert.deepEqual(writes, []);
+});
+
+test('полный шаблон: PDF для согласования от выбранной фирмы не создаёт и не выпускает паспорт', async t => {
+  const { page, writes, errors } = await book(t, { variant: 'full' });
+  const button = name => page.getByRole('button', { name, exact: true });
+  const review = button('Для согласования');
+  await proof(page, 'review-full');
+  await review.click();
+  const firms = page.getByRole('combobox', { name: 'Наша фирма' });
+  assert.equal(await firms.inputValue(), '');
+  await button('Отмена').click();
+  assert.deepEqual(writes, []);
+  await review.click();
+  await firms.selectOption('firm-b');
+  await proof(page, 'review-firm');
+  await button('Открыть PDF').click();
+  await button('Скачать PDF').waitFor();
+  await button('Вернуться к правке').click();
+  assert.deepEqual(writes, [{ path: '/api/passports/preview', method: 'POST', body: {
+    productId: 'product', presentationVersion: 1, variant: 'full', mode: 'pages', pack: 'passport', bw: true, reviewOrgId: 'firm-b',
+  } }]);
+  await button('Образец').click();
+  await button('Скачать PDF').waitFor();
+  await button('Вернуться к правке').click();
+  assert.deepEqual(writes[1].body, { productId: 'product', presentationVersion: 1, variant: 'full', mode: 'pages', pack: 'passport' });
+  assert.deepEqual(errors, []);
+});
+
+test('упрощённый шаблон не предлагает полный PDF для согласования', async t => {
+  const { page } = await book(t);
+  assert.equal(await page.getByRole('button', { name: 'Для согласования' }).count(), 0);
 });

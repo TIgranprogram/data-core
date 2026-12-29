@@ -23,6 +23,12 @@ export function uncheckedRows(rows: unknown): Record<string, unknown>[] {
 export function cloneDoc(src: Doc, sku: string, now = new Date()): Record<string, unknown> {
   const out: Record<string, unknown> = { sku, name: `${clean(src.name)} (копия)`, copiedFromProductId: src._id };
   for (const k of COPY) if (src[k] !== undefined && src[k] !== null) out[k] = src[k]; // только вставка в базу — объекты не правятся, глубокая копия не нужна (ObjectId её не переживёт)
+  const sourceDefaults = src.passportDefaults as Doc | undefined;
+  if (sourceDefaults?.shippingBom) {
+    const defaults = { ...sourceDefaults };
+    delete defaults.shippingBom;
+    out.passportDefaults = defaults;
+  }
   // Без локальных частей скопированные размещения указывали бы на отсутствующие строки.
   if (Array.isArray(src.composition) && src.composition.some(line => line?.placements?.length)) {
     out.parts = uncheckedRows(src.parts);

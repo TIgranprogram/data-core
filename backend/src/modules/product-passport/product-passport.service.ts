@@ -59,7 +59,7 @@ import { buildForest, forProduct, missingChoices, parseChoices, presentForest, r
 import { overrideFor } from '../../common/passport/text-overrides';
 import { isBriefPresentation, printPhraseRoots, renderSimplePhrase, selectSimpleDescription, shortDetailKeys, simpleChoiceForest, simpleDescriptionSuggestions, simpleFacetIds, type PassportPrintSources, type PassportReadiness, type SimpleDescriptionSource } from './passport-presentation';
 import { renderSelectedParts, selectedPartsIssue, type SimpleDescription } from '../../common/passport/simple-description';
-import { PASSPORT_CATEGORY_CODES, presentPassportDefaults, type PassportDefaults } from '../showcase/passport-defaults';
+import { shippingRows, PASSPORT_CATEGORY_CODES, presentPassportDefaults, type PassportDefaults } from '../showcase/passport-defaults';
 import { patchPassportTemplate } from '../showcase/passport-template-patch';
 import { resolveStyle } from './passport-pdf-v2';
 import type { LookDoc } from './passport-look.service';
@@ -217,7 +217,7 @@ export class ProductPassportService {
   }
 
   /** Что задаёт изделие в паспорте-черновике (только отличия от `cur`); пусто — паспорт без изделия или выдан. */
-  private async fromProductDiff(cur: Doc, session?: ClientSession, binding?: { installationMismatch: boolean; existing?: boolean; installationUnknown?: boolean; captureExercise?: boolean }): Promise<Doc> {
+  private async fromProductDiff(cur: Doc, session?: ClientSession, binding?: { installationMismatch: boolean; existing?: boolean; installationUnknown?: boolean; captureExercise?: boolean; newFull?: boolean }): Promise<Doc> {
     if (!followsProduct(cur)) return {};
     const presentation = cur.presentationVersion === 1;
     const prod = await this.connection.collection('products').findOne(
@@ -244,6 +244,8 @@ export class ProductPassportService {
       for (const k of ['simpleDescription', 'passportCategory', 'kindId', 'height', 'width', 'length', 'weight', 'purpose', 'installationMethod', 'description']) patch[k] ??= null;
       patch.manualText ??= [];
     }
+    // Только при первоначальном создании. Собственную таблицу экземпляра не синхронизируем.
+    if (binding?.newFull && defaults?.shippingBom) patch.bom = shippingRows(defaults.shippingBom).map((row, i) => ({ pos: i + 1, ...row }));
     return diffPatch(cur, patch);
   }
 
@@ -553,7 +555,7 @@ export class ProductPassportService {
     const _id = new Types.ObjectId();
     const productVersion = await passportProductVersion(this.connection, bound.productId);
     const set: Doc = { ...bound, _id, presentationVersion: 1, variant, creationScopeKey, date: dayUtc(), status: 'draft', passportNumber: DRAFT_PREFIX + String(_id), source: 'app', bom: DEFAULT_BOM };
-    const diff = await this.fromProductDiff(set, undefined, { installationMismatch: false, captureExercise: true });
+    const diff = await this.fromProductDiff(set, undefined, { installationMismatch: false, captureExercise: true, newFull: variant === 'full' });
     if ((dto as unknown as Doc).exerciseInstructions) diff.exerciseInstructions = (dto as unknown as Doc).exerciseInstructions;
     Object.assign(set, diff);
     if (dto.manualText?.includes('name') || dto.nameSource === 'orderLine') {
@@ -1225,6 +1227,9 @@ export class ProductPassportService {
 
   async savePassportTemplate(productId: string, changes: Doc, expected: Doc, variant?: PassportVariant) {
     if (!Types.ObjectId.isValid(productId)) throw new NotFoundException('Изделие не найдено');
+    if (variant !== 'full' && Object.prototype.hasOwnProperty.call(changes, 'shippingBom')) {
+      throw new BadRequestException('Комплектность задаётся в полном шаблоне');
+    }
     const version = Object.prototype.hasOwnProperty.call(changes, 'sectionDimensions')
       ? await passportProductVersion(this.connection, productId) : null;
     await withPassportProductWrite(this.connection, version, undefined, async session => {
@@ -1246,6 +1251,8 @@ export class ProductPassportService {
       ...productFields, ...sectionInstall, ...this.sectionDefaults(prod.passportDefaults), productId, presentationVersion: 1, variant, status: 'draft',
     }, 'template', session, undefined, forPreview);
     delete document.sectionDimensionsInstallationId;
+    const shipping = (prod.passportDefaults as PassportDefaults | undefined)?.shippingBom;
+    if (variant === 'full' && shipping) document.bom = shippingRows(shipping).map((row, i) => ({ pos: i + 1, ...row }));
     return {
       mode: 'template' as const, productId, presentationVersion: 1 as const, variant,
       product: { name: String(prod.name ?? ''), article: prod.sku ? String(prod.sku) : null, dimensions: prod.dimensions ?? null, weightKg: Number(prod.weightKg) > 0 ? Number(prod.weightKg) : null,

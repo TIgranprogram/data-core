@@ -46,6 +46,7 @@ export interface PdfLook {
   pageBox?: PdfBox | null;
 }
 export interface PdfV2Input {
+  review?: boolean;
   passport: PdfPassportV2;
   org: PdfOrg | null;
   text: PdfV2Text;

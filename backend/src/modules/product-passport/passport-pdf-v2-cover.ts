@@ -93,10 +93,14 @@ export function cover(input: PdfV2Input): V2Page {
     const ol = [org?.phone ? `Тел.: ${org.phone}` : '', org?.email ? `E-mail: ${org.email}` : ''].filter(Boolean).join(' · ');
     if (ol) { d.font('gost-i').fontSize(8.5).fillColor('#000').text(ol, l, yy, { width: cw }); yy = d.y; }
     yy = box ? yy + 18 : Math.max(yy + 18, 140);
-    d.font('gost-i').fontSize(18).fillColor('#000').text(`ПАСПОРТ № ${p.passportNumber ?? ''}`, l, yy, { width: cw, align: 'center' });
+    d.font('gost-i').fontSize(18).fillColor('#000').text(input.review ? 'ПАСПОРТ ИЗДЕЛИЯ' : `ПАСПОРТ № ${p.passportNumber ?? ''}`, l, yy, { width: cw, align: 'center' });
     const nameFs = coverNameFontSize(p.name ?? '', (t, fs) => { d.font('gost-i').fontSize(fs); return d.heightOfString(t, { width: cw - 20, align: 'center' }); });
     d.font('gost-i').fontSize(nameFs).text(p.name ?? '', l + 10, d.y + 8, { width: cw - 20, align: 'center' });
     yy = d.y + 6;
+    if (input.review && p.article) {
+      d.font('gost-i').fontSize(10).fillColor('#000').text('Артикул ' + p.article, l, yy, { width: cw, align: 'center' });
+      yy = d.y + 6;
+    }
     if (p.productCode) { d.font('gost-i').fontSize(10).fillColor('#000').text(`Номер изделия: ${p.productCode}`, l, yy, { width: cw, align: 'center' }); yy = d.y + 6; }
     // знака возраста и плашки категории на обложке нет (пользователь 2026-11-13, 2026-11-16)
     const ov = images.overview?.[0];

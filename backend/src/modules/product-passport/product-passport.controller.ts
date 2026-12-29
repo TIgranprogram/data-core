@@ -356,12 +356,12 @@ export class ProductPassportController {
     return this.service.productTexts(String(productId ?? ''));
   }
 
-  /** Предпросмотр PDF по изделию без выпуска: «ЧЕРНОВИК», без номера, в базу ничего не пишется. Нет категории у изделия — 400. */
+  /** Предпросмотр PDF по изделию без выпуска: обычно «ЧЕРНОВИК», с reviewOrgId — для согласования без номера, в базу ничего не пишется. Нет категории у изделия — 400. */
   @Post('passports/preview')
   @AppSection('products', 'passports')
   @Roles(...WORK)
   async preview(@Body() dto: PassportPreviewDto, @Res({ passthrough: true }) res: Response) {
-    const r = await this.pdfs.preview(dto.productId, { mode: dto.mode, mono: dto.bw, variant: dto.variant, pack: dto.pack, presentationVersion: dto.presentationVersion });
+    const r = await this.pdfs.preview(dto.productId, { mode: dto.mode, mono: dto.bw, variant: dto.variant, pack: dto.pack, presentationVersion: dto.presentationVersion, reviewOrgId: dto.reviewOrgId });
     res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': attachment(r.filename) });
     return new StreamableFile(r.buf);
   }
