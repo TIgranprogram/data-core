@@ -87,6 +87,56 @@ export function createIntakeView({ api, el }) {
   target.append(targetName, targetDetail);
   main.append(card('Входящие', actionRow(inbox), inboxFeedback), target);
 
+  const maxStatus = feedback('intake-status');
+  const maxList = el('div', 'max-contracts');
+  const maxCheck = button('Сверить с сайтом', () => contracts());
+  const maxHelp = el('p', 'intake-target', 'Сначала нажмите «Забрать заказы из MAX» в разделе «Сайт». Здесь можно проверить позиции и создать договор без заказа.');
+  main.append(card('Договоры из MAX', maxHelp, actionRow(maxCheck), maxStatus, maxList));
+  let maxRevision;
+  async function contracts(selection) {
+    if (pending || !view?.signedIn || view.busy || view.running) return;
+    const revision = view.revision;
+    pending = selection ? 'orderssend' : 'ordersprepare';
+    maxList.replaceChildren();
+    maxStatus.textContent = selection ? 'Сохраняем договор и сверяем фотографии…' : 'Сверяем Excel с договорами на сайте…';
+    update();
+    try {
+      let success = '';
+      if (selection) {
+        const result = await call('orderssend', {revision, ...selection});
+        success = 'Договор № ' + result.orderNo + ' сохранён без заказа. Позиций — ' + result.lines + ', фото — ' + result.photos + '. ';
+        maxStatus.textContent = success;
+      }
+      const batch = await call('ordersprepare', {revision});
+      if (view.revision !== revision || !view.signedIn) return;
+      maxRevision = revision;
+      const ready = batch.items.filter(item => !item.reason);
+      maxStatus.textContent = success + (batch.items.length ? 'Готово к подтверждению — ' + ready.length + ' из ' + batch.items.length + '.'
+        : 'В очереди пока нет файлов из группы «Заказы СпортИН-ЮГ 2026».');
+      for (const item of [...ready, ...batch.items.filter(entry => entry.reason)]) {
+        const block = el('details');
+        const label = item.lines ? '№ ' + item.orderNo + ' · ' + item.company + ' · ' + item.customer : item.name;
+        const summary = el('summary', '', label);
+        const count = item.lines ? 'Позиций — ' + item.lines.length + ', фото — ' + item.photos : '';
+        summary.append(el('span', 'intake-target', item.reason || count));
+        block.append(summary);
+        if (item.lines) {
+          const list = el('ol');
+          for (const row of item.lines) list.append(el('li', '', row.title + ' · ' + row.qty + ' ' + row.unit + ' · фото ' + row.photos));
+          block.append(list);
+        } else block.append(el('p', '', item.reason));
+        if (!item.reason) {
+          const accept = button(item.resume ? 'Продолжить загрузку договора' : 'Создать договор без заказа',
+            () => contracts({hash:item.hash, confirmationId:batch.confirmationId}), 'primary act-go');
+          block.append(actionRow(accept, el('span', 'intake-target', batch.target)));
+        }
+        maxList.append(block);
+      }
+    } catch (error) {
+      maxStatus.textContent = (maxStatus.textContent.includes('сохранён без заказа') ? maxStatus.textContent : '') + error.message;
+    } finally { pending = ''; update(); refresh(); }
+  }
+
   const mainFeedback = feedback('intake-feedback');
   const statusText = feedback('intake-status');
   const current = el('p', 'intake-current');
@@ -218,6 +268,14 @@ export function createIntakeView({ api, el }) {
     const settings = view?.settings;
     const running = !!view?.running;
     const busy = !!pending || !!view?.busy;
+    maxCheck.disabled = busy || running || !view?.signedIn;
+    if (!view?.signedIn || maxRevision !== view?.revision) {
+      maxList.replaceChildren();
+      if (!view?.signedIn) maxStatus.textContent = 'Для сверки войдите в настройках Пульта.';
+      else if (!pending) maxStatus.textContent = '';
+      maxRevision = view?.revision;
+    }
+    for (const control of maxList.querySelectorAll('button')) control.disabled = maxCheck.disabled;
     const canStart = !!settings?.root && !!settings.apiBase && !!settings.model && !!view.signedIn && !running && !busy;
     const stalled = view?.progress?.state === 'stopped';
     const canResume = !!view?.reviewCounts?.processing;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { createMaxContracts } from '../tools/document-intake/max-contracts.mjs';
 import { preflight, probeLocalModel } from '../tools/document-intake/preflight.mjs';
 import { FOLDERS, RUSSIAN_FOLDERS, jsonAtomic, openRoot } from '../tools/document-intake/store.mjs';
 
@@ -101,6 +102,7 @@ const errors = {
 };
 
 export function createDocumentIntake({ stateDir, changed, engine = () => import('../tools/document-intake/index.mjs'), prepare = preflight, probeModel = probeLocalModel, fetchFn = fetch, now = Date.now, pickFolder = (root) => nativeFolder('Pick', root), openFolder = (root) => nativeFolder('Open', root), defaultRoot = standardFolder, secureSession = protectSession, openOriginal = (file) => nativeFolder('PDF', file) }) {
+  const maxContracts = createMaxContracts({stateDir});
   const file = path.join(stateDir, 'document-intake.json');
   const sessionFile = path.join(stateDir, 'document-intake-session.json');
   const initialized = fs.readFile(file, 'utf8').then((raw) => {
@@ -512,7 +514,7 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         if (!await forgetAuth()) return fail(409, 'Вход закрыт в этом окне. Пульт не смог удалить сохранённый вход с диска. Повторите выход.');
         return ok({ signedIn: false });
       }
-      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe', 'diagnostics'].includes(action)) return fail(404, 'Нет такого действия.');
+      if (!['settings', 'login', 'run', 'resume', 'retry', 'analyze', 'draft', 'original', 'reviewdecision', 'prepare', 'send', 'imagesprepare', 'imagessend', 'imagescontracts', 'modelprobe', 'diagnostics', 'ordersprepare', 'orderssend'].includes(action)) return fail(404, 'Нет такого действия.');
       const body = await readBody();
       if (body?.revision !== revision) return fail(409, 'Настройки изменились в другом окне. Проверьте показанный адрес и повторите действие.');
       if (action === 'modelprobe') {
@@ -527,6 +529,20 @@ export function createDocumentIntake({ stateDir, changed, engine = () => import(
         return ok({ saved: true });
       }
       if (action === 'login') return await login(body);
+      if (action === 'ordersprepare' || action === 'orderssend') {
+        if (!loggedIn() || !auth.claims?.sub) return fail(401, 'Войдите под своей учётной записью для сверки договоров.');
+        const controller = new AbortController();
+        active = controller;
+        try {
+          const owner = JSON.stringify([auth.claims.sub, auth.claims.orgId]);
+          task = maxContracts({apiBase:settings.apiBase, owner, session:auth, token:tokenProvider(auth, settings, controller),
+            signal:controller.signal, send:action === 'orderssend', hash:body.hash, confirmationId:body.confirmationId});
+          return ok(await task);
+        } catch (error) {
+          return fail(error.code === 'AUTH' ? 401 : 409, error.code === 'MAX_CONTRACT' || error.code === 'AUTH'
+            ? safeStopped(error) : 'Не удалось завершить сверку. Проверьте подключение и повторите проверку договоров.');
+        } finally { active = null; task = null; }
+      }
       if (['imagesprepare', 'imagessend', 'imagescontracts'].includes(action)) {
         if (!settings.root || !loggedIn() || !auth.claims) return fail(401, 'Выберите папку и войдите под учётной записью менеджера.');
         if (typeof body.arrivalId !== 'string' || !/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(body.arrivalId)) return fail(400, 'Выберите PDF в отчёте.');

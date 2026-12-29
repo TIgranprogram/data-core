@@ -253,6 +253,11 @@ dialog label[hidden] { display: none; }
 /* Разбор документов использует правую панель для подключения и отчёта. */
 .intake-open .console { display: none; }
 .intake-main { grid-column: 1 / -1; display: grid; gap: 12px; min-width: 0; }
+.max-contracts { max-height: 48vh; overflow: auto; overflow-wrap: anywhere; }
+.max-contracts details { border-top: 1px solid var(--line); padding: 10px 0; }
+.max-contracts summary { cursor: pointer; font-weight: 600; }
+.max-contracts summary span { display: block; margin: 4px 0 0 16px; font-weight: 400; }
+.max-contracts li { padding: 3px 0; }
 .intake-card h2, .intake-pane > h2 { font-size: 16px; }
 .intake-side { container-type: inline-size; min-width: 0; overflow: auto; padding: 16px; background: var(--panel); border-left: 1px solid var(--line); }
 .intake-side-content, .intake-pane, .intake-form { display: grid; gap: 12px; }

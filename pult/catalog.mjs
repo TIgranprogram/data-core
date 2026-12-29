@@ -213,6 +213,8 @@ export const COMMANDS = [
   { id: 'link-logs', section: 'setup', extra: true, sub: 'Папки и ссылки', title: 'Журналы пульта', risk: 'read', time: 'сразу', run: { folder: 'pult/logs' },
     hint: 'Полный вывод каждого запуска.' },
 
+  { id: 'max-orders', section: 'day', sub: 'Открыть', title: 'Забрать заказы из MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-orders.mjs'] },
+    hint: 'Только Excel из «Заказы СпортИН-ЮГ 2026». После скачивания откройте «Разбор документов» → «Договоры из MAX» и подтвердите нужный договор без заказа.' },
   // ---------- Локальный ИИ (C019) ----------
   { id: 'max-invoices', section: 'day', sub: 'Открыть', title: 'Забрать счета из MAX', risk: 'local', time: 'по объёму истории', run: { node: ['tools/document-intake/max-invoices.mjs'] },
     hint: 'В отдельном окне Edge войдите в MAX. Помощник скачает PDF и Excel из двух групп счетов во «Входящие».' },

@@ -5,6 +5,7 @@
 
 | ID | Суть | Статус |
 |--|--|--|
+| C377 | Пульт · договоры из MAX без заказа | [ТЗ](C377-max-contracts/TZ.md) · [Отчёт](C377-max-contracts/REPORT.md) · [План](../../starozhil/PLAN.md#task-C377) |
 | C365 | Производство по позициям | [ТЗ](C365-production-flow/TZ.md) · [План](../../starozhil/PLAN.md#task-C365) |
 | C362 | Общие реестры рабочего сайта | [ТЗ](C362-registry/TZ.md) · [План](../../starozhil/PLAN.md#task-C362) |
 | C361 | Данные КП | [Отчёт](C361-offer-data/REPORT.md) · [План](../../starozhil/PLAN.md#task-C361) |
