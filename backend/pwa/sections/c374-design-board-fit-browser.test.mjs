@@ -68,12 +68,32 @@ async function checkColumn(page, key, theme) {
   if (!(await cards.first().isVisible())) await group.locator('.db-chev').click();
   await cards.first().locator('.stk').first().waitFor();
   assert.equal(await cards.count(), 6);
-  await cards.locator('img').evaluateAll(imgs => Promise.all(imgs.map(img => { img.loading = 'eager'; return img.decode(); })));
+  // После смены ширины доска может заменить карточки между выборкой и замером.
+  // Повторяем только для отсоединённых узлов. Ошибки живой карточки оставляем.
+  let errors = null;
+  for (let attempt = 0; errors === null && attempt < 3; attempt++) {
+    errors = await cards.evaluateAll(measureCards);
+  }
+  assert.deepEqual(errors, [], theme + ' ' + key + (errors === null
+    ? ' карточки заменены во всех трёх замерах'
+    : ' выход за рамки или обрезка ' + JSON.stringify(errors)));
   const dir = process.env.DC_C374_EVIDENCE;
   if (dir && ['cancelled', 'work'].includes(key)) await page.screenshot({ path: join(dir, key + '-' + theme + '.png') });
-  const errors = await cards.evaluateAll(nodes => nodes.flatMap((card, i) => {
+  if (side) await page.locator('#design-status-tab-' + key).click();
+}
+
+async function measureCards(nodes) {
+  if (nodes.length !== 6) return [['карточек', nodes.length]];
+  const images = nodes.flatMap(card => [...card.querySelectorAll('img')]);
+  const detached = () => nodes.some(card => !card.isConnected) || images.some(img => !img.isConnected);
+  if (detached()) return null;
+  const decoded = await Promise.allSettled(images.map(img => { img.loading = 'eager'; return img.decode(); }));
+  if (detached()) return null;
+  if (decoded.some(result => result.status === 'rejected')) return [['ошибка декодирования фото']];
+  return nodes.flatMap((card, i) => {
     const box = card.getBoundingClientRect();
     const bad = [];
+    if (card.querySelectorAll('img.t-pic').length !== (i === 2 ? 0 : 1)) bad.push([i, 'количество фото']);
     for (const el of card.querySelectorAll('.t-pic, .t-title, .t-sub, .stk, .t-card-tools, .k-menu-btn, .t-pick')) {
       const r = el.getBoundingClientRect();
       if (r.left < box.left - 1 || r.right > box.right + 1 || r.top < box.top - 1 || r.bottom > box.bottom + 1 ||
@@ -81,9 +101,7 @@ async function checkColumn(page, key, theme) {
       if (el.tagName === 'IMG' && (!el.naturalWidth || getComputedStyle(el).objectFit !== 'contain')) bad.push([i, 'фото']);
     }
     return bad;
-  }));
-  assert.deepEqual(errors, [], theme + ' ' + key + ' выход за рамки или обрезка ' + JSON.stringify(errors));
-  if (side) await page.locator('#design-status-tab-' + key).click();
+  });
 }
 
 test('C374 · карточки заказа № 11-26 остаются внутри рамок во всех колонках проектирования', async t => {
