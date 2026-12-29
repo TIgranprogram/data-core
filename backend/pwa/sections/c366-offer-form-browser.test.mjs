@@ -176,6 +176,23 @@ test('КП · расширенная форма, состав, отказ зап
   await page.waitForFunction(() => document.querySelector('.of-line img')?.naturalWidth > 0);
   assert.equal(await rows.last().locator('img').count(), 0);
   assert.match(await page.locator('.of-total').innerText(), /47\s*000.*без цены: 1/);
+  const desktop = page.viewportSize();
+  await rows.first().getByLabel('Цена, ₽').fill('12345678');
+  for (const width of [320, 390, 720]) {
+    await page.setViewportSize({ width, height: 860 });
+    await rows.first().getByText('Кол-во / ед.', { exact: true }).waitFor();
+    await rows.first().getByText('Цена / сумма', { exact: true }).waitFor();
+    assert.ok(await page.locator('.of-lines .table-wrap, .of-sum, .of-add, .of-add button').evaluateAll(
+      nodes => nodes.every(el => el.scrollWidth <= el.clientWidth + 1)), 'Состав и итог КП должны помещаться на ширине ' + width);
+    const buttons = await rows.first().getByRole('button', { name: /Редактировать позицию|Убрать строку/ })
+      .evaluateAll(nodes => nodes.map(el => el.getBoundingClientRect()));
+    assert.equal(buttons.length, 2);
+    assert.ok(buttons[0].right <= buttons[1].left, 'Правка и удаление должны быть доступны отдельно');
+  }
+  await page.setViewportSize(desktop);
+  await page.locator('.of-lines thead').waitFor();
+  assert.equal(await rows.first().getByLabel('Цена, ₽').inputValue(), '12345678');
+  await rows.first().getByLabel('Цена, ₽').fill('23500');
   for (const theme of ['light', 'soft', 'dark']) {
     await page.evaluate(theme => {
       document.documentElement.dataset.theme = theme;

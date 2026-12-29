@@ -1,10 +1,13 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query, Res, UseInterceptors } from '@nestjs/common';
 import type { Response } from 'express';
-import { ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  ApiBadRequestResponse, ApiBearerAuth, ApiNotFoundResponse, ApiForbiddenResponse, ApiOkResponse, ApiOperation, ApiQuery, ApiTags, ApiUnauthorizedResponse,
+} from '@nestjs/swagger';
 import { AppSection } from '../../common/decorators/app-section.decorator';
 import { keyScopeViolation } from '../../common/guards/key-scope';
 import { CurrentUser, type AuthenticatedUser } from '../../common/decorators/current-user.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
+import { HttpErrorResponseDto } from '../../common/dto/http-error-response.dto';
 import { MoneyMaskInterceptor } from '../../common/interceptors/money-mask.interceptor';
 import { openSectionsFor, sectionOpen } from '../../common/app-sections';
 import { canSeeMoney } from '../../common/roles-hierarchy';
@@ -63,6 +66,28 @@ export class ProductionOrdersController {
   /** Производственный лист заказа (PDF А4): фото, маршрут изготовления, проектирование; без цен. */
   @Get(':key/pdf')
   @Roles('admin', 'director', 'manager', 'user')
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'PDF позиций производственного заказа',
+    description: 'Ключ — номер заказа или идентификатор договора без номера производства. '
+      + 'Требуется доступ к разделу «Заказы» и подходящая роль. Для машинного ключа также проверяется область доступа.',
+  })
+  @ApiOkResponse({
+    description: 'Производственный лист без цен. Юридические примечания доступны при наличии права на финансовые данные.',
+    content: { 'application/pdf': { schema: { type: 'string', format: 'binary' } } },
+    headers: {
+      'Content-Type': { schema: { type: 'string', enum: ['application/pdf'] } },
+      'Content-Disposition': {
+        description: 'Открытие в браузере (inline), имя файла в filename и имя в UTF-8 в filename*',
+        schema: { type: 'string' },
+      },
+      'Content-Length': { description: 'Размер файла в байтах', schema: { type: 'integer', minimum: 0 } },
+    },
+  })
+  @ApiUnauthorizedResponse({ type: HttpErrorResponseDto, description: 'Требуется действующая авторизация' })
+  @ApiForbiddenResponse({ type: HttpErrorResponseDto, description: 'Нет доступа к операции по роли, разделу или правам машинного ключа' })
+  @ApiBadRequestResponse({ type: HttpErrorResponseDto, description: 'Нет действующих договоров для печати' })
+  @ApiNotFoundResponse({ type: HttpErrorResponseDto, description: 'Заказ или договор не найден' })
   async pdf(@Param('key') key: string, @CurrentUser() user: AuthenticatedUser, @Res() res: Response) {
     const r = await this.svc.pdf(key, canSeeMoney(user));
     res.set({

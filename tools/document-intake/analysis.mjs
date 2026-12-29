@@ -11,9 +11,35 @@ import { applyInvoiceLayout, checkPages, confirmParties, confirmReadFact, EXTRAC
 
 const interrupted = new Set(['AUTH', 'ACTOR', 'CONTOUR', 'API_UNAVAILABLE', 'MODEL_UNAVAILABLE', 'EXTRACTOR', 'ABORTED']);
 const fileBusy = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const workbookReader = 2;
 export const draftFile = (store, hash) => path.join(store.documents, `c171-${hash}.json`);
 const problem = (code, message, action) => ({ code, message, action });
 const abort = signal => { if (signal?.aborted) throw new IntakeError('ABORTED', 'Проверка остановлена.', 'Нажмите «Возобновить».'); };
+
+// В XLSX проверяется арифметика оригинала. Даже полный результат не создаёт предложения для отправки.
+function showInvoiceCheck(route, book) {
+  const money = book.money;
+  if (!route?.handler || !money || !['supplier_invoice', 'customer_invoice'].includes(route.kind)) return;
+  if (money.issue) {
+    route.message = money.issue;
+    return;
+  }
+  const rub = amount => amount.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ₽';
+  const tax = money.vat.mode === 'none' ? 'без НДС'
+    : (money.vat.mode === 'included' ? 'в том числе НДС ' : 'НДС сверх стоимости ') + money.vat.rate + '% — ' + rub(money.vat.amount);
+  route.message = 'Суммы по строкам сверены. К оплате ' + rub(money.gross) + ', ' + tax + '. Только локальная сверка.';
+  // Показываем источники итогов рядом с реквизитами. Цены каждой позиции сохраняются в черновике.
+  const last = book.rows.at(-1).row;
+  const groups = new Map();
+  for (const cell of money.evidence) {
+    const row = Number(cell.address.match(/\d+$/)[0]);
+    if (row >= book.headerRow && row <= last) continue;
+    if (!groups.has(row)) groups.set(row, []);
+    groups.get(row).push(cell);
+  }
+  for (const cells of groups.values()) route.evidence.push({ sheet: book.sheet,
+    cells: cells.map(c => c.address), quote: cells.map(c => c.value).join(' ') });
+}
 
 function readOnly(api) {
   // Даже подмена извлечения/модели не получает сетевой клиент с POST.
@@ -522,7 +548,7 @@ export async function analyze(options, dependencies = {}) {
       }
       else {
         draft = { workflow: 'c171', hash, target, owner: actor.id, version: 1, history: [],
-          engine: entry.reviewFormat === 'xlsx' ? { workbookReader: 1 } : { rules: RULES_VERSION, extractor: EXTRACTOR_VERSION, model: options.model },
+          engine: entry.reviewFormat === 'xlsx' ? { workbookReader } : { rules: RULES_VERSION, extractor: EXTRACTOR_VERSION, model: options.model },
           state: 'extracting', pages: null, raw: null, issues: [], updatedAt: new Date().toISOString() };
         await jsonAtomic(stored.file, draft);
       }
@@ -534,9 +560,11 @@ export async function analyze(options, dependencies = {}) {
         delete draft.routeOnly;
         if (xlsxName(entry.name)) {
           draft.workbook = await inspectWorkbook(filename, signal);
+          draft.engine = { workbookReader };
           draft.kind = null;
           if (!draft.workbook.reason) {
             draft.route = await classifyRows(sheetRows(draft.workbook), api, { workbook: true, routingIssue: draft.workbook.routingIssue });
+            showInvoiceCheck(draft.route, draft.workbook);
             draft.kind = draft.route?.kind || null;
             if (draft.route) throw new IntakeError(draft.route.handler ? 'ROUTE_REVIEW' : 'ROUTE_QUESTION',
               draft.route.message || 'Назначение и стороны установлены. Сверьте реквизиты перед передачей.',

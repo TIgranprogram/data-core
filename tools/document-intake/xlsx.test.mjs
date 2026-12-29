@@ -35,6 +35,113 @@ async function temporary(t) {
   return root;
 }
 
+function invoice() {
+  const book = new Workbook();
+  const sheet = book.addWorksheet('Счёт');
+  sheet.addRow(['Счёт на оплату № У-17 от 20.11.2026']);
+  sheet.addRow(['Поставщик: Учебная сторона ИНН 7707083893']);
+  sheet.addRow(['Плательщик: Учебная компания ИНН 7702070139']);
+  sheet.addRow(['Валюта', 'RUB']);
+  sheet.addRow(['Наименование', 'Количество', 'Ед. изм.', 'Цена', 'Сумма']);
+  sheet.addRow(['Учебный лист', 1.5, 'м²', '80,10', 120.15]);
+  sheet.addRow(['Шайба', 1, 'шт', 0.04, 0.04]);
+  sheet.addRow(['НДС сверх 20%', 24.04]);
+  sheet.addRow(['Итого к оплате:', 144.23]);
+  return { book, sheet };
+}
+
+test('XLSX · сумма и НДС округляются по строкам, видны адреса итогов, повтор не разрешает отправку', async t => {
+  const root = await temporary(t);
+  const store = await openRoot(root);
+  const { book, sheet } = invoice();
+  await book.xlsx.writeFile(path.join(store.folders.inbox, 'Счёт с НДС.xlsx'));
+  sheet.getCell('B8').value = 24.03;
+  await book.xlsx.writeFile(path.join(store.folders.inbox, 'Ошибка НДС.xlsx'));
+  const orgs = [
+    { id: '1'.repeat(24), name: 'Учебная сторона', inn: '7707083893', type: ['supplier'], isOurCompany: false },
+    { id: '2'.repeat(24), name: 'Учебная компания', inn: '7702070139', isOurCompany: true },
+  ];
+  const deps = { stableMs: 0, connect: () => ({
+    get: async (url, query) => {
+      if (url === '/auth/me') return api.get(url);
+      assert.equal(url, '/organizations');
+      const items = orgs.filter(org => org.inn === query.search);
+      return { items, total: items.length };
+    },
+    post: () => assert.fail('Локальная сверка не отправляет документы'),
+  }) };
+  const options = { root, apiBase: target, token: 'training', automatic: true, workbookOnly: true };
+  for (const scope of ['incoming', 'review']) {
+    const result = await analyze({ ...options, scope }, deps);
+    assert.equal(result.items.length, 2);
+    for (const item of result.items) {
+      const draft = await getDraft({ root, arrivalId: item.arrivalId });
+      assert.equal(item.state, 'question');
+      assert.equal(draft.route.handler, 'invoices');
+      assert.equal(draft.workbook.rows.length, 2);
+      assert.ok(!draft.autoDispatch && !draft.proposal);
+      const facts = draft.workbook.money;
+      if (item.name === 'Ошибка НДС.xlsx') {
+        assert.match(draft.route.message, /не совпадает/);
+        assert.equal(facts.gross, undefined);
+        continue;
+      }
+      assert.equal(facts.gross, 144.23);
+      assert.deepEqual(facts.vat, { mode: 'excluded', rate: 20, amount: 24.04 });
+      assert.deepEqual(facts.lines.map(l => [l.unitPrice, l.amount, l.priceCell, l.amountCell]),
+        [[80.1, 120.15, 'D6', 'E6'], [0.04, 0.04, 'D7', 'E7']]);
+      assert.ok(facts.evidence.some(c => c.address === 'D6' && c.value === '80,10'));
+      assert.match(draft.route.message, /К оплате 144,23 ₽/);
+      assert.deepEqual(draft.route.evidence.at(-1), { sheet: 'Счёт', cells: ['A9', 'B9'], quote: 'Итого к оплате: 144.23' });
+    }
+    assert.deepEqual((await prepareBatch(options, deps)).items, []);
+  }
+});
+
+test('XLSX · включённый НДС 22%, без НДС и округление половины копейки', async t => {
+  const file = path.join(await temporary(t), 'Проверка суммы.xlsx');
+  const { book, sheet } = invoice();
+  sheet.getCell('B6').value = 0.5;
+  sheet.getCell('D6').value = 243.99;
+  sheet.getCell('E6').value = 122;
+  sheet.getCell('A8').value = 'В том числе НДС 22%';
+  sheet.getCell('B8').value = 22.01;
+  sheet.getCell('B9').value = 122.04;
+  await book.xlsx.writeFile(file);
+  assert.deepEqual((await inspectWorkbook(file)).money.vat, { mode: 'included', rate: 22, amount: 22.01 });
+  sheet.getCell('A8').value = 'Без НДС';
+  sheet.getCell('B8').value = null;
+  await book.xlsx.writeFile(file);
+  assert.deepEqual((await inspectWorkbook(file)).money.vat, { mode: 'none', rate: null, amount: 0 });
+});
+
+test('XLSX · неоднозначные деньги, скрытые значения, формулы и повторные итоги не подтверждают сумму', async t => {
+  const file = path.join(await temporary(t), 'Сверка.xlsx');
+  for (const [change, expected] of [
+    [ws => ws.getCell('B4').value = 'USD', /валют/],
+    [ws => ws.getCell('D6').value = '80,100', /копеек.*D6/],
+    [ws => ws.getCell('D6').value = -80, /копеек.*D6/],
+    [ws => ws.getCell('D6').numFmt = '0%', /формат суммы/],
+    [ws => ws.getCell('D6').value = { formula: '80+0.1', result: 80.1 }, /формул/],
+    [ws => ws.getColumn(5).hidden = true, /скрытый/],
+    [ws => ws.getCell('F5').value = 'Цена за единицу', /Неоднозначный/],
+    [ws => ws.mergeCells('E7:F7'), /объединённые/],
+    [ws => ws.getCell('E6').value = null, /не указаны/],
+    [ws => ws.getCell('E6').value = 120.16, /не подтверждают.*E6/],
+    [ws => ws.getCell('A8').value = 'НДС сверх 19%', /Ставка/],
+    [ws => ws.getCell('B9').value = 144.22, /не совпадает/],
+    [ws => ws.addRow(['Всего к оплате', 144.23]), /единственный/],
+    [ws => ws.addRow(['Шайба', 1, 'шт', 0.04, 0.04]), /После итогов/],
+  ]) {
+    const { book, sheet } = invoice();
+    change(sheet);
+    await book.xlsx.writeFile(file);
+    const result = await inspectWorkbook(file);
+    assert.match(result.reason || result.money?.issue || '', expected, String(change));
+    assert.equal(result.money?.gross, undefined);
+  }
+});
+
 test('штатные входящие: XLSX без модели и PyMuPDF, сохранённые координаты, повтор и запрет записи', async t => {
   const root = await temporary(t);
   const store = await openRoot(root);

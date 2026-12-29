@@ -5,7 +5,7 @@ import re
 import sys
 import unicodedata
 import zipfile
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from xml.etree import ElementTree as ET
 
 MAIN = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
@@ -48,6 +48,107 @@ def column_index(name):
 
 def coordinate(sheet, address):
     return "'" + sheet.replace("'", "''") + "'!" + address
+
+
+def money(cell, sheet):
+    address, value, kind, fmt = cell
+    if kind not in ("s", "inlineStr", "str", "n") or fmt not in ("0", "1", "2", "3", "4", "37", "38", "39", "40"):
+        raise Review("Проверьте формат суммы в " + coordinate(sheet, address) + ".")
+    # Цена и сумма в Data Core задаются с точностью до копейки.
+    if not re.fullmatch(r"[0-9]{1,10}(?:[.,][0-9]{1,2})?", value) or (kind == "n" and "," in value):
+        raise Review("Сверьте сумму до копеек в " + coordinate(sheet, address) + ".")
+    return Decimal(value.replace(",", "."))
+
+
+def invoice_money(sheet, header, rows, items, footer, hidden_columns, merged):
+    cents = Decimal("0.01")
+    proof = []
+
+    def evidence(cells):
+        proof.extend({"address": c[0], "value": c[1]} for c in cells)
+
+    def failure(message):
+        return {"issue": message, "evidence": proof}
+
+    columns = {}
+    for col, cell in rows[header].items():
+        key = unicodedata.normalize("NFKC", " ".join(cell[1].casefold().split()))
+        field = "price" if key in ("цена", "цена за единицу") else "amount" if key in ("сумма", "стоимость") else None
+        if field:
+            evidence([cell])
+            if field in columns or cell[2] not in ("s", "inlineStr", "str") or any(lo <= column_index(col) <= hi for lo, hi in hidden_columns):
+                return failure("Неоднозначный или скрытый столбец цены или суммы.")
+            columns[field] = col
+    if len(columns) != 2:
+        return failure("Нужны явные столбцы цены за единицу и суммы строки.")
+    # Объединение может скрыть денежное значение под соседней ячейкой.
+    last = max(rows)
+    for region in merged:
+        start, _, end = region.partition(":")
+        lo, hi = ADDRESS.fullmatch(start), ADDRESS.fullmatch(end or start)
+        if int(lo[2]) > int(hi[2]) or column_index(lo[1]) > column_index(hi[1]):
+            return failure("Не удалось проверить диапазон " + coordinate(sheet, region) + ".")
+        if int(hi[2]) >= header and int(lo[2]) <= last and (int(hi[2]) > items[-1]["row"] or any(
+                column_index(lo[1]) <= column_index(c) <= column_index(hi[1]) for c in columns.values())):
+            return failure("Проверьте объединённые ячейки денежных столбцов " + coordinate(sheet, region) + ".")
+    currency = []
+    for n in sorted(rows):
+        if n >= header:
+            break
+        cells = [rows[n][col] for col in sorted(rows[n], key=column_index)]
+        if re.match(r"^валюта(?:\s|:|$)", cells[0][1], re.I):
+            if any(c[2] not in ("s", "inlineStr", "str") for c in cells):
+                return failure("Сверьте формат строки валюты.")
+            evidence(cells)
+            currency.append(" ".join(c[1] for c in cells))
+    if len(currency) != 1 or not re.fullmatch(r"валюта\s*:?\s*(?:RUB|руб\.?|российский рубль|₽)", currency[0], re.I):
+        return failure("Нужна одна явная строка валюты RUB. Сверьте валюту счёта.")
+    totals, taxes = [], []
+    for cells in footer:
+        evidence(cells)
+        if cells[0][2] not in ("s", "inlineStr", "str"):
+            return failure("Сверьте формат итоговой строки.")
+        label = " ".join(cells[0][1].casefold().split()).removesuffix(":").strip()
+        if label in ("итого к оплате", "всего к оплате"):
+            if len(cells) != 2:
+                return failure("Нужна отдельная ячейка с итогом к оплате.")
+            totals.append(money(cells[1], sheet))
+        elif label == "без ндс" and len(cells) == 1:
+            taxes.append(("none", None, Decimal(0)))
+        else:
+            match = re.fullmatch(r"(в том числе ндс|ндс сверх)\s+(\d{1,2}(?:[.,]\d{1,2})?)\s*%", label)
+            if not match or len(cells) != 2:
+                return failure("Нужны явные режим, ставка и сумма НДС либо отдельная строка «Без НДС».")
+            rate = Decimal(match[2].replace(",", "."))
+            if rate not in (0, 5, 7, 10, 20, 22):
+                return failure("Ставка НДС не поддерживается реестром счетов.")
+            taxes.append(("included" if match[1].startswith("в том") else "excluded", rate, money(cells[1], sheet)))
+    if len(totals) != 1 or len(taxes) != 1:
+        return failure("Нужны единственный итог к оплате и отдельная строка НДС.")
+    mode, rate, tax = taxes[0]
+    gross = calculated_tax = Decimal(0)
+    lines = []
+    for item in items:
+        values = rows[item["row"]]
+        if any(col not in values for col in columns.values()):
+            return failure("В строке " + str(item["row"]) + " не указаны цена или сумма.")
+        price_cell, amount_cell = values[columns["price"]], values[columns["amount"]]
+        price, amount = money(price_cell, sheet), money(amount_cell, sheet)
+        qty = Decimal(item["quantity"]["decimal"])
+        if qty < Decimal("0.001") or qty > 10**8 or Decimal(str(float(qty))) != qty:
+            return failure("Сверьте точность количества в строке " + str(item["row"]) + ".")
+        evidence([price_cell, amount_cell])
+        if (qty * price).quantize(cents, rounding=ROUND_HALF_UP) != amount:
+            return failure("Количество и цена не подтверждают сумму в " + coordinate(sheet, amount_cell[0]) + ".")
+        row_tax = (amount * rate / (100 + rate if mode == "included" else 100)).quantize(cents, rounding=ROUND_HALF_UP) if rate is not None else 0
+        calculated_tax += row_tax
+        gross += amount + (row_tax if mode == "excluded" else 0)
+        lines.append({"title": item["title"]["value"], "qty": float(qty), "unit": item["unit"]["value"],
+                      "unitPrice": float(price), "amount": float(amount), "priceCell": price_cell[0], "amountCell": amount_cell[0]})
+    if gross <= 0 or calculated_tax != tax or gross != totals[0]:
+        return failure("Итог или НДС не совпадает с независимой суммой по строкам.")
+    return {"currency": "RUB", "gross": float(gross), "vat": {"mode": mode, "rate": float(rate) if rate is not None else None,
+            "amount": float(tax)}, "lines": lines, "evidence": proof}
 
 
 def workbook(file):
@@ -166,7 +267,7 @@ def workbook(file):
                             raise Review("Не удалось проверить диапазон объединённых ячеек.")
                         if int(end[2]) >= number and int(start[2]) <= max(rows) and any(column_index(start[1]) <= c <= column_index(end[1]) for c in used):
                             raise Review("В таблице позиций объединены ячейки " + coordinate(name, region) + ".")
-                    candidates.append((name, number, columns, rows, hidden_rows, hidden_columns))
+                    candidates.append((name, number, columns, rows, hidden_rows, hidden_columns, merged))
         for name in names:
             if name.endswith(".rels"):
                 if any(r.get("TargetMode") == "External" for r in xml(archive, name)):
@@ -176,12 +277,27 @@ def workbook(file):
             raise Review("Несколько таблиц позиций: " + ", ".join(addresses) + ". Разделите книгу.")
         if not candidates:
             raise Review("Не найдена одна строка заголовков «Наименование», «Количество», «Ед. изм.».")
-        sheet, header, cols, rows, hidden_rows, hidden_columns = candidates[0]
+        sheet, header, cols, rows, hidden_rows, hidden_columns, merged = candidates[0]
         items = []
+        invoice = any(re.match(r"^сч[её]т(?:\s|№|$)", row[min(row, key=column_index)][1], re.I)
+                      for n, row in rows.items() if n < header)
+        footer = []
         for n in sorted(rows):
             if n <= header:
                 continue
             values = rows[n]
+            if invoice:
+                cells = [values[c] for c in sorted(values, key=column_index)]
+                label = " ".join(cells[0][1].split())
+                if re.match(r"^(?:итого к оплате|всего к оплате|в том числе ндс|ндс сверх|без ндс)(?:\s|:|$)", label, re.I):
+                    if any(lo <= column_index(c) <= hi for c in values for lo, hi in hidden_columns):
+                        raise Review("Сумма или налог скрыты в строке " + str(n) + ".")
+                    if len(footer) >= 8:
+                        raise Review("Слишком много итоговых строк для одного счёта.")
+                    footer.append(cells)
+                    continue
+                if footer:
+                    raise Review("После итогов обнаружена дополнительная строка " + str(n) + ". Разделите документы.")
             record = {"row": n}
             for field, col in cols.items():
                 address = col + str(n)
@@ -231,6 +347,11 @@ def workbook(file):
         if len(populated) > 1:
             book["routingIssue"] = "Заполнены несколько листов. Подтвердите, что они относятся к одному документу."
         book["headingRows"] = prefix
+        if invoice and not book.get("routingIssue") and sum(bool(DOCUMENT_TITLE.match(row[0]["value"])) for row in prefix) == 1:
+            try:
+                book["money"] = invoice_money(sheet, header, rows, items, footer, hidden_columns, merged)
+            except Review as issue:
+                book["money"] = {"issue": str(issue), "evidence": []}
         return book
 
 

@@ -118,10 +118,11 @@ function itemsWidget(initial, ctx) {
         } }));
       return { cls: 'of-line', cells: [
         offerPicture(l.photoUrl), h('div', null, name, desc, options, from, take),
-        h('div', null, q, unitInp, unitDl), h('div', null, price, sumEl), actions,
+        h('div', null, h('small', { class: 'muted' }, columns[2].label), q, unitInp, unitDl),
+        h('div', null, h('small', { class: 'muted' }, columns[3].label), price, sumEl), actions,
       ] };
     });
-    box.replaceChildren(table({ columns, rows: body, label: 'Состав КП' }), h('div', { class: 'of-add' }, button({ label: 'Добавить позицию', size: 'S', onClick: () => editLine().catch(toastError) }), total));
+    box.replaceChildren(table({ columns, rows: body, label: 'Состав КП', cls: 'k-table-stack' }), h('div', { class: 'of-add' }, button({ label: 'Добавить позицию', size: 'S', onClick: () => editLine().catch(toastError) }), total));
   };
   if (ctx) ctx.repaint = paint;
   paint();
