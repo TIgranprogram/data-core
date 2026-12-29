@@ -274,7 +274,13 @@ test('Редактор КП при отказе второго листа не �
   assert.equal(await root.locator('[data-offer-input]').count(), 0);
   assert.equal(await root.locator('.offer-hit, canvas').count(), 0);
   await root.getByRole('button', { name: 'Назад', exact: true }).click();
-  await customer.press('Enter');
+  // Настоящее нажатие без повторного наведения на поле после перерисовки PDF.
+  await customer.focus();
+  const firstCanvas = await root.locator('canvas').elementHandle();
+  await page.setViewportSize({ width: 1200, height: 980 });
+  await page.waitForFunction(canvas => !canvas.isConnected, firstCanvas);
+  assert.ok(await customer.evaluate(el => el === document.activeElement), 'На новом слое листа потерян фокус заказчика');
+  await page.keyboard.press('Enter');
   assert.equal(await root.locator('.bk-stat').innerText(), 'Сохранённая версия');
   assert.equal(await root.locator('[data-offer-input]').inputValue(), 'Заказчик');
   await root.locator('[data-offer-input]').fill('Новый заказчик');

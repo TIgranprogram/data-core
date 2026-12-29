@@ -167,6 +167,11 @@ export function offerSurface(actions) {
     } else if (type !== 'area') input.select();
   }
   function mount(node, pageSize, nextRegions) {
+    // При изменении масштаба PDF заменяются кнопки текущего листа.
+    // Сохраняем фокус только внутри той же страницы и редакции документа.
+    const active = node.ownerDocument.activeElement;
+    const focusedArea = layer === node && size?.page === pageSize.page && size?.fileToken === pageSize.fileToken
+      && node.contains(active) && active.matches('.offer-hit') ? active.dataset.area : null;
     layer = node; size = pageSize; regions = nextRegions || [];
     for (const old of layer.querySelectorAll('.offer-hit, .offer-ghost')) old.remove();
     for (const area of regions) {
@@ -190,6 +195,10 @@ export function offerSurface(actions) {
       layer.append(control);
     }
     paintSelection();
+    if (focusedArea) {
+      const matches = [...layer.querySelectorAll('.offer-hit')].filter(el => el.dataset.area === focusedArea);
+      if (matches.length === 1) matches[0].focus({ preventScroll: true });
+    }
   }
   return {
     mount, refresh: paintSelection, get editing() { return !!field; },
